@@ -33,7 +33,7 @@
     "@mui/material": "^9.1.2",
     "@mui/x-charts": "^9.18.1",
     "@tanstack/react-virtual": "^3.14.28",
-    "@uiw/react-json-view": "^2.0.0-alpha.44",
+    "@uiw/react-json-view": "^2.0.0-alpha.46",
     "mermaid": "^12.3.0",
     "monaco-editor": "^0.57.0",
     "posthog-js": "^1.453.2",
