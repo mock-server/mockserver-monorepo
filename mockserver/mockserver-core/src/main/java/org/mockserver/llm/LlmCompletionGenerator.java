@@ -124,7 +124,7 @@ public final class LlmCompletionGenerator {
 
         String text = fillerText(outputTokens, random);
 
-        Completion generated = copyOf(completion)
+        Completion generated = completion.mutableCopy()
             .withText(text)
             .withUsage(usageFor(completion, inputTokens, outputTokens));
 
@@ -272,12 +272,13 @@ public final class LlmCompletionGenerator {
         double sigma = spec.getSigma() != null ? spec.getSigma() : 0.0;
         double min = spec.getMin() != null ? spec.getMin() : 1.0;
         double sample = spec.getMedian() * Math.exp(sigma * random.nextGaussian());
-        return (int) Math.max(Math.round(min), Math.round(sample));
-    }
-
-    /** Per-request copy of the expectation's completion, so the shared model is never mutated. */
-    private static Completion copyOf(Completion source) {
-        return source.mutableCopy();
+        if (sample < min) {
+            return (int) Math.round(min);
+        }
+        if (sample > Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        return (int) Math.round(sample);
     }
 
     /**

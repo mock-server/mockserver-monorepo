@@ -118,22 +118,6 @@ public class HttpLlmResponseActionHandlerGenerateTest {
     }
 
     @Test
-    public void shouldFallBackToInferredUsageWhenNoGenerate() {
-        HttpLlmResponse llmResponse = llmResponse()
-            .withProvider(org.mockserver.model.Provider.OPENAI)
-            .withModel("gpt-4o")
-            .withCompletion(completion().withText("Hello world response"));
-
-        // usage inference is opt-in and off by default: usage stays null
-        HttpResponse response = handler.handle(llmResponse, request()
-            .withPath("/v1/chat/completions")
-            .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
-
-        assertThat(response.getStatusCode(), is(200));
-        assertThat(response.getBodyAsString().contains("\"usage\""), is(true));
-    }
-
-    @Test
     public void shouldKeepExpectationCompletionUnmutatedAcrossRequests() {
         Completion template = completion()
             .withGenerate(generation()

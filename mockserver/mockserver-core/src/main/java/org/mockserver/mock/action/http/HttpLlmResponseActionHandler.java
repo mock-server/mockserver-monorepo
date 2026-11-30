@@ -509,8 +509,10 @@ public class HttpLlmResponseActionHandler {
         }
         // In generate mode the expectation's completion has no text to check pre-generation;
         // generate the response first so strict enforcement sees the body actually served.
+        // Skip it without a schema: there is nothing to check, and the response path generates anyway.
         Completion checkable = completion;
-        if (completion.getGenerate() != null) {
+        String schema = completion.getOutputSchema();
+        if (completion.getGenerate() != null && schema != null && !schema.trim().isEmpty()) {
             CompletionGeneration generation = completion.getGenerate();
             long seed = LlmCompletionGenerator.resolveSeed(generation, newSeed(request));
             boolean streaming = Boolean.TRUE.equals(completion.getStreaming());
@@ -844,26 +846,9 @@ public class HttpLlmResponseActionHandler {
         Usage inferred = (existing != null ? copyUsage(existing) : Usage.usage())
             .withInputTokens(promptTokens)
             .withOutputTokens(completionTokens);
-        return copyCompletion(completion).withUsage(inferred);
+        return completion.mutableCopy().withUsage(inferred);
     }
 
-    /** Shallow copy of a {@link Completion} so per-request usage inference never mutates the shared expectation model. */
-    private static Completion copyCompletion(Completion source) {
-        return Completion.completion()
-            .withText(source.getText())
-            .withToolCalls(source.getToolCalls())
-            .withToolChoice(source.getToolChoice())
-            .withStopReason(source.getStopReason())
-            .withUsage(source.getUsage())
-            .withStreaming(source.getStreaming())
-            .withStreamingPhysics(source.getStreamingPhysics())
-            .withOutputSchema(source.getOutputSchema())
-            .withEnforceOutputSchema(source.getEnforceOutputSchema())
-            .withModel(source.getModel())
-            .withReasoningText(source.getReasoningText())
-            .withReasoningSignature(source.getReasoningSignature())
-            .withGenerate(source.getGenerate());
-    }
     /** Copy of a {@link Usage} preserving any cached/reasoning sub-counts already declared. */
     private static Usage copyUsage(Usage source) {
         return Usage.usage()

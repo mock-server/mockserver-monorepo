@@ -286,8 +286,8 @@ public class Completion extends ObjectWithJsonToString {
     /**
      * Per-request deep-enough copy: a new {@link Completion} carrying the same field values,
      * so request-specific mutation (usage inference, generation) never mutates the shared
-     * expectation model. The copy deliberately excludes {@link #getGenerate() generate}: the
-     * generation config describes how to build a response, not the response itself.
+     * expectation model. Copies every field, including {@link #getGenerate() generate}, so
+     * this is the single place to update when a field is added.
      */
     public Completion mutableCopy() {
         return Completion.completion()
@@ -302,7 +302,8 @@ public class Completion extends ObjectWithJsonToString {
             .withEnforceOutputSchema(enforceOutputSchema)
             .withModel(model)
             .withReasoningText(reasoningText)
-            .withReasoningSignature(reasoningSignature);
+            .withReasoningSignature(reasoningSignature)
+            .withGenerate(generate);
     }
 
     @Override
