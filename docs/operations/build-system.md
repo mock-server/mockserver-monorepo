@@ -225,7 +225,7 @@ Consumers import the BOM in `dependencyManagement`:
 </dependencyManagement>
 ```
 
-Two related choices reduce convergence pressure even without the BOM: `mockserver-client-java` **excludes the server-only engines** from its `mockserver-core` dependency (a client never executes templates/scripts/WASM/gRPC), and `mockserver-core` **prunes the stale `velocity-engine-core 2.3`** that `velocity-tools-generic` drags in alongside the `2.4.1` the build already uses. The parent's `flatten-maven-plugin` execution is declared `<inherited>false</inherited>`, so it applies only to the root POM; `mockserver-bom` carries its own copy.
+Two related choices reduce convergence pressure even without the BOM: `mockserver-client-java` **excludes the server-only engines** from its `mockserver-core` dependency (a client never executes templates/scripts/WASM/gRPC), and `mockserver-core` **prunes the stale `velocity-engine-core 2.3`** that `velocity-tools-generic` drags in alongside the `2.4.1` the build already uses. The parent's `flatten-maven-plugin` execution is declared `<inherited>false</inherited>`, so it applies only to the root POM; `mockserver-bom` carries its own copy. The root execution sets `outputDirectory` to `${project.basedir}`: from flatten 1.10.0 the default is `target/`, and writing the flattened root POM there moves the root project's POM file into `target/`; maven-checkstyle-plugin looks for `checkstyle.xml` in each ancestor POM's directory, so the child modules could no longer find it. `mockserver-bom` keeps the 1.10 default, since nothing inherits from it.
 
 #### Gotcha: `netty-tcnative` and other classifier-shipped artifacts
 

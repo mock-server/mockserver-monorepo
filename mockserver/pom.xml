@@ -1686,6 +1686,8 @@
                 <inherited>false</inherited>
                 <configuration>
                     <flattenMode>bom</flattenMode>
+                    <!-- flatten 1.10+ defaults to target/; the root POM file then moves there, and child checkstyle (which searches ancestor POM dirs) cannot find checkstyle.xml -->
+                    <outputDirectory>${project.basedir}</outputDirectory>
                     <pomElements>
                         <dependencyManagement>expand</dependencyManagement>
                     </pomElements>
