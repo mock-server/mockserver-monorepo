@@ -254,7 +254,7 @@ second rule to names public DNS cannot hand to an attacker stops DNS rebinding b
 A request the control plane serves (any method, including its WebSocket upgrades
 and requests that need no preflight) that carries any other `Origin`, including `null`, is refused with `403`
 before it is handled and before any expectation can answer it; preflights for such requests get no CORS headers.
-From 7.0.0 to 9.4.0 any origin was allowed; that was a vulnerability, not a feature.
+From 7.0.0 to 9.4.1 any origin was allowed; that was a vulnerability, not a feature.
 Mocked and proxied responses keep their own, opt-in CORS policy (`enableCORSForAllResponses`, `corsAllowOrigin`).
 
 **What it does not stop:**
