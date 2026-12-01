@@ -1,5 +1,5 @@
 <Project>
   <PropertyGroup>
-    <MockServerVersion>9.4.0</MockServerVersion>
+    <MockServerVersion>9.4.1</MockServerVersion>
   </PropertyGroup>
 </Project>
