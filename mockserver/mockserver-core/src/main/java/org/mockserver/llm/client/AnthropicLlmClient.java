@@ -19,7 +19,7 @@ import org.mockserver.model.Usage;
 public class AnthropicLlmClient extends AbstractLlmClient {
 
     static final String DEFAULT_BASE_URL = "https://api.anthropic.com";
-    static final String DEFAULT_MODEL = "claude-3-5-sonnet-20241022";
+    static final String DEFAULT_MODEL = "claude-sonnet-4-6";
     static final String ANTHROPIC_VERSION = "2023-06-01";
     private static final int DEFAULT_MAX_TOKENS = 1024;
 
