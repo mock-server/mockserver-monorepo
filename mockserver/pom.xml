@@ -4,7 +4,7 @@
 
     <groupId>org.mock-server</groupId>
     <artifactId>mockserver</artifactId>
-    <version>9.4.1-SNAPSHOT</version>
+    <version>9.4.2-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>MockServer</name>
@@ -62,9 +62,9 @@
         <netty.version>4.2.21.Final</netty.version>
         <httpcomponents.version>4.4.1</httpcomponents.version>
         <bouncycastle.version>1.87</bouncycastle.version>
-        <spring.version>7.0.10</spring.version>
-        <spring-web.version>7.0.10</spring-web.version>
-        <spring-boot.version>4.1.2</spring-boot.version>
+        <spring.version>7.1.0</spring.version>
+        <spring-web.version>7.1.0</spring-web.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
         <mockito.version>5.24.0</mockito.version>
         <hamcrest.version>3.0</hamcrest.version>
         <xmlunit.version>2.14.0</xmlunit.version>
@@ -120,7 +120,7 @@
         <!-- grpc-java: TEST SCOPE ONLY (mockserver-netty). Used to drive MockServer with a real
              gRPC client so the gRPC wire contract (protobuf framing + grpc-status trailer) is
              verified end-to-end rather than only at handler level. Never bundled in a release. -->
-        <grpc.version>1.85.1</grpc.version>
+        <grpc.version>1.86.0</grpc.version>
         <!-- Java-WebSocket: TEST SCOPE ONLY (mockserver-netty). An implementation independent of
              Netty, used to drive mocked WebSockets so RFC 6455 control-frame behaviour (PING/PONG
              keepalive, CLOSE echo) is verified against a real client rather than against the same
@@ -552,7 +552,7 @@
             <dependency>
                 <groupId>com.google.errorprone</groupId>
                 <artifactId>error_prone_annotations</artifactId>
-                <version>2.52.0</version>
+                <version>2.53.0</version>
             </dependency>
             <dependency>
                 <groupId>com.google.j2objc</groupId>
@@ -638,19 +638,19 @@
             <dependency>
                 <groupId>com.googlecode.libphonenumber</groupId>
                 <artifactId>libphonenumber</artifactId>
-                <version>9.0.43</version>
+                <version>9.0.44</version>
             </dependency>
 
             <!-- javascript (GraalVM polyglot) -->
             <dependency>
                 <groupId>org.graalvm.polyglot</groupId>
                 <artifactId>polyglot</artifactId>
-                <version>25.5.5.0.3</version>
+                <version>25.6.5.1</version>
             </dependency>
             <dependency>
                 <groupId>org.graalvm.polyglot</groupId>
                 <artifactId>js</artifactId>
-                <version>25.5.5.0.3</version>
+                <version>25.6.5.1</version>
                 <type>pom</type>
             </dependency>
             <dependency>
@@ -693,7 +693,7 @@
             <dependency>
                 <groupId>net.javacrumbs.json-unit</groupId>
                 <artifactId>json-unit-core</artifactId>
-                <version>6.4.0</version>
+                <version>6.4.1</version>
             </dependency>
 
             <!-- json validation -->
@@ -1682,10 +1682,12 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>flatten-maven-plugin</artifactId>
-                <version>1.9.0</version>
+                <version>1.10.0</version>
                 <inherited>false</inherited>
                 <configuration>
                     <flattenMode>bom</flattenMode>
+                    <!-- flatten 1.10+ defaults to target/; the root POM file then moves there, and child checkstyle (which searches ancestor POM dirs) cannot find checkstyle.xml -->
+                    <outputDirectory>${project.basedir}</outputDirectory>
                     <pomElements>
                         <dependencyManagement>expand</dependencyManagement>
                     </pomElements>
