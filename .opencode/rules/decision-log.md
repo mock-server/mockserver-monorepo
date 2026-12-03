@@ -63,7 +63,7 @@ aggregator treats missing fields as unmeasured (not zero). Times are seconds.
 ```telemetry
 unit: add-mcp-tool-registry
 feature: mcp-registry            # roll-up key; a feature spans many units
-model: gpt-5
+model: gpt-5                     # the model the agent resolved to; "unrouted" if none was pinned (see [[subagent-routing]])
 tokens: 145000                   # optional; omit if unknown
 cost_usd: 1.85                   # optional
 elapsed_s: 2700                  # total wall-clock for the unit

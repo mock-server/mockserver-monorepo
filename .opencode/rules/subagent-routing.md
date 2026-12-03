@@ -23,7 +23,26 @@ add no value (a one-line edit, a single-file read to answer a quick question).
 When you do delegate, pick the subagent whose configured model/temperature/effort
 fits the task's risk and reasoning depth — see the routing table in `AGENTS.md`,
 the conversational table below, and the per-agent configuration in
-`opencode.jsonc` / `.claude/agents/`.
+`opencode.jsonc` (temperature, tools), the opt-in model profiles in
+`.opencode/profiles/`, and `.claude/agents/`.
+
+## Confirm the Model Routing (opencode)
+
+`opencode.jsonc` pins no model, so an opencode agent whose model is not pinned by
+a profile (`OPENCODE_CONFIG=.opencode/profiles/<provider>.jsonc`) or by the
+contributor's global config (`agent.<name>.model`) silently runs on the session's
+model (spec §5.6, C6). Under opencode, run `.opencode/scripts/check-model-routing.sh`
+once per session before the first delegation:
+
+- An agent it reports as `unrouted` or `mismatch` is not on its intended model.
+  Record `model: unrouted` (with the session model, if known) in the unit's
+  [[decision-log]] telemetry, and do not describe that work as tier-routed.
+- When presenting a `review-final` PASS for a gated-approval change, say whether
+  `review-final` was routed, and to which model.
+- Exit 2 means the check could not run: treat every agent as `unrouted`.
+
+Claude Code subagents pin their model in `.claude/agents/*.md`, so this check is
+for opencode only.
 
 ## Core Rule
 

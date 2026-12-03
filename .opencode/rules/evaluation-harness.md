@@ -37,7 +37,7 @@ Any change to an AI component (a *higher-scrutiny control change*, see
 
 - editing an agent prompt under `.opencode/agents/` or a `.claude/agents/` file;
 - editing the review constitution or a per-artefact review profile;
-- changing model, temperature, or reasoning-effort routing (`opencode.jsonc`, `.claude/agents`);
+- changing model, temperature, or reasoning-effort routing (`opencode.jsonc`, `.opencode/profiles/`, `.claude/agents`);
 - a **model/provider version change** — treat it as a behavioural change, not a
   silent upgrade; re-run the suite to confirm no regression.
 

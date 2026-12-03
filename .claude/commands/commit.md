@@ -9,7 +9,7 @@ Parallel session safety is mandatory: commit only files changed in the current s
 
 The authoritative steps are in `commit-workflow.md`; do not re-derive or skip any:
 
-1. **Classify** — `git status --short`; identify only files YOU changed this session; classify by category (java/terraform/bash/docker/docs/config/helm/npm/python/ruby/**control**). Files under `.opencode/rules/**`, `.opencode/agents/**`, `.claude/agents/**`, `.opencode/commands/**`, `.claude/commands/**`, `.opencode/skills/**`, `.opencode/plugins/**`, `.opencode/scripts/**`, `.opencode/evals/**`, `opencode.jsonc`, `.claude/settings*.json`, the review constitution, or CI/test gates are the **control** (AI-component) class — higher-scrutiny (see step 4).
+1. **Classify** — `git status --short`; identify only files YOU changed this session; classify by category (java/terraform/bash/docker/docs/config/helm/npm/python/ruby/**control**). Files under `.opencode/rules/**`, `.opencode/agents/**`, `.claude/agents/**`, `.opencode/commands/**`, `.claude/commands/**`, `.opencode/skills/**`, `.opencode/plugins/**`, `.opencode/scripts/**`, `.opencode/evals/**`, `.opencode/profiles/**`, `opencode.jsonc`, `.claude/settings*.json`, the review constitution, or CI/test gates are the **control** (AI-component) class — higher-scrutiny (see step 4).
 2. **Validate** — run category-specific, executable validations:
    - Java: `./mvnw test -pl <modules>`
    - Terraform: `terraform fmt -check`, `terraform validate`, `terraform plan`

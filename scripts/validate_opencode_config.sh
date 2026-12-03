@@ -10,13 +10,14 @@ command -v python3 >/dev/null 2>&1 || {
   exit 1
 }
 
-agent_skill_enabled() {
-  local agent_name="$1"
-  python3 - "$repo_root/opencode.jsonc" "$agent_name" <<'PY'
+# Query an opencode JSONC file: "names" lists its agent names; "routed" lists the agents
+# that pin a model; "skill <agent>" prints whether that agent may use the skill tool.
+opencode_query() {
+  python3 - "$@" <<'PY'
 import json, sys
 
 path = sys.argv[1]
-agent = sys.argv[2]
+mode = sys.argv[2]
 text = open(path, encoding="utf-8").read()
 
 out = []
@@ -51,10 +52,23 @@ while i < len(text):
 
 text = "".join(out)
 config = json.loads(text)
-agent_cfg = config.get("agent", {}).get(agent, {})
-tools = agent_cfg.get("tools", {})
-print("true" if tools.get("skill", True) else "false")
+agents = config.get("agent", {})
+if mode == "names":
+    print("\n".join(agents))
+elif mode == "routed":
+    print("\n".join(n for n, a in agents.items() if isinstance(a, dict) and a.get("model")))
+else:
+    tools = agents.get(sys.argv[3], {}).get("tools", {})
+    print("true" if tools.get("skill", True) else "false")
 PY
+}
+
+agent_skill_enabled() {
+  opencode_query "$repo_root/opencode.jsonc" skill "$1"
+}
+
+agent_names() {
+  opencode_query "$1" names
 }
 
 echo "[opencode] validating command -> skill references"
@@ -87,14 +101,80 @@ for command_file in "$repo_root"/.opencode/commands/*.md; do
 done
 
 echo "[opencode] validating agent prompt files exist"
-while IFS= read -r agent_prompt_path; do
-  [[ -z "$agent_prompt_path" ]] && continue
-  if [[ ! -f "$repo_root/$agent_prompt_path" ]]; then
-    echo "ERROR: missing agent prompt file '$agent_prompt_path'"
+# opencode takes each agent's prompt from .opencode/agents/<name>.md, so every agent
+# configured in opencode.jsonc or a profile needs that file, or it runs with no prompt.
+# opencode's built-in agents have no prompt file. A config that fails to parse is an error.
+builtin_agents=" build plan general explore compaction title summary "
+for config in "$repo_root/opencode.jsonc" "$repo_root"/.opencode/profiles/*.jsonc; do
+  if ! names="$(agent_names "$config")"; then
+    echo "ERROR: cannot read agents from ${config#$repo_root/}"
+    errors=1
+    continue
+  fi
+  while IFS= read -r agent_name; do
+    [[ -z "$agent_name" || "$builtin_agents" == *" $agent_name "* ]] && continue
+    if [[ ! -f "$repo_root/.opencode/agents/$agent_name.md" ]]; then
+      echo "ERROR: agent '$agent_name' in ${config#$repo_root/} has no prompt file .opencode/agents/$agent_name.md"
+      errors=1
+    fi
+  done <<< "$names"
+done
+
+echo "[opencode] validating every model profile routes every agent"
+# An agent a profile leaves out silently runs on the session's model (spec §5.6, C6).
+project_agents="$(agent_names "$repo_root/opencode.jsonc")"
+for profile in "$repo_root"/.opencode/profiles/*.jsonc; do
+  if ! routed="$(opencode_query "$profile" routed)"; then
+    echo "ERROR: cannot read agent models from ${profile#$repo_root/}"
+    errors=1
+    continue
+  fi
+  while IFS= read -r agent_name; do
+    [[ -z "$agent_name" ]] && continue
+    if ! grep -qxF "$agent_name" <<< "$routed"; then
+      echo "ERROR: ${profile#$repo_root/} pins no model for agent '$agent_name'"
+      errors=1
+    fi
+  done <<< "$project_agents"
+done
+
+echo "[opencode] validating the model-routing check against a stub opencode"
+# The check's own logic, so a change that makes it pass vacuously fails here. The real
+# routing depends on each contributor's config, so it is run per session, not in CI.
+stub_dir="$(mkdir -p "$repo_root/.tmp" && mktemp -d "$repo_root/.tmp/validate-routing.XXXXXX")"
+trap 'rm -rf "$stub_dir"' EXIT
+cat > "$stub_dir/opencode" <<'SH'
+#!/usr/bin/env bash
+# Stub: "debug agent <name>" answers from $STUB_ROUTES lines "<name> <provider/model|none|fail>".
+route="$(awk -v n="$3" '$1 == n { print $2 }' "$STUB_ROUTES")"
+case "$route" in
+  fail|"") echo "agent $3 not found" >&2; exit 1 ;;
+  none) printf '{"name": "%s", "mode": "subagent"}\n' "$3" ;;
+  *) printf '{"name": "%s", "model": {"providerID": "%s", "modelID": "%s"}}\n' "$3" "${route%%/*}" "${route#*/}" ;;
+esac
+SH
+chmod +x "$stub_dir/opencode"
+printf '{\n  // profile\n  "agent": {"a": {"model": "p/m1"}, "b": {"model": "p/m2"}}\n}\n' > "$stub_dir/profile.jsonc"
+routing_case() {
+  local expected_rc="$1" expected_text="$2" routes="$3" profile="$4"
+  shift 4
+  local output rc=0
+  printf '%s\n' "$routes" > "$stub_dir/routes"
+  output="$(STUB_ROUTES="$stub_dir/routes" OPENCODE_BIN="${stub_bin:-$stub_dir/opencode}" OPENCODE_CONFIG="$profile" \
+    bash "$repo_root/.opencode/scripts/check-model-routing.sh" "$@" 2>&1)" || rc=$?
+  if [[ "$rc" -ne "$expected_rc" || "$output" != *"$expected_text"* ]]; then
+    echo "ERROR: check-model-routing.sh $* gave rc=$rc, expected rc=$expected_rc with '$expected_text':"
+    echo "$output"
     errors=1
   fi
-done < <(grep -Eo '"agent"[[:space:]]*:[[:space:]]*"\.opencode/agents/[a-z0-9-]+\.md"' "$repo_root/opencode.jsonc" \
-  | sed -E 's/.*"(\.opencode\/agents\/[a-z0-9-]+\.md)"/\1/')
+}
+routing_case 0 "a p/m1" $'a p/m1\nb p/m2' "" a b
+routing_case 1 "b unrouted" $'a p/m1\nb none' "" a b
+routing_case 0 "b p/m2" $'a p/m1\nb p/m2' "$stub_dir/profile.jsonc" a b
+routing_case 1 "b mismatch resolved=p/other intended=p/m2" $'a p/m1\nb p/other' "$stub_dir/profile.jsonc" a b
+routing_case 0 "c p/global" $'c p/global' "$stub_dir/profile.jsonc" c
+routing_case 2 "ERROR: opencode debug agent b failed" $'a p/m1\nb fail' "" a b
+stub_bin="$stub_dir/absent" routing_case 2 "not found; cannot check model routing" "" "" a
 
 echo "[opencode] validating subagent-routed skills"
 for command_file in "$repo_root"/.opencode/commands/*.md; do

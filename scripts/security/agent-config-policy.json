@@ -62,6 +62,7 @@
     ".opencode/scripts/check-bare-checkout-write-hook.sh": "Helper or hook script; it runs only when an allowlisted hook command or a reviewed rule or command invokes it",
     ".opencode/scripts/check-halt-hook.sh": "Helper or hook script; it runs only when an allowlisted hook command or a reviewed rule or command invokes it",
     ".opencode/scripts/check-halt.sh": "Helper or hook script; it runs only when an allowlisted hook command or a reviewed rule or command invokes it",
+    ".opencode/scripts/check-model-routing.sh": "Helper or hook script; it runs only when an allowlisted hook command or a reviewed rule or command invokes it",
     ".opencode/scripts/release-commit-lock.sh": "Helper or hook script; it runs only when an allowlisted hook command or a reviewed rule or command invokes it",
     ".opencode/scripts/sweep-agent-branches.sh": "Helper or hook script; it runs only when an allowlisted hook command or a reviewed rule or command invokes it",
     ".opencode/evals/run-evals.sh": "Eval harness runner invoked by CI (validate-ai-evals.sh); not loaded into any agent context",
@@ -170,9 +171,6 @@
     "file": "opencode.jsonc",
     "permission": {
       "bash": {
-        "*": "allow",
-        "scripts/ci/bk-pipeline-status.sh*": "allow",
-        "./scripts/ci/bk-pipeline-status.sh*": "allow",
         "git push --force*": "deny",
         "git reset --hard*": "deny",
         "git clean -fd*": "deny",
@@ -233,14 +231,21 @@
     },
     "exactKeys": {
       "default_agent": "plan",
-      "small_model": "openai/gpt-4o-mini",
-      "provider": {
-        "openai": {}
-      },
-      "enabled_providers": [
-        "openai"
-      ],
       "share": "manual"
+    },
+    "profiles": {
+      ".opencode/profiles/openai.jsonc": "Opt-in OpenAI model routing loaded through OPENCODE_CONFIG; checked to hold only provider and model keys"
+    },
+    "profileAllowedKeys": {
+      "$schema": "JSON schema reference for editors; no runtime effect"
+    },
+    "profileExactKeys": {
+      ".opencode/profiles/openai.jsonc": {
+        "small_model": "openai/gpt-4o-mini",
+        "enabled_providers": [
+          "openai"
+        ]
+      }
     },
     "experimentalAllowedKeys": {},
     "experimentalHook": {},
@@ -248,9 +253,7 @@
     "lsp": {},
     "agentAllowedKeys": {
       "description": "Prose shown when choosing an agent; grants nothing",
-      "model": "Model routing for the agent; grants no tools or permissions",
-      "temperature": "Sampling temperature; grants no tools or permissions",
-      "agent": "Path to the agent's prompt file under .opencode/agents/, which is itself in scope and checked"
+      "temperature": "Sampling temperature; grants no tools or permissions"
     }
   },
   "frontmatterKnownKeys": {
