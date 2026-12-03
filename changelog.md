@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Anthropic runtime LLM backend now defaults to `claude-sonnet-4-6` when no model is configured, instead of `claude-3-5-sonnet-20241022`, which Anthropic retired on 2025-10-28 and which the Messages API answers with `404 not_found_error`. This default is used when the backend is detected from `ANTHROPIC_API_KEY` or `mockserver.llmProvider=ANTHROPIC` is set without `mockserver.llmModel`, for example by `semanticMatch` ([#3077](https://github.com/mock-server/mockserver-monorepo/issues/3077))
+
 ## [9.4.1] - 2026-12-01
 
 ### Added
