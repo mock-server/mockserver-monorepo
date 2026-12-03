@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The committed `opencode.jsonc` is now provider-neutral: it no longer sets `enabled_providers`, `provider`, `small_model`, `default_agent` or a per-agent `model`, which had broken opencode for contributors who don't use OpenAI. The OpenAI model routing is now an opt-in profile: `OPENCODE_CONFIG=.opencode/profiles/openai.jsonc opencode --standalone`. The `"*": "allow"` bash default, which let every shell command run for anyone who cloned the repository, is removed: the committed bash permissions are now only the deny list of destructive commands, and everything else follows each contributor's own opencode settings. The non-functional `"agent": ".opencode/agents/x.md"` keys were removed; opencode loads each prompt from `.opencode/agents/<name>.md` by filename
+
 ### Fixed
 
 - The Anthropic runtime LLM backend now defaults to `claude-sonnet-4-6` when no model is configured, instead of `claude-3-5-sonnet-20241022`, which Anthropic retired on 2025-10-28 and which the Messages API answers with `404 not_found_error`. This default is used when the backend is detected from `ANTHROPIC_API_KEY` or `mockserver.llmProvider=ANTHROPIC` is set without `mockserver.llmModel`, for example by `semanticMatch` ([#3077](https://github.com/mock-server/mockserver-monorepo/issues/3077))

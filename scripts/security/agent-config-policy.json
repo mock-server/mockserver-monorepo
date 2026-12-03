@@ -168,9 +168,6 @@
     "file": "opencode.jsonc",
     "permission": {
       "bash": {
-        "*": "allow",
-        "scripts/ci/bk-pipeline-status.sh*": "allow",
-        "./scripts/ci/bk-pipeline-status.sh*": "allow",
         "git push --force*": "deny",
         "git reset --hard*": "deny",
         "git clean -fd*": "deny",
@@ -230,15 +227,16 @@
       "watcher": "File-watcher ignore globs; affects only which changes opencode notices"
     },
     "exactKeys": {
-      "default_agent": "plan",
-      "small_model": "openai/gpt-4o-mini",
-      "provider": {
-        "openai": {}
-      },
-      "enabled_providers": [
-        "openai"
-      ],
       "share": "manual"
+    },
+    "profiles": {
+      ".opencode/profiles/openai.jsonc": "Opt-in OpenAI model routing loaded through OPENCODE_CONFIG; checked to hold only provider and model keys"
+    },
+    "profileAllowedKeys": {
+      "$schema": "JSON schema reference for editors; no runtime effect",
+      "default_agent": "Which agent a session starts in; grants no tools or permissions",
+      "small_model": "Model for titles and summaries; grants no tools or permissions",
+      "enabled_providers": "Restricts which configured providers load; grants no tools or permissions"
     },
     "experimentalAllowedKeys": {},
     "experimentalHook": {},
@@ -246,9 +244,7 @@
     "lsp": {},
     "agentAllowedKeys": {
       "description": "Prose shown when choosing an agent; grants nothing",
-      "model": "Model routing for the agent; grants no tools or permissions",
-      "temperature": "Sampling temperature; grants no tools or permissions",
-      "agent": "Path to the agent's prompt file under .opencode/agents/, which is itself in scope and checked"
+      "temperature": "Sampling temperature; grants no tools or permissions"
     }
   },
   "frontmatterKnownKeys": {

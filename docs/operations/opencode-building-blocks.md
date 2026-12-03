@@ -12,9 +12,9 @@ This guide is generic — applicable to any project using opencode. It uses the 
 
 | # | Block | Location | Controls |
 |---|-------|----------|----------|
-| 1 | [Config](#1-config-opencodejsonc) | `opencode.jsonc` | Models, permissions, agent definitions, session behaviour |
+| 1 | [Config](#1-config-opencodejsonc) | `opencode.jsonc` | Permissions, agent definitions, session behaviour (provider-neutral; models are opt-in profiles in `.opencode/profiles/`) |
 | 2 | [Global instructions](#2-global-instructions-agentsmd) | `AGENTS.md` | Project context loaded into every session |
-| 3 | [Agents](#3-agents) | `.opencode/agents/*.md` | Identity, model, tool permissions — the security boundary |
+| 3 | [Agents](#3-agents) | `.opencode/agents/*.md` | Identity and tool permissions (model via opt-in profile) — the security boundary |
 | 4 | [Rules](#4-rules) | `.opencode/rules/*.md` | Mandatory constraints, loaded on reference |
 | 5 | [Skills](#5-skills) | `.opencode/skills/*/SKILL.md` | On-demand workflows and reference knowledge |
 | 6 | [Commands](#6-commands) | `.opencode/commands/*.md` | Framework-level routing to agents |
@@ -28,7 +28,7 @@ flowchart TD
 
     subgraph Framework["Framework Layer"]
         CMD["Command\n(routing guarantee)"]
-        CONFIG["opencode.jsonc\n(models, permissions)"]
+        CONFIG["opencode.jsonc\n(permissions, agents)"]
     end
 
     subgraph Agent["Agent Layer"]
@@ -121,9 +121,9 @@ flowchart TD
 
 The root configuration file. Every other building block is either defined here or discovered by convention from the `.opencode/` directory.
 
-**What it controls:** Models, permissions, agent definitions, session behaviour (compaction, sharing), file watcher excludes.
+**What it controls:** Permissions, agent definitions (description, temperature, tools), session behaviour (compaction, sharing), file watcher excludes.
 
-**What it does NOT control:** Agent behaviour (that's in agent prompts), workflow steps (that's in skills), routing shortcuts (that's in commands).
+**What it does NOT control:** Models or providers (opt-in profiles under `.opencode/profiles/`, loaded with `OPENCODE_CONFIG`), agent behaviour (that's in agent prompts), workflow steps (that's in skills), routing shortcuts (that's in commands).
 
 ### Key Fields
 
@@ -131,8 +131,8 @@ The root configuration file. Every other building block is either defined here o
 {
   // Session behaviour
   "compaction": { "auto": true, "prune": true },
-  "default_agent": "plan",
-  "small_model": "openai/gpt-4o-mini",
+  // No provider, small_model, default_agent or agent model: the shared config
+  // must work for every contributor's provider
 
   // Global instructions — loaded into every session
   "instructions": ["AGENTS.md"],
@@ -142,10 +142,10 @@ The root configuration file. Every other building block is either defined here o
     "ignore": ["**/target/**", "**/node_modules/**", "**/_site/**"]
   },
 
-  // Global permission deny-list — hard blocks at the framework level
+  // Deny-only: hard-block destructive commands; everything else follows the
+  // contributor's own opencode permission settings
   "permission": {
     "bash": {
-      "*": "allow",
       "git push --force*": "deny",
       "git reset --hard*": "deny",
       "rm -rf /": "deny"
@@ -161,7 +161,8 @@ The root configuration file. Every other building block is either defined here o
 
 | Setting | Rationale |
 |---------|-----------|
-| `default_agent: "plan"` | Start read-only. Prevents accidental modifications; forces deliberate switch to build mode. |
+| No provider or model keys | Project config overrides global config, so pinning a provider would break opencode for contributors on another one. Model routing is an opt-in profile. |
+| Deny-only `permission.bash` | Project config overrides each contributor's own settings, so the repo only removes risk (the deny list) and never grants or sets a default. |
 | `compaction.prune: true` | Long investigation sessions hit context limits. Auto-pruning old tool outputs keeps sessions viable. |
 | `watcher.ignore` | Large codebases generate thousands of build artifacts. Excluding them saves tokens and avoids the AI indexing generated files. |
 | Permission deny-list | Defence in depth. These are also covered by rules, but config-level denial is a harder guarantee — the framework blocks the command before the AI even sees it. |
@@ -213,13 +214,12 @@ An agent is a configured AI persona with a specific model, system prompt, and to
 
 An agent has two parts:
 
-**1. The definition** in `opencode.jsonc`:
+**1. The definition** in `opencode.jsonc`, keyed by the same name as the prompt file (opencode loads `.opencode/agents/<name>.md` by filename and merges this entry into it). The model comes from an opt-in profile, never from here:
 
 ```jsonc
 "code-reviewer": {
   "description": "Pre-commit code reviewer",
-  "model": "openai/gpt-4o",
-  "agent": ".opencode/agents/code-reviewer.md",
+  "temperature": 0.1,
   "tools": {
     "write": false,
     "edit": false,
@@ -296,7 +296,7 @@ Different tasks have different cognitive demands. Using a premium model for test
 
 MockServer runs the same agent roster under two harnesses, each tiering to its own provider's models:
 
-| Tier | opencode (`opencode.jsonc`) | Claude Code (`.claude/agents/*.md`) | Agents | Rationale |
+| Tier | opencode (`.opencode/profiles/openai.jsonc`) | Claude Code (`.claude/agents/*.md`) | Agents | Rationale |
 |------|------|------|--------|-----------|
 | Reasoning | `openai/gpt-5` | `claude-opus-5-5` | implementer, review-final, security-auditor, debugger, pipeline-investigator | Production code, binding verdicts, and open-ended investigation |
 | Standard | `openai/gpt-4o` | `claude-sonnet-5` | code-reviewer, review-cheap, simplifier, docs-writer, taskify-agent | Strong analysis at moderate cost |
@@ -674,7 +674,7 @@ sequenceDiagram
     CMD->>FW: Route to pipeline-investigator agent
     FW->>A: Create subagent session
 
-    Note over A: Model: openai/gpt-5
+    Note over A: Model: openai/gpt-5 (openai profile)
     Note over A: Tools: read + bash + skill
     Note over A: No write, no edit
 
@@ -704,7 +704,7 @@ sequenceDiagram
 | Block | Role in This Trace |
 |-------|-------------------|
 | **Command** (`pipeline-investigation.md`) | Guaranteed routing to `pipeline-investigator` agent. Without this, the parent LLM would have to decide which agent to use. |
-| **Config** (`opencode.jsonc`) | Defined the agent's model (`openai/gpt-5` under opencode) and tool permissions (no write/edit). Also blocked destructive bash commands globally. |
+| **Config** (`opencode.jsonc` + the opt-in `openai.jsonc` profile) | Defined the agent's tool permissions, and with the profile its model (`openai/gpt-5`) (no write/edit). Also blocked destructive bash commands globally. |
 | **Agent prompt** (`pipeline-investigator.md`) | Defined the agent's identity, constraints, and output format. |
 | **Rules** (`git-safety.md`, `tmp-directory.md`, etc.) | Cross-cutting constraints: don't force-push, use `.tmp/` for scratch files. |
 | **Skill** (`pipeline-investigation/SKILL.md`) | The investigation workflow: what commands to run, what to look for, how to classify failures. |
