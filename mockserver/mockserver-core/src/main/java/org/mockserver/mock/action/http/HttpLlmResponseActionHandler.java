@@ -277,8 +277,8 @@ public class HttpLlmResponseActionHandler {
      * request's method, path and body. The same request therefore replays the same
      * generation (a retry of an identical request is deterministic), while distinct
      * requests diverge; 64 bits makes collisions negligible at any realistic request
-     * rate. Falls back to time-based entropy when the request is {@code null} or has
-     * no body.
+     * rate. A request without a body hashes as an empty body; only a {@code null}
+     * request falls back to time-based entropy.
      */
     static long newSeed(HttpRequest request) {
         if (request == null) {
@@ -295,7 +295,7 @@ public class HttpLlmResponseActionHandler {
             digest.update(path.getBytes(StandardCharsets.UTF_8));
             digest.update((byte) 0);
             String body = request.getBodyAsText();
-            digest.update(body.getBytes(StandardCharsets.UTF_8));
+            digest.update((body != null ? body : "").getBytes(StandardCharsets.UTF_8));
             return ByteBuffer.wrap(digest.digest()).getLong();
         } catch (Exception e) {
             // fail-soft: hashing must never break the response; determinism degrades to entropy
@@ -865,15 +865,21 @@ public class HttpLlmResponseActionHandler {
      * falls back to {@code ceil(text.length() / 4)} as a rough approximation.
      * Returns 0 for embeddings or missing completions.
      * <p>
-     * In generate mode the expectation's completion has no text and usually no
-     * declared usage, so the completion's <em>expected</em> output size is used:
-     * the {@code outputTokens} median when declared, else 0 — charged against the
-     * token-based chaos quota per request.
+     * In generate mode any declared text and usage are replaced when the response is
+     * served, so they are ignored and the completion's <em>expected</em> output size is
+     * used instead: the {@code outputTokens} median when declared, else 0 — charged
+     * against the token-based chaos quota per request.
      */
     static long estimateTokenCount(HttpLlmResponse httpLlmResponse) {
         Completion completion = httpLlmResponse.getCompletion();
         if (completion == null) {
             return 0L;
+        }
+        if (completion.getGenerate() != null) {
+            LogNormal outputTokens = completion.getGenerate().getOutputTokens();
+            return outputTokens != null && outputTokens.getMedian() != null
+                ? Math.round(outputTokens.getMedian())
+                : 0L;
         }
         Usage usage = completion.getUsage();
         if (usage != null) {
@@ -887,11 +893,6 @@ public class HttpLlmResponseActionHandler {
         String text = completion.getText();
         if (text != null && !text.isEmpty()) {
             return (long) Math.ceil(text.length() / 4.0);
-        }
-        if (completion.getGenerate() != null
-            && completion.getGenerate().getOutputTokens() != null
-            && completion.getGenerate().getOutputTokens().getMedian() != null) {
-            return Math.round(completion.getGenerate().getOutputTokens().getMedian());
         }
         return 0L;
     }

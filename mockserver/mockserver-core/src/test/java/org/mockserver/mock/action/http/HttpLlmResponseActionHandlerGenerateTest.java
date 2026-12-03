@@ -136,7 +136,7 @@ public class HttpLlmResponseActionHandlerGenerateTest {
     }
 
     @Test
-    public void shouldEnforceOutputSchemaAgainstGeneratedText() {
+    public void shouldGenerateSchemaValidTextUnderStrictEnforcement() {
         HttpLlmResponse llmResponse = llmResponse()
             .withProvider(org.mockserver.model.Provider.OPENAI)
             .withModel("gpt-4o")
@@ -150,8 +150,27 @@ public class HttpLlmResponseActionHandlerGenerateTest {
             .withPath("/v1/chat/completions")
             .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
 
-        assertThat("generated filler does not conform to the schema, so strict enforcement fails the request",
-            error, notNullValue());
+        assertThat("generated output is a schema-valid JSON document, so strict enforcement passes",
+            error, nullValue());
+    }
+
+    @Test
+    public void shouldFailStrictEnforcementWhenSchemaCannotCarryGeneratedText() {
+        // built in Java, bypassing the creation-time check that would reject this combination
+        HttpLlmResponse llmResponse = llmResponse()
+            .withProvider(org.mockserver.model.Provider.OPENAI)
+            .withModel("gpt-4o")
+            .withCompletion(completion()
+                .withOutputSchema("{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}},\"required\":[\"n\"],\"additionalProperties\":false}")
+                .withEnforceOutputSchema(Boolean.TRUE)
+                .withGenerate(generation()
+                    .withOutputTokens(logNormal().withMedian(40.0).withSigma(0.0))));
+
+        HttpResponse error = handler.enforcementErrorResponseOrNull(llmResponse, request()
+            .withPath("/v1/chat/completions")
+            .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+
+        assertThat(error, notNullValue());
         assertThat(error.getStatusCode(), is(502));
     }
 
@@ -234,6 +253,26 @@ public class HttpLlmResponseActionHandlerGenerateTest {
         assertThat(handler.chaosErrorResponseOrNull(llmResponse, post), nullValue());
         assertThat("3rd request exceeds the 250-token window",
             handler.chaosErrorResponseOrNull(llmResponse, post), notNullValue());
+    }
+
+    @Test
+    public void shouldDeriveSameSeedForIdenticalBodylessRequests() {
+        long first = HttpLlmResponseActionHandler.newSeed(request().withMethod("GET").withPath("/v1/models"));
+        long second = HttpLlmResponseActionHandler.newSeed(request().withMethod("GET").withPath("/v1/models"));
+        assertThat(first, is(second));
+        // a missing body hashes the same as an empty one
+        assertThat(first, is(HttpLlmResponseActionHandler.newSeed(request().withMethod("GET").withPath("/v1/models").withBody(""))));
+    }
+
+    @Test
+    public void shouldEstimateTokensFromGenerateMedianNotDeclaredTextOrUsage() {
+        HttpLlmResponse llmResponse = llmResponse()
+            .withProvider(org.mockserver.model.Provider.OPENAI)
+            .withCompletion(completion()
+                .withText("this declared text is replaced when the response is served")
+                .withUsage(org.mockserver.model.Usage.usage().withInputTokens(5000).withOutputTokens(5000))
+                .withGenerate(generation().withOutputTokens(logNormal().withMedian(100.0))));
+        assertThat(HttpLlmResponseActionHandler.estimateTokenCount(llmResponse), is(100L));
     }
 
     private static int extractJsonIntField(String json, String fieldName) {

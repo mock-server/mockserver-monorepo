@@ -8,17 +8,25 @@ import org.mockserver.model.LogNormal;
 import org.mockserver.model.StreamingPhysics;
 import org.mockserver.model.Usage;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.jsonschema.JsonSchemaValidator;
+
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.Assert.assertThrows;
 import static org.mockserver.model.Completion.completion;
 import static org.mockserver.model.CompletionGeneration.generation;
 import static org.mockserver.model.LogNormal.logNormal;
@@ -187,11 +195,94 @@ public class LlmCompletionGeneratorTest {
     }
 
     @Test
-    public void shouldPreserveExplicitSeedOverDerived() {
-        assertThat(LlmCompletionGenerator.resolveSeed(
-            generation().withSeed(777L), 42L), is(777L));
-        assertThat(LlmCompletionGenerator.resolveSeed(
-            generation(), 42L), is(42L));
+    public void shouldCombineExplicitSeedWithRequestSeed() {
+        CompletionGeneration seeded = generation().withSeed(777L);
+        // without an explicit seed the request seed is used unchanged
+        assertThat(LlmCompletionGenerator.resolveSeed(generation(), 42L), is(42L));
+        // with one, the result is reproducible for a given request...
+        assertThat(LlmCompletionGenerator.resolveSeed(seeded, 42L),
+            is(LlmCompletionGenerator.resolveSeed(seeded, 42L)));
+        // ...but still varies across requests and across explicit seeds
+        assertThat(LlmCompletionGenerator.resolveSeed(seeded, 42L),
+            not(LlmCompletionGenerator.resolveSeed(seeded, 43L)));
+        assertThat(LlmCompletionGenerator.resolveSeed(seeded, 42L),
+            not(LlmCompletionGenerator.resolveSeed(generation().withSeed(778L), 42L)));
+    }
+
+    @Test
+    public void shouldSampleDistributionAcrossRequestsWithFixedSeed() {
+        CompletionGeneration generation = generation()
+            .withOutputTokens(logNormal().withMedian(250.0).withSigma(0.8))
+            .withSeed(42L);
+        Set<Integer> lengths = new HashSet<>();
+        for (long requestSeed = 0; requestSeed < 20; requestSeed++) {
+            long seed = LlmCompletionGenerator.resolveSeed(generation, requestSeed);
+            lengths.add(LlmCompletionGenerator.generate(completion(), generation, 10, seed, false)
+                .getUsage().getOutputTokens());
+        }
+        assertThat("a fixed seed must still give a distribution across requests", lengths.size(), greaterThan(10));
+    }
+
+    @Test
+    public void shouldCacheDistinctFillerCandidatesPerLength() {
+        Set<String> texts = new HashSet<>();
+        Random random = new Random(5);
+        for (int i = 0; i < 50; i++) {
+            texts.add(LlmCompletionGenerator.fillerText(733, random));
+        }
+        assertThat(texts.size(), greaterThan(1));
+    }
+
+    @Test
+    public void shouldGenerateSchemaValidJsonPaddedToSampledLength() throws Exception {
+        String schema = "{\"type\":\"object\",\"properties\":{"
+            + "\"label\":{\"type\":\"string\",\"enum\":[\"yes\",\"no\"]},"
+            + "\"confidence\":{\"type\":\"number\"},"
+            + "\"answer\":{\"type\":\"string\"}},"
+            + "\"required\":[\"label\",\"confidence\",\"answer\"],\"additionalProperties\":false}";
+        Completion template = completion().withOutputSchema(schema);
+        CompletionGeneration generation = generation().withOutputTokens(logNormal().withMedian(300.0).withSigma(0.0));
+
+        Completion generated = LlmCompletionGenerator.generate(template, generation, 10, 1L, false);
+
+        String text = generated.getText();
+        assertThat(new JsonSchemaValidator(new MockServerLogger(), schema).isValid(text, false), is(""));
+        // the enum field is left alone; the free-text field carries the padding
+        JsonNode json = new ObjectMapper().readTree(text);
+        assertThat(json.get("label").asText(), anyOf(is("yes"), is("no")));
+        assertThat(json.get("answer").asText().split(" ").length, greaterThan(250));
+        // usage is the measured length of the served text, close to the sampled target
+        assertThat(generated.getUsage().getOutputTokens(), is(TokenCounter.estimateTokens(text)));
+        assertThat(Math.abs(generated.getUsage().getOutputTokens() - 300), lessThan(10));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema(schema), is(true));
+    }
+
+    @Test
+    public void shouldNotSupportSchemaWithoutFreeTextField() {
+        assertThat(LlmCompletionGenerator.supportsOutputSchema(
+            "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"},"
+                + "\"s\":{\"type\":\"string\",\"enum\":[\"a\"]}},\"required\":[\"n\",\"s\"]}"), is(false));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema("{\"type\":\"string\",\"maxLength\":3}"), is(false));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema(null), is(true));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema("  "), is(true));
+    }
+
+    @Test
+    public void shouldNotCarryGenerateIntoGeneratedCompletion() {
+        Completion template = completion().withGenerate(generation().withOutputTokens(logNormal().withMedian(8.0)));
+        assertThat(LlmCompletionGenerator.generate(template, template.getGenerate(), 0, 1L, false).getGenerate(), nullValue());
+    }
+
+    @Test
+    public void shouldRejectOutOfRangeDistributionValuesInBuilder() {
+        assertThrows(IllegalArgumentException.class, () -> logNormal().withMedian(Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> logNormal().withMedian(200_000.0));
+        assertThrows(IllegalArgumentException.class, () -> logNormal().withMin(3e9));
+        assertThrows(IllegalArgumentException.class, () -> logNormal().withSigma(Double.POSITIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> ttft().withBaseMs(Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> ttft().withJitter(Double.NaN));
+        assertThrows(IllegalArgumentException.class,
+            () -> generation().withTokensPerSecond(logNormal().withMedian(20_000.0)));
     }
 
     @Test

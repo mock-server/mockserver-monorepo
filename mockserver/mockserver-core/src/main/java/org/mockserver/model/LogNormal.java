@@ -14,6 +14,9 @@ import java.util.Objects;
  * samples within {@code [median / 2, median * 2]}.
  */
 public class LogNormal extends ObjectWithJsonToString {
+    /** Largest median or min accepted, matching the JSON schema's cap on {@code outputTokens}. */
+    public static final double MAX_VALUE = 100_000;
+
     private int hashCode;
     private Double median;
     private Double sigma;
@@ -24,8 +27,8 @@ public class LogNormal extends ObjectWithJsonToString {
     }
 
     public LogNormal withMedian(Double median) {
-        if (median != null && median <= 0) {
-            throw new IllegalArgumentException("median must be > 0");
+        if (median != null && !(median > 0 && median <= MAX_VALUE)) {
+            throw new IllegalArgumentException("median must be > 0 and <= " + (long) MAX_VALUE);
         }
         this.median = median;
         this.hashCode = 0;
@@ -37,8 +40,8 @@ public class LogNormal extends ObjectWithJsonToString {
     }
 
     public LogNormal withSigma(Double sigma) {
-        if (sigma != null && sigma < 0) {
-            throw new IllegalArgumentException("sigma must be >= 0");
+        if (sigma != null && !(sigma >= 0 && Double.isFinite(sigma))) {
+            throw new IllegalArgumentException("sigma must be a finite number >= 0");
         }
         this.sigma = sigma;
         this.hashCode = 0;
@@ -55,8 +58,8 @@ public class LogNormal extends ObjectWithJsonToString {
      * consumer clamps to its own bounds regardless).
      */
     public LogNormal withMin(Double min) {
-        if (min != null && min < 0) {
-            throw new IllegalArgumentException("min must be >= 0");
+        if (min != null && !(min >= 0 && min <= MAX_VALUE)) {
+            throw new IllegalArgumentException("min must be >= 0 and <= " + (long) MAX_VALUE);
         }
         this.min = min;
         this.hashCode = 0;

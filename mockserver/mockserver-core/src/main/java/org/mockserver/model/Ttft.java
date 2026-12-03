@@ -14,6 +14,9 @@ import java.util.Objects;
  * {@code baseMs} with no per-kilo component expresses a constant TTFT.
  */
 public class Ttft extends ObjectWithJsonToString {
+    /** Largest {@code baseMs} or {@code msPerKiloInputTokens} accepted, matching the JSON schema. */
+    private static final double MAX_MS = 1_000_000;
+
     private int hashCode;
     private Double baseMs;
     private Double msPerKiloInputTokens;
@@ -24,8 +27,8 @@ public class Ttft extends ObjectWithJsonToString {
     }
 
     public Ttft withBaseMs(Double baseMs) {
-        if (baseMs != null && baseMs < 0) {
-            throw new IllegalArgumentException("baseMs must be >= 0");
+        if (baseMs != null && !(baseMs >= 0 && baseMs <= MAX_MS)) {
+            throw new IllegalArgumentException("baseMs must be >= 0 and <= " + (long) MAX_MS);
         }
         this.baseMs = baseMs;
         this.hashCode = 0;
@@ -37,8 +40,8 @@ public class Ttft extends ObjectWithJsonToString {
     }
 
     public Ttft withMsPerKiloInputTokens(Double msPerKiloInputTokens) {
-        if (msPerKiloInputTokens != null && msPerKiloInputTokens < 0) {
-            throw new IllegalArgumentException("msPerKiloInputTokens must be >= 0");
+        if (msPerKiloInputTokens != null && !(msPerKiloInputTokens >= 0 && msPerKiloInputTokens <= MAX_MS)) {
+            throw new IllegalArgumentException("msPerKiloInputTokens must be >= 0 and <= " + (long) MAX_MS);
         }
         this.msPerKiloInputTokens = msPerKiloInputTokens;
         this.hashCode = 0;
@@ -50,7 +53,7 @@ public class Ttft extends ObjectWithJsonToString {
     }
 
     public Ttft withJitter(Double jitter) {
-        if (jitter != null && (jitter < 0.0 || jitter > 1.0)) {
+        if (jitter != null && !(jitter >= 0.0 && jitter <= 1.0)) {
             throw new IllegalArgumentException("jitter must be between 0.0 and 1.0");
         }
         this.jitter = jitter;

@@ -38,7 +38,15 @@ public class CompletionGeneration extends ObjectWithJsonToString {
         return outputTokens;
     }
 
+    /** Largest streaming-rate median or min accepted, matching the JSON schema. */
+    private static final double MAX_TOKENS_PER_SECOND = 10_000;
+
     public CompletionGeneration withTokensPerSecond(LogNormal tokensPerSecond) {
+        if (tokensPerSecond != null
+            && ((tokensPerSecond.getMedian() != null && tokensPerSecond.getMedian() > MAX_TOKENS_PER_SECOND)
+            || (tokensPerSecond.getMin() != null && tokensPerSecond.getMin() > MAX_TOKENS_PER_SECOND))) {
+            throw new IllegalArgumentException("tokensPerSecond median and min must be <= " + (long) MAX_TOKENS_PER_SECOND);
+        }
         this.tokensPerSecond = tokensPerSecond;
         this.hashCode = 0;
         return this;
@@ -58,6 +66,11 @@ public class CompletionGeneration extends ObjectWithJsonToString {
         return ttft;
     }
 
+    /**
+     * Seed for a reproducible run. It is combined with the per-request seed (derived
+     * from the request's method, path and body), so the same seed and request always
+     * give the same output while different requests still sample different values.
+     */
     public CompletionGeneration withSeed(Long seed) {
         this.seed = seed;
         this.hashCode = 0;

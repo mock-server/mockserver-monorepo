@@ -1500,6 +1500,7 @@
                     "min": {
                       "type": "number",
                       "minimum": 0,
+                      "maximum": 100000,
                       "description": "Lower clamp on each sample (default 1)."
                     }
                   }
@@ -1523,6 +1524,7 @@
                     "min": {
                       "type": "number",
                       "minimum": 0,
+                      "maximum": 10000,
                       "description": "Lower clamp on each sample (default 1)."
                     }
                   }
@@ -1554,7 +1556,7 @@
                 },
                 "seed": {
                   "type": "integer",
-                  "description": "Fixed PRNG seed for reproducible generation. Omit to derive the seed from the request's method, path and body, so an identical request replays the identical generation."
+                  "description": "PRNG seed for reproducible runs. Every request already derives a seed from its method, path and body, so an identical request replays the identical generation; a declared seed is combined with that per-request seed, so changing it gives a different but still reproducible run while distinct requests still vary."
                 }
               }
             },

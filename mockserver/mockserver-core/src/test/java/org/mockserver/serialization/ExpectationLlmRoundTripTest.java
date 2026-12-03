@@ -101,6 +101,43 @@ public class ExpectationLlmRoundTripTest {
     }
 
     @Test
+    public void shouldRejectGenerateValuesOutsideSchemaBounds() {
+        for (String generate : new String[]{
+            "{\"outputTokens\":{\"median\":200000}}",
+            "{\"outputTokens\":{\"median\":100,\"min\":3000000000}}",
+            "{\"tokensPerSecond\":{\"median\":50,\"min\":20000}}",
+            "{\"ttft\":{\"jitter\":2}}"
+        }) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> serializer.deserialize(llmExpectationJson("\"generate\":" + generate)));
+            assertThat(generate, e.getMessage(), containsString("schema validation errors"));
+        }
+    }
+
+    @Test
+    public void shouldRejectGenerateWithOutputSchemaThatCannotCarryText() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> serializer.deserialize(llmExpectationJson(
+                "\"outputSchema\":\"{\\\"type\\\":\\\"integer\\\"}\","
+                    + "\"generate\":{\"outputTokens\":{\"median\":50}}")));
+        assertThat(e.getMessage(), containsString("completion.generate is incompatible with its outputSchema"));
+    }
+
+    @Test
+    public void shouldAcceptGenerateWithOutputSchemaThatHasFreeTextField() {
+        Expectation expectation = serializer.deserialize(llmExpectationJson(
+            "\"outputSchema\":\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"answer\\\":{\\\"type\\\":\\\"string\\\"}},\\\"required\\\":[\\\"answer\\\"]}\","
+                + "\"generate\":{\"outputTokens\":{\"median\":50}}"));
+        assertThat(expectation.getHttpLlmResponse().getCompletion().getGenerate(), is(notNullValue()));
+    }
+
+    /** An OpenAI LLM expectation JSON whose completion holds {@code completionFields}. */
+    private static String llmExpectationJson(String completionFields) {
+        return "{\"httpRequest\":{\"path\":\"/v1/chat/completions\"},"
+            + "\"httpLlmResponse\":{\"provider\":\"OPENAI\",\"completion\":{" + completionFields + "}}}";
+    }
+
+    @Test
     public void shouldRoundTripStreamingPhysicsSubwordStreaming() {
         // given — a streaming completion opting into subword-sized deltas
         Expectation original = when(request().withPath("/v1/chat/completions"))

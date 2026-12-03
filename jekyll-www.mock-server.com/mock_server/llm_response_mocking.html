@@ -813,7 +813,7 @@ data: [DONE]</code></pre>
         <tr><td><span class="inline_code">outputTokens</span></td><td>Output length distribution: <span class="inline_code">median</span> (tokens, at most 100,000), <span class="inline_code">sigma</span> (spread of the underlying normal &mdash; 0 makes the count deterministic, 0.7 puts about two thirds of samples within half to double the median), and an optional <span class="inline_code">min</span> clamp (default 1)</td></tr>
         <tr><td><span class="inline_code">tokensPerSecond</span></td><td>Streaming rate distribution, same shape, sampled per request (1 &ndash; 10000). Omit to leave the rate at its default; a sampled rate overrides a declared <span class="inline_code">streamingPhysics.tokensPerSecond</span> while that physics object's other settings (jitter, subword chunking) still apply</td></tr>
         <tr><td><span class="inline_code">ttft</span></td><td>Time-to-first-token model: <span class="inline_code">baseMs</span> plus <span class="inline_code">msPerKiloInputTokens</span> per 1000 input tokens (estimated from this request's prompt), with an optional relative <span class="inline_code">jitter</span> (0.0 &ndash; 1.0)</td></tr>
-        <tr><td><span class="inline_code">seed</span></td><td>Fixed PRNG seed for reproducible generation. Omit to derive the seed from the request's method, path and body, so an identical request replays the identical generation</td></tr>
+        <tr><td><span class="inline_code">seed</span></td><td>PRNG seed for reproducible runs. Every request already gets a seed from its method, path and body, so an identical request replays the identical generation. A declared seed is combined with that per-request seed: the same seed and request always give the same output, different requests still vary, and changing the seed gives a different run</td></tr>
     </tbody>
 </table>
 
@@ -823,9 +823,12 @@ data: [DONE]</code></pre>
     <span class="inline_code">"outputTokens": { "median": 512, "sigma": 0 }</span> produces a 512-token completion on
     every request. Output lengths are clamped to at most 100,000 tokens. A declared <span class="inline_code">text</span>
     is ignored in generate mode; <span class="inline_code">toolCalls</span> are preserved alongside the generated text;
-    and <span class="inline_code">outputSchema</span> is validated against the generated text &mdash; the filler will
-    not conform, so expect the <span class="inline_code">x-mockserver-structured-output-invalid</span> diagnostic, and
-    <span class="inline_code">enforceOutputSchema: true</span> fails the request rather than serving non-conforming filler.
+    and with an <span class="inline_code">outputSchema</span> the generated text is a JSON document that matches the
+    schema, with one free-text string field padded to reach the sampled length (the reported
+    <span class="inline_code">usage</span> is the size of that document). The schema needs at least one string field
+    that accepts free text (no <span class="inline_code">enum</span>, <span class="inline_code">format</span>,
+    <span class="inline_code">pattern</span> or small <span class="inline_code">maxLength</span>); an expectation whose
+    schema has none is rejected when it is created.
     Chaos injection still takes priority: when a chaos profile fires, the error response replaces the generated
     content. Because the reported token counts come from MockServer's approximate token counter (within about
     &plusmn;15% of a real tokenizer on ordinary English prose), they are internally consistent and close to &mdash;

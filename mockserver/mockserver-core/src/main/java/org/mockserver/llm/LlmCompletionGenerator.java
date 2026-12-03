@@ -25,7 +25,10 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  *   <li>the output text is filler containing <em>exactly</em> the sampled number of
  *       tokens (measured with {@link TokenCounter}), so the reported
- *       {@code usage.outputTokens} equals the real text length by construction;</li>
+ *       {@code usage.outputTokens} equals the real text length by construction;
+ *       with an {@code outputSchema} the text is instead a schema-valid JSON
+ *       document padded to about that size (see {@link StructuredOutputTemplate}),
+ *       and {@code usage.outputTokens} is its measured length;</li>
  *   <li>{@code usage.inputTokens} is estimated from the decoded request's
  *       conversation, so multi-turn history growth is reflected;</li>
  *   <li>the streaming physics' time-to-first-token scales with that input estimate,
@@ -33,7 +36,7 @@ import java.util.concurrent.TimeUnit;
  * </ul>
  *
  * <p>Sampling is seeded and therefore reproducible: the same seed produces the same
- * output length, the same text and the same timings. Output lengths are clamped to
+ * output length, the same text and the same timings (see {@link #resolveSeed}). Output lengths are clamped to
  * at most {@link #MAX_OUTPUT_TOKENS} tokens ({@value #MAX_OUTPUT_TOKENS}). The
  * per-length filler cache is bounded at {@link #FILLER_CACHE_MAX} lengths (LRU).
  */
@@ -68,10 +71,10 @@ public final class LlmCompletionGenerator {
     }
 
     /**
-     * Bounded LRU cache of exact-length filler texts, keyed by token count. Bounded
-     * so a workload sampling many distinct lengths cannot grow it without limit: at
-     * {@code MAX_OUTPUT_TOKENS} each entry holds ~4 candidate strings of ~600 KB
-     * each, so the cache is capped at {@link #FILLER_CACHE_MAX} lengths.
+     * Bounded LRU cache of exact-length filler texts, keyed by token count. Only
+     * lengths up to {@link #FILLER_CACHE_SINGLE_CANDIDATE_ABOVE} are cached, so each
+     * entry holds 4 candidate strings of at most ~40 KB each, and the cache is capped
+     * at {@link #FILLER_CACHE_MAX} lengths.
      */
     private static final int FILLER_CACHE_MAX = 128;
     private static final Map<Integer, List<String>> FILLER_CACHE =
@@ -122,11 +125,26 @@ public final class LlmCompletionGenerator {
         Integer outputTokens = sampleOutputTokens(generation.getOutputTokens(), random);
         Integer tokensPerSecond = sampleTokensPerSecond(generation.getTokensPerSecond(), random);
 
-        String text = fillerText(outputTokens, random);
+        String text = null;
+        int textTokens = outputTokens;
+        StructuredOutputTemplate template = StructuredOutputTemplate.forSchema(completion.getOutputSchema());
+        if (template != null) {
+            try {
+                text = template.render(outputTokens, random);
+                textTokens = TokenCounter.estimateTokens(text);
+            } catch (Exception e) {
+                // text stays null: fall back to plain filler; outputSchema validation reports the mismatch
+            }
+        }
+        if (text == null) {
+            text = fillerText(outputTokens, random);
+        }
 
+        // drop generate from the per-request copy so it can never be regenerated or serialised
         Completion generated = completion.mutableCopy()
+            .withGenerate(null)
             .withText(text)
-            .withUsage(usageFor(completion, inputTokens, outputTokens));
+            .withUsage(usageFor(completion, inputTokens, textTokens));
 
         StreamingPhysics sampled = sampledPhysics(generation, tokensPerSecond, inputTokens, random,
             snapshotOf(completion.getStreamingPhysics()));
@@ -144,11 +162,26 @@ public final class LlmCompletionGenerator {
     }
 
     /**
-     * Resolve the seed for a request: an explicit {@code generation.seed} wins;
-     * otherwise the caller-supplied per-request/session seed is used.
+     * Resolve the seed for a request. Without an explicit {@code generation.seed} this is
+     * the per-request seed. With one, the two are mixed: a run stays reproducible for a
+     * given seed, while distinct requests still sample distinct values.
      */
-    public static long resolveSeed(CompletionGeneration generation, long defaultSeed) {
-        return generation.getSeed() != null ? generation.getSeed() : defaultSeed;
+    public static long resolveSeed(CompletionGeneration generation, long requestSeed) {
+        if (generation.getSeed() == null) {
+            return requestSeed;
+        }
+        // multiply by the 64-bit golden ratio so nearby seeds land far apart before mixing
+        return Long.rotateLeft(generation.getSeed() * 0x9E3779B97F4A7C15L, 31) ^ requestSeed;
+    }
+
+    /**
+     * Whether {@code generate} can produce text that conforms to {@code outputSchema}: true
+     * for a blank schema, or when a schema-valid JSON document has a string field that
+     * accepts free text, which generation pads to the sampled length.
+     */
+    public static boolean supportsOutputSchema(String outputSchema) {
+        return outputSchema == null || outputSchema.trim().isEmpty()
+            || StructuredOutputTemplate.forSchema(outputSchema) != null;
     }
 
     /** Sample the output-token count; a null distribution degenerates to a single token. */
@@ -240,7 +273,8 @@ public final class LlmCompletionGenerator {
             if (candidates == null) {
                 candidates = new ArrayList<>(FILLER_CANDIDATES_PER_LENGTH);
                 for (int i = 0; i < FILLER_CANDIDATES_PER_LENGTH; i++) {
-                    candidates.add(buildFiller(tokenCount, new Random(tokenCount)));
+                    // a distinct seed per candidate, so the candidates differ from each other
+                    candidates.add(buildFiller(tokenCount, new Random(tokenCount * 31L + i)));
                 }
                 FILLER_CACHE.put(tokenCount, candidates);
             }
@@ -270,7 +304,8 @@ public final class LlmCompletionGenerator {
             return defaultMin;
         }
         double sigma = spec.getSigma() != null ? spec.getSigma() : 0.0;
-        double min = spec.getMin() != null ? spec.getMin() : 1.0;
+        // cap min so the narrowing below cannot overflow even if the builder bounds are bypassed
+        double min = Math.min(spec.getMin() != null ? spec.getMin() : 1.0, MAX_OUTPUT_TOKENS);
         double sample = spec.getMedian() * Math.exp(sigma * random.nextGaussian());
         if (sample < min) {
             return (int) Math.round(min);
