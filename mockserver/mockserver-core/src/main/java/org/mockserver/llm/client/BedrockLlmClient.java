@@ -47,7 +47,8 @@ import java.util.regex.Pattern;
 public class BedrockLlmClient extends AnthropicLlmClient {
 
     static final String BEDROCK_ANTHROPIC_VERSION = "bedrock-2023-05-31";
-    static final String DEFAULT_MODEL = "anthropic.claude-3-5-sonnet-20241022-v2:0";
+    // A global inference profile: in most regions InvokeModel rejects a bare model ID with a 400.
+    static final String DEFAULT_MODEL = "global.anthropic.claude-sonnet-4-6";
     private static final int DEFAULT_MAX_TOKENS = 1024;
     private static final String DEFAULT_REGION = "us-east-1";
     private static final String SERVICE = "bedrock";

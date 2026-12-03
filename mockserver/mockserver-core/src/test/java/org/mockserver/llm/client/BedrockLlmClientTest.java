@@ -209,7 +209,7 @@ public class BedrockLlmClientTest {
 
     @Test
     public void modelIdWithColonIsEncodedInCanonicalUri() {
-        // The default model ID contains a colon: anthropic.claude-3-5-sonnet-20241022-v2:0
+        // Versioned model IDs such as anthropic.claude-3-5-sonnet-20241022-v2:0 contain a colon
         // When signing, the canonical URI should have the colon percent-encoded
         HttpRequest request = new TestableBedrockLlmClient().buildCompletionRequest(
             new LlmBackend(null, Provider.BEDROCK, null,
@@ -221,6 +221,15 @@ public class BedrockLlmClientTest {
         String auth = request.getFirstHeader("Authorization");
         // Just verify it signed successfully — the model ID encoding is handled internally
         assertThat(auth, startsWith("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"));
+    }
+
+    @Test
+    public void defaultModelIsTheSonnet46GlobalInferenceProfile() {
+        HttpRequest request = new TestableBedrockLlmClient().buildCompletionRequest(
+            new LlmBackend(null, Provider.BEDROCK, null, null, null, null, null),
+            conversation());
+
+        assertThat(request.getPath().getValue(), is("/model/global.anthropic.claude-sonnet-4-6/invoke"));
     }
 
     // --- Content-type is signed ---
