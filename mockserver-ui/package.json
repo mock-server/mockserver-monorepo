@@ -68,7 +68,7 @@
   ],
   "overrides": {
     "@babel/core": "^7.29.6",
-    "dompurify": "^3.4.18",
+    "dompurify": "^3.5.0",
     "katex": "^0.18.2",
     "lodash-es": "4.18.1",
     "minimatch": "^11.0.10"
