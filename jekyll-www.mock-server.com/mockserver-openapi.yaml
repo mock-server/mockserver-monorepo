@@ -8093,6 +8093,58 @@ components:
               type: string
             model:
               type: string
+            generate:
+              type: object
+              additionalProperties: false
+              properties:
+                outputTokens:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    median:
+                      type: number
+                      exclusiveMinimum: 0
+                      maximum: 100000
+                    sigma:
+                      type: number
+                      minimum: 0
+                    min:
+                      type: number
+                      minimum: 0
+                      maximum: 100000
+                tokensPerSecond:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    median:
+                      type: number
+                      exclusiveMinimum: 0
+                      maximum: 10000
+                    sigma:
+                      type: number
+                      minimum: 0
+                    min:
+                      type: number
+                      minimum: 0
+                      maximum: 10000
+                ttft:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    baseMs:
+                      type: number
+                      minimum: 0
+                      maximum: 1000000
+                    msPerKiloInputTokens:
+                      type: number
+                      minimum: 0
+                      maximum: 1000000
+                    jitter:
+                      type: number
+                      minimum: 0
+                      maximum: 1
+                seed:
+                  type: integer
             streamingPhysics:
               type: object
               additionalProperties: false
