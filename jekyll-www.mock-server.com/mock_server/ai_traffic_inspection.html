@@ -600,11 +600,11 @@ curl -X PUT "http://localhost:1080/mockserver/retrieve?type=REQUEST_RESPONSES&am
   }
 }</code></pre>
 
-<p>Alternatively, use MockServer's <code class="code inline">initializationJsonPath</code> configuration property to load fixtures automatically on startup:</p>
+<p>Alternatively, load fixtures automatically on startup with the <code class="code inline">--init</code> command-line option (or the <code class="code inline">initializationJsonPath</code> configuration property):</p>
 
-<pre class="prettyprint code"><code class="code">java -jar mockserver-netty-no-dependencies-{{ site.mockserver_version }}.jar \
-  -serverPort 1080 \
-  -initializationJsonPath ./fixtures/anthropic-chat.json</code></pre>
+<pre class="prettyprint code"><code class="code">java -jar mockserver-netty-no-dependencies-{{ site.mockserver_version }}.jar run \
+  -p 1080 \
+  --init ./fixtures/anthropic-chat.json</code></pre>
 
 <h3>Secret Redaction</h3>
 
