@@ -109,6 +109,13 @@ public class LlmClientTest {
     }
 
     @Test
+    public void anthropicDefaultsToClaudeSonnet46WhenNoModelIsSet() {
+        HttpRequest request = new AnthropicLlmClient().buildCompletionRequest(
+            LlmBackend.of(Provider.ANTHROPIC, "ak-test"), conversation());
+        assertThat(request.getBodyAsString(), containsString("\"model\":\"claude-sonnet-4-6\""));
+    }
+
+    @Test
     public void anthropicParsesContentBlocks() {
         Completion completion = new AnthropicLlmClient().parseCompletionResponse(response()
             .withStatusCode(200)
