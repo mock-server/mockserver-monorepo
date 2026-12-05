@@ -23,7 +23,8 @@ add no value (a one-line edit, a single-file read to answer a quick question).
 When you do delegate, pick the subagent whose configured model/temperature/effort
 fits the task's risk and reasoning depth — see the routing table in `AGENTS.md`,
 the conversational table below, and the per-agent configuration in
-`opencode.jsonc` / `.claude/agents/`.
+`opencode.jsonc` (temperature, tools), the opt-in model profiles in
+`.opencode/profiles/`, and `.claude/agents/`.
 
 ## Core Rule
 

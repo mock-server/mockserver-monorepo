@@ -1,17 +1,14 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  // MockServer opencode configuration
+  // MockServer opencode configuration.
+  // Provider-neutral: no provider, model or default agent is pinned here, so it
+  // works with whatever provider each contributor has configured. Model routing
+  // is an opt-in profile (see the comment above "agent").
   "compaction": {
     "auto": true,
     "prune": true
   },
   "share": "manual",
-  "default_agent": "plan",
-  "small_model": "openai/gpt-4o-mini",
-  "provider": {
-    "openai": {}
-  },
-  "enabled_providers": ["openai"],
   "instructions": [
     "AGENTS.md"
   ],
@@ -34,11 +31,11 @@
       "build-*/**"
     ]
   },
+  // Deny-only: whether other commands run or ask is each contributor's own
+  // opencode setting. Project config overrides global config, so an allow or a
+  // "*" default here would override it; the agent-config scan flags one as drift.
   "permission": {
     "bash": {
-      "*": "allow",
-      "scripts/ci/bk-pipeline-status.sh*": "allow",
-      "./scripts/ci/bk-pipeline-status.sh*": "allow",
       "git push --force*": "deny",
       "git reset --hard*": "deny",
       "git clean -fd*": "deny",
@@ -54,15 +51,17 @@
   //   - Per-unit telemetry is recorded in the decision-log telemetry block
   //     (`.opencode/rules/decision-log.md`) and aggregated by
   //     `.opencode/scripts/aggregate-telemetry.sh`.
-  //   - The per-agent `model`/`temperature` settings below are the primary
-  //     inference-cost lever (spec §9, OP5) — routing a task to the right model
-  //     class is how cost and determinism are controlled.
+  //   - Per-agent model routing, the primary inference-cost lever (spec §9,
+  //     OP5), lives in opt-in profiles under `.opencode/profiles/`, e.g.
+  //     `OPENCODE_CONFIG=.opencode/profiles/openai.jsonc opencode`. Without a
+  //     profile every agent uses the model the session is running.
+  //   - Each agent's prompt is `.opencode/agents/<name>.md` (opencode loads it
+  //     by filename); the entries below add description, temperature and the
+  //     tool restrictions the agent-config scan enforces.
   "agent": {
     "test-runner": {
       "description": "Runs Maven tests for changed modules and reports results",
-      "model": "openai/gpt-4o-mini",
       "temperature": 0,
-      "agent": ".opencode/agents/test-runner.md",
       "tools": {
         "write": false,
         "edit": false,
@@ -71,9 +70,7 @@
     },
     "code-reviewer": {
       "description": "Pre-commit code reviewer — checks for correctness, security, and conventions",
-      "model": "openai/gpt-4o",
       "temperature": 0.1,
-      "agent": ".opencode/agents/code-reviewer.md",
       "tools": {
         "write": false,
         "edit": false,
@@ -82,9 +79,7 @@
     },
     "security-auditor": {
       "description": "Security-focused code auditor for Java applications",
-      "model": "openai/gpt-5",
       "temperature": 0.1,
-      "agent": ".opencode/agents/security-auditor.md",
       "tools": {
         "write": false,
         "edit": false,
@@ -93,27 +88,19 @@
     },
     "docs-writer": {
       "description": "Technical writer for architecture docs, ADRs, and READMEs",
-      "model": "openai/gpt-4o",
-      "temperature": 0.4,
-      "agent": ".opencode/agents/docs-writer.md"
+      "temperature": 0.4
     },
     "simplifier": {
       "description": "Code simplification specialist — reduces code to smallest correct form",
-      "model": "openai/gpt-4o",
-      "temperature": 0.1,
-      "agent": ".opencode/agents/simplifier.md"
+      "temperature": 0.1
     },
     "implementer": {
       "description": "Implementation specialist — writes production code and tests",
-      "model": "openai/gpt-5",
-      "temperature": 0.2,
-      "agent": ".opencode/agents/implementer.md"
+      "temperature": 0.2
     },
     "review-cheap": {
       "description": "Intermediate deep reviewer on cheaper model — non-authoritative PASS",
-      "model": "openai/gpt-4o",
       "temperature": 0.1,
-      "agent": ".opencode/agents/review-cheap.md",
       "tools": {
         "write": false,
         "edit": false
@@ -121,9 +108,7 @@
     },
     "review-final": {
       "description": "Authoritative final reviewer — binding PASS/BLOCK verdict",
-      "model": "openai/gpt-5",
       "temperature": 0.1,
-      "agent": ".opencode/agents/review-final.md",
       "tools": {
         "write": false,
         "edit": false
@@ -131,9 +116,7 @@
     },
     "debugger": {
       "description": "Production debugger — investigates issues using logs, metrics, and CI data",
-      "model": "openai/gpt-5",
       "temperature": 0.2,
-      "agent": ".opencode/agents/debugger.md",
       "tools": {
         "write": false,
         "edit": false,
@@ -142,9 +125,7 @@
     },
     "pipeline-investigator": {
       "description": "Buildkite pipeline failure investigator",
-      "model": "openai/gpt-5",
       "temperature": 0.2,
-      "agent": ".opencode/agents/pipeline-investigator.md",
       "tools": {
         "write": false,
         "edit": false,
@@ -153,15 +134,11 @@
     },
     "taskify-agent": {
       "description": "Task decomposition specialist — breaks specs into structured task graphs",
-      "model": "openai/gpt-4o",
-      "temperature": 0.3,
-      "agent": ".opencode/agents/taskify-agent.md"
+      "temperature": 0.3
     },
     "council-seat": {
       "description": "Read-only design council seat for parallel fan-out debates",
-      "model": "openai/gpt-4o-mini",
       "temperature": 0.7,
-      "agent": ".opencode/agents/council-seat.md",
       "tools": {
         "write": false,
         "edit": false,
