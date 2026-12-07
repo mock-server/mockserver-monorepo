@@ -186,7 +186,7 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>flatten-maven-plugin</artifactId>
-                <version>1.9.0</version>
+                <version>1.10.1</version>
                 <inherited>false</inherited>
                 <configuration>
                     <flattenMode>bom</flattenMode>
@@ -278,17 +278,17 @@
                     <dependency>
                         <groupId>org.apache.groovy</groupId>
                         <artifactId>groovy</artifactId>
-                        <version>6.0.0</version>
+                        <version>6.0.1</version>
                     </dependency>
                     <dependency>
                         <groupId>org.apache.groovy</groupId>
                         <artifactId>groovy-xml</artifactId>
-                        <version>6.0.0</version>
+                        <version>6.0.1</version>
                     </dependency>
                     <dependency>
                         <groupId>org.apache.groovy</groupId>
                         <artifactId>groovy-json</artifactId>
-                        <version>6.0.0</version>
+                        <version>6.0.1</version>
                     </dependency>
                 </dependencies>
                 <executions>
