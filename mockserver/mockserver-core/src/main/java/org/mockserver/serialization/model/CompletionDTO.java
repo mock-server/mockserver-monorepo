@@ -1,5 +1,6 @@
 package org.mockserver.serialization.model;
 
+import org.mockserver.llm.LlmCompletionGenerator;
 import org.mockserver.model.Completion;
 import org.mockserver.model.ObjectWithReflectiveEqualsHashCodeToString;
 import org.mockserver.model.ToolUse;
@@ -21,6 +22,7 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
     private String toolChoice;
     private String reasoningText;
     private String reasoningSignature;
+    private CompletionGenerationDTO generate;
 
     public CompletionDTO(Completion completion) {
         if (completion != null) {
@@ -38,13 +40,22 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
             toolChoice = completion.getToolChoice();
             reasoningText = completion.getReasoningText();
             reasoningSignature = completion.getReasoningSignature();
+            if (completion.getGenerate() != null) {
+                generate = new CompletionGenerationDTO(completion.getGenerate());
+            }
         }
     }
 
     public CompletionDTO() {
     }
 
+    /** Rejects {@code generate} with an {@code outputSchema} that has no string field able to hold free text. */
     public Completion buildObject() {
+        if (generate != null && !LlmCompletionGenerator.supportsOutputSchema(outputSchema)) {
+            throw new IllegalArgumentException("completion.generate is incompatible with its outputSchema:"
+                + " generated output must be a schema-valid JSON document with at least one string field"
+                + " that accepts free text (no enum, format, pattern or small maxLength) to carry the generated tokens");
+        }
         return new Completion()
             .withText(text)
             .withToolCalls(toolCalls)
@@ -57,7 +68,8 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
             .withModel(model)
             .withToolChoice(toolChoice)
             .withReasoningText(reasoningText)
-            .withReasoningSignature(reasoningSignature);
+            .withReasoningSignature(reasoningSignature)
+            .withGenerate(generate != null ? generate.buildObject() : null);
     }
 
     public String getText() {
@@ -165,6 +177,15 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
 
     public CompletionDTO setReasoningSignature(String reasoningSignature) {
         this.reasoningSignature = reasoningSignature;
+        return this;
+    }
+
+    public CompletionGenerationDTO getGenerate() {
+        return generate;
+    }
+
+    public CompletionDTO setGenerate(CompletionGenerationDTO generate) {
+        this.generate = generate;
         return this;
     }
 }

@@ -19,6 +19,7 @@ public class Completion extends ObjectWithJsonToString {
     private String toolChoice;
     private String reasoningText;
     private String reasoningSignature;
+    private CompletionGeneration generate;
 
     public static Completion completion() {
         return new Completion();
@@ -265,6 +266,41 @@ public class Completion extends ObjectWithJsonToString {
         return reasoningSignature;
     }
 
+    /**
+     * When set, text, usage and streaming physics are generated for each request instead
+     * of served from the fixed {@link #getText() text}. See {@link CompletionGeneration}.
+     */
+    public Completion withGenerate(CompletionGeneration generate) {
+        this.generate = generate;
+        this.hashCode = 0;
+        return this;
+    }
+
+    public CompletionGeneration getGenerate() {
+        return generate;
+    }
+
+    /**
+     * A copy with every field, for per-request changes that must not touch the shared
+     * expectation. Update it when adding a field.
+     */
+    public Completion mutableCopy() {
+        return Completion.completion()
+            .withText(text)
+            .withToolCalls(toolCalls)
+            .withToolChoice(toolChoice)
+            .withStopReason(stopReason)
+            .withUsage(usage)
+            .withStreaming(streaming)
+            .withStreamingPhysics(streamingPhysics)
+            .withOutputSchema(outputSchema)
+            .withEnforceOutputSchema(enforceOutputSchema)
+            .withModel(model)
+            .withReasoningText(reasoningText)
+            .withReasoningSignature(reasoningSignature)
+            .withGenerate(generate);
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -288,13 +324,14 @@ public class Completion extends ObjectWithJsonToString {
             Objects.equals(model, that.model) &&
             Objects.equals(toolChoice, that.toolChoice) &&
             Objects.equals(reasoningText, that.reasoningText) &&
-            Objects.equals(reasoningSignature, that.reasoningSignature);
+            Objects.equals(reasoningSignature, that.reasoningSignature) &&
+            Objects.equals(generate, that.generate);
     }
 
     @Override
     public int hashCode() {
         if (hashCode == 0) {
-            hashCode = Objects.hash(text, toolCalls, stopReason, usage, streaming, streamingPhysics, outputSchema, enforceOutputSchema, model, toolChoice, reasoningText, reasoningSignature);
+            hashCode = Objects.hash(text, toolCalls, stopReason, usage, streaming, streamingPhysics, outputSchema, enforceOutputSchema, model, toolChoice, reasoningText, reasoningSignature, generate);
         }
         return hashCode;
     }
