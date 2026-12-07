@@ -136,26 +136,7 @@ public class HttpLlmResponseActionHandlerGenerateTest {
     }
 
     @Test
-    public void shouldGenerateSchemaValidTextUnderStrictEnforcement() {
-        HttpLlmResponse llmResponse = llmResponse()
-            .withProvider(org.mockserver.model.Provider.OPENAI)
-            .withModel("gpt-4o")
-            .withCompletion(completion()
-                .withOutputSchema("{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}")
-                .withEnforceOutputSchema(Boolean.TRUE)
-                .withGenerate(generation()
-                    .withOutputTokens(logNormal().withMedian(40.0).withSigma(0.0))));
-
-        HttpResponse error = handler.enforcementErrorResponseOrNull(llmResponse, request()
-            .withPath("/v1/chat/completions")
-            .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
-
-        assertThat("generated output is a schema-valid JSON document, so strict enforcement passes",
-            error, nullValue());
-    }
-
-    @Test
-    public void shouldFailStrictEnforcementWhenSchemaCannotCarryGeneratedText() {
+    public void shouldFailStrictEnforcementOfGeneratedFillerText() {
         // built in Java, bypassing the creation-time check that would reject this combination
         HttpLlmResponse llmResponse = llmResponse()
             .withProvider(org.mockserver.model.Provider.OPENAI)

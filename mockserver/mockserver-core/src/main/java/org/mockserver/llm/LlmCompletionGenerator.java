@@ -25,10 +25,7 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  *   <li>the output text is filler containing <em>exactly</em> the sampled number of
  *       tokens (measured with {@link TokenCounter}), so the reported
- *       {@code usage.outputTokens} equals the real text length by construction;
- *       with an {@code outputSchema} the text is instead a schema-valid JSON
- *       document padded to about that size (see {@link StructuredOutputTemplate}),
- *       and {@code usage.outputTokens} is its measured length;</li>
+ *       {@code usage.outputTokens} equals the real text length by construction;</li>
  *   <li>{@code usage.inputTokens} is estimated from the decoded request's
  *       conversation, so multi-turn history growth is reflected;</li>
  *   <li>the streaming physics' time-to-first-token scales with that input estimate,
@@ -125,26 +122,13 @@ public final class LlmCompletionGenerator {
         Integer outputTokens = sampleOutputTokens(generation.getOutputTokens(), random);
         Integer tokensPerSecond = sampleTokensPerSecond(generation.getTokensPerSecond(), random);
 
-        String text = null;
-        int textTokens = outputTokens;
-        StructuredOutputTemplate template = StructuredOutputTemplate.forSchema(completion.getOutputSchema());
-        if (template != null) {
-            try {
-                text = template.render(outputTokens, random);
-                textTokens = TokenCounter.estimateTokens(text);
-            } catch (Exception e) {
-                // text stays null: fall back to plain filler; outputSchema validation reports the mismatch
-            }
-        }
-        if (text == null) {
-            text = fillerText(outputTokens, random);
-        }
+        String text = fillerText(outputTokens, random);
 
         // drop generate from the per-request copy so it can never be regenerated or serialised
         Completion generated = completion.mutableCopy()
             .withGenerate(null)
             .withText(text)
-            .withUsage(usageFor(completion, inputTokens, textTokens));
+            .withUsage(usageFor(completion, inputTokens, outputTokens));
 
         StreamingPhysics sampled = sampledPhysics(generation, tokensPerSecond, inputTokens, random,
             snapshotOf(completion.getStreamingPhysics()));
@@ -172,16 +156,6 @@ public final class LlmCompletionGenerator {
         }
         // multiply by the 64-bit golden ratio so nearby seeds land far apart before mixing
         return Long.rotateLeft(generation.getSeed() * 0x9E3779B97F4A7C15L, 31) ^ requestSeed;
-    }
-
-    /**
-     * Whether {@code generate} can produce text that conforms to {@code outputSchema}: true
-     * for a blank schema, or when a schema-valid JSON document has a string field that
-     * accepts free text, which generation pads to the sampled length.
-     */
-    public static boolean supportsOutputSchema(String outputSchema) {
-        return outputSchema == null || outputSchema.trim().isEmpty()
-            || StructuredOutputTemplate.forSchema(outputSchema) != null;
     }
 
     /** Sample the output-token count; a null distribution degenerates to a single token. */

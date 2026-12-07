@@ -823,12 +823,9 @@ data: [DONE]</code></pre>
     <span class="inline_code">"outputTokens": { "median": 512, "sigma": 0 }</span> produces a 512-token completion on
     every request. Output lengths are clamped to at most 100,000 tokens. A declared <span class="inline_code">text</span>
     is ignored in generate mode; <span class="inline_code">toolCalls</span> are preserved alongside the generated text;
-    and with an <span class="inline_code">outputSchema</span> the generated text is a JSON document that matches the
-    schema, with one free-text string field padded to reach the sampled length (the reported
-    <span class="inline_code">usage</span> is the size of that document). The schema needs at least one string field
-    that accepts free text (no <span class="inline_code">enum</span>, <span class="inline_code">format</span>,
-    <span class="inline_code">pattern</span> or small <span class="inline_code">maxLength</span>); an expectation whose
-    schema has none is rejected when it is created.
+    and because the generated text is plain filler rather than JSON, an expectation that combines
+    <span class="inline_code">generate</span> with an <span class="inline_code">outputSchema</span> is rejected when it
+    is created.
     Chaos injection still takes priority: when a chaos profile fires, the error response replaces the generated
     content. Because the reported token counts come from MockServer's approximate token counter (within about
     &plusmn;15% of a real tokenizer on ordinary English prose), they are internally consistent and close to &mdash;
