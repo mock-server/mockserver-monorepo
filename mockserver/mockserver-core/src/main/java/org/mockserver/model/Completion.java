@@ -267,11 +267,8 @@ public class Completion extends ObjectWithJsonToString {
     }
 
     /**
-     * Request-time probabilistic generation config. When set, the completion's text,
-     * streaming physics and usage are generated per request (sampled output length,
-     * input-scaled TTFT, filler text of exactly the sampled token count) instead of
-     * served from the fixed {@link #getText() text} fixture. See
-     * {@link CompletionGeneration}.
+     * When set, text, usage and streaming physics are generated for each request instead
+     * of served from the fixed {@link #getText() text}. See {@link CompletionGeneration}.
      */
     public Completion withGenerate(CompletionGeneration generate) {
         this.generate = generate;
@@ -284,10 +281,8 @@ public class Completion extends ObjectWithJsonToString {
     }
 
     /**
-     * Per-request deep-enough copy: a new {@link Completion} carrying the same field values,
-     * so request-specific mutation (usage inference, generation) never mutates the shared
-     * expectation model. Copies every field, including {@link #getGenerate() generate}, so
-     * this is the single place to update when a field is added.
+     * A copy with every field, for per-request changes that must not touch the shared
+     * expectation. Update it when adding a field.
      */
     public Completion mutableCopy() {
         return Completion.completion()

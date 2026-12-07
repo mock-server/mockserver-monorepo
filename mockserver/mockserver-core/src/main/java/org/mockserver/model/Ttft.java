@@ -3,18 +3,13 @@ package org.mockserver.model;
 import java.util.Objects;
 
 /**
- * Time-to-first-token model for a generated completion. The sampled delay is
- * {@code baseMs + msPerKiloInputTokens * (inputTokens / 1000)}, optionally jittered
- * by {@code jitter} (a relative uniform spread, same semantics as
- * {@link StreamingPhysics#getJitter()}).
- *
- * <p>{@code msPerKiloInputTokens} models prefill: real providers spend roughly
- * linear time attending over the prompt before the first token, so a multi-turn
- * session whose history grows every turn sees its TTFT grow with it. A plain
- * {@code baseMs} with no per-kilo component expresses a constant TTFT.
+ * Time-to-first-token for a generated completion:
+ * {@code baseMs + msPerKiloInputTokens * inputTokens / 1000}, with an optional relative
+ * {@code jitter} (as in {@link StreamingPhysics#getJitter()}). The per-kilo term models
+ * prefill, so TTFT grows as a conversation's history grows.
  */
 public class Ttft extends ObjectWithJsonToString {
-    /** Largest {@code baseMs} or {@code msPerKiloInputTokens} accepted, matching the JSON schema. */
+    /** Matches the JSON schema's maximum. */
     private static final double MAX_MS = 1_000_000;
 
     private int hashCode;

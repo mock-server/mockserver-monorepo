@@ -309,7 +309,7 @@ public class LlmCompletionGeneratorTest {
         }
         assertThat("filler cache must stay bounded",
             LlmCompletionGenerator.cacheSizeForTesting(), lessThan(200));
-        // a recently used length is still served correctly after eviction churn
+        // a length that misses the full cache is still built correctly
         assertThat(TokenCounter.estimateTokens(LlmCompletionGenerator.fillerText(600 * 3 + 1, random)), is(600 * 3 + 1));
     }
 

@@ -3,18 +3,13 @@ package org.mockserver.model;
 import java.util.Objects;
 
 /**
- * A log-normal distribution parameterised by its median and sigma (the standard
- * deviation of the underlying normal distribution of the natural logarithm).
- * Sampling returns {@code median * exp(sigma * z)} for a standard normal
- * {@code z}, rounded to a whole value and clamped to at least {@code min}.
- *
- * <p>Used by {@link CompletionGeneration} for token counts and streaming rates:
- * {@code sigma} of {@code 0} degenerates to a deterministic median, and sigma is
- * the multiplicative spread — {@code sigma = 0.7} puts roughly two thirds of
- * samples within {@code [median / 2, median * 2]}.
+ * A log-normal distribution: a sample is {@code median * exp(sigma * z)} for a standard
+ * normal {@code z}, rounded and at least {@code min}. {@code sigma} is the multiplicative
+ * spread: 0 always gives the median, and 0.7 puts about two thirds of samples between
+ * half and double the median.
  */
 public class LogNormal extends ObjectWithJsonToString {
-    /** Largest median or min accepted, matching the JSON schema's cap on {@code outputTokens}. */
+    /** Matches the JSON schema's maximum for {@code outputTokens}. */
     public static final double MAX_VALUE = 100_000;
 
     private int hashCode;
@@ -52,11 +47,7 @@ public class LogNormal extends ObjectWithJsonToString {
         return sigma;
     }
 
-    /**
-     * Lower clamp applied to every sample. Defaults to {@code 1} for token counts;
-     * set explicitly when a different floor is required (the streaming-rate
-     * consumer clamps to its own bounds regardless).
-     */
+    /** Lowest value a sample can take; when unset, the generator uses 1. */
     public LogNormal withMin(Double min) {
         if (min != null && !(min >= 0 && min <= MAX_VALUE)) {
             throw new IllegalArgumentException("min must be >= 0 and <= " + (long) MAX_VALUE);

@@ -3,19 +3,10 @@ package org.mockserver.model;
 import java.util.Objects;
 
 /**
- * Request-time probabilistic completion generation, declared instead of a fixed
- * {@code text} fixture.
- *
- * <p>When present on a completion, the LLM response handler generates the completion
- * <strong>per request</strong>: the output length is sampled from a log-normal
- * distribution, filler text of exactly that many tokens is produced,
- * time-to-first-token scales with the decoded request's input-token estimate, and
- * {@code usage} is computed from the actual generated text rather than trusted from
- * the expectation.
- *
- * <p>Every field is optional; an omitted field leaves that aspect at its default. A
- * {@code sigma} of {@code 0} makes a distribution deterministic (always the median),
- * which is how a fixed-length output is expressed.
+ * Generates a completion for each request instead of serving a fixed {@code text}: the
+ * output length is sampled from a log-normal, the text is filler of exactly that many
+ * tokens, time-to-first-token grows with the prompt size, and {@code usage} is computed
+ * from the generated text. All fields are optional; {@code sigma: 0} gives a fixed length.
  */
 public class CompletionGeneration extends ObjectWithJsonToString {
     private int hashCode;
@@ -38,7 +29,7 @@ public class CompletionGeneration extends ObjectWithJsonToString {
         return outputTokens;
     }
 
-    /** Largest streaming-rate median or min accepted, matching the JSON schema. */
+    /** Matches the JSON schema's maximum. */
     private static final double MAX_TOKENS_PER_SECOND = 10_000;
 
     public CompletionGeneration withTokensPerSecond(LogNormal tokensPerSecond) {
@@ -67,9 +58,8 @@ public class CompletionGeneration extends ObjectWithJsonToString {
     }
 
     /**
-     * Seed for a reproducible run. It is combined with the per-request seed (derived
-     * from the request's method, path and body), so the same seed and request always
-     * give the same output while different requests still sample different values.
+     * Seed for a reproducible run, combined with a seed derived from each request's method,
+     * path and body: the same seed and request give the same output, different requests vary.
      */
     public CompletionGeneration withSeed(Long seed) {
         this.seed = seed;

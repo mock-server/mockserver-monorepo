@@ -229,19 +229,10 @@ public class HttpLlmResponseActionHandler {
     }
 
     /**
-     * Return the completion to encode for this request, generated from its
-     * {@link Completion#getGenerate() generate} config when one is declared.
-     * Generation subsumes usage inference: the returned completion always carries
-     * computed usage — input tokens estimated from <em>this</em> request's decoded
-     * conversation (so multi-turn history growth is reflected), output tokens equal
-     * to the generated text's real token count — and its streaming physics are
-     * sampled (input-scaled time-to-first-token, sampled tokens-per-second).
-     *
-     * <p>The shared expectation {@link Completion} is <strong>never mutated</strong>:
-     * a per-request copy carries the generated content, so concurrent requests are
-     * safe. Returns the input completion unchanged (falling back to
-     * {@link #withInferredUsageIfEnabled}) when there is no {@code generate} config.
-     * Fail-soft: any error decoding the request yields a 0 input-token estimate.
+     * The completion to encode for this request: generated from its {@code generate} config
+     * when declared, otherwise {@link #withInferredUsageIfEnabled}. Generated usage always
+     * counts this request's prompt, so it grows with a conversation's history. The shared
+     * expectation is never mutated.
      */
     Completion withGeneratedCompletionIfConfigured(Completion completion, ProviderCodec codec, HttpRequest request) {
         if (completion == null || completion.getGenerate() == null) {
@@ -253,8 +244,7 @@ public class HttpLlmResponseActionHandler {
             ParsedConversation conversation = codec.decode(request);
             inputTokens = TokenCounter.estimatePromptTokens(conversation);
         } catch (Exception e) {
-            // fail-soft: a request that cannot be decoded simply yields a 0 input-token estimate,
-            // degrading the TTFT model (no prefill scaling) for this request
+            // an undecodable request counts as 0 input tokens, so its TTFT has no prefill part
             if (mockServerLogger.isEnabledForInstance(Level.DEBUG)) {
                 mockServerLogger.logEvent(
                     new LogEntry()
@@ -273,12 +263,9 @@ public class HttpLlmResponseActionHandler {
     }
 
     /**
-     * Per-request seed when the generation config declares none: a 64-bit hash of the
-     * request's method, path and body. The same request therefore replays the same
-     * generation (a retry of an identical request is deterministic), while distinct
-     * requests diverge; 64 bits makes collisions negligible at any realistic request
-     * rate. A request without a body hashes as an empty body; only a {@code null}
-     * request falls back to time-based entropy.
+     * A seed from a 64-bit hash of the request's method, path and body (a missing body
+     * counts as empty), so an identical request replays the same generation. Only a null
+     * request gets a time-based seed.
      */
     static long newSeed(HttpRequest request) {
         if (request == null) {
@@ -298,7 +285,7 @@ public class HttpLlmResponseActionHandler {
             digest.update((body != null ? body : "").getBytes(StandardCharsets.UTF_8));
             return ByteBuffer.wrap(digest.digest()).getLong();
         } catch (Exception e) {
-            // fail-soft: hashing must never break the response; determinism degrades to entropy
+            // hashing must never break the response; fall back to a non-reproducible seed
             LOG.debug("could not derive a generation seed from the request, falling back to time-based entropy", e);
             return System.nanoTime();
         }
@@ -507,9 +494,8 @@ public class HttpLlmResponseActionHandler {
         if (isModelManagementRequest(provider, request)) {
             return null;
         }
-        // In generate mode the expectation's completion has no text to check pre-generation;
-        // generate the response first so strict enforcement sees the body actually served.
-        // Skip it without a schema: there is nothing to check, and the response path generates anyway.
+        // In generate mode, validate the text this request will actually be served.
+        // Without a schema there is nothing to check, so skip the extra generation.
         Completion checkable = completion;
         String schema = completion.getOutputSchema();
         if (completion.getGenerate() != null && schema != null && !schema.trim().isEmpty()) {
@@ -865,10 +851,8 @@ public class HttpLlmResponseActionHandler {
      * falls back to {@code ceil(text.length() / 4)} as a rough approximation.
      * Returns 0 for embeddings or missing completions.
      * <p>
-     * In generate mode any declared text and usage are replaced when the response is
-     * served, so they are ignored and the completion's <em>expected</em> output size is
-     * used instead: the {@code outputTokens} median when declared, else 0 — charged
-     * against the token-based chaos quota per request.
+     * In generate mode the declared text and usage are never served, so the
+     * {@code outputTokens} median is used instead (0 when not declared).
      */
     static long estimateTokenCount(HttpLlmResponse httpLlmResponse) {
         Completion completion = httpLlmResponse.getCompletion();

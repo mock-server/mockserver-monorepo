@@ -48,11 +48,7 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
     public CompletionDTO() {
     }
 
-    /**
-     * Builds the completion, rejecting {@code generate} combined with a non-blank
-     * {@code outputSchema}: generated filler text is not JSON, so every response
-     * would violate the schema.
-     */
+    /** Rejects {@code generate} with an {@code outputSchema}: filler text is never valid JSON. */
     public Completion buildObject() {
         if (generate != null && outputSchema != null && !outputSchema.trim().isEmpty()) {
             throw new IllegalArgumentException("completion.generate cannot be combined with an outputSchema:"
