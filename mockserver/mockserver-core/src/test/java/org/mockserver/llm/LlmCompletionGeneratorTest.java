@@ -8,11 +8,17 @@ import org.mockserver.model.LogNormal;
 import org.mockserver.model.StreamingPhysics;
 import org.mockserver.model.Usage;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.jsonschema.JsonSchemaValidator;
+
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
@@ -225,6 +231,40 @@ public class LlmCompletionGeneratorTest {
             texts.add(LlmCompletionGenerator.fillerText(733, random));
         }
         assertThat(texts.size(), greaterThan(1));
+    }
+
+    @Test
+    public void shouldGenerateSchemaValidJsonPaddedToSampledLength() throws Exception {
+        String schema = "{\"type\":\"object\",\"properties\":{"
+            + "\"label\":{\"type\":\"string\",\"enum\":[\"yes\",\"no\"]},"
+            + "\"confidence\":{\"type\":\"number\"},"
+            + "\"answer\":{\"type\":\"string\"}},"
+            + "\"required\":[\"label\",\"confidence\",\"answer\"],\"additionalProperties\":false}";
+        Completion template = completion().withOutputSchema(schema);
+        CompletionGeneration generation = generation().withOutputTokens(logNormal().withMedian(300.0).withSigma(0.0));
+
+        Completion generated = LlmCompletionGenerator.generate(template, generation, 10, 1L, false);
+
+        String text = generated.getText();
+        assertThat(new JsonSchemaValidator(new MockServerLogger(), schema).isValid(text, false), is(""));
+        // the enum field is left alone; the free-text field carries the padding
+        JsonNode json = new ObjectMapper().readTree(text);
+        assertThat(json.get("label").asText(), anyOf(is("yes"), is("no")));
+        assertThat(json.get("answer").asText().split(" ").length, greaterThan(250));
+        // usage is the measured length of the served text, close to the sampled target
+        assertThat(generated.getUsage().getOutputTokens(), is(TokenCounter.estimateTokens(text)));
+        assertThat(Math.abs(generated.getUsage().getOutputTokens() - 300), lessThan(10));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema(schema), is(true));
+    }
+
+    @Test
+    public void shouldNotSupportSchemaWithoutFreeTextField() {
+        assertThat(LlmCompletionGenerator.supportsOutputSchema(
+            "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"},"
+                + "\"s\":{\"type\":\"string\",\"enum\":[\"a\"]}},\"required\":[\"n\",\"s\"]}"), is(false));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema("{\"type\":\"string\",\"maxLength\":3}"), is(false));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema(null), is(true));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema("  "), is(true));
     }
 
     @Test

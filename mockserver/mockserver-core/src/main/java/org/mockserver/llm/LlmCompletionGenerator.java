@@ -20,9 +20,11 @@ import java.util.concurrent.TimeUnit;
  * mock behaves like a model with variable output instead of returning a fixed fixture.
  *
  * <p>The result is self-consistent: the text is filler of exactly the sampled token
- * count, so {@code usage.outputTokens} matches it; {@code usage.inputTokens} is the
- * request's prompt estimate; and time-to-first-token grows with that estimate.
- * Sampling is seeded (see {@link #resolveSeed}), so the same seed gives the same output.
+ * count, so {@code usage.outputTokens} matches it; with an {@code outputSchema} it is
+ * instead a schema-valid JSON document of about that size (see
+ * {@link StructuredOutputTemplate}). {@code usage.inputTokens} is the request's prompt
+ * estimate, and time-to-first-token grows with it. Sampling is seeded (see
+ * {@link #resolveSeed}), so the same seed gives the same output.
  */
 public final class LlmCompletionGenerator {
 
@@ -82,13 +84,26 @@ public final class LlmCompletionGenerator {
         Integer outputTokens = sampleOutputTokens(generation.getOutputTokens(), random);
         Integer tokensPerSecond = sampleTokensPerSecond(generation.getTokensPerSecond(), random);
 
-        String text = fillerText(outputTokens, random);
+        String text = null;
+        int textTokens = outputTokens;
+        StructuredOutputTemplate template = StructuredOutputTemplate.forSchema(completion.getOutputSchema());
+        if (template != null) {
+            try {
+                text = template.render(outputTokens, random);
+                textTokens = TokenCounter.estimateTokens(text);
+            } catch (Exception e) {
+                // text stays null: fall back to plain filler; outputSchema validation reports the mismatch
+            }
+        }
+        if (text == null) {
+            text = fillerText(outputTokens, random);
+        }
 
         // without generate, the copy can never be generated again or serialised with it
         Completion generated = completion.mutableCopy()
             .withGenerate(null)
             .withText(text)
-            .withUsage(usageFor(completion, inputTokens, outputTokens));
+            .withUsage(usageFor(completion, inputTokens, textTokens));
 
         StreamingPhysics sampled = sampledPhysics(generation, tokensPerSecond, inputTokens, random,
             snapshotOf(completion.getStreamingPhysics()));
@@ -115,6 +130,16 @@ public final class LlmCompletionGenerator {
         }
         // the golden-ratio multiply spreads nearby seeds (1, 2, 3...) far apart
         return Long.rotateLeft(generation.getSeed() * 0x9E3779B97F4A7C15L, 31) ^ requestSeed;
+    }
+
+    /**
+     * Whether {@code generate} can produce text that conforms to {@code outputSchema}: true
+     * for a blank schema, or when a schema-valid JSON document has a string field that
+     * accepts free text, which generation pads to the sampled length.
+     */
+    public static boolean supportsOutputSchema(String outputSchema) {
+        return outputSchema == null || outputSchema.trim().isEmpty()
+            || StructuredOutputTemplate.forSchema(outputSchema) != null;
     }
 
     /** Sample the output length, between 1 and {@link #MAX_OUTPUT_TOKENS}; 1 without a distribution. */
