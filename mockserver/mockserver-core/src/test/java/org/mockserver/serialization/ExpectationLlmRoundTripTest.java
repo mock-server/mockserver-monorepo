@@ -115,18 +115,18 @@ public class ExpectationLlmRoundTripTest {
     }
 
     @Test
-    public void shouldRejectGenerateWithOutputSchema() {
+    public void shouldRejectGenerateWithOutputSchemaThatCannotCarryText() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
             () -> serializer.deserialize(llmExpectationJson(
-                "\"outputSchema\":\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"answer\\\":{\\\"type\\\":\\\"string\\\"}},\\\"required\\\":[\\\"answer\\\"]}\","
+                "\"outputSchema\":\"{\\\"type\\\":\\\"integer\\\"}\","
                     + "\"generate\":{\"outputTokens\":{\"median\":50}}")));
-        assertThat(e.getMessage(), containsString("completion.generate cannot be combined with an outputSchema"));
+        assertThat(e.getMessage(), containsString("completion.generate is incompatible with its outputSchema"));
     }
 
     @Test
-    public void shouldAcceptGenerateWithBlankOutputSchema() {
+    public void shouldAcceptGenerateWithOutputSchemaThatHasFreeTextField() {
         Expectation expectation = serializer.deserialize(llmExpectationJson(
-            "\"outputSchema\":\"  \","
+            "\"outputSchema\":\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"answer\\\":{\\\"type\\\":\\\"string\\\"}},\\\"required\\\":[\\\"answer\\\"]}\","
                 + "\"generate\":{\"outputTokens\":{\"median\":50}}"));
         assertThat(expectation.getHttpLlmResponse().getCompletion().getGenerate(), is(notNullValue()));
     }
