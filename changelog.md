@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Amazon Bedrock runtime LLM backend now defaults to `global.anthropic.claude-sonnet-4-6` when no model is configured, instead of `anthropic.claude-3-5-sonnet-20241022-v2:0`, which has been retired. The default is a global cross-region inference profile because Bedrock rejects a bare model ID for on-demand `InvokeModel` calls in most regions. This default is used when `mockserver.llmProvider=BEDROCK` is set without `mockserver.llmModel`; set `mockserver.llmModel` to a regional profile such as `us.anthropic.claude-sonnet-4-6` or `eu.anthropic.claude-sonnet-4-6` if requests must stay in one geography
 - Upgraded DOMPurify (dashboard UI dependency) to 3.5.0 to fix GHSA-qm7q-q8h9-jg8q and GHSA-hrxw-jjj6-2g2j
 
+### Security
+
+- Build-time dependency fix, not shipped in a published package: the Node Testcontainers module now tests with Jest 30 and every `glob` copy in its lockfile is now 14.0.7 or later (GHSA-c6wh-w8c3-cv3g and GHSA-qxr8-q827-836c, Dependabot alert 676). Jest 30 and its coverage tooling still require a `glob` in the affected range, so npm `overrides` pin `glob` under `jest-config`, `@jest/reporters`, `jest-runtime` and `test-exclude`, and `minimatch` 11.0.10 under `test-exclude` (GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4). The `minimatch` floor for the runtime copies under `archiver-utils` and `readdir-glob` is raised to 11.0.8 for the same advisory
+
 ## [9.4.1] - 2026-12-01
 
 ### Added

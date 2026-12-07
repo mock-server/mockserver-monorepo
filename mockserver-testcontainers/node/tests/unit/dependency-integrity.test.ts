@@ -22,16 +22,32 @@ import * as path from "path";
 describe("dependency integrity (unit)", () => {
   const bracePattern = "*.{txt,md}";
 
-  it("expands brace patterns through every runtime minimatch copy", () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const archiverUtilsMinimatch = require("archiver-utils/node_modules/minimatch");
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const readdirGlobMinimatch = require("readdir-glob/node_modules/minimatch");
+  // Finds the copy each package in `chain` loads, using Node's node_modules walk from
+  // the previous package's directory, so the check holds whether npm nests or hoists it.
+  const resolveCopy = (chain: string[]): string => {
+    let dir = path.resolve(__dirname, "..", "..");
+    for (const pkg of chain) {
+      let from = dir;
+      while (!fs.existsSync(path.join(from, "node_modules", pkg, "package.json"))) {
+        const parent = path.dirname(from);
+        if (parent === from) throw new Error(`cannot resolve ${chain.join(" > ")}`);
+        from = parent;
+      }
+      dir = path.join(from, "node_modules", pkg);
+    }
+    return dir;
+  };
+  const archiverUtilsGlob = ["archiver-utils", "glob"];
+  const archiverUtilsMinimatch = ["archiver-utils", "glob", "minimatch"];
+  const readdirGlobMinimatch = ["readdir-glob", "minimatch"];
 
-    for (const [name, mod] of [
+  it("expands brace patterns through every runtime minimatch copy", () => {
+    for (const [name, chain] of [
       ["archiver-utils", archiverUtilsMinimatch],
       ["readdir-glob", readdirGlobMinimatch],
-    ] as [string, { minimatch: (f: string, p: string) => boolean }][]) {
+    ] as [string, string[]][]) {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const mod: { minimatch: (f: string, p: string) => boolean } = require(resolveCopy(chain));
       expect([name, mod.minimatch("c.md", bracePattern)]).toEqual([name, true]);
       expect([name, mod.minimatch("a.txt", bracePattern)]).toEqual([name, true]);
       expect([name, mod.minimatch("skip.bin", bracePattern)]).toEqual([name, false]);
@@ -39,11 +55,14 @@ describe("dependency integrity (unit)", () => {
   });
 
   it("keeps the runtime glob and minimatch copies on patched releases", () => {
-    // GHSA-g3hv-75wg-m249 (minimatch < 11.0.1) and GHSA-3g3m-2fjr-6pw4 (glob 9.0.0 - 14.0.1)
-    // are fixed only on the newest majors, so `overrides` pins archiver's copies to them.
-    const versionOf = (pkg: string): number[] =>
+    // GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <= 11.0.7), GHSA-3g3m-2fjr-6pw4 (glob 9.0.0 - 14.0.1) and
+    // GHSA-c6wh-w8c3-cv3g (glob <= 14.0.5) are fixed only on the newest majors, so
+    // `overrides` pins archiver's copies to them.
+    const versionOf = (chain: string[]): number[] =>
       // eslint-disable-next-line @typescript-eslint/no-var-requires
-      (require(`${pkg}/package.json`).version as string).split(".").map(Number);
+      (require(path.join(resolveCopy(chain), "package.json")).version as string)
+        .split(".")
+        .map(Number);
     const atLeast = (actual: number[], floor: number[]): boolean => {
       for (let i = 0; i < floor.length; i++) {
         if (actual[i] !== floor[i]) return actual[i] > floor[i];
@@ -51,12 +70,13 @@ describe("dependency integrity (unit)", () => {
       return true;
     };
 
-    for (const [pkg, floor] of [
-      ["archiver-utils/node_modules/glob", [14, 0, 2]],
-      ["archiver-utils/node_modules/minimatch", [11, 0, 1]],
-      ["readdir-glob/node_modules/minimatch", [11, 0, 1]],
-    ] as [string, number[]][]) {
-      expect([pkg, atLeast(versionOf(pkg), floor)]).toEqual([pkg, true]);
+    for (const [chain, floor] of [
+      [archiverUtilsGlob, [14, 0, 6]],
+      [archiverUtilsMinimatch, [11, 0, 8]],
+      [readdirGlobMinimatch, [11, 0, 8]],
+    ] as [string[], number[]][]) {
+      const name = chain.join(" > ");
+      expect([name, atLeast(versionOf(chain), floor)]).toEqual([name, true]);
     }
   });
 
