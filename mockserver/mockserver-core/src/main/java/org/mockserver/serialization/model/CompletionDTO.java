@@ -21,6 +21,7 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
     private String toolChoice;
     private String reasoningText;
     private String reasoningSignature;
+    private CompletionGenerationDTO generate;
 
     public CompletionDTO(Completion completion) {
         if (completion != null) {
@@ -38,13 +39,21 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
             toolChoice = completion.getToolChoice();
             reasoningText = completion.getReasoningText();
             reasoningSignature = completion.getReasoningSignature();
+            if (completion.getGenerate() != null) {
+                generate = new CompletionGenerationDTO(completion.getGenerate());
+            }
         }
     }
 
     public CompletionDTO() {
     }
 
+    /** Rejects {@code generate} with an {@code outputSchema}: filler text is never valid JSON. */
     public Completion buildObject() {
+        if (generate != null && outputSchema != null && !outputSchema.trim().isEmpty()) {
+            throw new IllegalArgumentException("completion.generate cannot be combined with an outputSchema:"
+                + " generated text is plain filler, not a schema-valid JSON document");
+        }
         return new Completion()
             .withText(text)
             .withToolCalls(toolCalls)
@@ -57,7 +66,8 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
             .withModel(model)
             .withToolChoice(toolChoice)
             .withReasoningText(reasoningText)
-            .withReasoningSignature(reasoningSignature);
+            .withReasoningSignature(reasoningSignature)
+            .withGenerate(generate != null ? generate.buildObject() : null);
     }
 
     public String getText() {
@@ -165,6 +175,15 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
 
     public CompletionDTO setReasoningSignature(String reasoningSignature) {
         this.reasoningSignature = reasoningSignature;
+        return this;
+    }
+
+    public CompletionGenerationDTO getGenerate() {
+        return generate;
+    }
+
+    public CompletionDTO setGenerate(CompletionGenerationDTO generate) {
+        this.generate = generate;
         return this;
     }
 }

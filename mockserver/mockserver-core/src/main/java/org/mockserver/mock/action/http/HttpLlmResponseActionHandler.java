@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.llm.LlmCompletionGenerator;
 import org.mockserver.llm.LlmContentFilterBodies;
 import org.mockserver.llm.LlmErrorBodies;
 import org.mockserver.llm.LlmErrorBody;
@@ -23,8 +24,13 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.*;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -37,6 +43,7 @@ import static org.mockserver.model.HttpResponse.response;
 
 public class HttpLlmResponseActionHandler {
 
+    private static final Logger LOG = LoggerFactory.getLogger(HttpLlmResponseActionHandler.class);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final MockServerLogger mockServerLogger;
 
@@ -158,7 +165,7 @@ public class HttpLlmResponseActionHandler {
             boolean modelManagement = codecInstance.isModelManagementRequest(request);
             Completion completion = modelManagement
                 ? httpLlmResponse.getCompletion()
-                : withInferredUsageIfEnabled(httpLlmResponse.getCompletion(), codecInstance, request);
+                : withGeneratedCompletionIfConfigured(httpLlmResponse.getCompletion(), codecInstance, request);
             if (completion != null && !Boolean.TRUE.equals(completion.getStreaming())) {
                 HttpResponse encoded = codecInstance.encode(completion, model, request);
                 applyAzureContentFilterAnnotations(encoded, provider, httpLlmResponse.getContentFilter());
@@ -218,6 +225,69 @@ public class HttpLlmResponseActionHandler {
             return response()
                 .withStatusCode(502)
                 .withBody("{\"error\":\"llm codec encode failed\",\"provider\":\"" + provider.name() + "\"}");
+        }
+    }
+
+    /**
+     * The completion to encode for this request: generated from its {@code generate} config
+     * when declared, otherwise {@link #withInferredUsageIfEnabled}. Generated usage always
+     * counts this request's prompt, so it grows with a conversation's history. The shared
+     * expectation is never mutated.
+     */
+    Completion withGeneratedCompletionIfConfigured(Completion completion, ProviderCodec codec, HttpRequest request) {
+        if (completion == null || completion.getGenerate() == null) {
+            return withInferredUsageIfEnabled(completion, codec, request);
+        }
+        CompletionGeneration generation = completion.getGenerate();
+        int inputTokens = 0;
+        try {
+            ParsedConversation conversation = codec.decode(request);
+            inputTokens = TokenCounter.estimatePromptTokens(conversation);
+        } catch (Exception e) {
+            // an undecodable request counts as 0 input tokens, so its TTFT has no prefill part
+            if (mockServerLogger.isEnabledForInstance(Level.DEBUG)) {
+                mockServerLogger.logEvent(
+                    new LogEntry()
+                        .setType(EXPECTATION_RESPONSE)
+                        .setLogLevel(Level.DEBUG)
+                        .setCorrelationId(request != null ? request.getLogCorrelationId() : null)
+                        .setHttpRequest(request)
+                        .setMessageFormat("could not decode request to estimate prompt tokens for generated LLM response — TTFT will not scale with input:{}")
+                        .setArguments(e.getMessage())
+                );
+            }
+        }
+        long seed = LlmCompletionGenerator.resolveSeed(generation, newSeed(request));
+        boolean streaming = Boolean.TRUE.equals(completion.getStreaming());
+        return LlmCompletionGenerator.generate(completion, generation, inputTokens, seed, streaming);
+    }
+
+    /**
+     * A seed from a 64-bit hash of the request's method, path and body (a missing body
+     * counts as empty), so an identical request replays the same generation. Only a null
+     * request gets a time-based seed.
+     */
+    static long newSeed(HttpRequest request) {
+        if (request == null) {
+            return System.nanoTime();
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            String method = request.getMethod() != null ? request.getMethod().getValue() : "";
+            digest.update(method.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            String path = request.getPath() != null && request.getPath().getValue() != null
+                ? request.getPath().getValue()
+                : "";
+            digest.update(path.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            String body = request.getBodyAsText();
+            digest.update((body != null ? body : "").getBytes(StandardCharsets.UTF_8));
+            return ByteBuffer.wrap(digest.digest()).getLong();
+        } catch (Exception e) {
+            // hashing must never break the response; fall back to a non-reproducible seed
+            LOG.debug("could not derive a generation seed from the request, falling back to time-based entropy", e);
+            return System.nanoTime();
         }
     }
 
@@ -424,7 +494,17 @@ public class HttpLlmResponseActionHandler {
         if (isModelManagementRequest(provider, request)) {
             return null;
         }
-        String error = structuredOutputError(completion, provider, request);
+        // In generate mode, validate the text this request will actually be served.
+        // Without a schema there is nothing to check, so skip the extra generation.
+        Completion checkable = completion;
+        String schema = completion.getOutputSchema();
+        if (completion.getGenerate() != null && schema != null && !schema.trim().isEmpty()) {
+            CompletionGeneration generation = completion.getGenerate();
+            long seed = LlmCompletionGenerator.resolveSeed(generation, newSeed(request));
+            boolean streaming = Boolean.TRUE.equals(completion.getStreaming());
+            checkable = LlmCompletionGenerator.generate(completion, generation, 0, seed, streaming);
+        }
+        String error = structuredOutputError(checkable, provider, request);
         if (error == null) {
             return null;
         }
@@ -504,7 +584,7 @@ public class HttpLlmResponseActionHandler {
         boolean modelManagement = codecInstance.isModelManagementRequest(request);
         Completion completion = modelManagement
             ? httpLlmResponse.getCompletion()
-            : withInferredUsageIfEnabled(httpLlmResponse.getCompletion(), codecInstance, request);
+            : withGeneratedCompletionIfConfigured(httpLlmResponse.getCompletion(), codecInstance, request);
         String model = httpLlmResponse.getModel();
         StreamingPhysics physics = completion.getStreamingPhysics();
 
@@ -752,24 +832,7 @@ public class HttpLlmResponseActionHandler {
         Usage inferred = (existing != null ? copyUsage(existing) : Usage.usage())
             .withInputTokens(promptTokens)
             .withOutputTokens(completionTokens);
-        return copyCompletion(completion).withUsage(inferred);
-    }
-
-    /** Shallow copy of a {@link Completion} so per-request usage inference never mutates the shared expectation model. */
-    private static Completion copyCompletion(Completion source) {
-        return Completion.completion()
-            .withText(source.getText())
-            .withToolCalls(source.getToolCalls())
-            .withToolChoice(source.getToolChoice())
-            .withStopReason(source.getStopReason())
-            .withUsage(source.getUsage())
-            .withStreaming(source.getStreaming())
-            .withStreamingPhysics(source.getStreamingPhysics())
-            .withOutputSchema(source.getOutputSchema())
-            .withEnforceOutputSchema(source.getEnforceOutputSchema())
-            .withModel(source.getModel())
-            .withReasoningText(source.getReasoningText())
-            .withReasoningSignature(source.getReasoningSignature());
+        return completion.mutableCopy().withUsage(inferred);
     }
 
     /** Copy of a {@link Usage} preserving any cached/reasoning sub-counts already declared. */
@@ -787,11 +850,20 @@ public class HttpLlmResponseActionHandler {
      * a {@link Usage} with inputTokens/outputTokens, returns their sum. Otherwise
      * falls back to {@code ceil(text.length() / 4)} as a rough approximation.
      * Returns 0 for embeddings or missing completions.
+     * <p>
+     * In generate mode the declared text and usage are never served, so the
+     * {@code outputTokens} median is used instead (0 when not declared).
      */
     static long estimateTokenCount(HttpLlmResponse httpLlmResponse) {
         Completion completion = httpLlmResponse.getCompletion();
         if (completion == null) {
             return 0L;
+        }
+        if (completion.getGenerate() != null) {
+            LogNormal outputTokens = completion.getGenerate().getOutputTokens();
+            return outputTokens != null && outputTokens.getMedian() != null
+                ? Math.round(outputTokens.getMedian())
+                : 0L;
         }
         Usage usage = completion.getUsage();
         if (usage != null) {

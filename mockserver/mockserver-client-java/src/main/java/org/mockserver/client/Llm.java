@@ -54,6 +54,21 @@ public final class Llm {
         return StreamingPhysics.streamingPhysics();
     }
 
+    /** Builder for {@code completion().withGenerate(...)}: generate each response from distributions. */
+    public static CompletionGeneration generation() {
+        return CompletionGeneration.generation();
+    }
+
+    /** Builder for a log-normal distribution (median, sigma, min) in a generate config. */
+    public static LogNormal logNormal() {
+        return LogNormal.logNormal();
+    }
+
+    /** Builder for the time-to-first-token model in a generate config. */
+    public static Ttft ttft() {
+        return Ttft.ttft();
+    }
+
     /**
      * Creates a Delay representing the time to first token.
      */
