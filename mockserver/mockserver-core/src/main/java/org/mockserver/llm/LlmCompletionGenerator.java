@@ -10,9 +10,7 @@ import org.mockserver.model.Usage;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -51,12 +49,6 @@ public final class LlmCompletionGenerator {
     }
 
     private static final int MAX_OUTPUT_TOKENS = 100_000;
-    private static final int FILLER_CACHE_MAX_LENGTHS = 128;
-    // longer filler is built per request: caching several ~100 KB+ strings per length costs too much memory
-    private static final int FILLER_CACHE_MAX_TOKENS = 8192;
-    private static final int FILLER_CANDIDATES_PER_LENGTH = 4;
-    // lock-free reads; once full, new lengths are built per request rather than cached
-    private static final Map<Integer, List<String>> FILLER_CACHE = new ConcurrentHashMap<>();
 
     private LlmCompletionGenerator() {
         // utility class
@@ -175,35 +167,15 @@ public final class LlmCompletionGenerator {
         return usage;
     }
 
-    static int cacheSizeForTesting() {
-        return FILLER_CACHE.size();
-    }
-
-    /** Filler text of exactly {@code tokenCount} tokens, picked from cached candidates when possible. */
+    /**
+     * Filler text of exactly {@code tokenCount} tokens, built from the request's own
+     * {@code random}, so the output depends only on the seed and never on earlier requests.
+     */
     static String fillerText(int tokenCount, Random random) {
         if (tokenCount <= 0) {
             return "";
         }
-        if (tokenCount > FILLER_CACHE_MAX_TOKENS) {
-            return buildFiller(tokenCount, random);
-        }
-        List<String> candidates = FILLER_CACHE.get(tokenCount);
-        if (candidates == null) {
-            if (FILLER_CACHE.size() >= FILLER_CACHE_MAX_LENGTHS) {
-                return buildFiller(tokenCount, random);
-            }
-            candidates = FILLER_CACHE.computeIfAbsent(tokenCount, LlmCompletionGenerator::fillerCandidates);
-        }
-        return candidates.get(random.nextInt(candidates.size()));
-    }
-
-    private static List<String> fillerCandidates(int tokenCount) {
-        List<String> candidates = new ArrayList<>(FILLER_CANDIDATES_PER_LENGTH);
-        for (int i = 0; i < FILLER_CANDIDATES_PER_LENGTH; i++) {
-            // a different seed per candidate, so the candidates differ
-            candidates.add(buildFiller(tokenCount, new Random(tokenCount * 31L + i)));
-        }
-        return candidates;
+        return buildFiller(tokenCount, random);
     }
 
     /** {@code targetTokens} random words from {@link #WORDS}, joined by single spaces. */

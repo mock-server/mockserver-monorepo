@@ -218,7 +218,7 @@ public class LlmCompletionGeneratorTest {
     }
 
     @Test
-    public void shouldCacheDistinctFillerCandidatesPerLength() {
+    public void shouldProduceDistinctFillerForOneLength() {
         Set<String> texts = new HashSet<>();
         Random random = new Random(5);
         for (int i = 0; i < 50; i++) {
@@ -299,18 +299,22 @@ public class LlmCompletionGeneratorTest {
     }
 
     @Test
-    public void shouldBoundFillerCacheUnderManyDistinctLengths() {
+    public void shouldNotDependOnEarlierRequestsForSameSeed() {
+        CompletionGeneration generation = generation()
+            .withOutputTokens(logNormal().withMedian(64.0).withSigma(0.4))
+            .withTokensPerSecond(logNormal().withMedian(60.0).withSigma(0.1))
+            .withTtft(ttft().withBaseMs(100.0).withMsPerKiloInputTokens(50.0).withJitter(0.2));
+        Completion before = LlmCompletionGenerator.generate(completion(), generation, 500, 999L, true);
+        // many requests of other lengths in between must not change a later seeded request
         Random random = new Random(5);
-        java.util.Set<Integer> lengths = new java.util.HashSet<>();
-        for (int i = 1; i <= 600; i++) {
-            int length = 3 * i + 1; // all odd — previously the unbounded case
-            lengths.add(length);
-            LlmCompletionGenerator.fillerText(length, random);
+        for (int i = 1; i <= 300; i++) {
+            LlmCompletionGenerator.fillerText(3 * i + 1, random);
         }
-        assertThat("filler cache must stay bounded",
-            LlmCompletionGenerator.cacheSizeForTesting(), lessThan(200));
-        // a length that misses the full cache is still built correctly
-        assertThat(TokenCounter.estimateTokens(LlmCompletionGenerator.fillerText(600 * 3 + 1, random)), is(600 * 3 + 1));
+        Completion after = LlmCompletionGenerator.generate(completion(), generation, 500, 999L, true);
+        assertThat(after.getText(), is(before.getText()));
+        assertThat(after.getUsage(), is(before.getUsage()));
+        assertThat(after.getStreamingPhysics().getTokensPerSecond(), is(before.getStreamingPhysics().getTokensPerSecond()));
+        assertThat(after.getStreamingPhysics().getTimeToFirstToken().getValue(), is(before.getStreamingPhysics().getTimeToFirstToken().getValue()));
     }
 
     @Test
