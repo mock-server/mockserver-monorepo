@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.Test;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.templates.engine.ScenarioStateTemplateTestLock;
@@ -207,7 +208,8 @@ public class TemplateDryRunTest {
     @Test
     public void cutsOffAJavaScriptBusyLoopAtTheConfiguredTimeout() throws Exception {
         requireGraalJs();
-        TemplateDryRun dryRun = new TemplateDryRun(configuration().javascriptTemplateExecutionTimeout(300L), 300L, 20_000L);
+        Configuration configuration = configuration().javascriptTemplateExecutionTimeout(300L);
+        TemplateDryRun dryRun = new TemplateDryRun(configuration, 300L, 20_000L);
         long start = System.nanoTime();
 
         JsonNode report = body(dryRun(dryRun, input("JAVASCRIPT", "while (true) {}")));
@@ -217,8 +219,11 @@ public class TemplateDryRunTest {
         assertThat(report.path("error").path("message").asText(), containsString("exceeded the configured timeout of 300ms"));
         assertThat(report.path("error").path("message").asText(), not(containsString("set it to 0")));
         assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), lessThan(20_000L));
-        // the thread was released: the next dry run renders
-        assertThat(body(dryRun(dryRun, input("JAVASCRIPT", "return { statusCode: 204 };"))).path("valid").asBoolean(), is(true));
+        // the engine still renders after a cancellation; the timeout is read per render, so raise it
+        // so this uncached follow-up render cannot itself time out
+        configuration.javascriptTemplateExecutionTimeout(5_000L);
+        JsonNode followUp = body(dryRun(dryRun, input("JAVASCRIPT", "return { statusCode: 204 };")));
+        assertThat(followUp.toString(), followUp.path("valid").asBoolean(), is(true));
     }
 
     @Test
