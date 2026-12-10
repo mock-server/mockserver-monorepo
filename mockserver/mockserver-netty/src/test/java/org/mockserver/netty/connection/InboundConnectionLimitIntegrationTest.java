@@ -72,6 +72,8 @@ public class InboundConnectionLimitIntegrationTest {
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), lessThan(5_000L));
             }
             assertThat(mockServer.getInboundConnectionCount(), is(2));
+            // the limiter closes the socket before it counts the refusal, so the client can see the close first
+            awaitTrue(() -> Metrics.getInboundConnectionsRejectedCount() - rejectedBefore >= 1);
             assertThat(Metrics.getInboundConnectionsRejectedCount() - rejectedBefore, is(1L));
 
             admitted.remove(0).close();
