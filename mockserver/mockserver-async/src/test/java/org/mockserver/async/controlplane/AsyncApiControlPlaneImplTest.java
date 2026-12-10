@@ -283,13 +283,9 @@ public class AsyncApiControlPlaneImplTest {
             "  \"brokerConfig\": { \"mqttBrokerUrl\": \"tcp://localhost:19999\" }\n" +
             "}";
 
-        try {
-            controlPlane.load(wrappedBody);
-            // MQTT connection to unreachable broker should throw
-        } catch (RuntimeException e) {
-            // Expected — verify cleanup happened
-            assertThat(e.getMessage(), containsString("Failed to load AsyncAPI spec"));
-        }
+        // MQTT connection to unreachable broker should throw
+        RuntimeException e = assertThrows(RuntimeException.class, () -> controlPlane.load(wrappedBody));
+        assertThat(e.getMessage(), containsString("Failed to load AsyncAPI spec"));
 
         // After failure, status should show nothing loaded (the failed load took everything out)
         JsonNode status = controlPlane.status();

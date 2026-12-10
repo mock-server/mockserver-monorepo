@@ -15,6 +15,7 @@ import java.util.List;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 public class HttpContentLengthRemoverTest {
 
@@ -118,11 +119,8 @@ public class HttpContentLengthRemoverTest {
             }
         };
 
-        try {
-            encoder.encode(null, request, out);
-        } catch (RuntimeException e) {
-            assertThat(e.getMessage(), is("Simulated failure during add"));
-        }
+        RuntimeException e = assertThrows(RuntimeException.class, () -> encoder.encode(null, request, out));
+        assertThat(e.getMessage(), is("Simulated failure during add"));
 
         int finalRefCount = request.refCnt();
         assertEquals("ByteBuf reference count should be unchanged after exception", initialRefCount, finalRefCount);
