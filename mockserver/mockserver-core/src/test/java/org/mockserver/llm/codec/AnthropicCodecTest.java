@@ -7,6 +7,7 @@ import org.mockserver.model.*;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
+import static org.junit.Assert.assertThrows;
 import static org.mockserver.model.Completion.completion;
 import static org.mockserver.model.ToolUse.toolUse;
 
@@ -281,10 +282,8 @@ public class AnthropicCodecTest {
 
     @Test
     public void shouldIncludeAnthropicEmbeddingErrorMessage() {
-        try {
-            codec.encodeEmbedding(EmbeddingResponse.embedding(), "test input");
-        } catch (UnsupportedOperationException e) {
-            assertThat(e.getMessage(), is("Anthropic does not expose an embeddings endpoint"));
-        }
+        UnsupportedOperationException e = assertThrows(UnsupportedOperationException.class,
+            () -> codec.encodeEmbedding(EmbeddingResponse.embedding(), "test input"));
+        assertThat(e.getMessage(), is("Anthropic does not expose an embeddings endpoint"));
     }
 }

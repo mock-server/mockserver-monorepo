@@ -11,6 +11,7 @@ import java.util.regex.PatternSyntaxException;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Tests for every row in the §2.7 failure-modes table that exercises
@@ -106,13 +107,10 @@ public class LlmFailureValidationTest {
 
     @Test
     public void shouldIncludeRegexSourceInExceptionMessage() {
-        try {
-            new LlmConversationMatcher()
-                .withLatestMessageMatches("(unmatched");
-        } catch (IllegalArgumentException e) {
-            assertThat(e.getMessage(), containsString("(unmatched"));
-            assertThat(e.getCause() instanceof PatternSyntaxException, is(true));
-        }
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> new LlmConversationMatcher().withLatestMessageMatches("(unmatched"));
+        assertThat(e.getMessage(), containsString("(unmatched"));
+        assertThat(e.getCause() instanceof PatternSyntaxException, is(true));
     }
 
     // --- §2.7 row: unsupported provider (codec lookup) ---
