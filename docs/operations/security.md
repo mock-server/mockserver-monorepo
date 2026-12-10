@@ -489,6 +489,8 @@ The Review Constitution (applied to every commit, not just security-flagged ones
 - Template injection must be prevented
 - CORS headers must not weaken security
 
+Every review, including every PR review, also runs the constitution's **Malicious-Code Check** (MAL-01 to MAL-08) over the whole diff, including tests, scripts, build and CI files and lockfiles. It looks for exfiltration, download-and-execute, obfuscation, dependency tampering, weakened safeguards, backdoors, and changes the stated intent does not explain. The report must say `Malicious-code check: CLEAN` or `SUSPECT`. A SUSPECT result blocks the change and goes to the owner. Agents never check out or run code from outside the session (fork, contributor and bot PRs) locally before the check is CLEAN. Fork and contributor PR code runs only in the secret-free `pr-tests` workflow, or locally on the owner's explicit instruction. Dependabot and Snyk branches live in this repository, so Buildkite builds them on its normal agents, which can read build secrets. The check on bot PRs, lockfiles included, therefore matters as much as the check on forks.
+
 ## GitHub Security Features
 
 The repository uses several GitHub security features:

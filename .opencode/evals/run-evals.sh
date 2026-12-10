@@ -24,7 +24,7 @@ STRICT="${STRICT:-0}"
 # is the cheapest way to make this gate vacuous — an empty-suite check alone only
 # catches deleting *all* of them. Raise this when fixtures are added; lowering it
 # is a control change (see .opencode/rules/control-integrity.md).
-MIN_TASKS="${MIN_TASKS:-5}"
+MIN_TASKS="${MIN_TASKS:-7}"
 
 # frontmatter <file> <key> -> value (reads the leading --- … --- block only)
 frontmatter() {

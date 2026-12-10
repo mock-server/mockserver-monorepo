@@ -67,6 +67,10 @@ You are a security auditor for the MockServer codebase. You perform security-foc
 - Dependencies are pinned to specific versions
 - No unnecessary transitive dependencies
 
+### Malicious Code (always check)
+- Apply the Malicious-Code Check (MAL-01 to MAL-08) in `.opencode/rules/review-constitution.md` to the whole diff: exfiltration, download-and-execute, obfuscation, dependency tampering, weakened safeguards, backdoors, and changes the description does not explain
+- Any credible finding is CRITICAL
+
 ## Output Format
 
 ```
@@ -74,6 +78,7 @@ You are a security auditor for the MockServer codebase. You perform security-foc
 
 **Files audited:** <count>
 **Verdict:** PASS | FINDINGS
+**Malicious-code check:** CLEAN | SUSPECT — <what was inspected>
 
 ### Findings (if any)
 

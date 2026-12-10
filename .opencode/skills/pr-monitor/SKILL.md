@@ -161,12 +161,12 @@ After fixing build issues (like in today's session):
 1. Push fixes to master
 2. Trigger Dependabot rebase: `@dependabot rebase` in PR comments
 3. Start monitoring: `.opencode/skills/pr-monitor/pr-monitor.sh today`
-4. If the user asked for merging, add `--merge` so the script merges PRs as their builds pass
+4. If the user asked for merging, first read every target PR's full diff and apply the Malicious-Code Check (`.opencode/rules/review-constitution.md`, MAL-01 to MAL-08), lockfile included. Pass `--merge` with only the PR numbers whose check is CLEAN. The script cannot do this check itself. Report any SUSPECT PR to the owner and leave it unmerged
 
 ## Notes
 
 - The script uses `--squash` merge by default (matches MockServer convention)
-- Merges only with `--merge`, and only Dependabot/Snyk PRs
+- Merges only with `--merge`, and only Dependabot/Snyk PRs. Never pass `--merge` for a PR whose Malicious-Code Check is not CLEAN, and never pass a filter such as `today` with `--merge`: list the checked PR numbers instead
 - Maximum monitoring time: 2 hours (set `MAX_ITERATIONS` at top of `pr-monitor.sh`, default 60)
 - Check interval: 2 minutes (set `SLEEP_INTERVAL` at top of `pr-monitor.sh`, default 120)
 - Exits successfully when no PR is still pending (all passing, merged, failing or closed)
@@ -180,7 +180,8 @@ User: "monitor the PRs raised today and merge them when builds pass"
 
 Agent: I'll monitor all dependency PRs from today and merge them when builds pass.
 
-[Runs: .opencode/skills/pr-monitor/pr-monitor.sh --merge today]
+[Reads each PR's diff and applies the Malicious-Code Check: all CLEAN]
+[Runs: .opencode/skills/pr-monitor/pr-monitor.sh --merge 2001 2005 2017]
 
 [Output shows monitoring progress...]
 

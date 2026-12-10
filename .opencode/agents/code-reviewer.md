@@ -30,6 +30,7 @@ Use `.opencode/rules/review-constitution.md` as the foundation. For quick review
 - Input validation on control plane endpoints (SEC-05, SEC-11)
 - Template injection prevention (SEC-12)
 - Proper authentication/authorization checks (SEC-01, SEC-02)
+- **Malicious-Code Check (never N/A):** apply MAL-01 to MAL-08 from the constitution to the whole diff, including tests, scripts, build and CI files and lockfiles. A credible MAL finding is CRITICAL
 
 ### Incompleteness (Lens 2)
 - Missing error handling (INC-01)
@@ -60,6 +61,7 @@ Use `.opencode/rules/review-constitution.md` as the foundation. For quick review
 
 **Files reviewed:** <count>
 **Verdict:** PASS | ISSUES FOUND
+**Malicious-code check:** CLEAN | SUSPECT — <what was inspected>
 
 ### Findings (if any)
 

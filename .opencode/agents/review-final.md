@@ -24,7 +24,7 @@ When prompted by the orchestrator:
 
 1. Read `.opencode/rules/review-constitution.md` to load the 8-lens review framework
 2. Load the requested skill (`review-code` or `review-spec`) via the `skill` tool
-3. Apply ALL applicable lenses from the constitution to the code/spec
+3. Apply ALL applicable lenses from the constitution to the code/spec, and always apply its Malicious-Code Check to the whole change. Report `Malicious-code check: CLEAN` or `SUSPECT`; a credible MAL finding is CRITICAL and BLOCKs
 4. Mark non-applicable lenses explicitly with justification
 5. Format findings using the constitution's finding format (cite principle IDs like SEC-01, INC-04)
 6. Complete the Review Completeness Check before returning verdict

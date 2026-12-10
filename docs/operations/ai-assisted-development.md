@@ -43,6 +43,8 @@ Reviews are not free-form opinions. They follow a formal **Review Constitution**
 | Incorrectness | Logic errors and bugs | ByteBuf ref counting, ring buffer power-of-two, Jackson serialisation |
 | Overcomplexity | Unnecessary complexity | Premature abstraction, templating engine choice |
 
+Every review also applies the **Malicious-Code Check** (MAL-01 to MAL-08). It is never optional: it inspects the whole diff for exfiltration, download-and-execute, obfuscation, dependency tampering, weakened safeguards and backdoors, and reports `Malicious-code check: CLEAN` or `SUSPECT`. A SUSPECT result blocks and goes to the owner.
+
 The review constitution includes LLM-specific checks that actively hunt for:
 - **Hallucinated function/method/module names** that look plausible but don't exist
 - **Plausible-looking but incorrect logic** that an AI might generate confidently

@@ -26,7 +26,7 @@ committed results only — it never invokes the agents, so recording a baseline 
 a local, agent-in-the-loop step (below).
 
 Deleting fixtures is a corpus regression: the runner enforces a `MIN_TASKS` floor
-(currently 5) and fails on an orphaned `.result`. Raise the floor when you add
+(currently 7) and fails on an orphaned `.result`. Raise the floor when you add
 fixtures; lowering it is a reviewed control change.
 
 ## Fixture format (`tasks/<id>.md`)

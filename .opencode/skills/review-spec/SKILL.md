@@ -136,6 +136,7 @@ If the spec claims to enumerate affected files, endpoints, configs, or tests:
 Before returning your verdict, verify ALL of these:
 
 - [ ] Every lens applied (or explicitly marked N/A with justification)
+- [ ] Malicious-Code Check applied: the spec does not direct anyone to add code that matches MAL-01 to MAL-08
 - [ ] Every finding has a specific section reference from the spec
 - [ ] Every finding has a concrete, actionable recommendation
 - [ ] Findings classified by severity (CRITICAL, MAJOR, MINOR, OBSERVATION)
@@ -178,6 +179,7 @@ Recommendation: <Specific, actionable fix>
 **Document:** <spec title/path>
 **Sections reviewed:** <count>
 **Verdict:** PASS | BLOCK
+**Malicious-code check:** CLEAN | SUSPECT — <what was inspected>
 
 ### Findings
 

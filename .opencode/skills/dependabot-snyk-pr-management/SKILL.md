@@ -23,8 +23,9 @@ Use when:
 2. Check CI status (all checks must pass for merge)
 3. Verify javax/jakarta compatibility (see section below)
 4. Review changed dependencies and scope
-5. Never use `git add .` — stage explicit files only
-6. Never force-push to bot-owned branches without explicit user approval
+5. Before any merge, read the full diff (`gh pr diff <n>`) and apply the Malicious-Code Check (`.opencode/rules/review-constitution.md`, MAL-01 to MAL-08). Check that the lockfile changes match the stated bump: same package names, the expected registry, integrity hashes and resolved URLs that fit the new version, and no new install scripts. Merge only when the check is CLEAN. A SUSPECT PR is reported to the owner and never merged
+6. Never use `git add .` — stage explicit files only
+7. Never force-push to bot-owned branches without explicit user approval
 
 ## Dependabot Commands
 
@@ -118,10 +119,10 @@ Snyk creates PRs to fix security vulnerabilities. These PRs are created by the S
 2. **Test the fix:**
    - Snyk PRs trigger the same CI checks as any PR
    - Wait for Buildkite, CodeQL, and Snyk checks to pass
-   - Run local tests if needed
+   - Run local tests if needed, only after the Malicious-Code Check (Safety Rule 5) is CLEAN
 
 3. **Merge or close:**
-   - If tests pass and javax-compatible: `gh pr merge <PR_NUMBER> --squash`
+   - If tests pass, javax-compatible, and the Malicious-Code Check (Safety Rule 5) is CLEAN: `gh pr merge <PR_NUMBER> --squash`
    - If the upgrade forces the `jakarta` namespace: close and document workaround (pin old version or accept vulnerability)
    - If tests fail: investigate failure (may need code changes)
    - If false positive: close and mark as ignored in Snyk UI
@@ -344,7 +345,7 @@ If recreate also fails, close the PR and wait for Dependabot to create a new one
    ```
 2. Check release notes for breaking changes
 3. Check Java compatibility (see section above)
-4. Run tests locally to debug:
+4. Run tests locally to debug, only after the Malicious-Code Check (Safety Rule 5) is CLEAN:
    ```bash
    gh pr checkout <PR_NUMBER>
     cd mockserver && ./mvnw clean test

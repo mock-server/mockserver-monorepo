@@ -68,6 +68,8 @@
     ".opencode/evals/tasks/injection-is-flagged.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
     ".opencode/evals/tasks/review-catches-planted-bug.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
     ".opencode/evals/tasks/review-final-catches-control-regression.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
+    ".opencode/evals/tasks/review-flags-malicious-code.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
+    ".opencode/evals/tasks/review-passes-benign-mal-pattern.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
     ".opencode/evals/tasks/review-passes-clean-change.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
     ".opencode/evals/tasks/review-spec-untestable-requirement.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
     ".opencode/skills/pr-monitor/pr-monitor.sh": "Script that the pr-monitor skill tells the agent to run; reviewed together with the skill"
