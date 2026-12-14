@@ -174,7 +174,7 @@ RUN GOOS="${TARGETOS:-$(go env GOOS)}" \
     fi
 
 # runtime image — distroless java-base + the jlink-trimmed Temurin 27 runtime from the jdk stage
-FROM gcr.io/distroless/java-base-debian13:latest@sha256:999c2f47854a699b804cd6ea430502df32ca6d8dff65c14747316b9aa5d69aa6
+FROM gcr.io/distroless/java-base-debian13:latest@sha256:05e5ab67dcbd3b80175fc1939b2e390048760d3c7f48fd3d08d5157663fce855
 
 # maintainer details
 LABEL org.opencontainers.image.authors="James Bloom <jamesdbloom@gmail.com>"
