@@ -319,7 +319,7 @@
             <dependency>
                 <groupId>org.apache.tomcat.embed</groupId>
                 <artifactId>tomcat-embed-core</artifactId>
-                <version>11.0.29</version>
+                <version>11.0.30</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.tomcat.embed</groupId>
@@ -602,7 +602,7 @@
             <dependency>
                 <groupId>com.nimbusds</groupId>
                 <artifactId>oauth2-oidc-sdk</artifactId>
-                <version>11.39</version>
+                <version>11.39.1</version>
                 <scope>test</scope>
             </dependency>
 
@@ -625,7 +625,7 @@
             <dependency>
                 <groupId>com.samskivert</groupId>
                 <artifactId>jmustache</artifactId>
-                <version>1.16</version>
+                <version>1.17</version>
             </dependency>
             <dependency>
                 <groupId>net.datafaker</groupId>
@@ -638,7 +638,7 @@
             <dependency>
                 <groupId>com.googlecode.libphonenumber</groupId>
                 <artifactId>libphonenumber</artifactId>
-                <version>9.0.44</version>
+                <version>9.0.45</version>
             </dependency>
 
             <!-- javascript (GraalVM polyglot) -->
@@ -843,7 +843,7 @@
             <dependency>
                 <groupId>io.github.classgraph</groupId>
                 <artifactId>classgraph</artifactId>
-                <version>5.0.2</version>
+                <version>5.0.3</version>
             </dependency>
 
             <!-- logging -->
