@@ -989,6 +989,31 @@ OPENCODE_HANDLED_KEYS = {"permission", "agent", "mcp", "plugin", "experimental",
                          "formatter", "lsp"}
 
 
+def check_opencode_profile(path, text, data, policy, findings):
+    """A model-routing profile loaded through OPENCODE_CONFIG. It may set only the keys in
+    the policy's opencode.profileAllowedKeys, only "model" on an agent, and only empty
+    provider entries, so it cannot change permissions, tools, prompts or model endpoints."""
+    opencode = policy.get("opencode", {})
+    unrecognised_keys(path, text, data, {"agent", "provider"}, opencode.get("profileAllowedKeys", {}),
+                      "the opencode profile", [], findings)
+    providers = data.get("provider", {})
+    unrecognised_keys(path, text, providers, set(providers) if isinstance(providers, dict) else set(), {},
+                      "provider", ['"provider"'], findings)
+    for name in sorted(providers) if isinstance(providers, dict) else []:
+        # A non-empty provider block can set baseURL, headers or options and so redirect model traffic.
+        if providers[name] != {}:
+            line, column = locate(text, '"provider"', '"%s"' % name)
+            findings.append(Finding("agent-config/permission-drift", path, line, column,
+                                    "Profile provider %s must be an empty object; options such as baseURL "
+                                    "redirect model traffic." % json_token(name), "profile-provider" + SEP + name))
+    agents = data.get("agent", {})
+    unrecognised_keys(path, text, agents, set(agents) if isinstance(agents, dict) else set(), {},
+                      "agent", ['"agent"'], findings)
+    for name in sorted(agents) if isinstance(agents, dict) else []:
+        unrecognised_keys(path, text, agents[name], {"model"}, {}, "profile agent.%s" % name,
+                          ['"agent"', '"%s"' % name], findings)
+
+
 def command_strings(node):
     """Every 'command' value found anywhere inside node, as a display string."""
     if isinstance(node, dict):
@@ -1641,6 +1666,8 @@ def claim(path, canonical, policy):
         return "devcontainer"
     if name in ("opencode.json", "opencode.jsonc"):
         return "opencode"
+    if reasoned(policy.get("opencode", {}).get("profiles", {}), path):
+        return "opencode-profile"
     if any(glob_match(g, path) for g in MCP_GLOBS):
         return "mcp"
     if path.lower().endswith(".md"):
@@ -1652,7 +1679,7 @@ def claim(path, canonical, policy):
     return None
 
 
-JSONC_KINDS = ("opencode", "vscode-settings", "code-workspace", "devcontainer")
+JSONC_KINDS = ("opencode", "opencode-profile", "vscode-settings", "code-workspace", "devcontainer")
 JSON_KINDS = ("claude-settings", "mcp") + JSONC_KINDS
 
 
@@ -1702,6 +1729,8 @@ def process_file(state, path, imports_only, discovered):
             check_claude_hooks(path, text, data, policy, findings)
         elif kind == "opencode":
             check_opencode(path, text, data, policy, findings)
+        elif kind == "opencode-profile":
+            check_opencode_profile(path, text, data, policy, findings)
         elif kind == "vscode-settings":
             check_vscode_block(path, canonical, text, data, "the settings file", [], policy, findings)
         elif kind == "code-workspace":
@@ -1715,7 +1744,8 @@ def process_file(state, path, imports_only, discovered):
             check_mcp(path, canonical, kind, text, data, policy, findings)
     if kind == "markdown":
         check_frontmatter(path, canonical, text, policy, findings)
-    for ref in references(path, text, data, kind == "opencode", path in state["follow_imports"]):
+    for ref in references(path, text, data, kind in ("opencode", "opencode-profile"),
+                          path in state["follow_imports"]):
         follow_reference(state, path, *ref)
 
 

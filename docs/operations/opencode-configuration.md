@@ -46,8 +46,8 @@ global instructions"]
 
 | # | Block | Location | Purpose |
 |---|-------|----------|---------|
-| 1 | [Config](#building-block-1-config) | `opencode.jsonc` | Root configuration: models, permissions, agent definitions |
-| 2 | [Model Strategy](#building-block-2-model-strategy) | `opencode.jsonc` (agent entries) | Right model for the right task |
+| 1 | [Config](#building-block-1-config) | `opencode.jsonc` | Root configuration: permissions, agent definitions (provider-neutral) |
+| 2 | [Model Strategy](#building-block-2-model-strategy) | `.opencode/profiles/*.jsonc` (opt-in) | Right model for the right task |
 | 3 | [Agents](#building-block-3-agents) | `.opencode/agents/*.md` | 12 specialist sub-agents with least-privilege access |
 | 4 | [Rules](#building-block-4-rules) | `.opencode/rules/*.md` | 25 guardrails always enforced |
 | 5 | [Skills](#building-block-5-skills) | `.opencode/skills/*/SKILL.md` | 18 reusable multi-step workflows |
@@ -72,11 +72,8 @@ The root configuration file `opencode.jsonc` controls the entire system. Every s
   // Enable /share command (manual only — no accidental sharing)
   "share": "manual",
 
-  // Start sessions in plan mode (read-only); Tab switches to build mode
-  "default_agent": "plan",
-
-  // Cheap model for titles, summaries, and compaction
-  "small_model": "openai/gpt-4o-mini",
+  // No provider, model or default agent is pinned: the shared config works with
+  // any provider. Model routing is an opt-in profile (see Building Block 2).
 
   // Global instructions loaded into every session
   "instructions": ["AGENTS.md"],
@@ -95,10 +92,10 @@ The root configuration file `opencode.jsonc` controls the entire system. Every s
     ]
   },
 
-  // Global permissions: allow bash, deny destructive git and rm
+  // Deny-only: destructive git and rm are blocked; everything else follows the
+  // contributor's own opencode permission settings
   "permission": {
     "bash": {
-      "*": "allow",
       "git push --force*": "deny",
       "git reset --hard*": "deny",
       "git clean -fd*": "deny",
@@ -110,7 +107,8 @@ The root configuration file `opencode.jsonc` controls the entire system. Every s
     }
   },
 
-  // 12 sub-agents defined (see Building Block 3)
+  // 12 sub-agents: description, temperature and tool restrictions only. Each
+  // prompt is `.opencode/agents/<name>.md`, which opencode loads by filename.
   "agent": { /* ... */ }
 }
 ```
@@ -119,7 +117,8 @@ The root configuration file `opencode.jsonc` controls the entire system. Every s
 
 | Setting | Value | Rationale |
 |---------|-------|-----------|
-| `default_agent: "plan"` | Start read-only | Prevents accidental modifications; forces deliberate switch to build mode |
+| No `provider`, `enabled_providers`, `small_model`, `default_agent` or agent `model` | Provider-neutral | Project config overrides global config, so pinning a provider here would break opencode for every contributor on another provider. Model routing lives in opt-in profiles; the agent-config scan rejects an agent `model` in `opencode.jsonc` |
+| Deny-only `permission.bash` | No `"*"` default, no `allow` entries | Project config overrides global config key by key, so any default or allow here would override what each contributor chose for themselves: `"*": "allow"` silently granted every command to anyone who cloned the repo. Whether other commands run or ask is the contributor's own opencode setting; the agent-config scan flags a new `allow` or `"*"` entry as drift |
 | `compaction.prune: true` | Auto-prune old context | MockServer's codebase is large; long investigation sessions would otherwise hit context limits |
 | `watcher.ignore` includes `**/target/**` | Skip Maven output | Module `target/` directories contain thousands of generated files |
 | `watcher.ignore` includes `**/_site/**` | Skip Jekyll output | Generated HTML should never be edited directly |
@@ -144,6 +143,8 @@ This file acts as the agent's "onboarding document" — everything a new enginee
 ---
 
 ## Building Block 2: Model Strategy
+
+**Model routing is opt-in.** `opencode.jsonc` pins no model, so without a profile every agent uses the model the session runs. Maintainers load the routing below with `OPENCODE_CONFIG=.opencode/profiles/openai.jsonc opencode --standalone` (for example from direnv or a shell alias). With opencode v2, a background service that is already running does not read `OPENCODE_CONFIG`, and the profile is then ignored without a warning: use `--standalone`, or set the variable where the service starts. `opencode debug config` shows whether the profile loaded. `OPENCODE_CONFIG` ranks below the project file, which is fine because the project file sets none of the profile's keys. A profile for another provider is a new file under `.opencode/profiles/` plus an entry in `opencode.profiles` in `scripts/security/agent-config-policy.json`.
 
 Different tasks have different cognitive demands *and* different needs for determinism. Because the orchestrator delegates almost all execution — implementation *and* investigation — to subagents (see `docs/operations/ai-sdlc-integration-spec.md` §5.5/§7 and `.opencode/rules/subagent-routing.md`), the per-agent configuration is **where inference cost and determinism are actually managed**. Three decision variables are set explicitly per agent — **model** (capability/cost), **temperature** (determinism vs creativity, opencode side), and **reasoning effort** (reasoning budget, Claude Code side) — and all are recorded so the routing is auditable (see §9). Agents are grouped into model tiers:
 
@@ -175,7 +176,7 @@ flowchart LR
     style Fast fill:#e8f8f0,stroke:#00a651
 ```
 
-| Tier | opencode (OpenAI) | Claude Code (Anthropic) | Agents | Rationale |
+| Tier | opencode (`openai.jsonc` profile) | Claude Code (Anthropic) | Agents | Rationale |
 |------|-------------------|--------------------------|--------|-----------|
 | **Reasoning** | `openai/gpt-5` | `claude-opus-5-5` + `effort: high` | review-final, security-auditor, debugger, implementer, pipeline-investigator | Highest-stakes reasoning — authoritative binding review, security audit, hard debugging, production code, and CI failure investigation |
 | **Standard** | `openai/gpt-4o` | `claude-sonnet-5` + `effort: medium` | simplifier, code-reviewer, docs-writer, taskify-agent, review-cheap | Strong analysis, refactoring, and writing at moderate cost and reasoning budget |
@@ -203,7 +204,7 @@ rather than a single pass — see `.opencode/rules/multi-pass-temperature.md`.
 
 ### Provider Strategy and Reviewer Independence
 
-opencode uses OpenAI models exclusively. Claude Code (`.claude/`) uses Anthropic models exclusively. Independence between the implementation and review agents rests on three mechanisms:
+With the `openai.jsonc` profile, opencode uses OpenAI models exclusively. Claude Code (`.claude/`) uses Anthropic models exclusively. Independence between the implementation and review agents rests on three mechanisms:
 
 1. **Fresh context** — the reviewer never sees the implementing agent's reasoning, only the diff. This is the primary mechanism and the one that does the most work in practice.
 2. **A distinct adversarial prompt** — `review-final` is a separate agent definition with its own review constitution, briefed to refute rather than to agree.
@@ -637,11 +638,13 @@ sequenceDiagram
 
 ```
 mockserver/
-├── opencode.jsonc                          # Root config (models, permissions, agents)
+├── opencode.jsonc                          # Root config (permissions, agents; provider-neutral)
 ├── AGENTS.md                               # Global instructions (loaded every session)
 └── .opencode/
     ├── .gitignore                           # Ignores node_modules, package.json, bun.lock
     ├── package-lock.json                    # Plugin dependency lock (@opencode-ai/plugin)
+    ├── profiles/                            # Opt-in model routing (OPENCODE_CONFIG)
+    │   └── openai.jsonc
     ├── agents/                              # 12 sub-agent prompt files
     │   ├── code-reviewer.md
     │   ├── council-seat.md
@@ -760,10 +763,10 @@ mockserver/
 
 When modifying the opencode configuration:
 
-- **Adding an agent**: Add the entry to `opencode.jsonc`, create the prompt file in `.opencode/agents/`, update the routing table in `AGENTS.md`, and update this document.
+- **Adding an agent**: Create the prompt file `.opencode/agents/<name>.md`, add an entry (description, temperature, tool restrictions) to `opencode.jsonc` under the same name, add its `model` to each profile in `.opencode/profiles/`, update the routing table in `AGENTS.md`, and update this document.
 - **Adding a skill**: Create the skill directory under `.opencode/skills/`, add a `SKILL.md`, optionally add templates. If the skill requires subagent routing, create a corresponding command file and add the conversational mapping in `.opencode/rules/subagent-routing.md`.
 - **Adding a rule**: Create the rule file in `.opencode/rules/`, then reference it from a reachable referrer (`AGENTS.md`, an agent/command/skill, or another reachable rule) so it loads on demand. Rules are **not** auto-loaded by filename — an unreferenced rule is inert, and `scripts/validate_opencode_config.sh` fails CI until it is wired in.
-- **Changing model assignments**: Update the `model` field in the agent's entry in `opencode.jsonc`. No other files need to change.
+- **Changing model assignments**: Update the agent's `model` in the profile under `.opencode/profiles/`. Never add `model` to `opencode.jsonc`: it must stay provider-neutral, and the agent-config scan rejects it.
 - **Adding a command**: Create a markdown file in `.opencode/commands/` with YAML frontmatter specifying the target agent.
 - **Adding a plugin**: Create the TypeScript file in `.opencode/plugins/` exporting a named `Plugin` — it is auto-discovered, with no registration in `opencode.jsonc`. Ensure `@opencode-ai/plugin` is a dependency of `.opencode/package.json`, creating that file if needed — it is gitignored, so a fresh clone has the tracked `package-lock.json` but no manifest. A plugin that gates `tool.execute.before` runs on **every** tool call, so it must be cheap and fail open.
-- **Validation**: Run `./scripts/validate_opencode_config.sh` to catch broken command→skill references, command→agent mismatches, subagent-routing drift, unreachable (orphaned) rules, and hardcoded infrastructure literals.
+- **Validation**: Run `./scripts/validate_opencode_config.sh` to catch broken command→skill references, command→agent mismatches, agents (in `opencode.jsonc` or a profile) without a prompt file, subagent-routing drift, unreachable (orphaned) rules, and hardcoded infrastructure literals.

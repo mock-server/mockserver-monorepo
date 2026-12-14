@@ -1,0 +1,28 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Opt-in OpenAI model routing for the agents in opencode.jsonc.
+  // Enable it with: OPENCODE_CONFIG=.opencode/profiles/openai.jsonc opencode --standalone
+  // (a running background service ignores OPENCODE_CONFIG). It ranks below the project
+  // opencode.jsonc, which sets none of these keys. The agent-config scan allows only
+  // the listed keys, empty providers and agent models, so no permission or tool change.
+  "default_agent": "plan",
+  "small_model": "openai/gpt-4o-mini",
+  "provider": {
+    "openai": {}
+  },
+  "enabled_providers": ["openai"],
+  "agent": {
+    "test-runner": { "model": "openai/gpt-4o-mini" },
+    "code-reviewer": { "model": "openai/gpt-4o" },
+    "security-auditor": { "model": "openai/gpt-5" },
+    "docs-writer": { "model": "openai/gpt-4o" },
+    "simplifier": { "model": "openai/gpt-4o" },
+    "implementer": { "model": "openai/gpt-5" },
+    "review-cheap": { "model": "openai/gpt-4o" },
+    "review-final": { "model": "openai/gpt-5" },
+    "debugger": { "model": "openai/gpt-5" },
+    "pipeline-investigator": { "model": "openai/gpt-5" },
+    "taskify-agent": { "model": "openai/gpt-4o" },
+    "council-seat": { "model": "openai/gpt-4o-mini" }
+  }
+}

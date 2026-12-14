@@ -10,13 +10,14 @@ command -v python3 >/dev/null 2>&1 || {
   exit 1
 }
 
-agent_skill_enabled() {
-  local agent_name="$1"
-  python3 - "$repo_root/opencode.jsonc" "$agent_name" <<'PY'
+# Query an opencode JSONC file: "names" lists its agent names; "skill <agent>" prints
+# whether that agent may use the skill tool.
+opencode_query() {
+  python3 - "$@" <<'PY'
 import json, sys
 
 path = sys.argv[1]
-agent = sys.argv[2]
+mode = sys.argv[2]
 text = open(path, encoding="utf-8").read()
 
 out = []
@@ -51,10 +52,21 @@ while i < len(text):
 
 text = "".join(out)
 config = json.loads(text)
-agent_cfg = config.get("agent", {}).get(agent, {})
-tools = agent_cfg.get("tools", {})
-print("true" if tools.get("skill", True) else "false")
+agents = config.get("agent", {})
+if mode == "names":
+    print("\n".join(agents))
+else:
+    tools = agents.get(sys.argv[3], {}).get("tools", {})
+    print("true" if tools.get("skill", True) else "false")
 PY
+}
+
+agent_skill_enabled() {
+  opencode_query "$repo_root/opencode.jsonc" skill "$1"
+}
+
+agent_names() {
+  opencode_query "$1" names
 }
 
 echo "[opencode] validating command -> skill references"
@@ -87,14 +99,24 @@ for command_file in "$repo_root"/.opencode/commands/*.md; do
 done
 
 echo "[opencode] validating agent prompt files exist"
-while IFS= read -r agent_prompt_path; do
-  [[ -z "$agent_prompt_path" ]] && continue
-  if [[ ! -f "$repo_root/$agent_prompt_path" ]]; then
-    echo "ERROR: missing agent prompt file '$agent_prompt_path'"
+# opencode takes each agent's prompt from .opencode/agents/<name>.md, so every agent
+# configured in opencode.jsonc or a profile needs that file, or it runs with no prompt.
+# opencode's built-in agents have no prompt file. A config that fails to parse is an error.
+builtin_agents=" build plan general explore compaction title summary "
+for config in "$repo_root/opencode.jsonc" "$repo_root"/.opencode/profiles/*.jsonc; do
+  if ! names="$(agent_names "$config")"; then
+    echo "ERROR: cannot read agents from ${config#$repo_root/}"
     errors=1
+    continue
   fi
-done < <(grep -Eo '"agent"[[:space:]]*:[[:space:]]*"\.opencode/agents/[a-z0-9-]+\.md"' "$repo_root/opencode.jsonc" \
-  | sed -E 's/.*"(\.opencode\/agents\/[a-z0-9-]+\.md)"/\1/')
+  while IFS= read -r agent_name; do
+    [[ -z "$agent_name" || "$builtin_agents" == *" $agent_name "* ]] && continue
+    if [[ ! -f "$repo_root/.opencode/agents/$agent_name.md" ]]; then
+      echo "ERROR: agent '$agent_name' in ${config#$repo_root/} has no prompt file .opencode/agents/$agent_name.md"
+      errors=1
+    fi
+  done <<< "$names"
+done
 
 echo "[opencode] validating subagent-routed skills"
 for command_file in "$repo_root"/.opencode/commands/*.md; do
