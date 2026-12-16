@@ -1,5 +1,6 @@
 package org.mockserver.serialization.model;
 
+import org.mockserver.llm.LlmCompletionGenerator;
 import org.mockserver.model.Completion;
 import org.mockserver.model.ObjectWithReflectiveEqualsHashCodeToString;
 import org.mockserver.model.ToolUse;
@@ -48,11 +49,13 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
     public CompletionDTO() {
     }
 
-    /** Rejects {@code generate} with an {@code outputSchema}: filler text is never valid JSON. */
+    /** Rejects {@code generate} with an {@code outputSchema} that has no string field able to hold filler text. */
     public Completion buildObject() {
-        if (generate != null && outputSchema != null && !outputSchema.trim().isEmpty()) {
-            throw new IllegalArgumentException("completion.generate cannot be combined with an outputSchema:"
-                + " generated text is plain filler, not a schema-valid JSON document");
+        if (generate != null && !LlmCompletionGenerator.supportsOutputSchema(outputSchema)) {
+            throw new IllegalArgumentException("completion.generate is incompatible with its outputSchema:"
+                + " generated output must be a schema-valid JSON document with at least one string field"
+                + " that accepts filler text (plain words separated by spaces, so no enum, format or restrictive pattern)"
+                + " at some length its minLength and maxLength allow");
         }
         return new Completion()
             .withText(text)

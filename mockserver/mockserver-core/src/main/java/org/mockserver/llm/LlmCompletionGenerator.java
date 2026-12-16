@@ -1,5 +1,7 @@
 package org.mockserver.llm;
 
+import org.mockserver.log.model.LogEntry;
+import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.Completion;
 import org.mockserver.model.CompletionGeneration;
 import org.mockserver.model.Delay;
@@ -7,20 +9,25 @@ import org.mockserver.model.LogNormal;
 import org.mockserver.model.StreamingPhysics;
 import org.mockserver.model.Ttft;
 import org.mockserver.model.Usage;
+import org.slf4j.event.Level;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
+import static org.mockserver.log.model.LogEntry.LogMessageType.WARN;
+
 /**
  * Generates a per-request {@link Completion} from a {@link CompletionGeneration}, so a
  * mock behaves like a model with variable output instead of returning a fixed fixture.
  *
  * <p>The result is self-consistent: the text is filler of exactly the sampled token
- * count, so {@code usage.outputTokens} matches it; {@code usage.inputTokens} is the
- * request's prompt estimate; and time-to-first-token grows with that estimate.
- * Sampling is seeded (see {@link #resolveSeed}), so the same seed gives the same output.
+ * count, so {@code usage.outputTokens} matches it; with an {@code outputSchema} it is
+ * instead a schema-valid JSON document of about that size (see
+ * {@link StructuredOutputTemplate}). {@code usage.inputTokens} is the request's prompt
+ * estimate, and time-to-first-token grows with it. Sampling is seeded (see
+ * {@link #resolveSeed}), so the same seed gives the same output.
  */
 public final class LlmCompletionGenerator {
 
@@ -48,7 +55,8 @@ public final class LlmCompletionGenerator {
         return kept.toArray(new String[0]);
     }
 
-    private static final int MAX_OUTPUT_TOKENS = 100_000;
+    static final int MAX_OUTPUT_TOKENS = 100_000;
+    private static final MockServerLogger LOGGER = new MockServerLogger(LlmCompletionGenerator.class);
 
     private LlmCompletionGenerator() {
         // utility class
@@ -74,13 +82,23 @@ public final class LlmCompletionGenerator {
         Integer outputTokens = sampleOutputTokens(generation.getOutputTokens(), random);
         Integer tokensPerSecond = sampleTokensPerSecond(generation.getTokensPerSecond(), random);
 
-        String text = fillerText(outputTokens, random);
+        String text;
+        int textTokens;
+        StructuredOutputTemplate template = StructuredOutputTemplate.forSchema(completion.getOutputSchema());
+        if (template != null) {
+            text = template.render(outputTokens, random);
+            textTokens = TokenCounter.estimateTokens(text);
+        } else {
+            warnIfOutputSchemaIgnored(completion.getOutputSchema());
+            text = fillerText(outputTokens, random);
+            textTokens = outputTokens;
+        }
 
         // without generate, the copy can never be generated again or serialised with it
         Completion generated = completion.mutableCopy()
             .withGenerate(null)
             .withText(text)
-            .withUsage(usageFor(completion, inputTokens, outputTokens));
+            .withUsage(usageFor(completion, inputTokens, textTokens));
 
         StreamingPhysics sampled = sampledPhysics(generation, tokensPerSecond, inputTokens, random,
             snapshotOf(completion.getStreamingPhysics()));
@@ -107,6 +125,28 @@ public final class LlmCompletionGenerator {
         }
         // the golden-ratio multiply spreads nearby seeds (1, 2, 3...) far apart
         return Long.rotateLeft(generation.getSeed() * 0x9E3779B97F4A7C15L, 31) ^ requestSeed;
+    }
+
+    /**
+     * Whether {@code generate} can produce text that conforms to {@code outputSchema}: true
+     * for a blank schema, or when a schema-valid JSON document has a string field that
+     * accepts free text, which generation pads to the sampled length.
+     */
+    public static boolean supportsOutputSchema(String outputSchema) {
+        return outputSchema == null || outputSchema.trim().isEmpty()
+            || StructuredOutputTemplate.forSchema(outputSchema) != null;
+    }
+
+    /** Only reachable for a Completion built in Java, which skips the check in CompletionDTO. */
+    private static void warnIfOutputSchemaIgnored(String outputSchema) {
+        if (outputSchema != null && !outputSchema.trim().isEmpty() && LOGGER.isEnabledForInstance(Level.WARN)) {
+            LOGGER.logEvent(new LogEntry()
+                .setType(WARN)
+                .setLogLevel(Level.WARN)
+                .setMessageFormat("completion.generate is serving plain filler text that does not match its outputSchema:{}"
+                    + "no string field in a schema-valid document accepts generated text")
+                .setArguments(outputSchema));
+        }
     }
 
     /** Sample the output length, between 1 and {@link #MAX_OUTPUT_TOKENS}; 1 without a distribution. */
