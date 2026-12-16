@@ -262,7 +262,7 @@ public class LlmCompletionGeneratorTest {
         assertThat(LlmCompletionGenerator.supportsOutputSchema(
             "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"},"
                 + "\"s\":{\"type\":\"string\",\"enum\":[\"a\"]}},\"required\":[\"n\",\"s\"]}"), is(false));
-        assertThat(LlmCompletionGenerator.supportsOutputSchema("{\"type\":\"string\",\"maxLength\":3}"), is(false));
+        assertThat(LlmCompletionGenerator.supportsOutputSchema("{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}"), is(false));
         assertThat(LlmCompletionGenerator.supportsOutputSchema(null), is(true));
         assertThat(LlmCompletionGenerator.supportsOutputSchema("  "), is(true));
     }

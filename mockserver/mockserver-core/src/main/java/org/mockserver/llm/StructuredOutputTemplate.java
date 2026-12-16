@@ -11,57 +11,50 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.SortedSet;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Generated text for a completion that declares both {@code generate} and an
  * {@code outputSchema}: a schema-valid JSON document whose size is set by padding
  * one of its string fields with filler words.
  *
- * <p>The JSON skeleton comes from {@link JsonSchemaResponseSynthesizer}. The padded
- * field is the first string in the skeleton (depth-first) that still validates when
- * it holds free text, so fields constrained by {@code enum}, {@code format},
- * {@code pattern} or a small {@code maxLength} are skipped. A schema with no such
- * field has no template, and the expectation is rejected when it is created.
+ * <p>The skeleton comes from {@link JsonSchemaResponseSynthesizer}. Each string in it is
+ * probed with filler of every length named by a {@code minLength}/{@code maxLength} in the
+ * schema, plus 1 and {@link #MAX_CHARS}, so the bounds of a length range are always probed
+ * exactly. The field accepting the longest text is padded, always kept within its range.
+ * A schema where no string accepts filler (e.g. {@code enum}, {@code pattern}) has no template.
  */
 final class StructuredOutputTemplate {
 
-    /** Words used to check a candidate field accepts free text of a realistic length. */
-    private static final int PROBE_WORDS = 64;
-
-    /** Bound on the per-schema cache; expectations rarely use more than a few schemas. */
+    // filler words are at most 5 letters plus a space, so the longest sampled output fits
+    private static final int MAX_CHARS = 6 * LlmCompletionGenerator.MAX_OUTPUT_TOKENS;
     private static final int CACHE_MAX = 64;
-
-    /** Compact (non-indented) writer, so the padding is the only part that grows. */
     private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private static final MockServerLogger LOGGER = new MockServerLogger(StructuredOutputTemplate.class);
-
-    /** Templates by schema string; an empty Optional records an incompatible schema. */
-    private static final Map<String, Optional<StructuredOutputTemplate>> CACHE =
-        Collections.synchronizedMap(new LinkedHashMap<String, Optional<StructuredOutputTemplate>>(16, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Optional<StructuredOutputTemplate>> eldest) {
-                return size() > CACHE_MAX;
-            }
-        });
+    // an empty Optional records an incompatible schema
+    private static final Map<String, Optional<StructuredOutputTemplate>> CACHE = new ConcurrentHashMap<>();
 
     private final JsonNode skeleton;
     private final JsonPointer paddedField;
-    /** Tokens the JSON around the padded field costs, so padding can hit a target total. */
+    private final int minChars;
+    private final int maxChars;
     private final int overheadTokens;
 
-    private StructuredOutputTemplate(JsonNode skeleton, JsonPointer paddedField) throws JsonProcessingException {
+    private StructuredOutputTemplate(JsonNode skeleton, JsonPointer paddedField, int minChars, int maxChars) {
         this.skeleton = skeleton;
         this.paddedField = paddedField;
-        this.overheadTokens = TokenCounter.estimateTokens(render("the")) - 1;
+        this.minChars = minChars;
+        this.maxChars = maxChars;
+        this.overheadTokens = TokenCounter.estimateTokens(render(skeleton, paddedField, "the")) - 1;
     }
 
     /**
@@ -72,8 +65,19 @@ final class StructuredOutputTemplate {
         if (schema == null || schema.trim().isEmpty()) {
             return null;
         }
-        // computeIfAbsent on a synchronizedMap locks the map, so each schema is built once
-        return CACHE.computeIfAbsent(schema, s -> Optional.ofNullable(build(s))).orElse(null);
+        Optional<StructuredOutputTemplate> cached = CACHE.get(schema);
+        if (cached == null) {
+            // built without holding a lock: a concurrent duplicate build is deterministic, so harmless
+            cached = Optional.ofNullable(build(schema));
+            if (CACHE.size() >= CACHE_MAX) {
+                Iterator<String> keys = CACHE.keySet().iterator();
+                if (keys.hasNext()) {
+                    CACHE.remove(keys.next());
+                }
+            }
+            CACHE.put(schema, cached);
+        }
+        return cached.orElse(null);
     }
 
     private static StructuredOutputTemplate build(String schema) {
@@ -84,24 +88,84 @@ final class StructuredOutputTemplate {
             }
             JsonNode skeleton = MAPPER.readTree(synthesized);
             JsonSchemaValidator validator = new JsonSchemaValidator(LOGGER, schema);
-            String probe = LlmCompletionGenerator.fillerText(PROBE_WORDS, new Random(0));
-            List<JsonPointer> candidates = new ArrayList<>();
-            collectStringFields(skeleton, JsonPointer.empty(), candidates);
-            for (JsonPointer candidate : candidates) {
-                StructuredOutputTemplate template = new StructuredOutputTemplate(skeleton, candidate);
-                String error = validator.isValid(template.render(probe), false);
-                if (error == null || error.isEmpty()) {
-                    return template;
+            List<String[]> probes = new ArrayList<>();
+            for (int length : probeLengths(MAPPER.readTree(schema))) {
+                probes.add(distinctProbes(length));
+            }
+            List<JsonPointer> fields = new ArrayList<>();
+            collectStringFields(skeleton, JsonPointer.empty(), fields);
+            StructuredOutputTemplate best = null;
+            for (JsonPointer field : fields) {
+                int min = 0;
+                int max = 0;
+                // probes are in ascending length order
+                for (String[] probesOfOneLength : probes) {
+                    if (allValid(validator, skeleton, field, probesOfOneLength)) {
+                        int length = probesOfOneLength[0].length();
+                        min = min == 0 ? length : min;
+                        max = length;
+                    }
+                }
+                if (max > 0 && (best == null || max > best.maxChars)) {
+                    best = new StructuredOutputTemplate(skeleton, field, min, max);
                 }
             }
-            return null;
-        } catch (Throwable throwable) {
+            return best;
+        } catch (Exception e) {
             // an unusable schema (malformed, unresolvable $ref, ...) is simply incompatible
             return null;
         }
     }
 
-    /** Collects the JSON pointer of every string value in {@code node}, depth-first. */
+    /**
+     * Two different filler strings of exactly {@code length} characters: a field accepting
+     * both accepts filler content in general, not just one value such as an enum's "a".
+     */
+    private static String[] distinctProbes(int length) {
+        String first = fillerWithin(length / 2 + 1, length, length, new Random(0));
+        String second = first;
+        for (long seed = 1; second.equals(first); seed++) {
+            second = fillerWithin(length / 2 + 1, length, length, new Random(seed));
+        }
+        return new String[]{first, second};
+    }
+
+    private static boolean allValid(JsonSchemaValidator validator, JsonNode skeleton, JsonPointer field, String[] values) {
+        for (String value : values) {
+            String error = validator.isValid(render(skeleton, field, value), false);
+            if (error != null && !error.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 1, {@link #MAX_CHARS} and every numeric minLength/maxLength in the schema, clamped to that range. */
+    private static SortedSet<Integer> probeLengths(JsonNode schema) {
+        SortedSet<Integer> lengths = new TreeSet<>();
+        lengths.add(1);
+        lengths.add(MAX_CHARS);
+        collectLengthKeywords(schema, lengths);
+        return lengths;
+    }
+
+    private static void collectLengthKeywords(JsonNode node, SortedSet<Integer> out) {
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                boolean lengthKeyword = "minLength".equals(field.getKey()) || "maxLength".equals(field.getKey());
+                if (lengthKeyword && field.getValue().isNumber()) {
+                    out.add((int) Math.max(1, Math.min(MAX_CHARS, field.getValue().asLong())));
+                } else {
+                    collectLengthKeywords(field.getValue(), out);
+                }
+            }
+        } else if (node.isArray()) {
+            node.forEach(element -> collectLengthKeywords(element, out));
+        }
+    }
+
     private static void collectStringFields(JsonNode node, JsonPointer at, List<JsonPointer> out) {
         if (node.isTextual()) {
             out.add(at);
@@ -119,27 +183,44 @@ final class StructuredOutputTemplate {
     }
 
     /**
-     * A schema-valid document of roughly {@code targetTokens} tokens. When the JSON
-     * around the padded field already exceeds the target, the field holds one word.
+     * A schema-valid document of roughly {@code targetTokens} tokens; fewer or more when
+     * the padded field's length range cannot hold that many.
      */
-    String render(int targetTokens, Random random) throws JsonProcessingException {
+    String render(int targetTokens, Random random) {
         int words = Math.max(1, targetTokens - overheadTokens);
-        return render(LlmCompletionGenerator.fillerText(words, random));
+        return render(skeleton, paddedField, fillerWithin(words, minChars, maxChars, random));
     }
 
-    /** The skeleton with the padded field set to {@code value}, as compact JSON. */
-    private String render(String value) throws JsonProcessingException {
-        if (paddedField.matches()) {
-            // the whole document is a string
-            return MAPPER.writeValueAsString(TextNode.valueOf(value));
+    /** {@code words} filler words, extended or cut so the length is within {@code [minChars, maxChars]}. */
+    static String fillerWithin(int words, int minChars, int maxChars, Random random) {
+        StringBuilder text = new StringBuilder(LlmCompletionGenerator.fillerText(Math.max(1, words), random));
+        while (text.length() < minChars) {
+            text.append(' ').append(LlmCompletionGenerator.fillerText(1, random));
         }
-        JsonNode copy = skeleton.deepCopy();
-        JsonNode parent = copy.at(paddedField.head());
-        if (parent instanceof ObjectNode) {
-            ((ObjectNode) parent).put(paddedField.last().getMatchingProperty(), value);
-        } else {
-            ((ArrayNode) parent).set(paddedField.last().getMatchingIndex(), TextNode.valueOf(value));
+        if (text.length() > maxChars) {
+            int lastSpace = text.lastIndexOf(" ", maxChars);
+            // cut at a word boundary when that stays in range, otherwise mid-word
+            text.setLength(lastSpace >= minChars ? lastSpace : maxChars);
         }
-        return MAPPER.writeValueAsString(copy);
+        return text.toString();
+    }
+
+    private static String render(JsonNode skeleton, JsonPointer field, String value) {
+        try {
+            if (field.matches()) {
+                // the whole document is a string
+                return MAPPER.writeValueAsString(TextNode.valueOf(value));
+            }
+            JsonNode copy = skeleton.deepCopy();
+            JsonNode parent = copy.at(field.head());
+            if (parent instanceof ObjectNode) {
+                ((ObjectNode) parent).put(field.last().getMatchingProperty(), value);
+            } else {
+                ((ArrayNode) parent).set(field.last().getMatchingIndex(), TextNode.valueOf(value));
+            }
+            return MAPPER.writeValueAsString(copy);
+        } catch (JsonProcessingException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }

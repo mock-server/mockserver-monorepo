@@ -1484,7 +1484,7 @@
                 "outputTokens": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "Output length distribution (log-normal). Each request samples a token count, and filler text of exactly that many tokens is generated, so the reported usage.outputTokens equals the actual text length.",
+                  "description": "Output length distribution (log-normal). Each request samples a token count, and filler text of exactly that many tokens is generated, so the reported usage.outputTokens equals the actual text length. With an outputSchema, the text is instead a schema-valid JSON document of about that many tokens, kept within the padded string field's minLength/maxLength, and usage.outputTokens is the document's measured size.",
                   "properties": {
                     "median": {
                       "type": "number",
