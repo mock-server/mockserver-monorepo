@@ -49,12 +49,13 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
     public CompletionDTO() {
     }
 
-    /** Rejects {@code generate} with an {@code outputSchema} that has no string field able to hold free text. */
+    /** Rejects {@code generate} with an {@code outputSchema} that has no string field able to hold filler text. */
     public Completion buildObject() {
         if (generate != null && !LlmCompletionGenerator.supportsOutputSchema(outputSchema)) {
             throw new IllegalArgumentException("completion.generate is incompatible with its outputSchema:"
                 + " generated output must be a schema-valid JSON document with at least one string field"
-                + " that accepts free text (no enum, format, pattern or small maxLength) to carry the generated tokens");
+                + " that accepts filler text (plain words separated by spaces, so no enum, format or restrictive pattern)"
+                + " at some length its minLength and maxLength allow");
         }
         return new Completion()
             .withText(text)

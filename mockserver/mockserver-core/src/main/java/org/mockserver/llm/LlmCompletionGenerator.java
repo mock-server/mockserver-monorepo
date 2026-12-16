@@ -1,5 +1,7 @@
 package org.mockserver.llm;
 
+import org.mockserver.log.model.LogEntry;
+import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.Completion;
 import org.mockserver.model.CompletionGeneration;
 import org.mockserver.model.Delay;
@@ -7,11 +9,14 @@ import org.mockserver.model.LogNormal;
 import org.mockserver.model.StreamingPhysics;
 import org.mockserver.model.Ttft;
 import org.mockserver.model.Usage;
+import org.slf4j.event.Level;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
+
+import static org.mockserver.log.model.LogEntry.LogMessageType.WARN;
 
 /**
  * Generates a per-request {@link Completion} from a {@link CompletionGeneration}, so a
@@ -50,7 +55,8 @@ public final class LlmCompletionGenerator {
         return kept.toArray(new String[0]);
     }
 
-    private static final int MAX_OUTPUT_TOKENS = 100_000;
+    static final int MAX_OUTPUT_TOKENS = 100_000;
+    private static final MockServerLogger LOGGER = new MockServerLogger(LlmCompletionGenerator.class);
 
     private LlmCompletionGenerator() {
         // utility class
@@ -76,19 +82,16 @@ public final class LlmCompletionGenerator {
         Integer outputTokens = sampleOutputTokens(generation.getOutputTokens(), random);
         Integer tokensPerSecond = sampleTokensPerSecond(generation.getTokensPerSecond(), random);
 
-        String text = null;
-        int textTokens = outputTokens;
+        String text;
+        int textTokens;
         StructuredOutputTemplate template = StructuredOutputTemplate.forSchema(completion.getOutputSchema());
         if (template != null) {
-            try {
-                text = template.render(outputTokens, random);
-                textTokens = TokenCounter.estimateTokens(text);
-            } catch (Exception e) {
-                // text stays null: fall back to plain filler; outputSchema validation reports the mismatch
-            }
-        }
-        if (text == null) {
+            text = template.render(outputTokens, random);
+            textTokens = TokenCounter.estimateTokens(text);
+        } else {
+            warnIfOutputSchemaIgnored(completion.getOutputSchema());
             text = fillerText(outputTokens, random);
+            textTokens = outputTokens;
         }
 
         // without generate, the copy can never be generated again or serialised with it
@@ -132,6 +135,18 @@ public final class LlmCompletionGenerator {
     public static boolean supportsOutputSchema(String outputSchema) {
         return outputSchema == null || outputSchema.trim().isEmpty()
             || StructuredOutputTemplate.forSchema(outputSchema) != null;
+    }
+
+    /** Only reachable for a Completion built in Java, which skips the check in CompletionDTO. */
+    private static void warnIfOutputSchemaIgnored(String outputSchema) {
+        if (outputSchema != null && !outputSchema.trim().isEmpty() && LOGGER.isEnabledForInstance(Level.WARN)) {
+            LOGGER.logEvent(new LogEntry()
+                .setType(WARN)
+                .setLogLevel(Level.WARN)
+                .setMessageFormat("completion.generate is serving plain filler text that does not match its outputSchema:{}"
+                    + "no string field in a schema-valid document accepts generated text")
+                .setArguments(outputSchema));
+        }
     }
 
     /** Sample the output length, between 1 and {@link #MAX_OUTPUT_TOKENS}; 1 without a distribution. */
