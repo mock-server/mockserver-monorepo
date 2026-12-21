@@ -9,6 +9,7 @@ import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.socksx.v4.Socks4ServerDecoder;
 import io.netty.handler.codec.socksx.v5.Socks5CommandRequestDecoder;
 import org.mockserver.codec.BoundedZstdHttpContentDecompressor;
+import org.mockserver.codec.Http1PipeliningGate;
 import org.mockserver.codec.HttpChunkLineLimiter;
 import org.mockserver.codec.HttpLineEndSplitGuard;
 import org.mockserver.codec.HttpObjectAggregators;
@@ -574,6 +575,9 @@ public abstract class RelayConnectHandler<T> extends SimpleChannelInboundHandler
                 // a tunnel with a request being uploaded or a response still being relayed is not idle
                 pipelineToProxyClient.addLast(HttpExchangeTracker.INSTANCE);
             }
+            // as on a direct connection: the aggregator answers some requests itself (a 100, or a 417 or 413 for an
+            // Expect header, which closes), and that must not overtake an earlier request's response on the loopback
+            pipelineToProxyClient.addLast(new Http1PipeliningGate(configuration, server.getHeldRequestAccounting(), mockServerLogger));
             pipelineToProxyClient.addLast(HttpObjectAggregators.httpObjectAggregator(configuration.maxRequestBodySize()));
         }
 

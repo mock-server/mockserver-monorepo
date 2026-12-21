@@ -53,6 +53,21 @@ public final class PipelinedHttp1Client implements AutoCloseable {
         Socket plain = new Socket();
         plain.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
         plain.setTcpNoDelay(true);
+        return overTls(plain, port, sslContext);
+    }
+
+    /**
+     * Starts TLS on this connection, for example inside a {@code CONNECT} tunnel once its {@code 200} has been read;
+     * nothing may have been sent after that response. This client must not be used afterwards.
+     */
+    public PipelinedHttp1Client startTls(SSLContext sslContext) throws IOException {
+        if (in.available() > 0) {
+            throw new IOException("bytes were received before TLS started");
+        }
+        return overTls(socket, socket.getPort(), sslContext);
+    }
+
+    private static PipelinedHttp1Client overTls(Socket plain, int port, SSLContext sslContext) throws IOException {
         SSLSocket tls = (SSLSocket) sslContext.getSocketFactory().createSocket(plain, "localhost", port, true);
         // a raw SSLSocket skips hostname verification unless asked, so check the certificate names localhost
         SSLParameters sslParameters = tls.getSSLParameters();
