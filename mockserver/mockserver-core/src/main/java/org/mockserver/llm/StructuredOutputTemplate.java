@@ -31,7 +31,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
 /**
  * Generated text for a completion that declares both {@code generate} and an
@@ -40,8 +39,9 @@ import java.util.regex.Pattern;
  *
  * <p>Built once when the expectation is created ({@link #forSchema}) and kept on its
  * {@link org.mockserver.model.Completion}. The schema must be self-contained: only local
- * {@code #/...} references, which are inlined before the skeleton is synthesized, so building
- * a template never reads a file, the classpath or the network. A string field is padded only
+ * {@code #/...} references, which are inlined before the skeleton is synthesized, and a
+ * {@code $schema}, if any, from a fixed list of standard meta-schemas, so building a template
+ * never reads a file, the classpath or the network. A string field is padded only
  * when its own subschema limits it by {@code type}, {@code minLength} and {@code maxLength}
  * alone and no enclosing schema constrains it conditionally; its length range comes from those
  * keywords. The chosen field is then checked against the full schema at both ends of its range.
@@ -63,7 +63,7 @@ public final class StructuredOutputTemplate {
     private static final MockServerLogger LOGGER = new MockServerLogger(StructuredOutputTemplate.class);
     private static final LRUCache<String, Built> CACHE = new LRUCache<>(LOGGER, 64, TimeUnit.HOURS.toMillis(1));
 
-    private static final Pattern JSON_SCHEMA_ORG = Pattern.compile("^https?://json-schema\\.org/.*");
+    private static final Set<String> META_SCHEMAS = metaSchemas();
     private static final Set<String> REF_KEYWORDS = new HashSet<>(Arrays.asList("$ref", "$dynamicRef", "$recursiveRef"));
     private static final Set<String> DATA_KEYWORDS = new HashSet<>(Arrays.asList("const", "enum", "default", "examples", "example"));
     private static final Set<String> PADDABLE_KEYWORDS = new HashSet<>(Arrays.asList(
@@ -76,6 +76,18 @@ public final class StructuredOutputTemplate {
     private static final List<String> CONDITIONALS = Arrays.asList("anyOf", "oneOf", "not", "if", "then", "else");
     private static final Set<String> NAME_MAPS = new HashSet<>(Arrays.asList(
         "properties", "patternProperties", "$defs", "definitions", "dependentSchemas"));
+    private static final Set<String> STRING_KEYWORDS = new HashSet<>(Arrays.asList("$ref", "$dynamicRef", "$recursiveRef", "$id", "$schema"));
+
+    private static Set<String> metaSchemas() {
+        Set<String> metaSchemas = new HashSet<>();
+        for (String scheme : new String[]{"http", "https"}) {
+            for (String path : new String[]{"draft-03/schema", "draft-04/schema", "draft-06/schema", "draft-07/schema",
+                "draft/2019-09/schema", "draft/2020-12/schema"}) {
+                metaSchemas.add(scheme + "://json-schema.org/" + path);
+            }
+        }
+        return metaSchemas;
+    }
 
     private final JsonNode skeleton;
     private final JsonPointer paddedField;
@@ -121,7 +133,7 @@ public final class StructuredOutputTemplate {
 
     /** Test seam: forget every cached template. */
     static void clearCache() {
-        LRUCache.clearAllCaches();
+        CACHE.deleteIf(schema -> true);
     }
 
     /** No usable skeleton could be synthesized, as opposed to a skeleton with no paddable field. */
@@ -253,6 +265,11 @@ public final class StructuredOutputTemplate {
             JsonNode value = entry.getValue();
             if (names) {
                 checkSelfContained(value, draft4, inData, false);
+            } else if (!inData && STRING_KEYWORDS.contains(key) && !value.isTextual()) {
+                throw new IllegalArgumentException(key + " must be a string, but is " + value.getNodeType().toString().toLowerCase());
+            } else if (!inData && "minLength".equals(key) && value.isNumber() && value.asDouble() > MAX_CHARS) {
+                throw new IllegalArgumentException("minLength " + value.asText() + " is above the longest text that can be generated ("
+                    + MAX_CHARS + " characters)");
             } else if (value.isTextual()) {
                 String text = value.textValue();
                 if (REF_KEYWORDS.contains(key)) {
@@ -260,9 +277,9 @@ public final class StructuredOutputTemplate {
                 } else if (("$id".equals(key) || (draft4 && !inData && "id".equals(key))) && !text.startsWith("#")) {
                     throw new IllegalArgumentException("outputSchema must be self-contained, but " + key + " \"" + text
                         + "\" is not a local #fragment");
-                } else if ("$schema".equals(key) && !JSON_SCHEMA_ORG.matcher(text).matches()) {
+                } else if ("$schema".equals(key) && !META_SCHEMAS.contains(text.endsWith("#") ? text.substring(0, text.length() - 1) : text)) {
                     throw new IllegalArgumentException("outputSchema must be self-contained, but $schema \"" + text
-                        + "\" is not a standard json-schema.org meta-schema");
+                        + "\" is not a supported meta-schema");
                 }
             } else {
                 if (!inData && "discriminator".equals(key)) {
@@ -291,9 +308,9 @@ public final class StructuredOutputTemplate {
      * A copy of {@code root} with every local {@code $ref} replaced by its target, so synthesis
      * resolves nothing itself. A reference with sibling keywords becomes an {@code allOf} of both.
      */
-    private static JsonNode inlineLocalRefs(JsonNode root) {
+    static JsonNode inlineLocalRefs(JsonNode root) {
         int[] budget = {MAX_SCHEMA_NODES};
-        JsonNode inlined = inline(root, root, new ArrayDeque<>(), budget);
+        JsonNode inlined = inline(root, root, new ArrayDeque<>(), budget, false);
         if (inlined.isObject()) {
             ((ObjectNode) inlined).remove("$defs");
             ((ObjectNode) inlined).remove("definitions");
@@ -301,23 +318,28 @@ public final class StructuredOutputTemplate {
         return inlined;
     }
 
-    private static JsonNode inline(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget) {
+    /** As {@link #checkSelfContained}, {@code names} marks a properties-style map, whose keys are not keywords. */
+    private static JsonNode inline(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget, boolean names) {
         if (--budget[0] < 0) {
             throw new IllegalArgumentException("it is larger than " + MAX_SCHEMA_NODES + " nodes once its $refs are expanded");
         }
         if (node.isArray()) {
             ArrayNode copy = MAPPER.createArrayNode();
             for (JsonNode element : node) {
-                copy.add(inline(element, root, resolving, budget));
+                copy.add(inline(element, root, resolving, budget, false));
             }
             return copy;
         }
         if (!node.isObject()) {
             return node;
         }
-        JsonNode ref = node.get("$ref");
+        JsonNode ref = names ? null : node.get("$ref");
         if (ref != null && ref.isTextual()) {
             String reference = ref.textValue();
+            if (!reference.startsWith("#")) {
+                throw new IllegalArgumentException("outputSchema must be self-contained, but $ref \"" + reference
+                    + "\" is not a local #fragment");
+            }
             if (resolving.contains(reference)) {
                 throw new IllegalArgumentException("$ref \"" + reference + "\" is recursive, which is not supported");
             }
@@ -326,12 +348,12 @@ public final class StructuredOutputTemplate {
                 throw new IllegalArgumentException("$ref \"" + reference + "\" does not resolve within outputSchema");
             }
             resolving.push(reference);
-            JsonNode resolved = inline(target, root, resolving, budget);
+            JsonNode resolved = inline(target, root, resolving, budget, false);
             resolving.pop();
             if (node.size() == 1) {
                 return resolved;
             }
-            ObjectNode siblings = (ObjectNode) inlineFields(node, root, resolving, budget);
+            ObjectNode siblings = (ObjectNode) inlineFields(node, root, resolving, budget, false);
             siblings.remove("$ref");
             ArrayNode allOf = siblings.has("allOf") && siblings.get("allOf").isArray()
                 ? (ArrayNode) siblings.get("allOf")
@@ -339,17 +361,23 @@ public final class StructuredOutputTemplate {
             allOf.add(resolved);
             return siblings;
         }
-        return inlineFields(node, root, resolving, budget);
+        return inlineFields(node, root, resolving, budget, names);
     }
 
-    private static JsonNode inlineFields(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget) {
+    private static JsonNode inlineFields(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget, boolean names) {
         ObjectNode copy = MAPPER.createObjectNode();
         Iterator<Map.Entry<String, JsonNode>> entries = node.fields();
         while (entries.hasNext()) {
             Map.Entry<String, JsonNode> entry = entries.next();
-            copy.set(entry.getKey(), "$ref".equals(entry.getKey())
-                ? entry.getValue()
-                : inline(entry.getValue(), root, resolving, budget));
+            String key = entry.getKey();
+            JsonNode value = entry.getValue();
+            if (names) {
+                copy.set(key, inline(value, root, resolving, budget, false));
+            } else if ("$ref".equals(key) || DATA_KEYWORDS.contains(key)) {
+                copy.set(key, value);
+            } else {
+                copy.set(key, inline(value, root, resolving, budget, NAME_MAPS.contains(key) && value.isObject()));
+            }
         }
         return copy;
     }
@@ -529,6 +557,9 @@ public final class StructuredOutputTemplate {
     private static String enclosingObstacle(JsonNode enclosing, String property) {
         if (!enclosing.isObject()) {
             return null;
+        }
+        if (property != null && property.equals(enclosing.path("discriminator").path("propertyName").asText(null))) {
+            return "discriminator";
         }
         for (String keyword : ENCLOSING_CONSTRAINTS) {
             if (enclosing.has(keyword) && !("uniqueItems".equals(keyword) && !enclosing.get(keyword).asBoolean())) {

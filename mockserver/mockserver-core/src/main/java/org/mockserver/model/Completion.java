@@ -162,6 +162,10 @@ public class Completion extends ObjectWithJsonToString {
      * returns exactly as configured while malformed structured-output fixtures are surfaced.
      */
     public Completion withOutputSchema(String outputSchema) {
+        if (!Objects.equals(this.outputSchema, outputSchema)) {
+            // a template built from the previous schema no longer applies
+            this.structuredOutputTemplate = null;
+        }
         this.outputSchema = outputSchema;
         this.hashCode = 0;
         return this;

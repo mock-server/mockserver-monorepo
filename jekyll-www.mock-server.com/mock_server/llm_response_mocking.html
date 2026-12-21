@@ -834,7 +834,9 @@ data: [DONE]</code></pre>
     <span class="inline_code">const</span> or an <span class="inline_code">anyOf</span>/<span class="inline_code">oneOf</span>
     over their length keep a generated example value instead. The schema must also be self-contained: a
     <span class="inline_code">$ref</span> may only point inside it (for example
-    <span class="inline_code">#/$defs/answer</span>), never to a file, the classpath or a URL. An expectation whose
+    <span class="inline_code">#/$defs/answer</span>), never to a file, the classpath or a URL, and a
+    <span class="inline_code">$schema</span>, if given, must be a standard meta-schema such as
+    <span class="inline_code">https://json-schema.org/draft/2020-12/schema</span>. An expectation whose
     schema breaks these rules, or has no string field that can carry generated text, is rejected when it is created,
     with a message naming the reason.
     Chaos injection still takes priority: when a chaos profile fires, the error response replaces the generated

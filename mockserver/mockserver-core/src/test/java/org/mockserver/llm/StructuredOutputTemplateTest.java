@@ -3,16 +3,24 @@ package org.mockserver.llm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
+import org.mockserver.cache.LRUCache;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.Completion;
 import org.mockserver.model.CompletionGeneration;
 import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.Random;
+import java.util.concurrent.Callable;
 import java.util.regex.Pattern;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -21,6 +29,7 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
@@ -61,6 +70,40 @@ public class StructuredOutputTemplateTest {
 
     private static String rejection(String schema) {
         return assertThrows(IllegalArgumentException.class, () -> StructuredOutputTemplate.forSchema(schema, null)).getMessage();
+    }
+
+    /** Records every resource name looked up through the thread context class loader while {@code action} runs. */
+    private static List<String> resourcesReadDuring(Callable<?> action) throws Exception {
+        List<String> names = Collections.synchronizedList(new ArrayList<>());
+        Thread thread = Thread.currentThread();
+        ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(new ClassLoader(original) {
+            @Override
+            public URL getResource(String name) {
+                names.add(name);
+                return super.getResource(name);
+            }
+
+            @Override
+            public Enumeration<URL> getResources(String name) throws IOException {
+                names.add(name);
+                return super.getResources(name);
+            }
+        });
+        try {
+            action.call();
+        } catch (IllegalArgumentException expected) {
+            // a rejection; the caller checks what was read
+        } finally {
+            thread.setContextClassLoader(original);
+        }
+        return names;
+    }
+
+    private static boolean anyContains(List<String> names, String fragment) {
+        synchronized (names) {
+            return names.stream().anyMatch(name -> name.contains(fragment));
+        }
     }
 
     // --- outputSchema must be self-contained ---
@@ -111,6 +154,88 @@ public class StructuredOutputTemplateTest {
         for (String path : new String[]{"org/mockserver/model/schema/body.json", "schema.json", "  answer.json  "}) {
             assertThat(path, rejection(path), containsString("is not well-formed JSON"));
         }
+    }
+
+    @Test
+    public void shouldRejectMetaSchemaOutsideTheStandardListWithoutReadingIt() throws Exception {
+        String[] metaSchemas = {
+            "https://json-schema.org/org/mockserver/model/schema/body.json",
+            "http://json-schema.org/META-INF/MANIFEST.MF",
+            "https://json-schema.org/draft-07/schema/../../org/mockserver/model/schema/body.json",
+            "https://json-schema.org/draft-07/schema##"
+        };
+        for (String metaSchema : metaSchemas) {
+            String schema = "{\"$schema\":\"" + metaSchema + "\"," + answerSchema("").substring(1);
+            StructuredOutputTemplate.clearCache();
+            List<String> read = resourcesReadDuring(() -> StructuredOutputTemplate.forSchema(schema, null));
+
+            assertThat(metaSchema, rejection(schema), containsString("outputSchema must be self-contained, but $schema \"" + metaSchema
+                + "\" is not a supported meta-schema"));
+            assertThat(metaSchema, anyContains(read, "body.json") || anyContains(read, "MANIFEST.MF"), is(false));
+        }
+    }
+
+    @Test
+    public void shouldDetectAMetaSchemaReadThroughTheContextClassLoader() throws Exception {
+        // shows the recording loader sees the reads the rejection above prevents
+        String schema = "{\"$schema\":\"https://json-schema.org/org/mockserver/model/schema/body.json\",\"type\":\"string\"}";
+        List<String> read = resourcesReadDuring(() -> new JsonSchemaValidator(new MockServerLogger(), schema, MAPPER.readTree(schema)).isValid("\"a\"", false));
+
+        assertThat(anyContains(read, "org/mockserver/model/schema/body.json"), is(true));
+    }
+
+    @Test
+    public void shouldAcceptEveryStandardMetaSchema() {
+        for (String scheme : new String[]{"http", "https"}) {
+            for (String path : new String[]{"draft-04/schema", "draft-06/schema", "draft-07/schema", "draft/2019-09/schema", "draft/2020-12/schema"}) {
+                for (String suffix : new String[]{"", "#"}) {
+                    String metaSchema = scheme + "://json-schema.org/" + path + suffix;
+                    String schema = "{\"$schema\":\"" + metaSchema + "\"," + answerSchema(",\"maxLength\":50").substring(1);
+                    assertThat(metaSchema, StructuredOutputTemplate.forSchema(schema, null).paddedField(), is("/answer"));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void shouldRejectKeywordsThatMustBeStrings() {
+        for (String keyword : new String[]{"$ref", "$dynamicRef", "$recursiveRef", "$id", "$schema"}) {
+            assertThat(keyword, rejection("{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\",\"" + keyword + "\":{\"a\":1}}}}"),
+                containsString(keyword + " must be a string, but is object"));
+            assertThat(keyword, rejection("{\"" + keyword + "\":7," + answerSchema("").substring(1)), containsString(keyword + " must be a string, but is number"));
+        }
+    }
+
+    @Test
+    public void shouldRejectMinLengthAboveTheLongestGeneratableText() {
+        assertThat(rejection(answerSchema(",\"minLength\":2000000000")), containsString("minLength 2000000000 is above the longest text that can be generated"));
+        assertThat(rejection("{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"},"
+            + "\"other\":{\"type\":\"string\",\"minLength\":1e12}}}"), containsString("is above the longest text that can be generated"));
+    }
+
+    @Test
+    public void shouldOnlyResolveRefsInSchemaPositions() throws Exception {
+        // under properties "$ref" is a property name, and under const, enum or examples it is instance data
+        JsonNode schema = MAPPER.readTree("{\"$defs\":{\"a\":{\"type\":\"integer\"}},\"type\":\"object\",\"properties\":{"
+            + "\"$ref\":\"./$defs/a\","
+            + "\"answer\":{\"type\":\"string\",\"examples\":[{\"$ref\":\"#/$defs/a\"}]},"
+            + "\"fixed\":{\"const\":{\"$ref\":\"#/$defs/a\"},\"enum\":[{\"$ref\":\"#/$defs/a\"}]},"
+            + "\"count\":{\"$ref\":\"#/$defs/a\"}}}");
+
+        JsonNode properties = StructuredOutputTemplate.inlineLocalRefs(schema).get("properties");
+
+        assertThat(properties.get("$ref"), is(MAPPER.readTree("\"./$defs/a\"")));
+        assertThat(properties.get("answer"), is(schema.at("/properties/answer")));
+        assertThat(properties.get("fixed"), is(schema.at("/properties/fixed")));
+        assertThat(properties.get("count"), is(MAPPER.readTree("{\"type\":\"integer\"}")));
+    }
+
+    @Test
+    public void shouldNotPadADiscriminatorProperty() throws Exception {
+        String schema = "{\"type\":\"object\",\"discriminator\":{\"propertyName\":\"kind\"},\"properties\":{"
+            + "\"kind\":{\"type\":\"string\"},\"answer\":{\"type\":\"string\",\"maxLength\":30}},\"required\":[\"kind\",\"answer\"]}";
+
+        assertThat(StructuredOutputTemplate.forSchema(schema, null).paddedField(), is("/answer"));
     }
 
     @Test
@@ -385,6 +510,29 @@ public class StructuredOutputTemplateTest {
     }
 
     // --- caching and determinism ---
+
+    @Test
+    public void shouldDropTheTemplateWhenTheOutputSchemaChanges() {
+        Completion completion = prepared(answerSchema(",\"maxLength\":40"), fixedLength(20));
+        StructuredOutputTemplate template = completion.structuredOutputTemplate();
+
+        completion.withOutputSchema(answerSchema(",\"maxLength\":40"));
+        assertThat(completion.structuredOutputTemplate(), sameInstance(template));
+
+        completion.withOutputSchema(answerSchema(",\"pattern\":\"^a\""));
+        assertThat(completion.structuredOutputTemplate(), nullValue());
+        assertThat(LlmCompletionGenerator.missingStructuredOutputTemplate(completion), is(true));
+    }
+
+    @Test
+    public void shouldClearOnlyItsOwnCache() {
+        LRUCache<String, String> other = new LRUCache<>(new MockServerLogger(), 4, 60_000);
+        other.put("key", "value");
+
+        StructuredOutputTemplate.clearCache();
+
+        assertThat(other.get("key"), is("value"));
+    }
 
     @Test
     public void shouldReuseOneTemplatePerSchema() {
