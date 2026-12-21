@@ -333,7 +333,10 @@ endpoints; confirm the request count in the workspace matches the spec.
 ## Rotation
 
 Rotate the NuGet key at least every 30 days (see
-[Rotate the key](#rotate-the-key)). Rotate the other tokens annually. When rotating:
+[Rotate the key](#rotate-the-key)). The npm token (`mockserver-release/npm-token`,
+not in this runbook) is a granular token with write access, which npm caps at 90
+days ([GitHub changelog, 2025-11-05](https://github.blog/changelog/2025-11-05-npm-security-update-classic-token-creation-disabled-and-granular-token-changes/)).
+Rotate the other tokens annually. When rotating:
 
 1. Generate a new token from the registry.
 2. Update the secret value:
@@ -344,6 +347,14 @@ Rotate the NuGet key at least every 30 days (see
      --secret-string '{"<key>":"<NEW_TOKEN>"}'
    ```
 3. Run a `--dry-run` release to confirm the secret loads without error.
+4. Optionally tag the secret with the token's real expiry, so the `project-health`
+   sweep can warn before it lapses:
+   `aws secretsmanager tag-resource --region eu-west-2 --secret-id <secret-id> --tags Key=expires_at,Value=<YYYY-MM-DD>`.
+   A secret managed by a `resource "aws_secretsmanager_secret"` block in
+   `terraform/buildkite-agents/build-secrets.tf` loses a hand-added tag on the next
+   `terraform apply`; of the ones with a known lifetime that is
+   `mockserver-release/npm-token`, so add its tag in that file instead. Secrets
+   only read there through a `data` block (NuGet, vsce, JetBrains) keep the tag.
 
 ## Terraform IAM Grants
 

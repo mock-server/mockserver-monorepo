@@ -418,7 +418,7 @@ A skill is a self-contained multi-step workflow — a runbook the agent executes
 | `release-management` | SKILL.md | No | "prepare release", "release version", "run release pipeline" |
 | `ui-screenshots` | SKILL.md | No | "screenshot the dashboard", "capture UI", "dashboard screenshots" |
 | `github-pipeline-audit` | SKILL.md | No | "check GitHub", "anything outstanding", "audit the repo", before a release |
-| `project-health` | SKILL.md | No | "project health", "anything failing?", "watch the project" (finds and fixes within its authority class; runs on `/loop`) |
+| `project-health` | SKILL.md, `issue_filter.py`, `cred_filter.py`, `leak.sh` | No | "project health", "anything failing?", "watch the project" (issues, PRs, CI, security alerts and advisories, security settings, image CVEs, credential and certificate expiry, website; finds and fixes within its authority class, with private-advisory fixes kept embargoed; runs on `/loop`) |
 
 ### Skill Anatomy
 
@@ -429,7 +429,13 @@ Each skill directory contains:
   SKILL.md              # Main workflow definition (phases, steps, examples)
   report-template.md    # Optional: output template for structured reports
   spec-template.md      # Optional: output template for specifications
+  *.sh, *.py            # Optional: helper scripts the skill runs from the repo
 ```
+
+A helper script must be listed in `knownFiles` in `scripts/security/agent-config-policy.json`
+(see [security.md](security.md)) and is reviewed with its skill. `project-health`'s
+`leak.sh` and filters are tested by `.buildkite/scripts/test/project-health-leak-check-test.sh`
+in the infra pipeline.
 
 The `SKILL.md` file contains:
 - **Trigger conditions** — when the skill should be loaded
@@ -722,7 +728,10 @@ mockserver/
     │   ├── pr-review/
     │   │   └── SKILL.md
     │   ├── project-health/
-    │   │   └── SKILL.md
+    │   │   ├── SKILL.md
+    │   │   ├── cred_filter.py
+    │   │   ├── issue_filter.py
+    │   │   └── leak.sh
     │   ├── release-management/
     │   │   └── SKILL.md
     │   ├── renew-test-certs/
