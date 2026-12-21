@@ -645,7 +645,8 @@ class Completion:
     reasoning_text: str | None = None
     reasoning_signature: str | None = None
     # Generate text, usage and streaming physics per request instead of serving ``text``.
-    # The server rejects it alongside a non-blank ``output_schema``.
+    # With a non-blank ``output_schema`` the generated text is a schema-valid JSON document;
+    # the server rejects a schema with no string field that can carry generated text.
     generate: CompletionGeneration | None = None
 
     def to_dict(self) -> dict:

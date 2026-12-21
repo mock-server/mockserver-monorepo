@@ -8,6 +8,7 @@ import org.mockserver.model.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
 import static org.hamcrest.core.IsNull.notNullValue;
+import static org.hamcrest.core.IsNull.nullValue;
 import static org.hamcrest.core.StringContains.containsString;
 import static org.junit.Assert.assertThrows;
 import static org.mockserver.character.Character.NEW_LINE;
@@ -120,7 +121,8 @@ public class ExpectationLlmRoundTripTest {
             () -> serializer.deserialize(llmExpectationJson(
                 "\"outputSchema\":\"{\\\"type\\\":\\\"integer\\\"}\","
                     + "\"generate\":{\"outputTokens\":{\"median\":50}}")));
-        assertThat(e.getMessage(), containsString("completion.generate is incompatible with its outputSchema"));
+        assertThat(e.getMessage(), containsString("completion.generate cannot use its outputSchema"));
+        assertThat(e.getMessage(), containsString("no string field"));
     }
 
     @Test
@@ -129,6 +131,17 @@ public class ExpectationLlmRoundTripTest {
             "\"outputSchema\":\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"answer\\\":{\\\"type\\\":\\\"string\\\"}},\\\"required\\\":[\\\"answer\\\"]}\","
                 + "\"generate\":{\"outputTokens\":{\"median\":50}}"));
         assertThat(expectation.getHttpLlmResponse().getCompletion().getGenerate(), is(notNullValue()));
+        // built once here, at creation, so serving a request never builds one
+        assertThat(expectation.getHttpLlmResponse().getCompletion().structuredOutputTemplate(), is(notNullValue()));
+    }
+
+    @Test
+    public void shouldAcceptGenerateWithBlankOutputSchema() {
+        Expectation expectation = serializer.deserialize(llmExpectationJson(
+            "\"outputSchema\":\"  \","
+                + "\"generate\":{\"outputTokens\":{\"median\":50}}"));
+        assertThat(expectation.getHttpLlmResponse().getCompletion().getGenerate(), is(notNullValue()));
+        assertThat(expectation.getHttpLlmResponse().getCompletion().structuredOutputTemplate(), is(nullValue()));
     }
 
     /** An OpenAI LLM expectation JSON whose completion holds {@code completionFields}. */

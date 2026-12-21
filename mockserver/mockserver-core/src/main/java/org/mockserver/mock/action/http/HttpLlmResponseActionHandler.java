@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.hash.Hashing;
 import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.llm.LlmCompletionGenerator;
 import org.mockserver.llm.LlmContentFilterBodies;
@@ -37,6 +38,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.mockserver.log.model.LogEntry.LogMessageType.EXPECTATION_RESPONSE;
 import static org.mockserver.model.HttpResponse.response;
@@ -45,6 +48,9 @@ public class HttpLlmResponseActionHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(HttpLlmResponseActionHandler.class);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final int MISSING_TEMPLATE_LOGGED_MAX = 256;
+    // schema hashes already logged as missing a template, so each is logged once
+    private static final Set<String> MISSING_TEMPLATE_LOGGED = ConcurrentHashMap.newKeySet();
     private final MockServerLogger mockServerLogger;
 
     // Compiled structured-output validators, keyed by the schema string. Building a
@@ -163,6 +169,10 @@ public class HttpLlmResponseActionHandler {
 
             // Non-streaming completion path; a model load or unload is not traced, counted or checked
             boolean modelManagement = codecInstance.isModelManagementRequest(request);
+            HttpResponse missingTemplate = modelManagement ? null : missingStructuredOutputTemplateErrorOrNull(httpLlmResponse, request);
+            if (missingTemplate != null) {
+                return missingTemplate;
+            }
             Completion completion = modelManagement
                 ? httpLlmResponse.getCompletion()
                 : withGeneratedCompletionIfConfigured(httpLlmResponse.getCompletion(), codecInstance, request);
@@ -481,18 +491,25 @@ public class HttpLlmResponseActionHandler {
      * streaming and non-streaming paths (checked before dispatch by {@code HttpActionHandler},
      * mirroring {@link #chaosOutcome}), so a strict streaming completion with a
      * non-conforming body never begins streaming.
+     *
+     * <p>Whether or not enforcement is enabled, also returns
+     * {@link #missingStructuredOutputTemplateErrorOrNull}'s error.
      */
     public HttpResponse enforcementErrorResponseOrNull(HttpLlmResponse httpLlmResponse, HttpRequest request) {
         if (httpLlmResponse == null) {
             return null;
         }
         Completion completion = httpLlmResponse.getCompletion();
-        if (completion == null || !Boolean.TRUE.equals(completion.getEnforceOutputSchema())) {
+        boolean missingTemplate = LlmCompletionGenerator.missingStructuredOutputTemplate(completion);
+        if (completion == null || (!missingTemplate && !Boolean.TRUE.equals(completion.getEnforceOutputSchema()))) {
             return null;
         }
         Provider provider = httpLlmResponse.getProvider();
         if (isModelManagementRequest(provider, request)) {
             return null;
+        }
+        if (missingTemplate) {
+            return missingStructuredOutputTemplateErrorOrNull(httpLlmResponse, request);
         }
         // In generate mode, validate the text this request will actually be served.
         // Without a schema there is nothing to check, so skip the extra generation.
@@ -519,7 +536,41 @@ public class HttpLlmResponseActionHandler {
                     .setArguments(provider, error)
             );
         }
-        String message = "structured-output enforcement failed: configured response does not conform to the declared outputSchema";
+        return structuredOutputErrorResponse(provider,
+            "structured-output enforcement failed: configured response does not conform to the declared outputSchema", error);
+    }
+
+    /**
+     * A provider-shaped {@value #STRUCTURED_OUTPUT_ENFORCEMENT_STATUS} error, rather than text that
+     * ignores the schema, when a {@code generate} completion with a non-blank {@code outputSchema}
+     * reaches the data plane without its structured-output template; else null.
+     */
+    HttpResponse missingStructuredOutputTemplateErrorOrNull(HttpLlmResponse httpLlmResponse, HttpRequest request) {
+        Completion completion = httpLlmResponse.getCompletion();
+        if (!LlmCompletionGenerator.missingStructuredOutputTemplate(completion)) {
+            return null;
+        }
+        String schemaHash = Hashing.sha256().hashString(completion.getOutputSchema(), StandardCharsets.UTF_8).toString().substring(0, 12);
+        if (MISSING_TEMPLATE_LOGGED.size() >= MISSING_TEMPLATE_LOGGED_MAX) {
+            MISSING_TEMPLATE_LOGGED.clear();
+        }
+        if (MISSING_TEMPLATE_LOGGED.add(schemaHash) && mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setType(EXPECTATION_RESPONSE)
+                    .setLogLevel(Level.WARN)
+                    .setCorrelationId(request != null ? request.getLogCorrelationId() : null)
+                    .setMessageFormat("returning a {} error for provider {} because " + LlmCompletionGenerator.MISSING_TEMPLATE_MESSAGE
+                        + " (outputSchema sha256 prefix {})")
+                    .setArguments(STRUCTURED_OUTPUT_ENFORCEMENT_STATUS, httpLlmResponse.getProvider(), schemaHash)
+            );
+        }
+        return structuredOutputErrorResponse(httpLlmResponse.getProvider(),
+            "structured-output generation failed: the expectation's outputSchema was not prepared for completion.generate",
+            LlmCompletionGenerator.MISSING_TEMPLATE_MESSAGE);
+    }
+
+    private static HttpResponse structuredOutputErrorResponse(Provider provider, String message, String diagnostic) {
         String body = LlmErrorBodies.bodyFor(provider, LlmErrorBodies.Kind.SERVER_ERROR, STRUCTURED_OUTPUT_ENFORCEMENT_STATUS, message);
         if (body == null) {
             body = "{\"error\":{\"type\":\"structured_output_enforcement_failed\",\"message\":\"" + message + "\"}}";
@@ -527,7 +578,7 @@ public class HttpLlmResponseActionHandler {
         return response()
             .withStatusCode(STRUCTURED_OUTPUT_ENFORCEMENT_STATUS)
             .withHeader("content-type", "application/json")
-            .withHeader(STRUCTURED_OUTPUT_INVALID_HEADER, compactHeaderValue(error))
+            .withHeader(STRUCTURED_OUTPUT_INVALID_HEADER, compactHeaderValue(diagnostic))
             .withBody(body);
     }
 

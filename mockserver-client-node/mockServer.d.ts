@@ -873,7 +873,7 @@ export interface LlmCompletion {
   toolChoice?: string;
   reasoningText?: string;
   reasoningSignature?: string;
-  /** generate each response from distributions; cannot be combined with a non-blank outputSchema */
+  /** generate each response from distributions; with a non-blank outputSchema the generated text is a schema-valid JSON document, and the server rejects a schema with no string field that can carry generated text */
   generate?: LlmCompletionGeneration;
 }
 

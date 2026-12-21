@@ -342,7 +342,8 @@ StreamingPhysics.Create().WithTokensPerSecond(50).WithJitter(0.2))`).
 Instead of a fixed text, a completion can be generated per request from distributions
 (`completion.generate`): the output length and streaming rate are sampled from log-normals,
 and time to first token grows with the prompt size. Usage is computed from the generated
-text. It cannot be combined with `WithOutputSchema`.
+text. With a non-blank `WithOutputSchema` the generated text is a schema-valid JSON document;
+the server rejects a schema with no string field that can carry generated text.
 
 ```csharp
 LlmMockBuilder.LlmMock("/v1/chat/completions")

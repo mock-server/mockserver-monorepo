@@ -1,5 +1,7 @@
 package org.mockserver.model;
 
+import org.mockserver.llm.StructuredOutputTemplate;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -20,6 +22,8 @@ public class Completion extends ObjectWithJsonToString {
     private String reasoningText;
     private String reasoningSignature;
     private CompletionGeneration generate;
+    // derived from outputSchema when the expectation is created; not part of equality or JSON
+    private transient StructuredOutputTemplate structuredOutputTemplate;
 
     public static Completion completion() {
         return new Completion();
@@ -281,6 +285,19 @@ public class Completion extends ObjectWithJsonToString {
     }
 
     /**
+     * The template {@code generate} fills for a non-blank {@code outputSchema}, attached when the
+     * expectation is created (see {@code LlmCompletionGenerator.prepareStructuredOutput}).
+     */
+    public Completion withStructuredOutputTemplate(StructuredOutputTemplate structuredOutputTemplate) {
+        this.structuredOutputTemplate = structuredOutputTemplate;
+        return this;
+    }
+
+    public StructuredOutputTemplate structuredOutputTemplate() {
+        return structuredOutputTemplate;
+    }
+
+    /**
      * A copy with every field, for per-request changes that must not touch the shared
      * expectation. Update it when adding a field.
      */
@@ -298,7 +315,8 @@ public class Completion extends ObjectWithJsonToString {
             .withModel(model)
             .withReasoningText(reasoningText)
             .withReasoningSignature(reasoningSignature)
-            .withGenerate(generate);
+            .withGenerate(generate)
+            .withStructuredOutputTemplate(structuredOutputTemplate);
     }
 
     @Override

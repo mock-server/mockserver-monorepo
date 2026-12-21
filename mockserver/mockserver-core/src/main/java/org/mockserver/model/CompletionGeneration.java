@@ -6,7 +6,9 @@ import java.util.Objects;
  * Generates a completion for each request instead of serving a fixed {@code text}: the
  * output length is sampled from a log-normal, the text is filler of exactly that many
  * tokens, time-to-first-token grows with the prompt size, and {@code usage} is computed
- * from the generated text. All fields are optional; {@code sigma: 0} gives a fixed length.
+ * from the generated text. With a non-blank {@code outputSchema} the generated text is a
+ * schema-valid JSON document; the server rejects a schema with no string field that can
+ * carry generated text. All fields are optional; {@code sigma: 0} gives a fixed length.
  */
 public class CompletionGeneration extends ObjectWithJsonToString {
     private int hashCode;

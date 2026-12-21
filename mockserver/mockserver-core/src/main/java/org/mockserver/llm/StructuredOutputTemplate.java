@@ -1,47 +1,81 @@
 package org.mockserver.llm;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import org.mockserver.cache.LRUCache;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
+import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
 import java.io.UncheckedIOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Random;
-import java.util.SortedSet;
-import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Generated text for a completion that declares both {@code generate} and an
  * {@code outputSchema}: a schema-valid JSON document whose size is set by padding
  * one of its string fields with filler words.
  *
- * <p>The skeleton comes from {@link JsonSchemaResponseSynthesizer}. Each string in it is
- * probed with filler of every length named by a {@code minLength}/{@code maxLength} in the
- * schema, plus 1 and {@link #MAX_CHARS}, so the bounds of a length range are always probed
- * exactly. The field accepting the longest text is padded, always kept within its range.
- * A schema where no string accepts filler (e.g. {@code enum}, {@code pattern}) has no template.
+ * <p>Built once when the expectation is created ({@link #forSchema}) and kept on its
+ * {@link org.mockserver.model.Completion}. The schema must be self-contained: only local
+ * {@code #/...} references, which are inlined before the skeleton is synthesized, so building
+ * a template never reads a file, the classpath or the network. A string field is padded only
+ * when its own subschema limits it by {@code type}, {@code minLength} and {@code maxLength}
+ * alone and no enclosing schema constrains it conditionally; its length range comes from those
+ * keywords. The chosen field is then checked against the full schema at both ends of its range.
  */
-final class StructuredOutputTemplate {
+public final class StructuredOutputTemplate {
 
+    static final int MAX_STRING_FIELDS = 32;
+    static final int MAX_SCHEMA_NODES = 10_000;
     // filler words are at most 5 letters plus a space, so the longest sampled output fits
-    private static final int MAX_CHARS = 6 * LlmCompletionGenerator.MAX_OUTPUT_TOKENS;
-    private static final int CACHE_MAX = 64;
+    static final int MAX_CHARS = 6 * LlmCompletionGenerator.MAX_OUTPUT_TOKENS;
+    private static final long SKELETON_SEED = 42L;
+    private static final String PREFIX = "completion.generate cannot use its outputSchema: ";
+
+    private static final ObjectMapper STRICT = JsonMapper.builder()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+        .build();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final MockServerLogger LOGGER = new MockServerLogger(StructuredOutputTemplate.class);
-    // an empty Optional records an incompatible schema
-    private static final Map<String, Optional<StructuredOutputTemplate>> CACHE = new ConcurrentHashMap<>();
+    private static final LRUCache<String, Built> CACHE = new LRUCache<>(LOGGER, 64, TimeUnit.HOURS.toMillis(1));
+
+    private static final Pattern JSON_SCHEMA_ORG = Pattern.compile("^https?://json-schema\\.org/.*");
+    private static final Set<String> REF_KEYWORDS = new HashSet<>(Arrays.asList("$ref", "$dynamicRef", "$recursiveRef"));
+    private static final Set<String> DATA_KEYWORDS = new HashSet<>(Arrays.asList("const", "enum", "default", "examples", "example"));
+    private static final Set<String> PADDABLE_KEYWORDS = new HashSet<>(Arrays.asList(
+        "type", "minLength", "maxLength", "allOf", "title", "description", "default", "examples", "example",
+        "$comment", "$id", "$anchor", "$schema", "$defs", "definitions", "deprecated", "readOnly", "writeOnly", "nullable"));
+    // on an enclosing schema these can constrain a child's value whatever its own subschema says
+    private static final Set<String> ENCLOSING_CONSTRAINTS = new HashSet<>(Arrays.asList(
+        "enum", "const", "patternProperties", "unevaluatedProperties", "unevaluatedItems", "contains",
+        "dependentSchemas", "dependencies", "uniqueItems"));
+    private static final List<String> CONDITIONALS = Arrays.asList("anyOf", "oneOf", "not", "if", "then", "else");
+    private static final Set<String> NAME_MAPS = new HashSet<>(Arrays.asList(
+        "properties", "patternProperties", "$defs", "definitions", "dependentSchemas"));
 
     private final JsonNode skeleton;
     private final JsonPointer paddedField;
@@ -57,113 +91,517 @@ final class StructuredOutputTemplate {
         this.overheadTokens = TokenCounter.estimateTokens(render(skeleton, paddedField, "the")) - 1;
     }
 
+    private static final class Built {
+        private final StructuredOutputTemplate template;
+        private final String error;
+
+        private Built(StructuredOutputTemplate template, String error) {
+            this.template = template;
+            this.error = error;
+        }
+    }
+
     /**
-     * The template for {@code schema}, or {@code null} when no string field in a
-     * schema-valid document can carry generated text (or the schema cannot be used).
+     * The template for a non-blank {@code schema}; {@code null} for a blank one.
+     *
+     * @param configuration the server's configuration, or null for the global properties
+     * @throws IllegalArgumentException naming why the schema cannot carry generated text
      */
-    static StructuredOutputTemplate forSchema(String schema) {
+    public static StructuredOutputTemplate forSchema(String schema, Configuration configuration) {
         if (schema == null || schema.trim().isEmpty()) {
             return null;
         }
-        Optional<StructuredOutputTemplate> cached = CACHE.get(schema);
-        if (cached == null) {
-            // built without holding a lock: a concurrent duplicate build is deterministic, so harmless
-            cached = Optional.ofNullable(build(schema));
-            if (CACHE.size() >= CACHE_MAX) {
-                Iterator<String> keys = CACHE.keySet().iterator();
-                if (keys.hasNext()) {
-                    CACHE.remove(keys.next());
-                }
-            }
-            CACHE.put(schema, cached);
+        Built built = CACHE.getOrCompute(schema, key -> build(key, configuration));
+        if (built.error != null) {
+            CACHE.delete(schema);
+            throw new IllegalArgumentException(PREFIX + built.error);
         }
-        return cached.orElse(null);
+        return built.template;
     }
 
-    private static StructuredOutputTemplate build(String schema) {
+    /** Test seam: forget every cached template. */
+    static void clearCache() {
+        LRUCache.clearAllCaches();
+    }
+
+    /** No usable skeleton could be synthesized, as opposed to a skeleton with no paddable field. */
+    private static final class NoSkeletonException extends IllegalArgumentException {
+        private NoSkeletonException(String message) {
+            super(message);
+        }
+    }
+
+    private static Built build(String schema, Configuration configuration) {
         try {
-            String synthesized = new JsonSchemaResponseSynthesizer(LOGGER).synthesizeResponse(schema);
-            if (synthesized == null) {
-                return null;
+            JsonNode root = parseStrictly(schema);
+            checkSelfContained(root, isDraft4(root), false, false);
+            JsonNode inlined = inlineLocalRefs(root);
+            JsonSchemaValidator validator;
+            try {
+                validator = new JsonSchemaValidator(LOGGER, root.toString(), root);
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException("it is not a valid JSON Schema: " + e.getMessage());
             }
-            JsonNode skeleton = MAPPER.readTree(synthesized);
-            JsonSchemaValidator validator = new JsonSchemaValidator(LOGGER, schema);
-            List<String[]> probes = new ArrayList<>();
-            for (int length : probeLengths(MAPPER.readTree(schema))) {
-                probes.add(distinctProbes(length));
-            }
-            List<JsonPointer> fields = new ArrayList<>();
-            collectStringFields(skeleton, JsonPointer.empty(), fields);
-            StructuredOutputTemplate best = null;
-            for (JsonPointer field : fields) {
-                int min = 0;
-                int max = 0;
-                // probes are in ascending length order
-                for (String[] probesOfOneLength : probes) {
-                    if (allValid(validator, skeleton, field, probesOfOneLength)) {
-                        int length = probesOfOneLength[0].length();
-                        min = min == 0 ? length : min;
-                        max = length;
-                    }
+            try {
+                return new Built(templateFrom(inlined, inlined, validator, configuration), null);
+            } catch (IllegalArgumentException first) {
+                // the synthesizer gives up on some anyOf/oneOf/not/if shapes; the full schema still
+                // decides, so a skeleton synthesized without them is only accepted if it validates
+                JsonNode simplified = withoutConditionals(inlined);
+                if (simplified.equals(inlined)) {
+                    throw first;
                 }
-                if (max > 0 && (best == null || max > best.maxChars)) {
-                    best = new StructuredOutputTemplate(skeleton, field, min, max);
+                try {
+                    return new Built(templateFrom(inlined, simplified, validator, configuration), null);
+                } catch (IllegalArgumentException second) {
+                    throw first instanceof NoSkeletonException ? second : first;
                 }
             }
-            return best;
-        } catch (Exception e) {
-            // an unusable schema (malformed, unresolvable $ref, ...) is simply incompatible
-            return null;
+        } catch (IllegalArgumentException e) {
+            return new Built(null, e.getMessage());
+        } catch (Exception | StackOverflowError e) {
+            return new Built(null, "no schema-valid document could be generated from it");
+        }
+    }
+
+    /** A template padding a string in the skeleton synthesized from {@code view}, analysed against {@code inlined}. */
+    private static StructuredOutputTemplate templateFrom(JsonNode inlined, JsonNode view, JsonSchemaValidator validator,
+                                                         Configuration configuration) {
+        JsonNode skeleton = synthesizeSkeleton(view, configuration);
+        List<JsonPointer> fields = new ArrayList<>();
+        collectStringFields(skeleton, JsonPointer.empty(), fields);
+        if (fields.isEmpty()) {
+            throw new NoSkeletonException("a document matching it has no string field to carry generated text");
+        }
+        if (fields.size() > MAX_STRING_FIELDS) {
+            throw new IllegalArgumentException("a document matching it has " + fields.size()
+                + " string fields, more than the " + MAX_STRING_FIELDS + " that can be checked");
+        }
+        return choosePaddedField(validator, inlined, skeleton, fields);
+    }
+
+    /** {@code schema} without anyOf/oneOf/not/if/then/else, keeping names in properties-style maps. */
+    private static JsonNode withoutConditionals(JsonNode schema) {
+        if (schema.isArray()) {
+            ArrayNode copy = MAPPER.createArrayNode();
+            schema.forEach(element -> copy.add(withoutConditionals(element)));
+            return copy;
+        }
+        if (!schema.isObject()) {
+            return schema;
+        }
+        ObjectNode copy = MAPPER.createObjectNode();
+        Iterator<Map.Entry<String, JsonNode>> entries = schema.fields();
+        while (entries.hasNext()) {
+            Map.Entry<String, JsonNode> entry = entries.next();
+            String key = entry.getKey();
+            JsonNode value = entry.getValue();
+            if (CONDITIONALS.contains(key)) {
+                continue;
+            }
+            if (DATA_KEYWORDS.contains(key) || !value.isContainerNode()) {
+                copy.set(key, value);
+            } else if (NAME_MAPS.contains(key) && value.isObject()) {
+                ObjectNode names = copy.putObject(key);
+                value.fields().forEachRemaining(named -> names.set(named.getKey(), withoutConditionals(named.getValue())));
+            } else {
+                copy.set(key, withoutConditionals(value));
+            }
+        }
+        return copy;
+    }
+
+    private static JsonNode parseStrictly(String schema) {
+        JsonNode root;
+        try {
+            root = STRICT.readTree(schema);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("it is not well-formed JSON: " + e.getOriginalMessage());
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("it must be a JSON object");
+        }
+        return root;
+    }
+
+    private static boolean isDraft4(JsonNode root) {
+        String declared = root.path("$schema").asText("");
+        return declared.contains("draft-03") || declared.contains("draft-04");
+    }
+
+    /**
+     * Rejects anything that would make validation or synthesis resolve a resource outside the
+     * schema: non-local references, unsupported local reference forms, a non-fragment {@code $id},
+     * or a {@code $schema} other than a standard meta-schema. {@code inData} marks instance data
+     * (e.g. under {@code const}), where draft-04 {@code id} is not a keyword; {@code names} marks
+     * a map such as {@code properties}, whose keys are names rather than keywords.
+     */
+    private static void checkSelfContained(JsonNode node, boolean draft4, boolean inData, boolean names) {
+        if (node.isArray()) {
+            for (JsonNode element : node) {
+                checkSelfContained(element, draft4, inData, false);
+            }
+            return;
+        }
+        if (!node.isObject()) {
+            return;
+        }
+        Iterator<Map.Entry<String, JsonNode>> entries = node.fields();
+        while (entries.hasNext()) {
+            Map.Entry<String, JsonNode> entry = entries.next();
+            String key = entry.getKey();
+            JsonNode value = entry.getValue();
+            if (names) {
+                checkSelfContained(value, draft4, inData, false);
+            } else if (value.isTextual()) {
+                String text = value.textValue();
+                if (REF_KEYWORDS.contains(key)) {
+                    checkReference(key, text);
+                } else if (("$id".equals(key) || (draft4 && !inData && "id".equals(key))) && !text.startsWith("#")) {
+                    throw new IllegalArgumentException("outputSchema must be self-contained, but " + key + " \"" + text
+                        + "\" is not a local #fragment");
+                } else if ("$schema".equals(key) && !JSON_SCHEMA_ORG.matcher(text).matches()) {
+                    throw new IllegalArgumentException("outputSchema must be self-contained, but $schema \"" + text
+                        + "\" is not a standard json-schema.org meta-schema");
+                }
+            } else {
+                if (!inData && "discriminator".equals(key)) {
+                    value.path("mapping").forEach(target -> checkReference("discriminator mapping", target.asText()));
+                }
+                boolean data = inData || DATA_KEYWORDS.contains(key);
+                checkSelfContained(value, draft4, data, !data && NAME_MAPS.contains(key) && value.isObject());
+            }
+        }
+    }
+
+    private static void checkReference(String keyword, String reference) {
+        if (!reference.startsWith("#")) {
+            throw new IllegalArgumentException("outputSchema must be self-contained, but " + keyword + " \"" + reference
+                + "\" is not a local #fragment");
+        }
+        if ("$dynamicRef".equals(keyword) || "$recursiveRef".equals(keyword)) {
+            throw new IllegalArgumentException(keyword + " is not supported; use $ref with a #/... pointer");
+        }
+        if (reference.length() > 1 && reference.charAt(1) != '/') {
+            throw new IllegalArgumentException("$ref \"" + reference + "\" names an anchor; use a #/... pointer instead");
         }
     }
 
     /**
-     * Two different filler strings of exactly {@code length} characters: a field accepting
-     * both accepts filler content in general, not just one value such as an enum's "a".
+     * A copy of {@code root} with every local {@code $ref} replaced by its target, so synthesis
+     * resolves nothing itself. A reference with sibling keywords becomes an {@code allOf} of both.
      */
-    private static String[] distinctProbes(int length) {
-        String first = fillerWithin(length / 2 + 1, length, length, new Random(0));
-        String second = first;
-        for (long seed = 1; second.equals(first); seed++) {
-            second = fillerWithin(length / 2 + 1, length, length, new Random(seed));
+    private static JsonNode inlineLocalRefs(JsonNode root) {
+        int[] budget = {MAX_SCHEMA_NODES};
+        JsonNode inlined = inline(root, root, new ArrayDeque<>(), budget);
+        if (inlined.isObject()) {
+            ((ObjectNode) inlined).remove("$defs");
+            ((ObjectNode) inlined).remove("definitions");
         }
-        return new String[]{first, second};
+        return inlined;
     }
 
-    private static boolean allValid(JsonSchemaValidator validator, JsonNode skeleton, JsonPointer field, String[] values) {
-        for (String value : values) {
-            String error = validator.isValid(render(skeleton, field, value), false);
+    private static JsonNode inline(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget) {
+        if (--budget[0] < 0) {
+            throw new IllegalArgumentException("it is larger than " + MAX_SCHEMA_NODES + " nodes once its $refs are expanded");
+        }
+        if (node.isArray()) {
+            ArrayNode copy = MAPPER.createArrayNode();
+            for (JsonNode element : node) {
+                copy.add(inline(element, root, resolving, budget));
+            }
+            return copy;
+        }
+        if (!node.isObject()) {
+            return node;
+        }
+        JsonNode ref = node.get("$ref");
+        if (ref != null && ref.isTextual()) {
+            String reference = ref.textValue();
+            if (resolving.contains(reference)) {
+                throw new IllegalArgumentException("$ref \"" + reference + "\" is recursive, which is not supported");
+            }
+            JsonNode target = root.at(JsonPointer.compile(decodeFragment(reference)));
+            if (target.isMissingNode()) {
+                throw new IllegalArgumentException("$ref \"" + reference + "\" does not resolve within outputSchema");
+            }
+            resolving.push(reference);
+            JsonNode resolved = inline(target, root, resolving, budget);
+            resolving.pop();
+            if (node.size() == 1) {
+                return resolved;
+            }
+            ObjectNode siblings = (ObjectNode) inlineFields(node, root, resolving, budget);
+            siblings.remove("$ref");
+            ArrayNode allOf = siblings.has("allOf") && siblings.get("allOf").isArray()
+                ? (ArrayNode) siblings.get("allOf")
+                : siblings.putArray("allOf");
+            allOf.add(resolved);
+            return siblings;
+        }
+        return inlineFields(node, root, resolving, budget);
+    }
+
+    private static JsonNode inlineFields(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget) {
+        ObjectNode copy = MAPPER.createObjectNode();
+        Iterator<Map.Entry<String, JsonNode>> entries = node.fields();
+        while (entries.hasNext()) {
+            Map.Entry<String, JsonNode> entry = entries.next();
+            copy.set(entry.getKey(), "$ref".equals(entry.getKey())
+                ? entry.getValue()
+                : inline(entry.getValue(), root, resolving, budget));
+        }
+        return copy;
+    }
+
+    private static String decodeFragment(String reference) {
+        String fragment = reference.substring(1);
+        return URLDecoder.decode(fragment.replace("+", "%2B"), StandardCharsets.UTF_8);
+    }
+
+    private static JsonNode synthesizeSkeleton(JsonNode view, Configuration configuration) {
+        // a fixed seed and fixed realistic-values setting make the skeleton the same on every build
+        GenerationOptions options = new GenerationOptions(SKELETON_SEED, null, Boolean.TRUE);
+        try {
+            String synthesized = new JsonSchemaResponseSynthesizer(LOGGER, configuration)
+                .synthesizeResponse(MAPPER.writeValueAsString(view), options);
+            if (synthesized != null) {
+                return MAPPER.readTree(synthesized);
+            }
+        } catch (JsonProcessingException | RuntimeException e) {
+            // reported below, like an empty result
+        }
+        throw new NoSkeletonException("no schema-valid document could be generated from it");
+    }
+
+    /**
+     * The template padding the paddable field with the widest range that the full schema accepts
+     * at both ends of that range.
+     */
+    private static StructuredOutputTemplate choosePaddedField(JsonSchemaValidator validator, JsonNode inlined, JsonNode skeleton, List<JsonPointer> fields) {
+        List<String> obstacles = new ArrayList<>();
+        List<StructuredOutputTemplate> candidates = new ArrayList<>();
+        for (JsonPointer field : fields) {
+            int[] range = {0, MAX_CHARS};
+            String obstacle = paddingObstacle(inlined, skeleton, field, range);
+            if (obstacle == null && range[1] < 1) {
+                obstacle = "maxLength " + range[1];
+            } else if (obstacle == null && range[0] > range[1]) {
+                obstacle = "minLength " + range[0] + " is above maxLength " + range[1];
+            }
+            if (obstacle != null) {
+                obstacles.add(describe(field) + " (" + obstacle + ")");
+            } else {
+                candidates.add(new StructuredOutputTemplate(skeleton, field, range[0], range[1]));
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new IllegalArgumentException("no string field can carry generated text, because it is constrained by"
+                + " more than type, minLength and maxLength: " + String.join(", ", obstacles));
+        }
+        candidates.sort((a, b) -> Integer.compare(b.maxChars, a.maxChars));
+        String firstError = null;
+        for (StructuredOutputTemplate candidate : candidates) {
+            String error = candidate.validationError(validator);
+            if (error == null) {
+                return candidate;
+            }
+            if (firstError == null) {
+                firstError = "field " + describe(candidate.paddedField) + " does not match outputSchema when padded: " + error;
+            }
+        }
+        throw new IllegalArgumentException(firstError);
+    }
+
+    /** Null when the document validates with this field at its shortest and longest, else the first error. */
+    private String validationError(JsonSchemaValidator validator) {
+        Random random = new Random(SKELETON_SEED);
+        String[] probes = {
+            fillerWithin(1, minChars, maxChars, random),
+            fillerWithin(maxChars / 2 + 1, minChars, maxChars, random)
+        };
+        for (String probe : probes) {
+            String error = validator.isValid(render(skeleton, paddedField, probe), false);
             if (error != null && !error.isEmpty()) {
+                return error.trim();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Why the string at {@code field} cannot be padded, or null when it can, in which case
+     * {@code range} holds its accepted length range.
+     */
+    private static String paddingObstacle(JsonNode schema, JsonNode skeleton, JsonPointer field, int[] range) {
+        List<JsonNode> applicable = withAllOfMembers(schema);
+        JsonPointer remaining = field;
+        JsonNode value = skeleton;
+        while (!remaining.matches()) {
+            // the skeleton says whether this step is an array index or a property name
+            boolean arrayStep = value.isArray();
+            String property = arrayStep ? null : remaining.getMatchingProperty();
+            value = arrayStep ? value.get(remaining.getMatchingIndex()) : value.get(property);
+            List<JsonNode> next = new ArrayList<>();
+            for (JsonNode enclosing : applicable) {
+                String obstacle = enclosingObstacle(enclosing, property);
+                if (obstacle != null) {
+                    return obstacle + " on an enclosing schema";
+                }
+                obstacle = childSchemas(enclosing, property, next);
+                if (obstacle != null) {
+                    return obstacle;
+                }
+            }
+            applicable = new ArrayList<>();
+            for (JsonNode child : next) {
+                applicable.addAll(withAllOfMembers(child));
+            }
+            remaining = remaining.tail();
+        }
+        for (JsonNode own : applicable) {
+            if (!own.isObject()) {
+                if (!own.asBoolean(true)) {
+                    return "a false schema";
+                }
+                continue;
+            }
+            Iterator<String> keywords = own.fieldNames();
+            while (keywords.hasNext()) {
+                String keyword = keywords.next();
+                if (!PADDABLE_KEYWORDS.contains(keyword) && !keyword.startsWith("x-")) {
+                    return keyword;
+                }
+            }
+            JsonNode type = own.get("type");
+            if (type != null && !allowsString(type)) {
+                return "type " + type;
+            }
+            JsonNode min = own.get("minLength");
+            if (min != null && min.isNumber()) {
+                range[0] = (int) Math.max(range[0], Math.min(MAX_CHARS + 1L, min.asLong()));
+            }
+            JsonNode max = own.get("maxLength");
+            if (max != null && max.isNumber()) {
+                range[1] = (int) Math.min(range[1], Math.max(0, max.asLong()));
+            }
+        }
+        return null;
+    }
+
+    private static boolean allowsString(JsonNode type) {
+        if (type.isTextual()) {
+            return "string".equals(type.textValue());
+        }
+        for (JsonNode element : type) {
+            if ("string".equals(element.asText())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The subschemas of {@code enclosing} that apply to its child, added to {@code out}; else why none can. */
+    private static String childSchemas(JsonNode enclosing, String property, List<JsonNode> out) {
+        if (!enclosing.isObject()) {
+            return enclosing.asBoolean(true) ? null : "a false schema";
+        }
+        if (property != null) {
+            JsonNode declared = enclosing.path("properties").get(property);
+            if (declared != null) {
+                out.add(declared);
+            } else if (enclosing.has("additionalProperties")) {
+                out.add(enclosing.get("additionalProperties"));
+            }
+            return null;
+        }
+        JsonNode positional = enclosing.has("prefixItems") ? enclosing.get("prefixItems")
+            : enclosing.path("items").isArray() ? enclosing.get("items") : null;
+        if (positional != null) {
+            return "positional items";
+        }
+        if (enclosing.has("items")) {
+            out.add(enclosing.get("items"));
+        }
+        return null;
+    }
+
+    private static String enclosingObstacle(JsonNode enclosing, String property) {
+        if (!enclosing.isObject()) {
+            return null;
+        }
+        for (String keyword : ENCLOSING_CONSTRAINTS) {
+            if (enclosing.has(keyword) && !("uniqueItems".equals(keyword) && !enclosing.get(keyword).asBoolean())) {
+                return keyword;
+            }
+        }
+        for (String keyword : CONDITIONALS) {
+            JsonNode branches = enclosing.get(keyword);
+            if (branches == null) {
+                continue;
+            }
+            for (JsonNode branch : branches.isArray() ? branches : MAPPER.createArrayNode().add(branches)) {
+                if (!independentOf(branch, property)) {
+                    return keyword;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Whether {@code branch}, applied to an enclosing value, cannot constrain its child {@code property}. */
+    private static boolean independentOf(JsonNode branch, String property) {
+        if (!branch.isObject()) {
+            return true;
+        }
+        for (String keyword : ENCLOSING_CONSTRAINTS) {
+            if (branch.has(keyword)) {
                 return false;
+            }
+        }
+        for (String keyword : Arrays.asList("items", "prefixItems", "additionalItems")) {
+            if (branch.has(keyword)) {
+                return false;
+            }
+        }
+        JsonNode additional = branch.get("additionalProperties");
+        if (additional != null && !(additional.isBoolean() && additional.booleanValue())) {
+            return false;
+        }
+        if (property != null && branch.path("properties").has(property)) {
+            return false;
+        }
+        List<String> nested = new ArrayList<>(CONDITIONALS);
+        nested.add("allOf");
+        for (String keyword : nested) {
+            JsonNode members = branch.get(keyword);
+            if (members == null) {
+                continue;
+            }
+            for (JsonNode member : members.isArray() ? members : MAPPER.createArrayNode().add(members)) {
+                if (!independentOf(member, property)) {
+                    return false;
+                }
             }
         }
         return true;
     }
 
-    /** 1, {@link #MAX_CHARS} and every numeric minLength/maxLength in the schema, clamped to that range. */
-    private static SortedSet<Integer> probeLengths(JsonNode schema) {
-        SortedSet<Integer> lengths = new TreeSet<>();
-        lengths.add(1);
-        lengths.add(MAX_CHARS);
-        collectLengthKeywords(schema, lengths);
-        return lengths;
+    /** {@code schema} and, recursively, the members of its {@code allOf}. */
+    private static List<JsonNode> withAllOfMembers(JsonNode schema) {
+        List<JsonNode> all = new ArrayList<>();
+        all.add(schema);
+        JsonNode allOf = schema.get("allOf");
+        if (allOf != null && allOf.isArray()) {
+            for (JsonNode member : allOf) {
+                all.addAll(withAllOfMembers(member));
+            }
+        }
+        return all;
     }
 
-    private static void collectLengthKeywords(JsonNode node, SortedSet<Integer> out) {
-        if (node.isObject()) {
-            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
-            while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> field = fields.next();
-                boolean lengthKeyword = "minLength".equals(field.getKey()) || "maxLength".equals(field.getKey());
-                if (lengthKeyword && field.getValue().isNumber()) {
-                    out.add((int) Math.max(1, Math.min(MAX_CHARS, field.getValue().asLong())));
-                } else {
-                    collectLengthKeywords(field.getValue(), out);
-                }
-            }
-        } else if (node.isArray()) {
-            node.forEach(element -> collectLengthKeywords(element, out));
-        }
+    private static String describe(JsonPointer field) {
+        return field.matches() ? "(the whole document)" : field.toString();
     }
 
     private static void collectStringFields(JsonNode node, JsonPointer at, List<JsonPointer> out) {
@@ -180,6 +618,11 @@ final class StructuredOutputTemplate {
                 collectStringFields(node.get(i), at.appendIndex(i), out);
             }
         }
+    }
+
+    /** The JSON pointer of the padded field, for diagnostics and tests. */
+    String paddedField() {
+        return paddedField.toString();
     }
 
     /**

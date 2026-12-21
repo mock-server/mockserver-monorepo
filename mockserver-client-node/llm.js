@@ -451,8 +451,9 @@
         return this;
     };
 
-    // generates text, usage and streaming physics per request instead of serving a fixed text;
-    // the server rejects it alongside a non-blank outputSchema
+    // generates text, usage and streaming physics per request instead of serving a fixed text; with a
+    // non-blank outputSchema the generated text is a schema-valid JSON document, and the server rejects
+    // a schema with no string field that can carry generated text
     Completion.prototype.withGenerate = function (generate) {
         this._generate = generate;
         return this;

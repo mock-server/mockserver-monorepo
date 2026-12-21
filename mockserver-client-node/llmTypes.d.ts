@@ -103,7 +103,7 @@ export interface Completion {
     /** Accepts a JSON-schema string (as in the Java API) or an object. */
     withOutputSchema(outputSchema: string | object): Completion;
     withModel(model: string): Completion;
-    /** Generate text, usage and streaming physics per request; the server rejects it with a non-blank outputSchema. */
+    /** Generate text, usage and streaming physics per request; with a non-blank outputSchema the generated text is a schema-valid JSON document, and the server rejects a schema with no string field that can carry generated text. */
     withGenerate(generate: CompletionGeneration): Completion;
     toJSON(): object;
 }

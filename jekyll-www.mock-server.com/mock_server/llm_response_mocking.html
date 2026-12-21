@@ -827,10 +827,16 @@ data: [DONE]</code></pre>
     schema, with one free-text string field padded to reach the sampled length (the reported
     <span class="inline_code">usage</span> is the size of that document). That field's
     <span class="inline_code">minLength</span> and <span class="inline_code">maxLength</span> always win: a sample too
-    short or too long for them is lengthened or cut to fit, so every response stays valid. The schema needs at least one
-    string field that accepts plain words (so not an <span class="inline_code">enum</span>,
-    <span class="inline_code">format</span> or restrictive <span class="inline_code">pattern</span>); an expectation
-    whose schema has none is rejected when it is created.
+    short or too long for them is lengthened or cut to fit. The padded field must be a plain string limited only by
+    <span class="inline_code">type</span>, <span class="inline_code">minLength</span> and
+    <span class="inline_code">maxLength</span>; fields with a <span class="inline_code">format</span>,
+    <span class="inline_code">pattern</span>, <span class="inline_code">enum</span>,
+    <span class="inline_code">const</span> or an <span class="inline_code">anyOf</span>/<span class="inline_code">oneOf</span>
+    over their length keep a generated example value instead. The schema must also be self-contained: a
+    <span class="inline_code">$ref</span> may only point inside it (for example
+    <span class="inline_code">#/$defs/answer</span>), never to a file, the classpath or a URL. An expectation whose
+    schema breaks these rules, or has no string field that can carry generated text, is rejected when it is created,
+    with a message naming the reason.
     Chaos injection still takes priority: when a chaos profile fires, the error response replaces the generated
     content. Because the reported token counts come from MockServer's approximate token counter (within about
     &plusmn;15% of a real tokenizer on ordinary English prose), they are internally consistent and close to &mdash;

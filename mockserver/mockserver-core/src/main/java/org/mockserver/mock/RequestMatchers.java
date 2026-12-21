@@ -6,6 +6,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.llm.IsolationSource;
+import org.mockserver.llm.LlmCompletionGenerator;
 import org.mockserver.llm.LlmScenarioNames;
 import org.mockserver.matchers.HttpRequestMatcher;
 import org.mockserver.matchers.HttpRequestPropertiesMatcher;
@@ -453,6 +454,10 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         Expectation upsertedExpectation = null;
         if (expectation != null) {
             validateRespondBeforeBody(expectation);
+            if (expectation.getHttpLlmResponse() != null) {
+                // an expectation built in-process (e.g. an initializer class) skips CompletionDTO
+                LlmCompletionGenerator.prepareStructuredOutput(expectation.getHttpLlmResponse().getCompletion(), configuration);
+            }
             final String expectationId = expectation.getId();
             // CONCURRENCY (issue #2579): register this id as an in-flight add BEFORE any
             // node-local mutation, and deregister it in the finally below only AFTER the

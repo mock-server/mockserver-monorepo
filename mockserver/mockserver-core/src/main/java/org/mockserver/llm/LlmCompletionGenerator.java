@@ -1,7 +1,6 @@
 package org.mockserver.llm;
 
-import org.mockserver.log.model.LogEntry;
-import org.mockserver.logging.MockServerLogger;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.model.Completion;
 import org.mockserver.model.CompletionGeneration;
 import org.mockserver.model.Delay;
@@ -9,14 +8,11 @@ import org.mockserver.model.LogNormal;
 import org.mockserver.model.StreamingPhysics;
 import org.mockserver.model.Ttft;
 import org.mockserver.model.Usage;
-import org.slf4j.event.Level;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
-
-import static org.mockserver.log.model.LogEntry.LogMessageType.WARN;
 
 /**
  * Generates a per-request {@link Completion} from a {@link CompletionGeneration}, so a
@@ -56,7 +52,6 @@ public final class LlmCompletionGenerator {
     }
 
     static final int MAX_OUTPUT_TOKENS = 100_000;
-    private static final MockServerLogger LOGGER = new MockServerLogger(LlmCompletionGenerator.class);
 
     private LlmCompletionGenerator() {
         // utility class
@@ -71,6 +66,8 @@ public final class LlmCompletionGenerator {
      * @param inputTokens the request's prompt-token estimate
      * @param seed        the per-request seed, from {@link #resolveSeed}
      * @param streaming   whether the response will stream
+     * @throws IllegalStateException when a non-blank outputSchema has no prepared template
+     *                               (see {@link #missingStructuredOutputTemplate})
      */
     public static Completion generate(Completion completion,
                                       CompletionGeneration generation,
@@ -84,14 +81,16 @@ public final class LlmCompletionGenerator {
 
         String text;
         int textTokens;
-        StructuredOutputTemplate template = StructuredOutputTemplate.forSchema(completion.getOutputSchema());
-        if (template != null) {
-            text = template.render(outputTokens, random);
-            textTokens = TokenCounter.estimateTokens(text);
-        } else {
-            warnIfOutputSchemaIgnored(completion.getOutputSchema());
+        if (isBlank(completion.getOutputSchema())) {
             text = fillerText(outputTokens, random);
             textTokens = outputTokens;
+        } else {
+            StructuredOutputTemplate template = completion.structuredOutputTemplate();
+            if (template == null) {
+                throw new IllegalStateException(MISSING_TEMPLATE_MESSAGE);
+            }
+            text = template.render(outputTokens, random);
+            textTokens = TokenCounter.estimateTokens(text);
         }
 
         // without generate, the copy can never be generated again or serialised with it
@@ -127,26 +126,33 @@ public final class LlmCompletionGenerator {
         return Long.rotateLeft(generation.getSeed() * 0x9E3779B97F4A7C15L, 31) ^ requestSeed;
     }
 
+    public static final String MISSING_TEMPLATE_MESSAGE = "completion.generate has an outputSchema but no structured-output"
+        + " template, because the expectation was not added through MockServer, which checks and prepares its outputSchema";
+
     /**
-     * Whether {@code generate} can produce text that conforms to {@code outputSchema}: true
-     * for a blank schema, or when a schema-valid JSON document has a string field that
-     * accepts free text, which generation pads to the sampled length.
+     * Attaches the structured-output template a {@code generate} completion with a non-blank
+     * {@code outputSchema} needs, building it once (control plane only). A no-op without
+     * {@code generate}, with a blank schema, or when one is already attached.
+     *
+     * @param configuration the server's configuration, or null for the global properties
+     * @throws IllegalArgumentException when the schema cannot carry generated text, naming why
      */
-    public static boolean supportsOutputSchema(String outputSchema) {
-        return outputSchema == null || outputSchema.trim().isEmpty()
-            || StructuredOutputTemplate.forSchema(outputSchema) != null;
+    public static Completion prepareStructuredOutput(Completion completion, Configuration configuration) {
+        if (completion != null && completion.getGenerate() != null && !isBlank(completion.getOutputSchema())
+            && completion.structuredOutputTemplate() == null) {
+            completion.withStructuredOutputTemplate(StructuredOutputTemplate.forSchema(completion.getOutputSchema(), configuration));
+        }
+        return completion;
     }
 
-    /** Only reachable for a Completion built in Java, which skips the check in CompletionDTO. */
-    private static void warnIfOutputSchemaIgnored(String outputSchema) {
-        if (outputSchema != null && !outputSchema.trim().isEmpty() && LOGGER.isEnabledForInstance(Level.WARN)) {
-            LOGGER.logEvent(new LogEntry()
-                .setType(WARN)
-                .setLogLevel(Level.WARN)
-                .setMessageFormat("completion.generate is serving plain filler text that does not match its outputSchema:{}"
-                    + "no string field in a schema-valid document accepts generated text")
-                .setArguments(outputSchema));
-        }
+    /** Whether {@link #generate} would fail for lack of a prepared structured-output template. */
+    public static boolean missingStructuredOutputTemplate(Completion completion) {
+        return completion != null && completion.getGenerate() != null && !isBlank(completion.getOutputSchema())
+            && completion.structuredOutputTemplate() == null;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     /** Sample the output length, between 1 and {@link #MAX_OUTPUT_TOKENS}; 1 without a distribution. */

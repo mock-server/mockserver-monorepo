@@ -437,8 +437,9 @@ public sealed class Completion
 
     /// <summary>
     /// When set, the text, usage and streaming physics are generated per request instead of
-    /// served from <see cref="Text"/> (schema: <c>generate</c>). The server rejects it combined
-    /// with a non-blank <see cref="OutputSchema"/>.
+    /// served from <see cref="Text"/> (schema: <c>generate</c>). With a non-blank
+    /// <see cref="OutputSchema"/> the generated text is a schema-valid JSON document; the server
+    /// rejects a schema with no string field that can carry generated text.
     /// </summary>
     [JsonPropertyName("generate")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

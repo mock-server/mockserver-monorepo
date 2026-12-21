@@ -9,6 +9,7 @@ import io.swagger.v3.oas.models.media.Schema;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.openapi.examples.ExampleBuilder;
+import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
@@ -71,6 +72,14 @@ public class JsonSchemaResponseSynthesizer {
      * be generated (the caller then leaves the response body unset)
      */
     public String synthesizeResponse(String jsonSchema) {
+        return synthesizeResponse(jsonSchema, null);
+    }
+
+    /**
+     * As {@link #synthesizeResponse(String)}, with {@code generationOptions} (seed, realistic values)
+     * passed to the example engine; {@code null} keeps the historic behaviour.
+     */
+    public String synthesizeResponse(String jsonSchema, GenerationOptions generationOptions) {
         if (!isNotBlank(jsonSchema)) {
             return null;
         }
@@ -81,7 +90,9 @@ public class JsonSchemaResponseSynthesizer {
                 return null;
             }
             Schema<?> rootSchema = schemas.get(ROOT_SCHEMA_NAME);
-            Example example = ExampleBuilder.fromSchema(rootSchema, schemas, null, ExampleBuilder.Direction.RESPONSE);
+            Example example = generationOptions == null
+                ? ExampleBuilder.fromSchema(rootSchema, schemas, null, ExampleBuilder.Direction.RESPONSE)
+                : ExampleBuilder.fromSchema(rootSchema, schemas, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
             if (example == null) {
                 return null;
             }

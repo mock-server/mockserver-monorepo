@@ -49,15 +49,12 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
     public CompletionDTO() {
     }
 
-    /** Rejects {@code generate} with an {@code outputSchema} that has no string field able to hold filler text. */
+    /**
+     * With {@code generate} and a non-blank {@code outputSchema}, builds the structured-output
+     * template here, at creation, and rejects a schema that cannot carry generated text.
+     */
     public Completion buildObject() {
-        if (generate != null && !LlmCompletionGenerator.supportsOutputSchema(outputSchema)) {
-            throw new IllegalArgumentException("completion.generate is incompatible with its outputSchema:"
-                + " generated output must be a schema-valid JSON document with at least one string field"
-                + " that accepts filler text (plain words separated by spaces, so no enum, format or restrictive pattern)"
-                + " at some length its minLength and maxLength allow");
-        }
-        return new Completion()
+        Completion completion = new Completion()
             .withText(text)
             .withToolCalls(toolCalls)
             .withStopReason(stopReason)
@@ -71,6 +68,7 @@ public class CompletionDTO extends ObjectWithReflectiveEqualsHashCodeToString im
             .withReasoningText(reasoningText)
             .withReasoningSignature(reasoningSignature)
             .withGenerate(generate != null ? generate.buildObject() : null);
+        return LlmCompletionGenerator.prepareStructuredOutput(completion, null);
     }
 
     public String getText() {

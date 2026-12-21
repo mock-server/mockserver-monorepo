@@ -107,7 +107,9 @@ class Completion implements \JsonSerializable
 
     /**
      * Generate text, usage and streaming physics per request instead of serving a
-     * fixed text. The server rejects it combined with a non-blank output schema.
+     * fixed text. With a non-blank output schema the generated text is a schema-valid
+     * JSON document; the server rejects a schema with no string field that can carry
+     * generated text.
      */
     public function withGenerate(CompletionGeneration $generate): self
     {

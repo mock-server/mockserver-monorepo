@@ -1,6 +1,9 @@
 package org.mockserver.mock.action.http;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
+import org.mockserver.llm.LlmCompletionGenerator;
 import org.mockserver.llm.TokenCounter;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.Completion;
@@ -11,10 +14,12 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.model.LogNormal;
 import org.mockserver.model.SseEvent;
 import org.mockserver.model.Ttft;
+import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
 import java.util.List;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
@@ -29,6 +34,7 @@ import static org.mockserver.model.Ttft.ttft;
 
 public class HttpLlmResponseActionHandlerGenerateTest {
 
+    private static final ObjectMapper JSON = new ObjectMapper();
     private final HttpLlmResponseActionHandler handler = new HttpLlmResponseActionHandler(new MockServerLogger());
 
     @Test
@@ -135,16 +141,25 @@ public class HttpLlmResponseActionHandlerGenerateTest {
         assertThat(template.getGenerate(), notNullValue());
     }
 
+    private static final String ANSWER_SCHEMA = "{\"type\":\"object\",\"properties\":{"
+        + "\"label\":{\"type\":\"string\",\"enum\":[\"yes\",\"no\"]},"
+        + "\"answer\":{\"type\":\"string\",\"minLength\":20,\"maxLength\":2000}},"
+        + "\"required\":[\"label\",\"answer\"],\"additionalProperties\":false}";
+
+    private static Completion prepared(Completion completion) {
+        return LlmCompletionGenerator.prepareStructuredOutput(completion, null);
+    }
+
     @Test
     public void shouldGenerateSchemaValidTextUnderStrictEnforcement() {
         HttpLlmResponse llmResponse = llmResponse()
             .withProvider(org.mockserver.model.Provider.OPENAI)
             .withModel("gpt-4o")
-            .withCompletion(completion()
+            .withCompletion(prepared(completion()
                 .withOutputSchema("{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}")
                 .withEnforceOutputSchema(Boolean.TRUE)
                 .withGenerate(generation()
-                    .withOutputTokens(logNormal().withMedian(40.0).withSigma(0.0))));
+                    .withOutputTokens(logNormal().withMedian(40.0).withSigma(0.0)))));
 
         HttpResponse error = handler.enforcementErrorResponseOrNull(llmResponse, request()
             .withPath("/v1/chat/completions")
@@ -155,23 +170,102 @@ public class HttpLlmResponseActionHandlerGenerateTest {
     }
 
     @Test
-    public void shouldFailStrictEnforcementWhenSchemaCannotCarryGeneratedText() {
-        // built in Java, bypassing the creation-time check that would reject this combination
+    public void shouldReturnProviderErrorWhenOutputSchemaWasNotPrepared() {
+        // built in Java and never added through RequestMatchers or CompletionDTO, so it has no template
         HttpLlmResponse llmResponse = llmResponse()
             .withProvider(org.mockserver.model.Provider.OPENAI)
             .withModel("gpt-4o")
             .withCompletion(completion()
-                .withOutputSchema("{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}},\"required\":[\"n\"],\"additionalProperties\":false}")
-                .withEnforceOutputSchema(Boolean.TRUE)
+                .withOutputSchema(ANSWER_SCHEMA)
                 .withGenerate(generation()
                     .withOutputTokens(logNormal().withMedian(40.0).withSigma(0.0))));
+        HttpRequest request = request()
+            .withPath("/v1/chat/completions")
+            .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
 
-        HttpResponse error = handler.enforcementErrorResponseOrNull(llmResponse, request()
+        HttpResponse beforeDispatch = handler.enforcementErrorResponseOrNull(llmResponse, request);
+        HttpResponse handled = handler.handle(llmResponse, request);
+
+        for (HttpResponse error : new HttpResponse[]{beforeDispatch, handled}) {
+            assertThat(error, notNullValue());
+            assertThat(error.getStatusCode(), is(502));
+            assertThat(error.getFirstHeader(HttpLlmResponseActionHandler.STRUCTURED_OUTPUT_INVALID_HEADER),
+                is(LlmCompletionGenerator.MISSING_TEMPLATE_MESSAGE));
+            assertThat(error.getBodyAsString(), containsString("\"error\""));
+            assertThat(error.getBodyAsString(), not(containsString("answer")));
+        }
+    }
+
+    @Test
+    public void shouldServeSchemaValidDocumentWhenNotStreaming() throws Exception {
+        HttpLlmResponse llmResponse = llmResponse()
+            .withProvider(org.mockserver.model.Provider.OPENAI)
+            .withModel("gpt-4o")
+            .withCompletion(prepared(completion()
+                .withOutputSchema(ANSWER_SCHEMA)
+                .withGenerate(generation().withOutputTokens(logNormal().withMedian(120.0).withSigma(0.0)))));
+
+        HttpResponse response = handler.handle(llmResponse, request()
             .withPath("/v1/chat/completions")
             .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
 
-        assertThat(error, notNullValue());
-        assertThat(error.getStatusCode(), is(502));
+        assertThat(response.getStatusCode(), is(200));
+        String text = JSON.readTree(response.getBodyAsString()).at("/choices/0/message/content").asText();
+        assertThat(new JsonSchemaValidator(new MockServerLogger(), ANSWER_SCHEMA).isValid(text, false), is(""));
+        assertThat(extractJsonIntField(response.getBodyAsString(), "completion_tokens"), is(TokenCounter.estimateTokens(text)));
+    }
+
+    @Test
+    public void shouldStreamChunksThatConcatenateToTheSchemaValidDocumentForOpenAi() throws Exception {
+        List<SseEvent> events = handler.handleStreaming(streamingResponse(org.mockserver.model.Provider.OPENAI, "gpt-4o"), request()
+            .withPath("/v1/chat/completions")
+            .withBody("{\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+
+        StringBuilder text = new StringBuilder();
+        for (SseEvent event : events) {
+            if (event.getData() != null && event.getData().startsWith("{")) {
+                JsonNode delta = JSON.readTree(event.getData()).at("/choices/0/delta/content");
+                if (delta.isTextual()) {
+                    text.append(delta.asText());
+                }
+            }
+        }
+
+        assertSchemaValidAnswer(text.toString());
+    }
+
+    @Test
+    public void shouldStreamChunksThatConcatenateToTheSchemaValidDocumentForAnthropic() throws Exception {
+        List<SseEvent> events = handler.handleStreaming(streamingResponse(org.mockserver.model.Provider.ANTHROPIC, "claude-sonnet-4"), request()
+            .withPath("/v1/messages")
+            .withBody("{\"stream\":true,\"max_tokens\":512,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+
+        StringBuilder text = new StringBuilder();
+        for (SseEvent event : events) {
+            if ("content_block_delta".equals(event.getEvent())) {
+                JsonNode delta = JSON.readTree(event.getData()).get("delta");
+                if ("text_delta".equals(delta.path("type").asText())) {
+                    text.append(delta.get("text").asText());
+                }
+            }
+        }
+
+        assertSchemaValidAnswer(text.toString());
+    }
+
+    private static HttpLlmResponse streamingResponse(org.mockserver.model.Provider provider, String model) {
+        return llmResponse()
+            .withProvider(provider)
+            .withModel(model)
+            .withCompletion(prepared(completion()
+                .withStreaming(Boolean.TRUE)
+                .withOutputSchema(ANSWER_SCHEMA)
+                .withGenerate(generation().withOutputTokens(logNormal().withMedian(80.0).withSigma(0.0)))));
+    }
+
+    private static void assertSchemaValidAnswer(String text) throws Exception {
+        assertThat(text, new JsonSchemaValidator(new MockServerLogger(), ANSWER_SCHEMA).isValid(text, false), is(""));
+        assertThat(JSON.readTree(text).get("answer").asText().split(" ").length, greaterThan(30));
     }
 
     @Test

@@ -497,7 +497,9 @@ module MockServer
       end
 
       # Generate text, usage and streaming physics per request instead of
-      # serving a fixed text. The server rejects it with a non-blank output schema.
+      # serving a fixed text. With a non-blank output schema the generated text is
+      # a schema-valid JSON document; the server rejects a schema with no string
+      # field that can carry generated text.
       # @param generate [CompletionGeneration]
       # @return [self]
       def with_generate(generate)

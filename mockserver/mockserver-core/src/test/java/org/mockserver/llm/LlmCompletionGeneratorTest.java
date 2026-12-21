@@ -240,8 +240,9 @@ public class LlmCompletionGeneratorTest {
             + "\"confidence\":{\"type\":\"number\"},"
             + "\"answer\":{\"type\":\"string\"}},"
             + "\"required\":[\"label\",\"confidence\",\"answer\"],\"additionalProperties\":false}";
-        Completion template = completion().withOutputSchema(schema);
         CompletionGeneration generation = generation().withOutputTokens(logNormal().withMedian(300.0).withSigma(0.0));
+        Completion template = LlmCompletionGenerator.prepareStructuredOutput(
+            completion().withOutputSchema(schema).withGenerate(generation), null);
 
         Completion generated = LlmCompletionGenerator.generate(template, generation, 10, 1L, false);
 
@@ -254,17 +255,37 @@ public class LlmCompletionGeneratorTest {
         // usage is the measured length of the served text, close to the sampled target
         assertThat(generated.getUsage().getOutputTokens(), is(TokenCounter.estimateTokens(text)));
         assertThat(Math.abs(generated.getUsage().getOutputTokens() - 300), lessThan(10));
-        assertThat(LlmCompletionGenerator.supportsOutputSchema(schema), is(true));
     }
 
     @Test
-    public void shouldNotSupportSchemaWithoutFreeTextField() {
-        assertThat(LlmCompletionGenerator.supportsOutputSchema(
+    public void shouldRejectSchemaWithoutFreeTextField() {
+        CompletionGeneration generation = generation().withOutputTokens(logNormal().withMedian(8.0));
+        for (String schema : new String[]{
             "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"},"
-                + "\"s\":{\"type\":\"string\",\"enum\":[\"a\"]}},\"required\":[\"n\",\"s\"]}"), is(false));
-        assertThat(LlmCompletionGenerator.supportsOutputSchema("{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}"), is(false));
-        assertThat(LlmCompletionGenerator.supportsOutputSchema(null), is(true));
-        assertThat(LlmCompletionGenerator.supportsOutputSchema("  "), is(true));
+                + "\"s\":{\"type\":\"string\",\"enum\":[\"a\"]}},\"required\":[\"n\",\"s\"]}",
+            "{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}"}) {
+            assertThrows(IllegalArgumentException.class, () -> LlmCompletionGenerator.prepareStructuredOutput(
+                completion().withOutputSchema(schema).withGenerate(generation), null));
+        }
+        for (String blank : new String[]{null, "  "}) {
+            Completion prepared = LlmCompletionGenerator.prepareStructuredOutput(
+                completion().withOutputSchema(blank).withGenerate(generation), null);
+            assertThat(prepared.structuredOutputTemplate(), nullValue());
+            assertThat(LlmCompletionGenerator.missingStructuredOutputTemplate(prepared), is(false));
+        }
+    }
+
+    @Test
+    public void shouldRefuseToGenerateForAnUnpreparedOutputSchema() {
+        CompletionGeneration generation = generation().withOutputTokens(logNormal().withMedian(8.0));
+        Completion unprepared = completion()
+            .withOutputSchema("{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}}}")
+            .withGenerate(generation);
+
+        assertThat(LlmCompletionGenerator.missingStructuredOutputTemplate(unprepared), is(true));
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+            () -> LlmCompletionGenerator.generate(unprepared, generation, 0, 1L, false));
+        assertThat(e.getMessage(), is(LlmCompletionGenerator.MISSING_TEMPLATE_MESSAGE));
     }
 
     @Test
