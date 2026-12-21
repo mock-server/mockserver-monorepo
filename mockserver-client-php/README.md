@@ -309,6 +309,13 @@ $expectations = $client->retrieveActiveExpectations();
 
 // Retrieve log messages
 $logs = $client->retrieveLogMessages();
+
+// Send expectations back, for example to copy them to another server: the ...ForResend
+// methods return Expectation objects that keep an empty JSON object as {}, whereas the
+// arrays above hold [] for it, which the server rejects when sent back
+foreach ($client->retrieveActiveExpectationsForResend() as $expectation) {
+    $otherClient->upsertExpectation($expectation);
+}
 ```
 
 ### Expectation Metadata
@@ -422,6 +429,7 @@ $client->loadScenario($scenario);            // PUT — register (does not run)
 $client->startLoadScenarios('checkout-load');// PUT /start — drive load (name or array)
 $client->loadScenarios();                    // GET — list all + state
 $client->getLoadScenario('checkout-load');   // GET /{name}
+$client->getLoadScenarioForResend('checkout-load'); // definition re-sends unchanged
 $client->stopLoadScenarios();                // PUT /stop — stop all (or pass names)
 $client->deleteLoadScenario('checkout-load');// DELETE /{name}
 $client->clearLoadScenarios();               // DELETE — remove all

@@ -717,8 +717,9 @@ class MockServerClient
      *
      * Each metadata object is returned exactly as sent (empty or list-like JSON
      * objects as {@code \stdClass}). Elsewhere in an entry an empty JSON object
-     * is decoded as an empty array and is not yet preserved, so passing the entry
-     * to {@see Expectation::fromArray()} re-submits it as {@code []}.
+     * is decoded as an empty array, so passing the entry to
+     * {@see Expectation::fromArray()} re-submits it as {@code []}; to send
+     * expectations back, use {@see retrieveActiveExpectationsForResend()}.
      *
      * @param HttpRequest|null $request Matcher (null = all)
      * @param ExpectationFilter $filter The selection and paging
@@ -800,6 +801,42 @@ class MockServerClient
         RecordedExpectationsOptions $options,
     ): array {
         return $this->retrieveFiltered($request, 'RECORDED_EXPECTATIONS', $options);
+    }
+
+    /**
+     * Retrieve the active expectations matching the request matcher and the
+     * optional filter as {@see Expectation} objects that
+     * {@see upsertExpectation()} sends back exactly as the server returned
+     * them, an empty JSON object included. The array methods such as
+     * {@see retrieveActiveExpectations()} decode {@code {}} as {@code []},
+     * which the server rejects when it is sent back.
+     *
+     * @param HttpRequest|null $request Matcher (null = all)
+     * @param ExpectationFilter|null $filter The selection and paging (null = all)
+     * @return list<Expectation>
+     */
+    public function retrieveActiveExpectationsForResend(
+        ?HttpRequest $request = null,
+        ?ExpectationFilter $filter = null,
+    ): array {
+        return $this->retrieveForResend($request, 'ACTIVE_EXPECTATIONS', $filter);
+    }
+
+    /**
+     * Retrieve the recorded expectations matching the request matcher, shaped
+     * by the optional options, as {@see Expectation} objects that
+     * {@see upsertExpectation()} sends back exactly as the server returned them
+     * (see {@see retrieveActiveExpectationsForResend()}).
+     *
+     * @param HttpRequest|null $request Matcher (null = all)
+     * @param RecordedExpectationsOptions|null $options The options to apply (null = none)
+     * @return list<Expectation>
+     */
+    public function retrieveRecordedExpectationsForResend(
+        ?HttpRequest $request = null,
+        ?RecordedExpectationsOptions $options = null,
+    ): array {
+        return $this->retrieveForResend($request, 'RECORDED_EXPECTATIONS', $options);
     }
 
     /**
@@ -1311,9 +1348,10 @@ class MockServerClient
      * List all registered load scenarios with their current state.
      *
      * Each entry echoes the scenario's {@code name}, {@code state}, full
-     * {@code definition} (a valid {@code LoadScenario} body that can be
-     * re-submitted) and, for running/completed scenarios, an optional live
-     * {@code status}.
+     * {@code definition} and, for running/completed scenarios, an optional live
+     * {@code status}. An empty JSON object in a definition is decoded as
+     * {@code []}, which the server rejects if the definition is sent back; to
+     * send a definition back, use {@see getLoadScenarioForResend()}.
      *
      * @return array<string, mixed> The scenario list ({scenarios: [...]}).
      * @throws MockServerException On communication errors.
@@ -1326,7 +1364,8 @@ class MockServerClient
     }
 
     /**
-     * Retrieve a single registered load scenario by name.
+     * Retrieve a single registered load scenario by name. To send its
+     * {@code definition} back, use {@see getLoadScenarioForResend()}.
      *
      * @param string $name The unique scenario name.
      * @return array<string, mixed> The scenario entry ({name, state, definition, status?}).
@@ -1338,6 +1377,24 @@ class MockServerClient
         $response = $this->get('/mockserver/loadScenario/' . rawurlencode($name));
 
         return $this->decodeSreResponse($response, "get load scenario '{$name}'");
+    }
+
+    /**
+     * As {@see getLoadScenario()}, except that an empty JSON object (or one keyed
+     * 0..n-1) is a {@code \stdClass} rather than an array, so the
+     * {@code definition} can be passed to {@see loadScenario()} and is sent back
+     * exactly as the server returned it.
+     *
+     * @param string $name The unique scenario name.
+     * @return array<string, mixed> The scenario entry ({name, state, definition, status?}).
+     * @throws InvalidRequestException If no scenario with that name exists (HTTP 404).
+     * @throws MockServerException On communication errors.
+     */
+    public function getLoadScenarioForResend(string $name): array
+    {
+        $response = $this->get('/mockserver/loadScenario/' . rawurlencode($name));
+
+        return $this->decodeSreResponse($response, "get load scenario '{$name}'", preserveObjects: true);
     }
 
     /**
@@ -2553,6 +2610,7 @@ class MockServerClient
      * @param string $action Human-readable action used in error messages.
      * @param string|null $featureFlag When set, a 403 is surfaced as a
      *        {@see FeatureNotEnabledException} naming the server flag to enable.
+     * @param bool $preserveObjects Keep an empty JSON object as a {@code \stdClass}.
      * @return array<string, mixed>
      * @throws FeatureNotEnabledException
      * @throws InvalidRequestException
@@ -2562,6 +2620,7 @@ class MockServerClient
         \Psr\Http\Message\ResponseInterface $response,
         string $action,
         ?string $featureFlag = null,
+        bool $preserveObjects = false,
     ): array {
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
@@ -2584,6 +2643,10 @@ class MockServerClient
             throw new MockServerException("Failed to {$action} (HTTP {$status}): {$responseBody}");
         }
 
+        if ($preserveObjects) {
+            $parsed = self::preserveJsonShape(json_decode($responseBody, false));
+            return is_array($parsed) ? $parsed : ($parsed instanceof \stdClass ? get_object_vars($parsed) : []);
+        }
         if ($responseBody !== '') {
             $parsed = json_decode($responseBody, true);
             if (is_array($parsed)) {
@@ -2701,8 +2764,48 @@ class MockServerClient
         string $type,
         ExpectationFilter|RecordedExpectationsOptions $filter,
     ): array {
+        $responseBody = $this->retrieveJson($request, $type, $filter);
+
+        return $responseBody !== '' ? self::decodeExpectations($responseBody) : [];
+    }
+
+    /**
+     * Retrieve expectations as {@see Expectation} objects built from the JSON
+     * decoded with {@see preserveJsonShape()}, so each one re-sends unchanged.
+     *
+     * @return list<Expectation>
+     */
+    private function retrieveForResend(
+        ?HttpRequest $request,
+        string $type,
+        ExpectationFilter|RecordedExpectationsOptions|null $filter,
+    ): array {
+        $entries = self::preserveJsonShape(json_decode($this->retrieveJson($request, $type, $filter), false));
+        if (!is_array($entries)) {
+            return [];
+        }
+        $expectations = [];
+        foreach ($entries as $entry) {
+            if (is_array($entry) || $entry instanceof \stdClass) {
+                $expectations[] = Expectation::fromArray((array) $entry);
+            }
+        }
+        return $expectations;
+    }
+
+    /**
+     * PUT a JSON-format retrieve, with the filter's query string parameters,
+     * and return the response body.
+     *
+     * @throws MockServerException On an error status.
+     */
+    private function retrieveJson(
+        ?HttpRequest $request,
+        string $type,
+        ExpectationFilter|RecordedExpectationsOptions|null $filter,
+    ): string {
         $path = '/mockserver/retrieve?type=' . urlencode($type) . '&format=JSON';
-        $query = $filter->toQueryString();
+        $query = $filter?->toQueryString() ?? '';
         if ($query !== '') {
             $path .= '&' . $query;
         }
@@ -2717,7 +2820,7 @@ class MockServerClient
             throw new MockServerException("Retrieve ({$type}) failed (HTTP {$status}): {$responseBody}");
         }
 
-        return $responseBody !== '' ? self::decodeExpectations($responseBody) : [];
+        return $responseBody;
     }
 
     /**

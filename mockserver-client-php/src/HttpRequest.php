@@ -652,6 +652,15 @@ class HttpRequest implements \JsonSerializable
      */
     private function readField(string $key, mixed $value): bool
     {
+        // A JSON object decoded as a \stdClass reads as json_decode(..., true) gives it, unless toArray()
+        // would then write it as a JSON list: one keyed 0..n-1, or an empty one other than an if, then,
+        // else or jwt (which toArray() writes as {}), stays raw.
+        if ($value instanceof \stdClass) {
+            $vars = get_object_vars($value);
+            if (!array_is_list($vars) || ($vars === [] && in_array($key, ['if', 'then', 'else', 'jwt'], true))) {
+                $value = $vars;
+            }
+        }
         switch ($key) {
             case 'method':
             case 'path':
@@ -708,11 +717,11 @@ class HttpRequest implements \JsonSerializable
                     return false;
                 }
                 foreach ($value as $branch) {
-                    if (!is_array($branch)) {
+                    if (!is_array($branch) && !$branch instanceof \stdClass) {
                         return false;
                     }
                 }
-                $this->anyOf = array_map(static fn (array $branch): self => self::fromArray($branch), $value);
+                $this->anyOf = array_map(static fn (array|\stdClass $branch): self => self::fromArray((array) $branch), $value);
                 return true;
             default:
                 return false;

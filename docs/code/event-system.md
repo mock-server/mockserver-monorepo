@@ -598,10 +598,12 @@ round-trips through the real clients.
   `client.upsert(&[serde_json::from_str::<Expectation>(r#"<JSON>"#)?])?;`. The hash count of the raw
   string is bumped if the JSON contains a quote-followed-by-hashes terminator.
 - **PHP**: `new MockServerClient('localhost', 1080)` then
-  `$client->upsertExpectation(Expectation::fromArray(json_decode(<<<'JSON' ... JSON, true)));`. The JSON
+  `$client->upsertExpectation(Expectation::fromArray($decode(<<<'JSON' ... JSON)));`. The JSON
   sits in a nowdoc (no interpolation). The PHP client's `Expectation::fromArray()` factory stores the
   decoded array verbatim and replays it from `toArray()`, so every field round-trips without a typed
-  field-by-field inverse.
+  field-by-field inverse. `$decode`, emitted once at the top in plain PHP so released clients run it,
+  gives the arrays `json_decode(..., true)` gives except that an empty object stays a `\stdClass`:
+  `json_decode(..., true)` turns a match-all `httpRequest` into `[]`, which the server rejects.
 
 Each generator escapes the embedded JSON for its language's string literal, so hostile values (quotes,
 backslashes, newlines, and the language's own raw-string/heredoc terminator) copy-paste cleanly. These

@@ -334,8 +334,22 @@ public class ExpectationToCodeSerializerTest {
         assertThat(code, containsString("use MockServer\\MockServerClient;"));
         assertThat(code, containsString("use MockServer\\Expectation;"));
         assertThat(code, containsString("$client = new MockServerClient('localhost', 1080);"));
-        assertThat(code, containsString("$client->upsertExpectation(Expectation::fromArray(json_decode(<<<'JSON'"));
+        assertThat(code, containsString("$client->upsertExpectation(Expectation::fromArray($decode(<<<'JSON'"));
         assertThat(code, containsString("/somePath"));
+    }
+
+    @Test
+    public void shouldDecodePhpJsonToObjectsSoAnEmptyObjectIsNotSentAsAnArray() {
+        // json_decode(..., true) turns {} into [], which the PHP client re-sends and the server rejects
+        String code = phpSerializer.serialize(Collections.singletonList(new Expectation(request()).thenRespond(response())));
+
+        assertThat(code, containsString("\"httpRequest\" : { }"));
+        assertThat(code, containsString("$decode = static function (string $json): array {\n"));
+        assertThat(code, containsString("return array_is_list($array) ? (object) $array : $array;"));
+        assertThat(code, containsString("return (array) $shape(json_decode($json, false, 512, JSON_THROW_ON_ERROR));"));
+        assertThat(code, containsString("$client->upsertExpectation(Expectation::fromArray($decode(<<<'JSON'\n"));
+        assertThat(code, containsString("\nJSON)));\n"));
+        assertThat(code.contains("JSON, true)"), is(false));
     }
 
     @Test
@@ -345,9 +359,9 @@ public class ExpectationToCodeSerializerTest {
         String code = phpSerializer.serialize(Collections.singletonList(expectation));
 
         // nowdoc body between the opening <<<'JSON' line and the closing JSON line
-        String openMarker = "json_decode(<<<'JSON'\n";
+        String openMarker = "$decode(<<<'JSON'\n";
         int bodyStart = code.indexOf(openMarker) + openMarker.length();
-        int bodyEnd = code.indexOf("\nJSON, true)", bodyStart);
+        int bodyEnd = code.indexOf("\nJSON)));", bodyStart);
         String embedded = code.substring(bodyStart, bodyEnd);
         assertThat(embedded, is(expectedJson));
         assertThat(objectMapper.readTree(embedded), is(objectMapper.readTree(expectedJson)));

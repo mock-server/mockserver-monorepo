@@ -13,9 +13,15 @@ import java.util.List;
  * Following the same JSON-wrap pattern as the JavaScript/Python generators, the
  * generated code embeds each expectation's existing JSON serialization (the
  * same bytes produced by {@code format=JSON}) in a PHP nowdoc, decodes it with
- * {@code json_decode(..., true)}, reconstructs it via
+ * a {@code $decode} helper emitted once at the top, reconstructs it via
  * {@code Expectation::fromArray(...)} and passes it to
  * {@code $client->upsertExpectation(...)}.
+ * <p>
+ * {@code $decode} gives the arrays {@code json_decode(..., true)} gives, except
+ * that an empty JSON object (or one keyed 0..n-1) stays a {@code \stdClass}:
+ * {@code json_decode(..., true)} turns a match-all {@code httpRequest} into an
+ * empty array, which the client sends as {@code []} and the server rejects. It
+ * uses only built-in PHP, so the code runs on released clients too.
  * <p>
  * Verified against the PHP client source:
  * <ul>
@@ -39,9 +45,11 @@ import java.util.List;
  *
  * $client = new MockServerClient('localhost', 1080);
  *
- * $client-&gt;upsertExpectation(Expectation::fromArray(json_decode(&lt;&lt;&lt;'JSON'
+ * $decode = static function (string $json): array { ... };
+ *
+ * $client-&gt;upsertExpectation(Expectation::fromArray($decode(&lt;&lt;&lt;'JSON'
  * { ... }
- * JSON, true)));
+ * JSON)));
  * </pre>
  *
  * @author jamesdbloom
@@ -50,6 +58,22 @@ public class ExpectationToPhpSerializer {
 
     private static final String NEW_LINE = "\n";
     private static final String NOWDOC_DELIMITER = "JSON";
+    private static final String DECODE_HELPER = String.join(NEW_LINE,
+        "// json_decode(..., true), except that an empty JSON object stays an object, so it is sent back as {} not []",
+        "$decode = static function (string $json): array {",
+        "    $shape = static function ($value) use (&$shape) {",
+        "        if (is_array($value)) {",
+        "            return array_map($shape, $value);",
+        "        }",
+        "        if ($value instanceof \\stdClass) {",
+        "            $array = array_map($shape, get_object_vars($value));",
+        "            return array_is_list($array) ? (object) $array : $array;",
+        "        }",
+        "        return $value;",
+        "    };",
+        "    return (array) $shape(json_decode($json, false, 512, JSON_THROW_ON_ERROR));",
+        "};",
+        "");
 
     private final ExpectationSerializer expectationSerializer;
 
@@ -72,6 +96,8 @@ public class ExpectationToPhpSerializer {
         output.append("use MockServer\\Expectation;").append(NEW_LINE);
         output.append(NEW_LINE);
         output.append("$client = new MockServerClient('localhost', 1080);").append(NEW_LINE);
+        output.append(NEW_LINE);
+        output.append(DECODE_HELPER);
         if (expectations != null) {
             for (Expectation expectation : expectations) {
                 GeneratedCode.flush(output, writer);
@@ -79,11 +105,11 @@ public class ExpectationToPhpSerializer {
                     continue;
                 }
                 output.append(NEW_LINE);
-                output.append("$client->upsertExpectation(Expectation::fromArray(json_decode(<<<'").append(NOWDOC_DELIMITER).append("'").append(NEW_LINE);
+                output.append("$client->upsertExpectation(Expectation::fromArray($decode(<<<'").append(NOWDOC_DELIMITER).append("'").append(NEW_LINE);
                 GeneratedCode.flush(output, writer);
                 expectationSerializer.serialize(expectation, writer);
                 output.append(NEW_LINE);
-                output.append(NOWDOC_DELIMITER).append(", true)));").append(NEW_LINE);
+                output.append(NOWDOC_DELIMITER).append(")));").append(NEW_LINE);
             }
         }
         GeneratedCode.flush(output, writer);

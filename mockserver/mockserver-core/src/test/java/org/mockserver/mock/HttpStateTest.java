@@ -3070,7 +3070,7 @@ public class HttpStateTest {
         String body = responseWriter.response.getBodyAsString();
         assertThat(body, containsString("use MockServer\\MockServerClient;"));
         assertThat(body, containsString("$client = new MockServerClient('localhost', 1080);"));
-        assertThat(body, containsString("$client->upsertExpectation(Expectation::fromArray(json_decode(<<<'JSON'"));
+        assertThat(body, containsString("$client->upsertExpectation(Expectation::fromArray($decode(<<<'JSON'"));
         assertThat(body, containsString("/somePath"));
     }
 

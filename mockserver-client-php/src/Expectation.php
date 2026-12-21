@@ -540,15 +540,18 @@ class Expectation implements \JsonSerializable
      *
      * This is the factory used by code generated from
      * {@code retrieve?type=ACTIVE_EXPECTATIONS&format=php}: the generated code
-     * does {@code Expectation::fromArray(json_decode($json, true))} and passes
+     * decodes the JSON with a helper that keeps an empty JSON object as a
+     * {@code \stdClass}, calls {@code Expectation::fromArray()} and passes
      * the result to {@see MockServerClient::upsertExpectation()}.
      *
      * The decoded array is stored verbatim and replayed by {@see toArray()},
      * so every expectation field — including action types not yet modelled by
      * the typed builder — round-trips without field-by-field reconstruction.
-     * One exception: {@code json_decode($json, true)} turns an empty JSON object
-     * into an empty array, which is replayed as {@code []}; empty objects are not
-     * yet preserved.
+     * An empty JSON object is replayed as {@code {}} only when it is given as a
+     * {@code \stdClass}: {@code json_decode($json, true)} turns it into an empty
+     * array, which is replayed as {@code []}. To send back expectations read from
+     * the server, use {@see MockServerClient::retrieveActiveExpectationsForResend()}
+     * or {@see MockServerClient::retrieveRecordedExpectationsForResend()}.
      *
      * The {@code httpRequest} is also read into a typed {@see HttpRequest}
      * (see {@see HttpRequest::fromArray()}), returned by
@@ -564,8 +567,9 @@ class Expectation implements \JsonSerializable
             $data['metadata'] = self::metadataObject($data['metadata']);
         }
         $expectation->rawData = $data;
-        if (isset($data['httpRequest']) && is_array($data['httpRequest'])) {
-            $expectation->httpRequest = HttpRequest::fromArray($data['httpRequest']);
+        $httpRequest = $data['httpRequest'] ?? null;
+        if (is_array($httpRequest) || $httpRequest instanceof \stdClass) {
+            $expectation->httpRequest = HttpRequest::fromArray((array) $httpRequest);
         }
         return $expectation;
     }

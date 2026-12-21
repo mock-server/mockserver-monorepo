@@ -4,8 +4,14 @@ declare(strict_types=1);
 
 namespace MockServer\Tests\Integration;
 
+use MockServer\Expectation;
+use MockServer\HttpForward;
+use MockServer\HttpForwardWithFallback;
 use MockServer\HttpRequest;
 use MockServer\HttpResponse;
+use MockServer\Llm\Completion;
+use MockServer\Llm\CompletionGeneration;
+use MockServer\Llm\HttpLlmResponse;
 use MockServer\MockServerClient;
 use MockServer\Times;
 use MockServer\VerificationTimes;
@@ -191,6 +197,86 @@ class MockServerIntegrationTest extends TestCase
 
         $expectations = $this->client->retrieveActiveExpectations();
         $this->assertNotEmpty($expectations);
+    }
+
+    public function testRetrievedExpectationsAreResentUnchanged(): void
+    {
+        $expectations = [
+            (new Expectation())->httpRequest(HttpRequest::request())->httpResponse(HttpResponse::response()->statusCode(200)),
+            (new Expectation())->httpRequest(HttpRequest::request()->path('/llm'))->httpLlmResponse(
+                HttpLlmResponse::llmResponse()->withProvider('OPENAI')->withModel('gpt-4o')
+                    ->withCompletion(Completion::completion()->withGenerate(CompletionGeneration::generation())),
+            ),
+            (new Expectation())->httpRequest(HttpRequest::request()->path('/fallback'))->httpForwardWithFallback(
+                HttpForwardWithFallback::forward(HttpForward::forward()->host('localhost')->port(1), HttpResponse::response()),
+            ),
+            (new Expectation())->httpRequest(HttpRequest::request()->path('/json'))->httpResponse(
+                HttpResponse::response()->jsonBody('{"x":{},"y":[],"z":{"0":"q"},"list":[{}]}'),
+            ),
+        ];
+        foreach ($expectations as $expectation) {
+            $this->client->upsertExpectation($expectation);
+        }
+        $returned = $this->retrieveActiveExpectationsJson();
+        $this->assertStringContainsString('"generate":{}', $returned);
+        $this->assertStringContainsString('"fallbackResponse":{}', $returned);
+
+        $retrieved = $this->client->retrieveActiveExpectationsForResend();
+        $this->assertContains([], array_column($this->client->retrieveActiveExpectations(), 'httpRequest'));
+        $this->client->reset();
+        foreach ($retrieved as $expectation) {
+            $this->client->upsertExpectation($expectation);
+        }
+
+        $this->assertSame($returned, $this->retrieveActiveExpectationsJson());
+    }
+
+    public function testGeneratedPhpCodeRecreatesExpectationsUnchanged(): void
+    {
+        $this->client->when(HttpRequest::request())->respond(HttpResponse::response()->statusCode(200));
+        $this->client->upsertExpectation((new Expectation())->httpRequest(HttpRequest::request()->path('/llm'))->httpLlmResponse(
+            HttpLlmResponse::llmResponse()->withProvider('OPENAI')->withModel('gpt-4o')
+                ->withCompletion(Completion::completion()->withGenerate(CompletionGeneration::generation())),
+        ));
+        $returned = $this->retrieveActiveExpectationsJson();
+        $code = $this->client->retrieveExpectationsAsCode('php');
+        $this->assertStringContainsString('Expectation::fromArray($decode(<<<\'JSON\'', $code);
+
+        $this->client->reset();
+        // run the generated statements against this test's server instead of localhost:1080
+        $client = $this->client;
+        $statements = preg_replace(
+            ['/^<\?php\s*/', '/^\$client = new MockServerClient\(.*\);$/m'],
+            ['', ''],
+            $code,
+        );
+        eval($statements);
+
+        $this->assertSame($returned, $this->retrieveActiveExpectationsJson());
+    }
+
+    /**
+     * The active expectations as the server returns them: canonical JSON, object keys sorted,
+     * {} and [] kept distinct.
+     */
+    private function retrieveActiveExpectationsJson(): string
+    {
+        $response = (new \GuzzleHttp\Client(['http_errors' => false]))->put(
+            $this->client->getBaseUri() . '/mockserver/retrieve?type=ACTIVE_EXPECTATIONS&format=JSON',
+        );
+        $this->assertSame(200, $response->getStatusCode());
+        $sort = static function (mixed $value) use (&$sort): mixed {
+            if (is_array($value)) {
+                return array_map($sort, $value);
+            }
+            if ($value instanceof \stdClass) {
+                $properties = array_map($sort, get_object_vars($value));
+                ksort($properties);
+                return (object) $properties;
+            }
+            return $value;
+        };
+        return json_encode($sort(json_decode((string) $response->getBody(), false, 512, JSON_THROW_ON_ERROR)), JSON_THROW_ON_ERROR);
     }
 
     public function testReset(): void
