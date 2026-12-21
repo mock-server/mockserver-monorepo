@@ -91,11 +91,12 @@ public class CoalescingHttpObjectAggregator extends HttpObjectAggregator {
     private Use lastUse;
     private HttpRequest requestBeingAggregated;
     private boolean closingAfterRejection;
+    private boolean lingeringAfterRejection;
 
     /**
      * A request rejected for its {@code Expect} header (417, or 413 for {@code 100-continue} over the limit) is answered
-     * with {@code Connection: close} and the connection closed: kept open, a body the client sent anyway could be read
-     * as a new request (Netty GHSA-q5q7-jv2r-2vfm).
+     * with {@code Connection: close} and the connection closed (a socket by a {@link LingeringClose}): kept open, a
+     * body the client sent anyway could be read as a new request (Netty GHSA-q5q7-jv2r-2vfm).
      */
     public CoalescingHttpObjectAggregator(int maxContentLength) {
         super(maxContentLength, true);
@@ -105,6 +106,10 @@ public class CoalescingHttpObjectAggregator extends HttpObjectAggregator {
      * Once a rejection with {@code Connection: close} is decided, nothing the connection carries after it is passed on,
      * as no later request may be processed (RFC 9112 section 9.6): one in the same read would otherwise be dispatched
      * before the close, or by the pipelining gate when the connection closes. The mark tells the gate at once.
+     * <p>
+     * On a socket, Netty is told not to close: {@link #channelRead} ends the connection with a {@link LingeringClose}
+     * once the rejection is written, as the 413 for an oversized body does, so a client still sending the body is not
+     * reset before it reads the rejection. An HTTP/2 stream is closed by Netty.
      */
     @Override
     protected boolean closeAfterContinueResponse(Object msg) {
@@ -113,6 +118,8 @@ public class CoalescingHttpObjectAggregator extends HttpObjectAggregator {
             closingAfterRejection = true;
             if (ctx().channel() instanceof DuplexChannel) {
                 ConnectionClosing.mark(ctx().channel());
+                lingeringAfterRejection = true;
+                return false;
             }
         }
         return close;
@@ -124,7 +131,15 @@ public class CoalescingHttpObjectAggregator extends HttpObjectAggregator {
             ReferenceCountUtil.release(msg);
             return;
         }
-        super.channelRead(ctx, msg);
+        try {
+            super.channelRead(ctx, msg);
+        } finally {
+            if (lingeringAfterRejection) {
+                // written after the rejection, so it completes once the rejection has been written
+                Channel channel = ctx.channel();
+                ctx.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(written -> LingeringClose.close(channel));
+            }
+        }
     }
 
     /**
@@ -195,6 +210,10 @@ public class CoalescingHttpObjectAggregator extends HttpObjectAggregator {
     @Override
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
         try {
+            if (lingeringAfterRejection) {
+                // Netty, not told to close, would report the rejected request, which it never aggregated, as cut short
+                releaseCurrentMessage();
+            }
             super.channelInactive(ctx);
         } finally {
             requestBeingAggregated = null;

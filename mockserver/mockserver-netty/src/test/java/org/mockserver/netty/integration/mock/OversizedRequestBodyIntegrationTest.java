@@ -20,14 +20,17 @@ import java.security.KeyStore;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.stop.Stop.stopQuietly;
 
 /**
- * A request whose body is over {@code maxRequestBodySize} is answered 413 before its body is read. When the
- * connection then ends (the request is not keep-alive, or its body had started arriving) a client still sending
- * that body, as okhttp and curl do before reading, must receive the 413 and a clean end of stream, not a reset.
+ * A request whose body is over {@code maxRequestBodySize} is answered 413 before its body is read, and one rejected for
+ * its {@code Expect} header is answered 417 or 413. When the connection then ends (always after a rejected
+ * {@code Expect}; otherwise when the request is not keep-alive, or its body had started arriving) a client still
+ * sending that body, as okhttp and curl do before reading, must receive the response and a clean end of stream, not a
+ * reset. Each test writes the whole body before it reads anything, so the server's response waits unread meanwhile.
  */
 public class OversizedRequestBodyIntegrationTest {
 
@@ -77,24 +80,40 @@ public class OversizedRequestBodyIntegrationTest {
         // no Content-Length, so the limit is only passed part-way through the body: the connection ends even though
         // the request is keep-alive, because the rest of the body cannot be told from the next request
         try (Socket socket = new Socket("localhost", mockServer.getLocalPort())) {
-            socket.setSoTimeout(10_000);
-            OutputStream out = socket.getOutputStream();
-            out.write("POST /upload HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-            byte[] chunk = new byte[16 * 1024];
-            byte[] chunkHead = (Integer.toHexString(chunk.length) + "\r\n").getBytes(StandardCharsets.US_ASCII);
-            byte[] crlf = "\r\n".getBytes(StandardCharsets.US_ASCII);
-            try {
-                for (int written = 0; written < BODY_LENGTH; written += chunk.length) {
-                    out.write(chunkHead);
-                    out.write(chunk);
-                    out.write(crlf);
-                }
-                out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-            } catch (IOException e) {
-                throw new AssertionError("chunked: connection failed while sending the body", e);
-            }
+            sendWholeChunkedBody(socket, "POST /upload HTTP/1.1\r\nHost: localhost\r\n", "chunked");
             assertTooLargeThenEndOfStream(socket, "chunked");
+        }
+    }
+
+    @Test
+    public void shouldDeliverTooLargeToClientStillSendingBodyOfRequestExpectingContinue() throws Exception {
+        try (Socket socket = new Socket("localhost", mockServer.getLocalPort())) {
+            sendWholeBody(socket, "POST /upload HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n", "expect 100-continue");
+            assertTooLargeThenEndOfStream(socket, "expect 100-continue");
+        }
+    }
+
+    @Test
+    public void shouldDeliverExpectationFailedToClientStillSendingBody() throws Exception {
+        try (Socket socket = new Socket("localhost", mockServer.getLocalPort())) {
+            sendWholeBody(socket, "POST /upload HTTP/1.1\r\nHost: localhost\r\nExpect: foo\r\n", "expect foo");
+            assertRejectedThenEndOfStream(socket, "HTTP/1.1 417 ", "expect foo");
+        }
+    }
+
+    @Test
+    public void shouldDeliverExpectationFailedToClientStillSendingChunkedBody() throws Exception {
+        try (Socket socket = new Socket("localhost", mockServer.getLocalPort())) {
+            sendWholeChunkedBody(socket, "POST /upload HTTP/1.1\r\nHost: localhost\r\nExpect: foo\r\n", "expect foo, chunked");
+            assertRejectedThenEndOfStream(socket, "HTTP/1.1 417 ", "expect foo, chunked");
+        }
+    }
+
+    @Test
+    public void shouldDeliverTooLargeOverTlsToClientStillSendingBodyOfRequestExpectingContinue() throws Exception {
+        try (Socket socket = startTls(new Socket("localhost", mockServer.getLocalPort()))) {
+            sendWholeBody(socket, "POST /upload HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n", "tls, expect 100-continue");
+            assertTooLargeThenEndOfStream(socket, "tls, expect 100-continue");
         }
     }
 
@@ -130,10 +149,38 @@ public class OversizedRequestBodyIntegrationTest {
         }
     }
 
+    /**
+     * Sends a chunked request head, then {@code BODY_LENGTH} bytes of chunks and the last chunk before reading anything.
+     */
+    private static void sendWholeChunkedBody(Socket socket, String requestLineAndHeaders, String description) throws IOException {
+        socket.setSoTimeout(10_000);
+        OutputStream out = socket.getOutputStream();
+        out.write((requestLineAndHeaders + "Transfer-Encoding: chunked\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        byte[] chunk = new byte[16 * 1024];
+        byte[] chunkHead = (Integer.toHexString(chunk.length) + "\r\n").getBytes(StandardCharsets.US_ASCII);
+        byte[] crlf = "\r\n".getBytes(StandardCharsets.US_ASCII);
+        try {
+            for (int written = 0; written < BODY_LENGTH; written += chunk.length) {
+                out.write(chunkHead);
+                out.write(chunk);
+                out.write(crlf);
+            }
+            out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+        } catch (IOException e) {
+            throw new AssertionError(description + ": connection failed while sending the body", e);
+        }
+    }
+
     private static void assertTooLargeThenEndOfStream(Socket socket, String description) throws IOException {
+        assertRejectedThenEndOfStream(socket, "HTTP/1.1 413 ", description);
+    }
+
+    private static void assertRejectedThenEndOfStream(Socket socket, String statusLine, String description) throws IOException {
         String response = readUntilEndOfStream(socket.getInputStream(), description);
-        assertThat(description, response, startsWith("HTTP/1.1 413 "));
+        assertThat(description, response, startsWith(statusLine));
         assertThat(description, response.toLowerCase(), containsString("connection: close"));
+        assertThat(description + ": nothing after the rejection", response.indexOf("HTTP/1.1", 1), is(-1));
     }
 
     private static String readUntilEndOfStream(InputStream in, String description) {
