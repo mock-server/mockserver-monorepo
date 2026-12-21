@@ -126,7 +126,7 @@ public class SampleDataGenerator {
     }
 
     public String password() {
-        return faker.internet().password(8, 16, true, true, true);
+        return faker.credentials().password(8, 16, true, true, true);
     }
 
     public String string() {

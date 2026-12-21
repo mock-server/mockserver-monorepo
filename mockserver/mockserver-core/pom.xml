@@ -293,7 +293,7 @@
             <groupId>com.fasterxml.jackson.dataformat</groupId>
             <artifactId>jackson-dataformat-yaml</artifactId>
             <exclusions>
-                <!-- jackson-dataformat-yaml references snakeyaml 2.5; datafaker supplies the pinned 2.6.
+                <!-- jackson-dataformat-yaml references snakeyaml 2.5; datafaker supplies the managed 2.7.
                      Prune so a single snakeyaml version reaches consumers (#1970). -->
                 <exclusion>
                     <groupId>org.yaml</groupId>

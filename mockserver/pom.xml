@@ -630,9 +630,9 @@
             <dependency>
                 <groupId>net.datafaker</groupId>
                 <artifactId>datafaker</artifactId>
-                <version>2.7.0</version>
+                <version>3.0.0</version>
             </dependency>
-            <!-- pin libphonenumber to resolve convergence: datafaker:2.5.4 wants 9.0.23,
+            <!-- pin libphonenumber to resolve convergence: datafaker:3.0.0 wants 9.0.44,
                  com.github.java-json-tools:json-schema-validator:2.2.14 (transitive of
                  swagger-parser) wants 8.11.1. Take the newer line. -->
             <dependency>

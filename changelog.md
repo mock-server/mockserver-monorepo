@@ -12,6 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Datafaker 3 removes some `faker` template methods** (BREAKING for templates that call them). MockServer now uses Datafaker 3.0.0 instead of 2.7.0; Datafaker provides the response-template `faker` helper and realistic OpenAPI example values. The removed methods include:
+  - `faker.date`: use `faker.timeAndDate`
+  - `faker.currency`: use `faker.money` (not reproducible with `templateFakerSeed`; `faker.expression('#{currency.code}')` is)
+  - `faker.internet.password`, `faker.internet.username` and `faker.name.username`: use `faker.credentials`
+  - `faker.finance.nasdaqTicker`, `nyseTicker` and `stockMarket`: use `faker.stock` (`nsdqSymbol`, `nyseSymbol`, `exchanges`)
+  - the country-specific `faker.idNumber` methods (such as `validSvSeSsn` and both `peselNumber` methods): use `idNumber.valid` or `invalid` with a locale that names the country, such as `faker.locale('sv-SE')`. The `faker` helper has no `pl-PL`, `pt-PT`, `ko-KR` or `ka-GE` locale (`pt-BR` gives Brazilian CPF numbers), so it can no longer generate PESEL numbers, Portuguese NIFs, Korean RRNs or Georgian ID numbers
+  - `faker.name.malefirstName`: use `maleFirstName`; `faker.number.randomNumber(digits, strict)`: use `randomNumber(digits)`; `faker.twitter.createdTime`: use `faker.timeAndDate`; `faker.locality.allSupportedLocales(locales)`: use `allSupportedLocales()`
+  - `faker.aviation.flight` with a string. In Velocity, only `'ICAO'` and `'IATA'` still work; any other string, such as `'icao'`, now fails the template. In JavaScript, `flight` with any string, including `'IATA'`, now fails: use `flight()` for an IATA flight number, or `faker.expression("#{Aviation.flight 'ICAO'}")` for an ICAO one
+
+  See Datafaker's [upgrade guide](https://www.datafaker.net/documentation/upgrade-3.0/) and [3.0.0 release notes](https://github.com/datafaker-net/datafaker/releases/tag/3.0.0) for the full list. A removed method is written as literal text by a Velocity template and as nothing by a Mustache template, and fails a JavaScript template. A `faker.expression(...)` that names one, such as `'#{Name.username}'`, fails in Velocity and JavaScript. The template dry run (`PUT /mockserver/template/test`) finds both: unresolved references in its `warnings`, failures in its `error`.
+
+  `timeAndDate().future()` overloads that take no pattern now keep the sub-millisecond digits of the current time: microseconds or nanoseconds, depending on the operating system (for example `2028-08-18T23:46:16.820928341Z` in the Docker image). Use an overload that takes a pattern for a fixed format.
+
+  OpenAPI example values are unchanged. Seeded `faker` values (`templateFakerSeed`) can differ after the upgrade. Most English values stay the same, but some methods, such as `internet.publicIpV4Address` and `idNumber.invalid`, use a different number of random draws, which changes every later value from the same faker; data in most non-English locales changed too. Re-record any fixtures that pin seeded `faker` output. `faker.locale('pt')` `idNumber.valid()` and `invalid()`, and `faker.locale('ka')` `idNumber.valid()`, now return US social security numbers instead of Portuguese NIF and Georgian ID numbers, with no warning.
+
 ### Fixed
 
 - PHP client: a nested builder with no fields set is now sent as a JSON object (`{}`) instead of an empty array (`[]`), which the server rejected when the expectation or verification was sent. This covers every action on an expectation and each `httpResponses` entry; an `httpResponse` given to `verify`, `verifyResponse` or `verifySequenceWithResponses`; `connectionOptions`, `recoverAfter` and its `failResponse` on a response; the `httpForward` and `fallbackResponse` of a forward with fallback; a template's `responseOverride`; a request's `jwt`, conditional `if`/`then`/`else` and `anyOf` branches; SSE events, WebSocket and gRPC messages, gRPC bidi rules, and DNS records; and, on an LLM response, `completion`, `embedding`, `conversationPredicates` and its `normalization`, `usage`, `streamingPhysics` and each `toolCalls` entry; and the `request` of each load scenario step

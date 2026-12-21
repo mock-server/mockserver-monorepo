@@ -31,7 +31,7 @@ public class TemplateFaker extends Faker {
     private static final int MAX_SHOWN_TAG_LENGTH = 35;
     static final int MAX_WARNED_TAGS = 64;
     static final Set<String> WARNED_TAGS = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    // the locales datafaker 2.x ships a <tag>.yml for; filtered once against the classpath in case the version changes
+    // the locales datafaker ships a <tag>.yml for; filtered once against the classpath in case the version changes
     private static final String[] SHIPPED_LOCALES = {
         "ar", "be", "bg", "by", "ca", "ca-CAT", "cs", "cs-CZ", "da-DK", "de", "de-AT", "de-CH", "el-GR", "en", "en-AU",
         "en-BORK", "en-CA", "en-GB", "en-IE", "en-IN", "en-MD", "en-MS", "en-NEP", "en-NG", "en-NZ", "en-PAK", "en-PH",

@@ -1090,7 +1090,7 @@ Coverage by schema format:
 | `uri` / `url` | `faker.internet().url()` |
 | `hostname` | `faker.internet().domainName()` |
 | `ipv4` / `ipv6` | `faker.internet().ipV4Address()` / `ipV6Address()` |
-| `password` | Mixed-case alphanumeric 8–16 chars |
+| `password` | `faker.credentials().password(8, 16, true, true, true)`: 8–16 chars with at least one uppercase letter, digit and `!@#$%^&*` character |
 | `byte` | Base64-encoded 12 random bytes |
 | `string` (no format) | `faker.lorem().word()`, respecting `minLength`/`maxLength` |
 | `integer` / `int32` | Random int within `minimum`/`maximum` (default 0–1000) |

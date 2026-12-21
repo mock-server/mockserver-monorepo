@@ -140,6 +140,34 @@ public class SampleDataGeneratorTest {
         assertThat(password.length(), greaterThanOrEqualTo(8));
     }
 
+    // pins the Datafaker-backed values one seeded generator gives in this order (the same on Datafaker 2.7.0
+    // and 3.0.0), so a Datafaker upgrade that changes these values fails here
+    @Test
+    public void shouldGenerateTheSameSequenceOfValuesForSeedZero() {
+        SampleDataGenerator gen = new SampleDataGenerator(0L);
+        assertThat(gen.email(), is("jackie.rau@hotmail.com"));
+        assertThat(gen.password(), is("A9i0l^Y!7Mr5a4gu"));
+        assertThat(gen.uri(), is("https://www.gregory-wiza.biz/alias"));
+        assertThat(gen.hostname(), is("zulauf.info"));
+        assertThat(gen.ipv4(), is("152.9.36.214"));
+        assertThat(gen.ipv6(), is("ff25:40a0:837b:ffc2:3c86:a8d0:b6fa:72c0"));
+        assertThat(gen.string(), is("odio"));
+        assertThat(gen.stringWithConstraints(5, 40), is("quas delectus"));
+        assertThat(gen.regexify("[A-Z]{3}-\\d{4}"), is("SPS-5508"));
+    }
+
+    @Test
+    public void shouldGeneratePasswordWithinLengthRangeContainingEveryRequiredCharacterClass() {
+        for (long seed = 0; seed < 200; seed++) {
+            String password = new SampleDataGenerator(seed).password();
+            assertThat(password, password.length(), allOf(greaterThanOrEqualTo(8), lessThanOrEqualTo(16)));
+            assertThat(password, password.matches("[a-zA-Z0-9!@#$%^&*]+"), is(true));
+            assertThat(password, password.matches(".*[A-Z].*"), is(true));
+            assertThat(password, password.matches(".*[0-9].*"), is(true));
+            assertThat(password, password.matches(".*[!@#$%^&*].*"), is(true));
+        }
+    }
+
     // --- Constraint handling ---
 
     @Test
