@@ -33,14 +33,17 @@ packageContents.registerTests(PACKAGE_ROOT, {
         {
             typings: 'llmTypes.d.ts', name: 'Llm', build: function () { return client().llm; },
             // index.d.ts declares the constructors on llm beside Llm
-            acceptedUndeclared: ['Completion', 'EmbeddingResponse', 'IsolationSource', 'LlmConversationBuilder',
-                'LlmFailoverBuilder', 'LlmMockBuilder', 'StreamingPhysics', 'ToolUse', 'TurnBuilder', 'Usage']
+            acceptedUndeclared: ['Completion', 'CompletionGeneration', 'EmbeddingResponse', 'IsolationSource', 'LlmConversationBuilder',
+                'LlmFailoverBuilder', 'LlmMockBuilder', 'LogNormal', 'StreamingPhysics', 'ToolUse', 'Ttft', 'TurnBuilder', 'Usage']
         },
         {typings: 'llmTypes.d.ts', name: 'LlmMockBuilder', build: function () { return client().llm.llmMock('/x'); }},
         {typings: 'llmTypes.d.ts', name: 'Completion', build: function () { return client().llm.completion(); }},
         {typings: 'llmTypes.d.ts', name: 'ToolUse', build: function () { return client().llm.toolUse('t'); }},
         {typings: 'llmTypes.d.ts', name: 'Usage', build: function () { return client().llm.usage(); }},
         {typings: 'llmTypes.d.ts', name: 'StreamingPhysics', build: function () { return client().llm.streamingPhysics(); }},
+        {typings: 'llmTypes.d.ts', name: 'CompletionGeneration', build: function () { return client().llm.generation(); }},
+        {typings: 'llmTypes.d.ts', name: 'LogNormal', build: function () { return client().llm.logNormal(); }},
+        {typings: 'llmTypes.d.ts', name: 'Ttft', build: function () { return client().llm.ttft(); }},
         {typings: 'llmTypes.d.ts', name: 'EmbeddingResponse', build: function () { return client().llm.embedding(); }},
         {typings: 'llmTypes.d.ts', name: 'IsolationSource', build: function () { return client().llm.header('x'); }},
         {typings: 'llmTypes.d.ts', name: 'LlmConversationBuilder', build: function () { return client().llm.conversation(); }},

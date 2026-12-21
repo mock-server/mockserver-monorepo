@@ -16,7 +16,8 @@ which the MockServer JSON API ignores) to what the Java client emits:
 * ``completion`` carries ``text``, ``toolCalls`` (list of ``{id,name,arguments}``),
   ``stopReason``, ``usage`` (``{inputTokens,outputTokens}``), ``streaming``,
   ``streamingPhysics`` (``{timeToFirstToken:{timeUnit,value}, tokensPerSecond,
-  jitter, seed}``), ``outputSchema`` and ``model``.
+  jitter, seed}``), ``outputSchema``, ``model`` and ``generate``
+  (``{outputTokens, tokensPerSecond, ttft, seed}``).
 * ``embedding`` carries ``dimensions``, ``deterministicFromInput`` and ``seed``.
 * Conversation turns are encoded with MockServer scenario state advancement —
   ``scenarioName`` (an auto-generated ``__llm_conv_<uuid>`` string, with an
@@ -29,6 +30,7 @@ cross-checked against ``ExpectationLlmRoundTripTest``.
 """
 from __future__ import annotations
 
+import math
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -413,6 +415,208 @@ class LlmChaosProfile:
 
 
 # ---------------------------------------------------------------------------
+# LogNormal / Ttft / CompletionGeneration (mirror org.mockserver.model.*,
+# wired as ``completion.generate``; bounds match the server schema)
+# ---------------------------------------------------------------------------
+
+_MAX_LOG_NORMAL_VALUE = 100_000
+_MAX_GENERATE_TOKENS_PER_SECOND = 10_000
+_MAX_TTFT_MS = 1_000_000
+
+
+@dataclass
+class LogNormal:
+    """A log-normal distribution: a sample is ``median * exp(sigma * z)``, at least ``min``.
+
+    ``sigma`` 0 always gives the median; the server uses a ``min`` of 1 when unset.
+    """
+
+    median: float | None = None
+    sigma: float | None = None
+    min: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.median is not None and not (0 < self.median <= _MAX_LOG_NORMAL_VALUE):
+            raise ValueError(f"median must be > 0 and <= {_MAX_LOG_NORMAL_VALUE}")
+        if self.sigma is not None and not (self.sigma >= 0 and math.isfinite(self.sigma)):
+            raise ValueError("sigma must be a finite number >= 0")
+        if self.min is not None and not (0 <= self.min <= _MAX_LOG_NORMAL_VALUE):
+            raise ValueError(f"min must be >= 0 and <= {_MAX_LOG_NORMAL_VALUE}")
+
+    def to_dict(self) -> dict:
+        return _strip_none({"median": self.median, "sigma": self.sigma, "min": self.min})
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> LogNormal | None:
+        if data is None:
+            return None
+        return cls(median=data.get("median"), sigma=data.get("sigma"), min=data.get("min"))
+
+    def with_median(self, median: float) -> LogNormal:
+        self.median = median
+        self.__post_init__()
+        return self
+
+    def with_sigma(self, sigma: float) -> LogNormal:
+        self.sigma = sigma
+        self.__post_init__()
+        return self
+
+    def with_min(self, min: float) -> LogNormal:
+        self.min = min
+        self.__post_init__()
+        return self
+
+
+def log_normal(
+    median: float | None = None,
+    sigma: float | None = None,
+    min: float | None = None,
+) -> LogNormal:
+    """Factory mirroring ``Llm.logNormal()``."""
+    return LogNormal(median=median, sigma=sigma, min=min)
+
+
+@dataclass
+class Ttft:
+    """Time-to-first-token for a generated completion.
+
+    The delay is ``base_ms + ms_per_kilo_input_tokens * input_tokens / 1000`` with an
+    optional relative ``jitter``, so it grows with the request's prompt size.
+    """
+
+    base_ms: float | None = None
+    ms_per_kilo_input_tokens: float | None = None
+    jitter: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.base_ms is not None and not (0 <= self.base_ms <= _MAX_TTFT_MS):
+            raise ValueError(f"base_ms must be >= 0 and <= {_MAX_TTFT_MS}")
+        if self.ms_per_kilo_input_tokens is not None and not (0 <= self.ms_per_kilo_input_tokens <= _MAX_TTFT_MS):
+            raise ValueError(f"ms_per_kilo_input_tokens must be >= 0 and <= {_MAX_TTFT_MS}")
+        if self.jitter is not None and not (0.0 <= self.jitter <= 1.0):
+            raise ValueError("jitter must be between 0.0 and 1.0")
+
+    def to_dict(self) -> dict:
+        return _strip_none({
+            "baseMs": self.base_ms,
+            "msPerKiloInputTokens": self.ms_per_kilo_input_tokens,
+            "jitter": self.jitter,
+        })
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> Ttft | None:
+        if data is None:
+            return None
+        return cls(
+            base_ms=data.get("baseMs"),
+            ms_per_kilo_input_tokens=data.get("msPerKiloInputTokens"),
+            jitter=data.get("jitter"),
+        )
+
+    def with_base_ms(self, base_ms: float) -> Ttft:
+        self.base_ms = base_ms
+        self.__post_init__()
+        return self
+
+    def with_ms_per_kilo_input_tokens(self, ms_per_kilo_input_tokens: float) -> Ttft:
+        self.ms_per_kilo_input_tokens = ms_per_kilo_input_tokens
+        self.__post_init__()
+        return self
+
+    def with_jitter(self, jitter: float) -> Ttft:
+        self.jitter = jitter
+        self.__post_init__()
+        return self
+
+
+def ttft(
+    base_ms: float | None = None,
+    ms_per_kilo_input_tokens: float | None = None,
+    jitter: float | None = None,
+) -> Ttft:
+    """Factory mirroring ``Llm.ttft()``."""
+    return Ttft(base_ms=base_ms, ms_per_kilo_input_tokens=ms_per_kilo_input_tokens, jitter=jitter)
+
+
+@dataclass
+class CompletionGeneration:
+    """Generates each completion from distributions instead of a fixed ``text``.
+
+    The server samples the output length from ``output_tokens``, the streaming rate from
+    ``tokens_per_second`` and the time-to-first-token from ``ttft``, and computes ``usage``
+    from the generated text. ``seed`` is combined with a per-request seed, so a run is
+    reproducible while distinct requests still vary.
+    """
+
+    output_tokens: LogNormal | None = None
+    tokens_per_second: LogNormal | None = None
+    ttft: Ttft | None = None
+    seed: int | None = None
+
+    def __post_init__(self) -> None:
+        rate = self.tokens_per_second
+        if rate is not None and any(
+            value is not None and value > _MAX_GENERATE_TOKENS_PER_SECOND for value in (rate.median, rate.min)
+        ):
+            raise ValueError(f"tokens_per_second median and min must be <= {_MAX_GENERATE_TOKENS_PER_SECOND}")
+        if self.seed is not None and (isinstance(self.seed, bool) or not isinstance(self.seed, int)):
+            raise ValueError("seed must be an integer")
+
+    def to_dict(self) -> dict:
+        return _strip_none({
+            "outputTokens": self.output_tokens.to_dict() if self.output_tokens else None,
+            "tokensPerSecond": self.tokens_per_second.to_dict() if self.tokens_per_second else None,
+            "ttft": self.ttft.to_dict() if self.ttft else None,
+            "seed": self.seed,
+        })
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> CompletionGeneration | None:
+        if data is None:
+            return None
+        return cls(
+            output_tokens=LogNormal.from_dict(data.get("outputTokens")),
+            tokens_per_second=LogNormal.from_dict(data.get("tokensPerSecond")),
+            ttft=Ttft.from_dict(data.get("ttft")),
+            seed=data.get("seed"),
+        )
+
+    def with_output_tokens(self, output_tokens: LogNormal) -> CompletionGeneration:
+        self.output_tokens = output_tokens
+        return self
+
+    def with_tokens_per_second(self, tokens_per_second: LogNormal) -> CompletionGeneration:
+        self.tokens_per_second = tokens_per_second
+        self.__post_init__()
+        return self
+
+    def with_ttft(self, ttft: Ttft) -> CompletionGeneration:
+        self.ttft = ttft
+        return self
+
+    def with_seed(self, seed: int) -> CompletionGeneration:
+        self.seed = seed
+        self.__post_init__()
+        return self
+
+
+def generation(
+    output_tokens: LogNormal | None = None,
+    tokens_per_second: LogNormal | None = None,
+    ttft: Ttft | None = None,
+    seed: int | None = None,
+) -> CompletionGeneration:
+    """Factory mirroring ``Llm.generation()``."""
+    return CompletionGeneration(
+        output_tokens=output_tokens,
+        tokens_per_second=tokens_per_second,
+        ttft=ttft,
+        seed=seed,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Completion (mirrors org.mockserver.model.Completion)
 # ---------------------------------------------------------------------------
 
@@ -440,6 +644,9 @@ class Completion:
     # Extended-thinking / reasoning trace text and its provider signature.
     reasoning_text: str | None = None
     reasoning_signature: str | None = None
+    # Generate text, usage and streaming physics per request instead of serving ``text``.
+    # The server rejects it alongside a non-blank ``output_schema``.
+    generate: CompletionGeneration | None = None
 
     def to_dict(self) -> dict:
         return _strip_none({
@@ -455,6 +662,7 @@ class Completion:
             "reasoningText": self.reasoning_text,
             "reasoningSignature": self.reasoning_signature,
             "model": self.model,
+            "generate": self.generate.to_dict() if self.generate else None,
         })
 
     @classmethod
@@ -475,6 +683,7 @@ class Completion:
             reasoning_text=data.get("reasoningText"),
             reasoning_signature=data.get("reasoningSignature"),
             model=data.get("model"),
+            generate=CompletionGeneration.from_dict(data.get("generate")),
         )
 
     # Fluent setters (mirror the Java withX methods) -----------------------
@@ -523,6 +732,10 @@ class Completion:
         self.model = model
         return self
 
+    def with_generate(self, generate: CompletionGeneration) -> Completion:
+        self.generate = generate
+        return self
+
 
 def completion(
     text: str | None = None,
@@ -533,6 +746,7 @@ def completion(
     streaming_physics: StreamingPhysics | None = None,
     output_schema: str | None = None,
     model: str | None = None,
+    generate: CompletionGeneration | None = None,
 ) -> Completion:
     """Factory mirroring ``Completion.completion()`` with keyword shortcuts."""
     return Completion(
@@ -544,6 +758,7 @@ def completion(
         streaming_physics=streaming_physics,
         output_schema=output_schema,
         model=model,
+        generate=generate,
     )
 
 

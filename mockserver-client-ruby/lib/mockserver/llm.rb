@@ -8,7 +8,8 @@ module MockServer
   # This module mirrors the Java/Node/Python client LLM builders
   # (+LlmMockBuilder+, +LlmConversationBuilder+, +TurnBuilder+,
   # +LlmFailoverBuilder+) and the underlying server-side model classes
-  # (+Completion+, +ToolUse+, +Usage+, +StreamingPhysics+, +EmbeddingResponse+).
+  # (+Completion+, +ToolUse+, +Usage+, +StreamingPhysics+, +CompletionGeneration+,
+  # +LogNormal+, +Ttft+, +EmbeddingResponse+).
   #
   # The builders produce plain Ruby Hashes with camelCase string keys that
   # serialise to exactly the same expectation wire JSON the other clients emit.
@@ -237,6 +238,185 @@ module MockServer
     end
 
     # =====================================================================
+    # LogNormal / Ttft / CompletionGeneration (+completion.generate+)
+    #   bounds match the server's httpLlmResponse schema
+    # =====================================================================
+    MAX_LOG_NORMAL_VALUE = 100_000
+    MAX_GENERATE_TOKENS_PER_SECOND = 10_000
+    MAX_TTFT_MS = 1_000_000
+
+    # A log-normal distribution: a sample is +median * exp(sigma * z)+, at
+    # least +min+. A +sigma+ of 0 always gives the median.
+    class LogNormal
+      def initialize
+        @median = nil
+        @sigma = nil
+        @min = nil
+      end
+
+      # @return [self]
+      def with_median(median)
+        unless median.nil? || (median.positive? && median <= MAX_LOG_NORMAL_VALUE)
+          raise ArgumentError, "median must be > 0 and <= #{MAX_LOG_NORMAL_VALUE}"
+        end
+
+        @median = median
+        self
+      end
+
+      # @return [self]
+      def with_sigma(sigma)
+        unless sigma.nil? || (sigma >= 0 && sigma.to_f.finite?)
+          raise ArgumentError, 'sigma must be a finite number >= 0'
+        end
+
+        @sigma = sigma
+        self
+      end
+
+      # Lowest value a sample can take; the server uses 1 when unset.
+      # @return [self]
+      def with_min(min)
+        unless min.nil? || (min >= 0 && min <= MAX_LOG_NORMAL_VALUE)
+          raise ArgumentError, "min must be >= 0 and <= #{MAX_LOG_NORMAL_VALUE}"
+        end
+
+        @min = min
+        self
+      end
+
+      # @return [Hash]
+      def to_h
+        LLM.omit_nil('median' => @median, 'sigma' => @sigma, 'min' => @min)
+      end
+    end
+
+    # @return [LogNormal]
+    def self.log_normal
+      LogNormal.new
+    end
+
+    # Time-to-first-token for a generated completion:
+    # +base_ms + ms_per_kilo_input_tokens * input_tokens / 1000+, jittered.
+    class Ttft
+      def initialize
+        @base_ms = nil
+        @ms_per_kilo_input_tokens = nil
+        @jitter = nil
+      end
+
+      # @return [self]
+      def with_base_ms(base_ms)
+        unless base_ms.nil? || (base_ms >= 0 && base_ms <= MAX_TTFT_MS)
+          raise ArgumentError, "baseMs must be >= 0 and <= #{MAX_TTFT_MS}"
+        end
+
+        @base_ms = base_ms
+        self
+      end
+
+      # @return [self]
+      def with_ms_per_kilo_input_tokens(ms_per_kilo_input_tokens)
+        unless ms_per_kilo_input_tokens.nil? ||
+               (ms_per_kilo_input_tokens >= 0 && ms_per_kilo_input_tokens <= MAX_TTFT_MS)
+          raise ArgumentError, "msPerKiloInputTokens must be >= 0 and <= #{MAX_TTFT_MS}"
+        end
+
+        @ms_per_kilo_input_tokens = ms_per_kilo_input_tokens
+        self
+      end
+
+      # @return [self]
+      def with_jitter(jitter)
+        unless jitter.nil? || (jitter >= 0.0 && jitter <= 1.0)
+          raise ArgumentError, 'jitter must be between 0.0 and 1.0'
+        end
+
+        @jitter = jitter
+        self
+      end
+
+      # @return [Hash]
+      def to_h
+        LLM.omit_nil(
+          'baseMs' => @base_ms,
+          'msPerKiloInputTokens' => @ms_per_kilo_input_tokens,
+          'jitter' => @jitter
+        )
+      end
+    end
+
+    # @return [Ttft]
+    def self.ttft
+      Ttft.new
+    end
+
+    # Generates each completion from distributions instead of a fixed text.
+    # +seed+ is combined with a per-request seed, so a run is reproducible
+    # while distinct requests still vary.
+    class CompletionGeneration
+      def initialize
+        @output_tokens = nil
+        @tokens_per_second = nil
+        @ttft = nil
+        @seed = nil
+      end
+
+      # @param output_tokens [LogNormal]
+      # @return [self]
+      def with_output_tokens(output_tokens)
+        @output_tokens = output_tokens
+        self
+      end
+
+      # @param tokens_per_second [LogNormal] median and min must be <= 10000
+      # @return [self]
+      def with_tokens_per_second(tokens_per_second)
+        spec = LLM.wire(tokens_per_second) || {}
+        too_fast = spec.values_at('median', 'min').any? do |value|
+          !value.nil? && value > MAX_GENERATE_TOKENS_PER_SECOND
+        end
+        if too_fast
+          raise ArgumentError, "tokensPerSecond median and min must be <= #{MAX_GENERATE_TOKENS_PER_SECOND}"
+        end
+
+        @tokens_per_second = tokens_per_second
+        self
+      end
+
+      # @param ttft [Ttft]
+      # @return [self]
+      def with_ttft(ttft)
+        @ttft = ttft
+        self
+      end
+
+      # @param seed [Integer]
+      # @return [self]
+      def with_seed(seed)
+        raise ArgumentError, 'seed must be an Integer' unless seed.nil? || seed.is_a?(Integer)
+
+        @seed = seed
+        self
+      end
+
+      # @return [Hash]
+      def to_h
+        LLM.omit_nil(
+          'outputTokens' => LLM.wire(@output_tokens),
+          'tokensPerSecond' => LLM.wire(@tokens_per_second),
+          'ttft' => LLM.wire(@ttft),
+          'seed' => @seed
+        )
+      end
+    end
+
+    # @return [CompletionGeneration]
+    def self.generation
+      CompletionGeneration.new
+    end
+
+    # =====================================================================
     # Completion
     # =====================================================================
     class Completion
@@ -249,6 +429,7 @@ module MockServer
         @streaming_physics = nil
         @output_schema = nil
         @model = nil
+        @generate = nil
       end
 
       # @return [self]
@@ -315,6 +496,15 @@ module MockServer
         self
       end
 
+      # Generate text, usage and streaming physics per request instead of
+      # serving a fixed text. The server rejects it with a non-blank output schema.
+      # @param generate [CompletionGeneration]
+      # @return [self]
+      def with_generate(generate)
+        @generate = generate
+        self
+      end
+
       # @return [Hash]
       def to_h
         LLM.omit_nil(
@@ -325,7 +515,8 @@ module MockServer
           'streaming' => @streaming,
           'streamingPhysics' => LLM.wire(@streaming_physics),
           'outputSchema' => @output_schema,
-          'model' => @model
+          'model' => @model,
+          'generate' => LLM.wire(@generate)
         )
       end
     end

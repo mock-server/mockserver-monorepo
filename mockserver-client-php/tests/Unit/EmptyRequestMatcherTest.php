@@ -64,4 +64,17 @@ class EmptyRequestMatcherTest extends TestCase
         $this->assertStringContainsString('"httpRequests":[{"path":"\/a"},{}]', (string) $history[1]['request']->getBody());
         $this->assertSame('{}', (string) $history[2]['request']->getBody());
     }
+
+    public function testVerificationsWithAnEmptyResponseSendAnObject(): void
+    {
+        $history = [];
+        $client = $this->client($history, new Response(202), new Response(202), new Response(202));
+        $client->verifyRequestAndResponse(HttpRequest::request()->path('/a'), HttpResponse::response());
+        $client->verifyResponse(HttpResponse::response());
+        $client->verifySequenceWithResponses([HttpRequest::request()->path('/a')], [HttpResponse::response()]);
+
+        $this->assertStringContainsString('"httpResponse":{}', (string) $history[0]['request']->getBody());
+        $this->assertStringContainsString('"httpResponse":{}', (string) $history[1]['request']->getBody());
+        $this->assertStringContainsString('"httpResponses":[{}]', (string) $history[2]['request']->getBody());
+    }
 }

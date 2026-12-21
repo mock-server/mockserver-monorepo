@@ -30,6 +30,9 @@ declare module '../llm' {
     interface ToolUse { augmented?: true }
     interface Usage { augmented?: true }
     interface StreamingPhysics { augmented?: true }
+    interface CompletionGeneration { augmented?: true }
+    interface LogNormal { augmented?: true }
+    interface Ttft { augmented?: true }
     interface EmbeddingResponse { augmented?: true }
     interface LlmMockBuilder { augmented?: true }
     interface LlmConversationBuilder { augmented?: true }
@@ -51,6 +54,10 @@ const sameType: CompletionFromModule = new CompletionFromModule();
 const toolFromModule: llmModule.ToolUse = new llmModule.ToolUse('search');
 const usage: llmModule.Usage = new llmModule.Usage();
 const physics: llmModule.StreamingPhysics = new llmModule.StreamingPhysics();
+const generate: llmModule.CompletionGeneration = new llmModule.CompletionGeneration()
+    .withOutputTokens(new llmModule.LogNormal().withMedian(250).withSigma(0.8))
+    .withTtft(new llmModule.Ttft().withBaseMs(120));
+const generated: llmModule.Completion = llm.completion().withGenerate(llm.generation().withTokensPerSecond(llm.logNormal().withMedian(60)).withTtft(llm.ttft()).withSeed(42));
 const embedding: llmModule.EmbeddingResponse = new llmModule.EmbeddingResponse();
 const mock: llmModule.LlmMockBuilder = new llmModule.LlmMockBuilder('/v1/messages');
 const conversation: llmModule.LlmConversationBuilder = new llmModule.LlmConversationBuilder();

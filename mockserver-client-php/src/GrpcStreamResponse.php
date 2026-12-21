@@ -124,7 +124,7 @@ class GrpcStreamResponse implements \JsonSerializable
             $data['headers'] = $this->headers;
         }
         if (!empty($this->messages)) {
-            $data['messages'] = array_map(fn(GrpcStreamMessage $m) => $m->toArray(), $this->messages);
+            $data['messages'] = array_map(fn(GrpcStreamMessage $m) => $m->toArray() ?: new \stdClass(), $this->messages);
         }
         if ($this->closeConnection !== null) {
             $data['closeConnection'] = $this->closeConnection;

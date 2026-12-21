@@ -215,6 +215,78 @@ RSpec.describe MockServer::LLM do
     end
   end
 
+  describe 'completion.generate' do
+    # the wire form of httpLlmResponse.json's completion.generate
+    let(:schema_form) do
+      {
+        'streaming' => true,
+        'generate' => {
+          'outputTokens' => { 'median' => 250, 'sigma' => 0.8, 'min' => 16 },
+          'tokensPerSecond' => { 'median' => 60, 'sigma' => 0.15 },
+          'ttft' => { 'baseMs' => 120, 'msPerKiloInputTokens' => 85, 'jitter' => 0.25 },
+          'seed' => 42
+        }
+      }
+    end
+
+    let(:built) do
+      described_class.llm_mock('/v1/chat/completions')
+                     .with_provider(MockServer::LLM::Provider::OPENAI)
+                     .with_model('gpt-4o')
+                     .responding_with(
+                       described_class.completion
+                                      .streaming
+                                      .with_generate(
+                                        described_class.generation
+                                                       .with_output_tokens(described_class.log_normal.with_median(250).with_sigma(0.8).with_min(16))
+                                                       .with_tokens_per_second(described_class.log_normal.with_median(60).with_sigma(0.15))
+                                                       .with_ttft(described_class.ttft.with_base_ms(120).with_ms_per_kilo_input_tokens(85).with_jitter(0.25))
+                                                       .with_seed(42)
+                                      )
+                     )
+                     .build
+    end
+
+    it 'serialises to the schema wire form' do
+      expect(built['httpLlmResponse']['completion']).to eq(schema_form)
+      expect(JSON.parse(JSON.generate(built['httpLlmResponse']['completion']))).to eq(schema_form)
+    end
+
+    it 'deserialises the schema form through Expectation without loss' do
+      wire = {
+        'httpRequest' => { 'method' => 'POST', 'path' => '/v1/chat/completions' },
+        'httpLlmResponse' => { 'provider' => 'OPENAI', 'model' => 'gpt-4o', 'completion' => schema_form }
+      }
+      expect(MockServer::Expectation.from_hash(wire).to_h).to eq(wire)
+      expect(MockServer::Expectation.from_hash(JSON.parse(JSON.generate(built))).to_h['httpLlmResponse'])
+        .to eq(wire['httpLlmResponse'])
+    end
+
+    it 'omits generate and unset parts' do
+      expect(described_class.completion.with_text('fixed').to_h).to eq('text' => 'fixed')
+      expect(described_class.generation.with_output_tokens(described_class.log_normal.with_median(512).with_sigma(0)).to_h)
+        .to eq('outputTokens' => { 'median' => 512, 'sigma' => 0 })
+      expect(described_class.ttft.to_h).to eq({})
+    end
+
+    it 'rejects values outside the schema bounds' do
+      expect { described_class.log_normal.with_median(0) }.to raise_error(ArgumentError, /median must be > 0/)
+      expect { described_class.log_normal.with_median(200_000) }.to raise_error(ArgumentError, /median must be > 0/)
+      expect { described_class.log_normal.with_sigma(-1) }.to raise_error(ArgumentError, /sigma/)
+      expect { described_class.log_normal.with_sigma(Float::INFINITY) }.to raise_error(ArgumentError, /sigma/)
+      expect { described_class.log_normal.with_min(3_000_000_000) }.to raise_error(ArgumentError, /min must be/)
+      expect do
+        described_class.generation.with_tokens_per_second(described_class.log_normal.with_median(50).with_min(20_000))
+      end.to raise_error(ArgumentError, /tokensPerSecond median and min must be <= 10000/)
+      expect { described_class.ttft.with_base_ms(-1) }.to raise_error(ArgumentError, /baseMs/)
+      expect { described_class.ttft.with_ms_per_kilo_input_tokens(2_000_000) }.to raise_error(ArgumentError, /msPerKiloInputTokens/)
+      expect { described_class.ttft.with_jitter(2) }.to raise_error(ArgumentError, /jitter/)
+      expect { described_class.generation.with_seed(4.2) }.to raise_error(ArgumentError, /seed must be an Integer/)
+      expect { described_class.generation.with_seed('42') }.to raise_error(ArgumentError, /seed must be an Integer/)
+      expect(described_class.generation.with_seed(0).to_h).to eq('seed' => 0)
+    end
+  end
+
   describe 'apply_to' do
     it 'registers built expectations via client.upsert' do
       client = instance_double(MockServer::Client)

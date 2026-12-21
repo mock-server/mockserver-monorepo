@@ -216,6 +216,167 @@ public sealed class StreamingPhysics
 }
 
 /// <summary>
+/// A log-normal distribution: a sample is <c>median * exp(sigma * z)</c> for a standard normal
+/// <c>z</c>, rounded and at least <c>min</c> (mirrors <c>org.mockserver.model.LogNormal</c>).
+/// <c>sigma</c> 0 always gives the median; 0.7 puts about two thirds of samples between half
+/// and double the median.
+/// </summary>
+public sealed class LogNormal
+{
+    /// <summary>The schema's maximum for <c>median</c> and <c>min</c> (as for <c>outputTokens</c>).</summary>
+    public const double MaxValue = 100_000;
+
+    [JsonPropertyName("median")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Median { get; set; }
+
+    [JsonPropertyName("sigma")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Sigma { get; set; }
+
+    /// <summary>Lowest value a sample can take; when unset, the server uses 1.</summary>
+    [JsonPropertyName("min")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Min { get; set; }
+
+    public static LogNormal Create() => new();
+
+    public LogNormal WithMedian(double median)
+    {
+        if (!(median > 0 && median <= MaxValue))
+            throw new ArgumentException($"median must be > 0 and <= {MaxValue:0}", nameof(median));
+        Median = median;
+        return this;
+    }
+
+    public LogNormal WithSigma(double sigma)
+    {
+        if (!(sigma >= 0 && !double.IsInfinity(sigma)))
+            throw new ArgumentException("sigma must be a finite number >= 0", nameof(sigma));
+        Sigma = sigma;
+        return this;
+    }
+
+    public LogNormal WithMin(double min)
+    {
+        if (!(min >= 0 && min <= MaxValue))
+            throw new ArgumentException($"min must be >= 0 and <= {MaxValue:0}", nameof(min));
+        Min = min;
+        return this;
+    }
+}
+
+/// <summary>
+/// Time-to-first-token model for a generated completion:
+/// <c>baseMs + msPerKiloInputTokens * inputTokens / 1000</c>, with optional relative
+/// <c>jitter</c> (mirrors <c>org.mockserver.model.Ttft</c>).
+/// </summary>
+public sealed class Ttft
+{
+    private const double MaxMs = 1_000_000;
+
+    [JsonPropertyName("baseMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? BaseMs { get; set; }
+
+    [JsonPropertyName("msPerKiloInputTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? MsPerKiloInputTokens { get; set; }
+
+    [JsonPropertyName("jitter")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Jitter { get; set; }
+
+    public static Ttft Create() => new();
+
+    public Ttft WithBaseMs(double baseMs)
+    {
+        if (!(baseMs >= 0 && baseMs <= MaxMs))
+            throw new ArgumentException($"baseMs must be >= 0 and <= {MaxMs:0}", nameof(baseMs));
+        BaseMs = baseMs;
+        return this;
+    }
+
+    public Ttft WithMsPerKiloInputTokens(double msPerKiloInputTokens)
+    {
+        if (!(msPerKiloInputTokens >= 0 && msPerKiloInputTokens <= MaxMs))
+            throw new ArgumentException($"msPerKiloInputTokens must be >= 0 and <= {MaxMs:0}", nameof(msPerKiloInputTokens));
+        MsPerKiloInputTokens = msPerKiloInputTokens;
+        return this;
+    }
+
+    public Ttft WithJitter(double jitter)
+    {
+        if (!(jitter >= 0.0 && jitter <= 1.0))
+            throw new ArgumentException("jitter must be between 0.0 and 1.0", nameof(jitter));
+        Jitter = jitter;
+        return this;
+    }
+}
+
+/// <summary>
+/// Generates a completion for each request instead of serving a fixed <c>text</c>
+/// (schema: <c>completion.generate</c>; mirrors <c>org.mockserver.model.CompletionGeneration</c>).
+/// The output length is sampled from a log-normal, the text is filler of exactly that many
+/// tokens, time-to-first-token grows with the prompt size, and usage is computed from the
+/// generated text. All fields are optional.
+/// </summary>
+public sealed class CompletionGeneration
+{
+    private const double MaxTokensPerSecond = 10_000;
+
+    [JsonPropertyName("outputTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LogNormal? OutputTokens { get; set; }
+
+    [JsonPropertyName("tokensPerSecond")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LogNormal? TokensPerSecond { get; set; }
+
+    [JsonPropertyName("ttft")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Ttft? Ttft { get; set; }
+
+    /// <summary>
+    /// Combined with a seed the server derives from each request's method, path and body: the
+    /// same seed and request replay the same output, while distinct requests still vary.
+    /// </summary>
+    [JsonPropertyName("seed")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? Seed { get; set; }
+
+    /// <summary>Factory mirroring <c>Llm.generation()</c>.</summary>
+    public static CompletionGeneration Create() => new();
+
+    public CompletionGeneration WithOutputTokens(LogNormal outputTokens)
+    {
+        OutputTokens = outputTokens;
+        return this;
+    }
+
+    public CompletionGeneration WithTokensPerSecond(LogNormal tokensPerSecond)
+    {
+        if (tokensPerSecond != null
+            && (tokensPerSecond.Median > MaxTokensPerSecond || tokensPerSecond.Min > MaxTokensPerSecond))
+            throw new ArgumentException($"tokensPerSecond median and min must be <= {MaxTokensPerSecond:0}", nameof(tokensPerSecond));
+        TokensPerSecond = tokensPerSecond;
+        return this;
+    }
+
+    public CompletionGeneration WithTtft(Ttft ttft)
+    {
+        Ttft = ttft;
+        return this;
+    }
+
+    public CompletionGeneration WithSeed(long seed)
+    {
+        Seed = seed;
+        return this;
+    }
+}
+
+/// <summary>
 /// A mocked LLM chat/completion response, provider-agnostic
 /// (mirrors <c>org.mockserver.model.Completion</c>).
 /// </summary>
@@ -273,6 +434,15 @@ public sealed class Completion
     [JsonPropertyName("model")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Model { get; set; }
+
+    /// <summary>
+    /// When set, the text, usage and streaming physics are generated per request instead of
+    /// served from <see cref="Text"/> (schema: <c>generate</c>). The server rejects it combined
+    /// with a non-blank <see cref="OutputSchema"/>.
+    /// </summary>
+    [JsonPropertyName("generate")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CompletionGeneration? Generate { get; set; }
 
     public static Completion Create() => new();
 
@@ -360,6 +530,12 @@ public sealed class Completion
     public Completion WithModel(string model)
     {
         Model = model;
+        return this;
+    }
+
+    public Completion WithGenerate(CompletionGeneration generate)
+    {
+        Generate = generate;
         return this;
     }
 }

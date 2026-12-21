@@ -102,10 +102,10 @@ class HttpForwardWithFallback implements \JsonSerializable
             $data['delay'] = $this->delay->toArray();
         }
         if ($this->httpForward !== null) {
-            $data['httpForward'] = $this->httpForward->toArray();
+            $data['httpForward'] = $this->httpForward->toArray() ?: new \stdClass();
         }
         if ($this->fallbackResponse !== null) {
-            $data['fallbackResponse'] = $this->fallbackResponse->toArray();
+            $data['fallbackResponse'] = $this->fallbackResponse->toArray() ?: new \stdClass();
         }
         if (!empty($this->fallbackOnStatusCodes)) {
             $data['fallbackOnStatusCodes'] = $this->fallbackOnStatusCodes;

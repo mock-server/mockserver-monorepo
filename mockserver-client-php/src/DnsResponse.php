@@ -95,13 +95,13 @@ class DnsResponse implements \JsonSerializable
             $data['responseCode'] = $this->responseCode;
         }
         if (!empty($this->answerRecords)) {
-            $data['answerRecords'] = array_map(fn(DnsRecord $r) => $r->toArray(), $this->answerRecords);
+            $data['answerRecords'] = array_map(fn(DnsRecord $r) => $r->toArray() ?: new \stdClass(), $this->answerRecords);
         }
         if (!empty($this->authorityRecords)) {
-            $data['authorityRecords'] = array_map(fn(DnsRecord $r) => $r->toArray(), $this->authorityRecords);
+            $data['authorityRecords'] = array_map(fn(DnsRecord $r) => $r->toArray() ?: new \stdClass(), $this->authorityRecords);
         }
         if (!empty($this->additionalRecords)) {
-            $data['additionalRecords'] = array_map(fn(DnsRecord $r) => $r->toArray(), $this->additionalRecords);
+            $data['additionalRecords'] = array_map(fn(DnsRecord $r) => $r->toArray() ?: new \stdClass(), $this->additionalRecords);
         }
         if ($this->delay !== null) {
             $data['delay'] = $this->delay->toArray();

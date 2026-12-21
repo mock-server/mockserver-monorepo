@@ -138,6 +138,72 @@ describe('llm builder — streaming physics', function () {
 });
 
 // =========================================================================
+describe('llm builder — completion.generate', function () {
+    // the wire form of httpLlmResponse.json's completion.generate
+    var schemaForm = {
+        streaming: true,
+        generate: {
+            outputTokens: { median: 250, sigma: 0.8, min: 16 },
+            tokensPerSecond: { median: 60, sigma: 0.15 },
+            ttft: { baseMs: 120, msPerKiloInputTokens: 85, jitter: 0.25 },
+            seed: 42
+        }
+    };
+
+    it('serialises to the schema wire form', function () {
+        var expectation = llm.llmMock('/v1/chat/completions')
+            .withProvider(llm.Provider.OPENAI)
+            .withModel('gpt-4o')
+            .respondingWith(
+                llm.completion()
+                    .streaming()
+                    .withGenerate(
+                        llm.generation()
+                            .withOutputTokens(llm.logNormal().withMedian(250).withSigma(0.8).withMin(16))
+                            .withTokensPerSecond(llm.logNormal().withMedian(60).withSigma(0.15))
+                            .withTtft(llm.ttft().withBaseMs(120).withMsPerKiloInputTokens(85).withJitter(0.25))
+                            .withSeed(42)
+                    )
+            )
+            .build();
+
+        assert.deepEqual(wire(expectation).httpLlmResponse.completion, schemaForm);
+    });
+
+    it('the constructors build the same wire form, and unset parts are omitted', function () {
+        assert.deepEqual(wire(new llm.CompletionGeneration().withOutputTokens(new llm.LogNormal().withMedian(512).withSigma(0))),
+            { outputTokens: { median: 512, sigma: 0 } });
+        assert.deepEqual(wire(new llm.Ttft()), {});
+        assert.deepEqual(wire(llm.completion().withText('fixed')), { text: 'fixed' });
+    });
+
+    it('a schema-form completion carried as plain JSON reaches the wire unchanged', function () {
+        var expectation = llm.llmMock('/v1/chat/completions')
+            .withProvider(llm.Provider.OPENAI)
+            .respondingWith(llm.completion().withGenerate(JSON.parse(JSON.stringify(schemaForm.generate))))
+            .build();
+        assert.deepEqual(wire(expectation).httpLlmResponse.completion, { generate: schemaForm.generate });
+    });
+
+    it('rejects values outside the schema bounds', function () {
+        assert.throws(function () { llm.logNormal().withMedian(0); }, /median must be > 0 and <= 100000/);
+        assert.throws(function () { llm.logNormal().withMedian(200000); }, /median must be > 0 and <= 100000/);
+        assert.throws(function () { llm.logNormal().withSigma(-1); }, /sigma must be a finite number >= 0/);
+        assert.throws(function () { llm.logNormal().withSigma(Infinity); }, /sigma must be a finite number >= 0/);
+        assert.throws(function () { llm.logNormal().withMin(3000000000); }, /min must be >= 0 and <= 100000/);
+        assert.throws(function () {
+            llm.generation().withTokensPerSecond(llm.logNormal().withMedian(50).withMin(20000));
+        }, /tokensPerSecond median and min must be <= 10000/);
+        assert.throws(function () { llm.ttft().withBaseMs(-1); }, /baseMs must be >= 0 and <= 1000000/);
+        assert.throws(function () { llm.ttft().withMsPerKiloInputTokens(2000000); }, /msPerKiloInputTokens must be >= 0 and <= 1000000/);
+        assert.throws(function () { llm.ttft().withJitter(2); }, /jitter must be between 0.0 and 1.0/);
+        assert.throws(function () { llm.generation().withSeed(4.2); }, /seed must be an integer/);
+        assert.throws(function () { llm.generation().withSeed('42'); }, /seed must be an integer/);
+        assert.deepEqual(llm.generation().withSeed(0).toJSON(), { seed: 0 });
+    });
+});
+
+// =========================================================================
 describe('llm builder — multi-turn conversation', function () {
     it('produces one scenario-stateful expectation per turn', function () {
         var expectations = llm.conversation()

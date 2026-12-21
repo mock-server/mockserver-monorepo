@@ -805,7 +805,7 @@ class HttpRequest implements \JsonSerializable
             $data['body'] = $this->body;
         }
         if ($this->jwt !== null) {
-            $data['jwt'] = $this->jwt;
+            $data['jwt'] = $this->jwt ?: new \stdClass();
         }
         if ($this->keepAlive !== null) {
             $data['keepAlive'] = $this->keepAlive;
@@ -832,17 +832,17 @@ class HttpRequest implements \JsonSerializable
             $data['contextPathPrefix'] = $this->contextPathPrefix;
         }
         if ($this->ifRequest !== null) {
-            $data['if'] = $this->ifRequest->toArray();
+            $data['if'] = $this->ifRequest->toArray() ?: new \stdClass();
         }
         if ($this->thenRequest !== null) {
-            $data['then'] = $this->thenRequest->toArray();
+            $data['then'] = $this->thenRequest->toArray() ?: new \stdClass();
         }
         if ($this->elseRequest !== null) {
-            $data['else'] = $this->elseRequest->toArray();
+            $data['else'] = $this->elseRequest->toArray() ?: new \stdClass();
         }
         if ($this->anyOf !== null) {
             $data['anyOf'] = array_map(
-                static fn (mixed $branch): mixed => $branch instanceof HttpRequest ? $branch->toArray() : $branch,
+                static fn (mixed $branch): mixed => $branch instanceof HttpRequest ? ($branch->toArray() ?: new \stdClass()) : $branch,
                 $this->anyOf,
             );
         }

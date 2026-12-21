@@ -202,7 +202,7 @@ class LlmFailoverBuilder
             'httpRequest' => ['method' => 'POST', 'path' => $this->path],
             'times' => ['remainingTimes' => 0, 'unlimited' => true],
             'timeToLive' => ['unlimited' => true],
-            'httpLlmResponse' => $successAction->toArray(),
+            'httpLlmResponse' => $successAction->toArray() ?: new \stdClass(),
         ]);
 
         return $expectations;

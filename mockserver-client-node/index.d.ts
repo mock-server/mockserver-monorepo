@@ -10,13 +10,16 @@ import * as llmTypes from './llmTypes';
 
 export { mockServerClient, ExpectationFilter, ClearExpectationFilter, RecordedExpectationsOptions, ExpectationMetadataValue, MockMode, ModeStatus, StoredFile, PactVerificationReport, ClockStatus, GrpcMethod, GrpcService, KeysToMultiValues, MockServerClient, MockServerClientOptions, ScenarioHandle, ScenarioList, ScenarioSetOptions, ScenarioState, Har, HarContent, HarCookie, HarCreator, HarEntry, HarLog, HarNameValuePair, HarPostData, HarRequest, HarResponse, HarTimings } from './mockServerClient';
 export { setupMockServer, SetupMockServerOptions, MockServerHandle } from './setupMockServer';
-export { Llm, LlmMockBuilder, LlmConversationBuilder, LlmFailoverBuilder, TurnBuilder, Completion, ToolUse, Usage, StreamingPhysics, EmbeddingResponse, IsolationSource, Provider, Role } from './llmTypes';
+export { Llm, LlmMockBuilder, LlmConversationBuilder, LlmFailoverBuilder, TurnBuilder, Completion, ToolUse, Usage, StreamingPhysics, CompletionGeneration, LogNormal, Ttft, EmbeddingResponse, IsolationSource, Provider, Role } from './llmTypes';
 /** The object `require('mockserver-client/llm')` returns. Its members can be assigned. */
 export declare const llm: llmTypes.Llm & {
     Completion: new () => llmTypes.Completion;
     ToolUse: new (name: string) => llmTypes.ToolUse;
     Usage: new () => llmTypes.Usage;
     StreamingPhysics: new () => llmTypes.StreamingPhysics;
+    CompletionGeneration: new () => llmTypes.CompletionGeneration;
+    LogNormal: new () => llmTypes.LogNormal;
+    Ttft: new () => llmTypes.Ttft;
     EmbeddingResponse: new () => llmTypes.EmbeddingResponse;
     LlmMockBuilder: new (path: string) => llmTypes.LlmMockBuilder;
     LlmConversationBuilder: new () => llmTypes.LlmConversationBuilder;

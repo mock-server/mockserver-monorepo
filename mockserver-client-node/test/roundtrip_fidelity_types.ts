@@ -576,6 +576,24 @@ export const matcherRequestAnyOfLiteral: Expectation = {
     httpResponse: { statusCode: 200, body: 'matched one of the alternatives' },
 };
 
+/* Probabilistic LLM completion generation (action_llm_completion_generate.json). */
+export const llmCompletionGenerateLiteral: Expectation = {
+    httpRequest: { method: 'POST', path: '/v1/chat/completions' },
+    httpLlmResponse: {
+        provider: 'OPENAI',
+        model: 'gpt-4o',
+        completion: {
+            streaming: true,
+            generate: {
+                outputTokens: { median: 250, sigma: 0.8, min: 16 },
+                tokensPerSecond: { median: 60, sigma: 0.15, min: 5 },
+                ttft: { baseMs: 120, msPerKiloInputTokens: 85, jitter: 0.25 },
+                seed: 42
+            }
+        }
+    }
+};
+
 /* ================================================================== *
  * SECTION 2 — KNOWN-GAP REGISTER
  *

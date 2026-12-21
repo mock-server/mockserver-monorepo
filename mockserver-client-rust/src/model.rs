@@ -4986,6 +4986,79 @@ pub struct LlmStreamingPhysics {
     pub extra: Extra,
 }
 
+/// An integral `f64` as a JSON integer (`250`, not `250.0`), so a value written
+/// as an integer round-trips to the same `serde_json::Value`.
+pub(crate) fn compact_f64(v: f64) -> serde_json::Value {
+    if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+        serde_json::Value::from(v as i64)
+    } else {
+        serde_json::Value::from(v)
+    }
+}
+
+fn ser_compact_f64<S: serde::Serializer>(v: &Option<f64>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    match v {
+        Some(f) => compact_f64(*f).serialize(s),
+        None => s.serialize_none(),
+    }
+}
+
+/// A log-normal distribution in an [`LlmCompletionGeneration`]: `median`, the
+/// `sigma` spread of the underlying normal, and a `min` clamp.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmLogNormal {
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
+    pub median: Option<f64>,
+
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
+    pub sigma: Option<f64>,
+
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
+    pub min: Option<f64>,
+
+    #[serde(flatten, default)]
+    pub extra: Extra,
+}
+
+/// Time-to-first-token model in an [`LlmCompletionGeneration`]:
+/// `baseMs + msPerKiloInputTokens * inputTokens / 1000`, with relative `jitter`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmTtft {
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
+    pub base_ms: Option<f64>,
+
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
+    pub ms_per_kilo_input_tokens: Option<f64>,
+
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
+    pub jitter: Option<f64>,
+
+    #[serde(flatten, default)]
+    pub extra: Extra,
+}
+
+/// The `generate` block of an [`LlmCompletion`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmCompletionGeneration {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<LlmLogNormal>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens_per_second: Option<LlmLogNormal>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttft: Option<LlmTtft>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i64>,
+
+    #[serde(flatten, default)]
+    pub extra: Extra,
+}
+
 /// The chat/text completion of an [`HttpLlmResponse`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -5025,6 +5098,11 @@ pub struct LlmCompletion {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub streaming_physics: Option<LlmStreamingPhysics>,
+
+    /// Request-time probabilistic generation (`completion.generate`): when set the
+    /// server generates the text, usage and streaming physics per request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generate: Option<LlmCompletionGeneration>,
 
     #[serde(flatten, default)]
     pub extra: Extra,

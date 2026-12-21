@@ -106,7 +106,7 @@ class ConversationPredicates implements \JsonSerializable
             $data['semanticMatchAgainst'] = $this->semanticMatchAgainst;
         }
         if ($this->normalization !== null) {
-            $data['normalization'] = $this->normalization->toArray();
+            $data['normalization'] = $this->normalization->toArray() ?: new \stdClass();
         }
         return $data;
     }

@@ -263,7 +263,7 @@ class HttpResponse implements \JsonSerializable
             $data['delay'] = $this->delay->toArray();
         }
         if ($this->connectionOptions !== null) {
-            $data['connectionOptions'] = $this->connectionOptions->toArray();
+            $data['connectionOptions'] = $this->connectionOptions->toArray() ?: new \stdClass();
         }
         if ($this->primary !== null) {
             $data['primary'] = $this->primary;
@@ -284,7 +284,7 @@ class HttpResponse implements \JsonSerializable
             $data['statusCodeRange'] = $this->statusCodeRange;
         }
         if ($this->recoverAfter !== null) {
-            $data['recoverAfter'] = $this->recoverAfter->toArray();
+            $data['recoverAfter'] = $this->recoverAfter->toArray() ?: new \stdClass();
         }
 
         return $data;

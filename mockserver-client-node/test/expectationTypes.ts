@@ -174,6 +174,16 @@ const completion: LlmCompletion = {
     reasoningSignature: 'sig'
 };
 
+const generatedCompletion: LlmCompletion = {
+    streaming: true,
+    generate: {
+        outputTokens: {median: 250, sigma: 0.8, min: 16},
+        tokensPerSecond: {median: 60, sigma: 0.15},
+        ttft: {baseMs: 120, msPerKiloInputTokens: 85, jitter: 0.25},
+        seed: 42
+    }
+};
+
 const llmResponse: HttpLlmResponse = {
     delay: {timeUnit: 'MILLISECONDS', value: 5},
     primary: true,

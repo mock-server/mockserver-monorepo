@@ -173,7 +173,7 @@ class HttpTemplate implements \JsonSerializable
             $data['primary'] = $this->primary;
         }
         if ($this->responseOverride !== null) {
-            $data['responseOverride'] = $this->responseOverride->toArray();
+            $data['responseOverride'] = $this->responseOverride->toArray() ?: new \stdClass();
         }
         if ($this->parameters !== []) {
             $data['parameters'] = $this->parameters;

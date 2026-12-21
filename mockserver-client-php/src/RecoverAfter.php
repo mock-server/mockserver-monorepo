@@ -91,7 +91,7 @@ class RecoverAfter implements \JsonSerializable
             $data['failTimes'] = $this->failTimes;
         }
         if ($this->failResponse !== null) {
-            $data['failResponse'] = $this->failResponse->toArray();
+            $data['failResponse'] = $this->failResponse->toArray() ?: new \stdClass();
         }
         if ($this->idempotencyHeader !== null) {
             $data['idempotencyHeader'] = $this->idempotencyHeader;

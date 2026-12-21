@@ -142,7 +142,7 @@ class LoadScenario implements \JsonSerializable
         ?float $weight = null,
         array $checks = [],
     ): self {
-        $step = ['request' => $request->toArray()];
+        $step = ['request' => $request->toArray() ?: new \stdClass()];
         if ($thinkTime !== null) {
             $step['thinkTime'] = $thinkTime->toArray();
         }

@@ -4,7 +4,8 @@
 //! builders (`org.mockserver.client.Llm` / `LlmMockBuilder` /
 //! `LlmConversationBuilder` / `LlmFailoverBuilder` / `TurnBuilder`) and the
 //! underlying model classes (`Completion`, `ToolUse`, `Usage`,
-//! `StreamingPhysics`, `EmbeddingResponse`). The builders produce exactly the
+//! `StreamingPhysics`, `CompletionGeneration`, `LogNormal`, `Ttft`,
+//! `EmbeddingResponse`). The builders produce exactly the
 //! same expectation wire JSON the other clients emit, so a mock scripted from
 //! Rust is byte-for-byte equivalent (modulo JSON key order, which the server
 //! ignores) to one scripted from Java.
@@ -32,6 +33,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::error::Result;
+use crate::model::compact_f64;
 use crate::MockServerClient;
 
 // ---------------------------------------------------------------------------
@@ -280,6 +282,222 @@ pub fn jitter(j: f64) -> StreamingPhysics {
 }
 
 // ---------------------------------------------------------------------------
+// CompletionGeneration (completion.generate)
+// ---------------------------------------------------------------------------
+
+const MAX_LOG_NORMAL_VALUE: f64 = 100_000.0;
+const MAX_GENERATED_TOKENS_PER_SECOND: f64 = 10_000.0;
+const MAX_TTFT_MILLIS: f64 = 1_000_000.0;
+
+/// A log-normal distribution (mirrors `org.mockserver.model.LogNormal`): a
+/// sample is `median * exp(sigma * z)` for a standard normal `z`, rounded and
+/// clamped to at least `min` (server default 1). `sigma` 0 always gives the median.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LogNormal {
+    median: Option<f64>,
+    sigma: Option<f64>,
+    min: Option<f64>,
+}
+
+impl LogNormal {
+    /// Create an empty distribution.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the median (must be `> 0` and `<= 100000`).
+    ///
+    /// # Panics
+    /// Panics if `median` is outside that range.
+    pub fn with_median(mut self, median: f64) -> Self {
+        assert!(
+            median > 0.0 && median <= MAX_LOG_NORMAL_VALUE,
+            "median must be > 0 and <= 100000"
+        );
+        self.median = Some(median);
+        self
+    }
+
+    /// Set the spread of the underlying normal (must be finite and `>= 0`).
+    ///
+    /// # Panics
+    /// Panics if `sigma` is negative, NaN or infinite.
+    pub fn with_sigma(mut self, sigma: f64) -> Self {
+        assert!(sigma >= 0.0 && sigma.is_finite(), "sigma must be a finite number >= 0");
+        self.sigma = Some(sigma);
+        self
+    }
+
+    /// Set the lower clamp on each sample (must be in `[0, 100000]`).
+    ///
+    /// # Panics
+    /// Panics if `min` is outside that range.
+    pub fn with_min(mut self, min: f64) -> Self {
+        assert!(
+            (0.0..=MAX_LOG_NORMAL_VALUE).contains(&min),
+            "min must be >= 0 and <= 100000"
+        );
+        self.min = Some(min);
+        self
+    }
+
+    fn to_value(&self) -> Value {
+        let mut map = Map::new();
+        insert_some(&mut map, "median", self.median.map(compact_f64));
+        insert_some(&mut map, "sigma", self.sigma.map(compact_f64));
+        insert_some(&mut map, "min", self.min.map(compact_f64));
+        Value::Object(map)
+    }
+}
+
+/// Factory mirroring Java `Llm.logNormal()`.
+pub fn log_normal() -> LogNormal {
+    LogNormal::new()
+}
+
+/// Time-to-first-token model of a generated completion (mirrors
+/// `org.mockserver.model.Ttft`): `baseMs + msPerKiloInputTokens * inputTokens / 1000`,
+/// with an optional relative `jitter`, so TTFT grows with the prompt size.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ttft {
+    base_ms: Option<f64>,
+    ms_per_kilo_input_tokens: Option<f64>,
+    jitter: Option<f64>,
+}
+
+impl Ttft {
+    /// Create an empty TTFT model.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the fixed prefill component in milliseconds (must be in `[0, 1000000]`).
+    ///
+    /// # Panics
+    /// Panics if `base_ms` is outside that range.
+    pub fn with_base_ms(mut self, base_ms: f64) -> Self {
+        assert!(
+            (0.0..=MAX_TTFT_MILLIS).contains(&base_ms),
+            "base_ms must be >= 0 and <= 1000000"
+        );
+        self.base_ms = Some(base_ms);
+        self
+    }
+
+    /// Set the extra milliseconds per 1000 input tokens (must be in `[0, 1000000]`).
+    ///
+    /// # Panics
+    /// Panics if `ms` is outside that range.
+    pub fn with_ms_per_kilo_input_tokens(mut self, ms: f64) -> Self {
+        assert!(
+            (0.0..=MAX_TTFT_MILLIS).contains(&ms),
+            "ms_per_kilo_input_tokens must be >= 0 and <= 1000000"
+        );
+        self.ms_per_kilo_input_tokens = Some(ms);
+        self
+    }
+
+    /// Set the relative jitter on the computed delay (must be in `[0.0, 1.0]`).
+    ///
+    /// # Panics
+    /// Panics if `jitter` is outside `0.0..=1.0`.
+    pub fn with_jitter(mut self, jitter: f64) -> Self {
+        assert!(
+            (0.0..=1.0).contains(&jitter),
+            "jitter must be between 0.0 and 1.0"
+        );
+        self.jitter = Some(jitter);
+        self
+    }
+
+    fn to_value(&self) -> Value {
+        let mut map = Map::new();
+        insert_some(&mut map, "baseMs", self.base_ms.map(compact_f64));
+        insert_some(
+            &mut map,
+            "msPerKiloInputTokens",
+            self.ms_per_kilo_input_tokens.map(compact_f64),
+        );
+        insert_some(&mut map, "jitter", self.jitter.map(compact_f64));
+        Value::Object(map)
+    }
+}
+
+/// Factory mirroring Java `Llm.ttft()`.
+pub fn ttft() -> Ttft {
+    Ttft::new()
+}
+
+/// The `completion.generate` config (mirrors `org.mockserver.model.CompletionGeneration`):
+/// the output length and streaming rate are sampled per request, TTFT scales with
+/// the prompt, and usage is computed from the generated text. All fields are optional.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CompletionGeneration {
+    output_tokens: Option<LogNormal>,
+    tokens_per_second: Option<LogNormal>,
+    ttft: Option<Ttft>,
+    seed: Option<i64>,
+}
+
+impl CompletionGeneration {
+    /// Create an empty generation config.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the output-length distribution, in tokens.
+    pub fn with_output_tokens(mut self, output_tokens: LogNormal) -> Self {
+        self.output_tokens = Some(output_tokens);
+        self
+    }
+
+    /// Set the streaming-rate distribution, in tokens per second.
+    ///
+    /// # Panics
+    /// Panics if its `median` or `min` is above 10000.
+    pub fn with_tokens_per_second(mut self, tokens_per_second: LogNormal) -> Self {
+        let too_high = |v: Option<f64>| v.is_some_and(|v| v > MAX_GENERATED_TOKENS_PER_SECOND);
+        assert!(
+            !too_high(tokens_per_second.median) && !too_high(tokens_per_second.min),
+            "tokens_per_second median and min must be <= 10000"
+        );
+        self.tokens_per_second = Some(tokens_per_second);
+        self
+    }
+
+    /// Set the time-to-first-token model.
+    pub fn with_ttft(mut self, ttft: Ttft) -> Self {
+        self.ttft = Some(ttft);
+        self
+    }
+
+    /// Set the PRNG seed. It is combined with a per-request seed derived from the
+    /// method, path and body, so a run is reproducible while distinct requests vary.
+    pub fn with_seed(mut self, seed: i64) -> Self {
+        self.seed = Some(seed);
+        self
+    }
+
+    fn to_value(&self) -> Value {
+        let mut map = Map::new();
+        insert_some(&mut map, "outputTokens", self.output_tokens.as_ref().map(LogNormal::to_value));
+        insert_some(
+            &mut map,
+            "tokensPerSecond",
+            self.tokens_per_second.as_ref().map(LogNormal::to_value),
+        );
+        insert_some(&mut map, "ttft", self.ttft.as_ref().map(Ttft::to_value));
+        insert_some(&mut map, "seed", self.seed.map(Value::from));
+        Value::Object(map)
+    }
+}
+
+/// Factory mirroring Java `Llm.generation()`.
+pub fn generation() -> CompletionGeneration {
+    CompletionGeneration::new()
+}
+
+// ---------------------------------------------------------------------------
 // Completion
 // ---------------------------------------------------------------------------
 
@@ -298,6 +516,7 @@ pub struct Completion {
     streaming_physics: Option<StreamingPhysics>,
     output_schema: Option<String>,
     model: Option<String>,
+    generate: Option<CompletionGeneration>,
 }
 
 impl Completion {
@@ -366,6 +585,13 @@ impl Completion {
         self
     }
 
+    /// Generate each response from distributions (`completion.generate`) instead
+    /// of serving the fixed text (mirrors Java `Completion.withGenerate`).
+    pub fn with_generate(mut self, generate: CompletionGeneration) -> Self {
+        self.generate = Some(generate);
+        self
+    }
+
     fn to_value(&self) -> Value {
         let mut map = Map::new();
         insert_some(&mut map, "text", self.text.clone().map(Value::from));
@@ -386,6 +612,7 @@ impl Completion {
         );
         insert_some(&mut map, "outputSchema", self.output_schema.clone().map(Value::from));
         insert_some(&mut map, "model", self.model.clone().map(Value::from));
+        insert_some(&mut map, "generate", self.generate.as_ref().map(CompletionGeneration::to_value));
         Value::Object(map)
     }
 }
@@ -456,6 +683,8 @@ pub fn embedding() -> EmbeddingResponse {
 
 /// Either a [`Completion`] or an [`EmbeddingResponse`], accepted by
 /// `responding_with` builder methods.
+// Boxing the Completion variant would change this public enum's variant type.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum LlmResponseBody {

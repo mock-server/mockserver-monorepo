@@ -14,7 +14,7 @@ is dropped **silently**. This harness turns every such silent drop into a visibl
 
 ```
 test-fixtures/expectations/
-  *.json               63 single-Expectation fixtures, each validated 2xx by PUT /mockserver/expectation
+  *.json               65 single-Expectation fixtures, each validated 2xx by PUT /mockserver/expectation (except action_dns_response.json: its NS authority record is not in the dnsRecord type enum)
   known-gaps.json      language -> [dropped/mutated JSON paths] ledger (the model-completion backlog)
 ```
 
@@ -41,7 +41,7 @@ headers/query/trailers/cookies canonicalized across both valid encodings) → as
 `known-gaps.json` for that language. A **ratchet** also fails the test if a listed gap no longer matches any
 diff (i.e. the model was fixed) — forcing the stale entry to be removed.
 
-## Fixture inventory (63)
+## Fixture inventory (65)
 
 - Body matchers: STRING(+subString), JSON(+matchType STRICT), JSON_SCHEMA, JSON_PATH, XML, XML_SCHEMA, XPATH,
   REGEX(+not/optional), PARAMETERS, BINARY, GRAPHQL, WASM, ALL_OF; JSON_PATH and XPATH with a `dateTime`
@@ -52,7 +52,7 @@ diff (i.e. the model was fixed) — forcing the stale entry to be removed.
   (+templateType+templatedFilePath), forward, override (+primary),
   forward with fallback, forward validate, forward template (+delay+primary), forward class/object callback,
   response template (JS; MUSTACHE+delay+primary+parameters), response class/object callback, error, websocket, sse, binary (+upstream), dns, grpc stream, grpc bidi, llm
-  (completion+conversationPredicates+normalization+streamingPhysics; embedding+rerank+moderation+contentFilter+chaos).
+  (completion+conversationPredicates+normalization+streamingPhysics; completion.generate; embedding+rerank+moderation+contentFilter+chaos).
 - Response sequences: httpResponses with responseMode SEQUENTIAL / WEIGHTED(+responseWeights) / SWITCH(+switchAfter) / RANDOM.
 - Top-level: chaos, rateLimit, percentage, beforeActions, afterActions, capture, namespace, metadata (`top_metadata.json`: nested values, a null, and `!`/`?`/`%`/`+`/space characters), steps, scenario
   bindings + crossProtocolScenarios, explicit priority / times / timeToLive.

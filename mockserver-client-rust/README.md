@@ -49,7 +49,8 @@ any other client.
 
 ```rust
 use mockserver_client::llm::{
-    completion, conversation, embedding, header, llm_failover, llm_mock, turn, usage, Provider,
+    completion, conversation, embedding, generation, header, llm_failover, llm_mock, log_normal,
+    ttft, turn, usage, Provider,
 };
 
 // A single chat-completion mock (action carried in `httpLlmResponse`).
@@ -57,6 +58,21 @@ llm_mock("/v1/chat/completions")
     .with_provider(Provider::OPENAI)
     .with_model("gpt-4o")
     .responding_with(completion().with_text("Hello!").with_usage(usage().with_output_tokens(3)))
+    .apply_to(&client)?;
+
+// A generated completion: each request samples its output length, streaming rate and
+// time-to-first-token (which grows with the prompt) instead of serving a fixed text.
+llm_mock("/v1/chat/completions")
+    .with_provider(Provider::OPENAI)
+    .responding_with(
+        completion().streaming().with_generate(
+            generation()
+                .with_output_tokens(log_normal().with_median(250.0).with_sigma(0.8))
+                .with_tokens_per_second(log_normal().with_median(60.0).with_sigma(0.15))
+                .with_ttft(ttft().with_base_ms(120.0).with_ms_per_kilo_input_tokens(85.0).with_jitter(0.25))
+                .with_seed(42),
+        ),
+    )
     .apply_to(&client)?;
 
 // An embedding mock (clears any completion).

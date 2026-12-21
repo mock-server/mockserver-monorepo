@@ -117,7 +117,7 @@ class HttpWebSocketResponse implements \JsonSerializable
             $data['subprotocol'] = $this->subprotocol;
         }
         if (!empty($this->messages)) {
-            $data['messages'] = array_map(fn(WebSocketMessage $m) => $m->toArray(), $this->messages);
+            $data['messages'] = array_map(fn(WebSocketMessage $m) => $m->toArray() ?: new \stdClass(), $this->messages);
         }
         if ($this->closeConnection !== null) {
             $data['closeConnection'] = $this->closeConnection;

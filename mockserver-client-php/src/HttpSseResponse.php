@@ -144,7 +144,7 @@ class HttpSseResponse implements \JsonSerializable
             $data['headers'] = $this->headers;
         }
         if (!empty($this->events)) {
-            $data['events'] = array_map(fn(SseEvent $e) => $e->toArray(), $this->events);
+            $data['events'] = array_map(fn(SseEvent $e) => $e->toArray() ?: new \stdClass(), $this->events);
         }
         if ($this->closeConnection !== null) {
             $data['closeConnection'] = $this->closeConnection;

@@ -156,13 +156,13 @@ class GrpcBidiResponse implements \JsonSerializable
         }
         if (!empty($this->messages)) {
             $data['messages'] = array_map(
-                static fn(GrpcBidiMessage $m): array => $m->toArray(),
+                static fn(GrpcBidiMessage $m): array|\stdClass => $m->toArray() ?: new \stdClass(),
                 $this->messages,
             );
         }
         if (!empty($this->rules)) {
             $data['rules'] = array_map(
-                static fn(GrpcBidiRule $r): array => $r->toArray(),
+                static fn(GrpcBidiRule $r): array|\stdClass => $r->toArray() ?: new \stdClass(),
                 $this->rules,
             );
         }

@@ -36,6 +36,9 @@ export declare let streamingPhysics: types.Llm['streamingPhysics'];
 export declare let tokensPerSecond: types.Llm['tokensPerSecond'];
 export declare let jitter: types.Llm['jitter'];
 export declare let timeToFirstToken: types.Llm['timeToFirstToken'];
+export declare let generation: types.Llm['generation'];
+export declare let logNormal: types.Llm['logNormal'];
+export declare let ttft: types.Llm['ttft'];
 export declare let embedding: types.Llm['embedding'];
 
 export declare let header: types.Llm['header'];
@@ -58,6 +61,12 @@ export interface Usage extends types.Usage {}
 export declare let Usage: new () => Usage;
 export interface StreamingPhysics extends types.StreamingPhysics {}
 export declare let StreamingPhysics: new () => StreamingPhysics;
+export interface CompletionGeneration extends types.CompletionGeneration {}
+export declare let CompletionGeneration: new () => CompletionGeneration;
+export interface LogNormal extends types.LogNormal {}
+export declare let LogNormal: new () => LogNormal;
+export interface Ttft extends types.Ttft {}
+export declare let Ttft: new () => Ttft;
 export interface EmbeddingResponse extends types.EmbeddingResponse {}
 export declare let EmbeddingResponse: new () => EmbeddingResponse;
 export interface LlmMockBuilder extends types.LlmMockBuilder {}

@@ -3,6 +3,7 @@ package mockserver
 import (
 	"crypto/rand"
 	"fmt"
+	"math"
 )
 
 // LLM mocking builder API for the MockServer Go client.
@@ -10,7 +11,8 @@ import (
 // This is an idiomatic Go port of the Java client LLM builders
 // (org.mockserver.client.Llm / LlmMockBuilder / LlmConversationBuilder /
 // LlmFailoverBuilder / TurnBuilder) and their model classes (Completion,
-// ToolUse, Usage, StreamingPhysics, EmbeddingResponse). The builders produce
+// ToolUse, Usage, StreamingPhysics, CompletionGeneration, LogNormal, Ttft,
+// EmbeddingResponse). The builders produce
 // exactly the same expectation wire JSON that the Java/Node/Python clients
 // emit, so a mock scripted from Go is wire-equivalent to one scripted from
 // any other client.
@@ -176,6 +178,9 @@ type Completion struct {
 	ReasoningText      string `json:"reasoningText,omitempty"`
 	ReasoningSignature string `json:"reasoningSignature,omitempty"`
 	Model              string `json:"model,omitempty"`
+	// Generate makes the server generate the text, usage and streaming physics
+	// for each request instead of serving the fixed Text.
+	Generate *CompletionGeneration `json:"generate,omitempty"`
 }
 
 // NewCompletion creates an empty Completion.
@@ -241,6 +246,150 @@ func (c *Completion) WithOutputSchema(outputSchema string) *Completion {
 func (c *Completion) WithModel(model string) *Completion {
 	c.Model = model
 	return c
+}
+
+// WithGenerate makes the server generate each response from distributions
+// (completion.generate) instead of serving the fixed text.
+func (c *Completion) WithGenerate(generate *CompletionGeneration) *Completion {
+	c.Generate = generate
+	return c
+}
+
+const (
+	maxLogNormalValue     = 100000.0
+	maxGenTokensPerSecond = 10000.0
+	maxTtftMillis         = 1000000.0
+)
+
+// LogNormal is a log-normal distribution: a sample is median * exp(sigma * z)
+// for a standard normal z, rounded and clamped to at least Min (server default
+// 1). Sigma 0 always gives the median. The pointers preserve a meaningful 0.
+type LogNormal struct {
+	Median *float64 `json:"median,omitempty"`
+	Sigma  *float64 `json:"sigma,omitempty"`
+	Min    *float64 `json:"min,omitempty"`
+}
+
+// NewLogNormal creates an empty LogNormal (mirrors Java Llm.logNormal()).
+func NewLogNormal() *LogNormal {
+	return &LogNormal{}
+}
+
+// WithMedian sets the median (must be > 0 and <= 100000).
+func (l *LogNormal) WithMedian(median float64) *LogNormal {
+	if !(median > 0 && median <= maxLogNormalValue) {
+		panic("mockserver: median must be > 0 and <= 100000")
+	}
+	l.Median = &median
+	return l
+}
+
+// WithSigma sets the spread of the underlying normal (must be finite and >= 0).
+func (l *LogNormal) WithSigma(sigma float64) *LogNormal {
+	if !(sigma >= 0 && !math.IsInf(sigma, 1)) {
+		panic("mockserver: sigma must be a finite number >= 0")
+	}
+	l.Sigma = &sigma
+	return l
+}
+
+// WithMin sets the lower clamp on each sample (must be >= 0 and <= 100000).
+func (l *LogNormal) WithMin(minimum float64) *LogNormal {
+	if !(minimum >= 0 && minimum <= maxLogNormalValue) {
+		panic("mockserver: min must be >= 0 and <= 100000")
+	}
+	l.Min = &minimum
+	return l
+}
+
+// Ttft is the time-to-first-token model of a generated completion:
+// BaseMs + MsPerKiloInputTokens * inputTokens / 1000, with an optional relative
+// Jitter, so TTFT grows with the prompt size.
+type Ttft struct {
+	BaseMs               *float64 `json:"baseMs,omitempty"`
+	MsPerKiloInputTokens *float64 `json:"msPerKiloInputTokens,omitempty"`
+	Jitter               *float64 `json:"jitter,omitempty"`
+}
+
+// NewTtft creates an empty Ttft (mirrors Java Llm.ttft()).
+func NewTtft() *Ttft {
+	return &Ttft{}
+}
+
+// WithBaseMs sets the fixed prefill component (must be in [0, 1000000]).
+func (t *Ttft) WithBaseMs(baseMs float64) *Ttft {
+	if !(baseMs >= 0 && baseMs <= maxTtftMillis) {
+		panic("mockserver: baseMs must be >= 0 and <= 1000000")
+	}
+	t.BaseMs = &baseMs
+	return t
+}
+
+// WithMsPerKiloInputTokens sets the extra milliseconds per 1000 input tokens
+// (must be in [0, 1000000]).
+func (t *Ttft) WithMsPerKiloInputTokens(ms float64) *Ttft {
+	if !(ms >= 0 && ms <= maxTtftMillis) {
+		panic("mockserver: msPerKiloInputTokens must be >= 0 and <= 1000000")
+	}
+	t.MsPerKiloInputTokens = &ms
+	return t
+}
+
+// WithJitter sets the relative jitter on the computed delay (must be in [0.0, 1.0]).
+func (t *Ttft) WithJitter(jitter float64) *Ttft {
+	if !(jitter >= 0.0 && jitter <= 1.0) {
+		panic("mockserver: jitter must be between 0.0 and 1.0")
+	}
+	t.Jitter = &jitter
+	return t
+}
+
+// CompletionGeneration is the completion.generate config: the output length and
+// streaming rate are sampled per request, TTFT scales with the prompt, and usage
+// is computed from the generated text. All fields are optional.
+type CompletionGeneration struct {
+	OutputTokens    *LogNormal `json:"outputTokens,omitempty"`
+	TokensPerSecond *LogNormal `json:"tokensPerSecond,omitempty"`
+	Ttft            *Ttft      `json:"ttft,omitempty"`
+	// Seed is combined with a per-request seed derived from the method, path and
+	// body, so a run is reproducible while distinct requests still vary.
+	Seed *int64 `json:"seed,omitempty"`
+}
+
+// NewCompletionGeneration creates an empty CompletionGeneration (mirrors Java
+// Llm.generation()).
+func NewCompletionGeneration() *CompletionGeneration {
+	return &CompletionGeneration{}
+}
+
+// WithOutputTokens sets the output-length distribution, in tokens.
+func (g *CompletionGeneration) WithOutputTokens(outputTokens *LogNormal) *CompletionGeneration {
+	g.OutputTokens = outputTokens
+	return g
+}
+
+// WithTokensPerSecond sets the streaming-rate distribution; its median and min
+// must be <= 10000.
+func (g *CompletionGeneration) WithTokensPerSecond(tokensPerSecond *LogNormal) *CompletionGeneration {
+	if tokensPerSecond != nil &&
+		((tokensPerSecond.Median != nil && *tokensPerSecond.Median > maxGenTokensPerSecond) ||
+			(tokensPerSecond.Min != nil && *tokensPerSecond.Min > maxGenTokensPerSecond)) {
+		panic("mockserver: tokensPerSecond median and min must be <= 10000")
+	}
+	g.TokensPerSecond = tokensPerSecond
+	return g
+}
+
+// WithTtft sets the time-to-first-token model.
+func (g *CompletionGeneration) WithTtft(ttft *Ttft) *CompletionGeneration {
+	g.Ttft = ttft
+	return g
+}
+
+// WithSeed sets the PRNG seed for a reproducible run.
+func (g *CompletionGeneration) WithSeed(seed int64) *CompletionGeneration {
+	g.Seed = &seed
+	return g
 }
 
 // EmbeddingResponse is a mocked embedding response (vector shape, determinism).

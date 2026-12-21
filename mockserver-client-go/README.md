@@ -449,6 +449,21 @@ _, _ = mockserver.LlmMock("/v1/chat/completions").
     ).
     ApplyTo(client)
 
+// Generated completion: each request samples its output length, streaming rate
+// and time-to-first-token (which grows with the prompt) instead of a fixed text
+_, _ = mockserver.LlmMock("/v1/chat/completions").
+    WithProvider(mockserver.ProviderOpenAI).
+    RespondingWithCompletion(
+        mockserver.NewCompletion().
+            WithStreamingOn().
+            WithGenerate(mockserver.NewCompletionGeneration().
+                WithOutputTokens(mockserver.NewLogNormal().WithMedian(250).WithSigma(0.8)).
+                WithTokensPerSecond(mockserver.NewLogNormal().WithMedian(60).WithSigma(0.15)).
+                WithTtft(mockserver.NewTtft().WithBaseMs(120).WithMsPerKiloInputTokens(85).WithJitter(0.25)).
+                WithSeed(42)),
+    ).
+    ApplyTo(client)
+
 // Embedding mock
 _, _ = mockserver.LlmMock("/v1/embeddings").
     WithProvider(mockserver.ProviderOpenAI).

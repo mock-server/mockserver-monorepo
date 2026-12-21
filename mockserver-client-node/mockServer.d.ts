@@ -831,6 +831,32 @@ export interface LlmStreamingPhysics {
   subwordStreaming?: boolean;
 }
 
+/** A log-normal distribution in `completion.generate`: a sample is `median * exp(sigma * z)`, at least `min`. */
+export interface LlmLogNormal {
+  /** greater than 0; at most 100000 for outputTokens and 10000 for tokensPerSecond */
+  median?: number;
+  /** spread of the underlying normal; 0 always gives the median */
+  sigma?: number;
+  /** lower clamp on each sample (default 1) */
+  min?: number;
+}
+
+/** Time-to-first-token model: `baseMs + msPerKiloInputTokens * inputTokens / 1000`, jittered. */
+export interface LlmTtft {
+  baseMs?: number;
+  msPerKiloInputTokens?: number;
+  /** relative uniform jitter, 0-1 */
+  jitter?: number;
+}
+
+/** Request-time probabilistic generation of a completion's text, usage and streaming physics. */
+export interface LlmCompletionGeneration {
+  outputTokens?: LlmLogNormal;
+  tokensPerSecond?: LlmLogNormal;
+  ttft?: LlmTtft;
+  seed?: number;
+}
+
 /** A mocked LLM chat/completion response. */
 export interface LlmCompletion {
   text?: string;
@@ -847,6 +873,8 @@ export interface LlmCompletion {
   toolChoice?: string;
   reasoningText?: string;
   reasoningSignature?: string;
+  /** generate each response from distributions; cannot be combined with a non-blank outputSchema */
+  generate?: LlmCompletionGeneration;
 }
 
 /** A mocked embedding response. */

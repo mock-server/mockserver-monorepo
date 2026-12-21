@@ -12,7 +12,8 @@
  * This is a browser-safe, dependency-free port of the Java client LLM
  * builders (org.mockserver.client.Llm / LlmMockBuilder / LlmConversationBuilder
  * / LlmFailoverBuilder / TurnBuilder) and their model classes (Completion,
- * ToolUse, Usage, StreamingPhysics, EmbeddingResponse). The builders produce
+ * ToolUse, Usage, StreamingPhysics, CompletionGeneration, LogNormal, Ttft,
+ * EmbeddingResponse). The builders produce
  * exactly the same expectation wire JSON that the Java client would, so a mock
  * scripted from Node is byte-for-byte equivalent to one scripted from Java.
  *
@@ -225,6 +226,160 @@
     }
 
     // =====================================================================
+    // LogNormal / Ttft / CompletionGeneration (completion.generate)
+    //   bounds match the server's httpLlmResponse schema
+    // =====================================================================
+    var MAX_LOG_NORMAL_VALUE = 100000;
+    var MAX_GENERATE_TOKENS_PER_SECOND = 10000;
+    var MAX_TTFT_MS = 1000000;
+
+    function isSet(value) {
+        return value !== null && value !== undefined;
+    }
+
+    function LogNormal() {
+        if (!(this instanceof LogNormal)) {
+            return new LogNormal();
+        }
+        this._median = null;
+        this._sigma = null;
+        this._min = null;
+    }
+
+    LogNormal.prototype.withMedian = function (median) {
+        if (isSet(median) && !(median > 0 && median <= MAX_LOG_NORMAL_VALUE)) {
+            throw new Error("median must be > 0 and <= " + MAX_LOG_NORMAL_VALUE);
+        }
+        this._median = median;
+        return this;
+    };
+
+    LogNormal.prototype.withSigma = function (sigma) {
+        if (isSet(sigma) && !(sigma >= 0 && isFinite(sigma))) {
+            throw new Error("sigma must be a finite number >= 0");
+        }
+        this._sigma = sigma;
+        return this;
+    };
+
+    LogNormal.prototype.withMin = function (min) {
+        if (isSet(min) && !(min >= 0 && min <= MAX_LOG_NORMAL_VALUE)) {
+            throw new Error("min must be >= 0 and <= " + MAX_LOG_NORMAL_VALUE);
+        }
+        this._min = min;
+        return this;
+    };
+
+    LogNormal.prototype.toJSON = function () {
+        return omitNullFields({
+            median: this._median,
+            sigma: this._sigma,
+            min: this._min
+        });
+    };
+
+    function logNormal() {
+        return new LogNormal();
+    }
+
+    function Ttft() {
+        if (!(this instanceof Ttft)) {
+            return new Ttft();
+        }
+        this._baseMs = null;
+        this._msPerKiloInputTokens = null;
+        this._jitter = null;
+    }
+
+    Ttft.prototype.withBaseMs = function (baseMs) {
+        if (isSet(baseMs) && !(baseMs >= 0 && baseMs <= MAX_TTFT_MS)) {
+            throw new Error("baseMs must be >= 0 and <= " + MAX_TTFT_MS);
+        }
+        this._baseMs = baseMs;
+        return this;
+    };
+
+    Ttft.prototype.withMsPerKiloInputTokens = function (msPerKiloInputTokens) {
+        if (isSet(msPerKiloInputTokens) && !(msPerKiloInputTokens >= 0 && msPerKiloInputTokens <= MAX_TTFT_MS)) {
+            throw new Error("msPerKiloInputTokens must be >= 0 and <= " + MAX_TTFT_MS);
+        }
+        this._msPerKiloInputTokens = msPerKiloInputTokens;
+        return this;
+    };
+
+    Ttft.prototype.withJitter = function (jitter) {
+        if (isSet(jitter) && !(jitter >= 0.0 && jitter <= 1.0)) {
+            throw new Error("jitter must be between 0.0 and 1.0");
+        }
+        this._jitter = jitter;
+        return this;
+    };
+
+    Ttft.prototype.toJSON = function () {
+        return omitNullFields({
+            baseMs: this._baseMs,
+            msPerKiloInputTokens: this._msPerKiloInputTokens,
+            jitter: this._jitter
+        });
+    };
+
+    function ttft() {
+        return new Ttft();
+    }
+
+    function CompletionGeneration() {
+        if (!(this instanceof CompletionGeneration)) {
+            return new CompletionGeneration();
+        }
+        this._outputTokens = null;
+        this._tokensPerSecond = null;
+        this._ttft = null;
+        this._seed = null;
+    }
+
+    CompletionGeneration.prototype.withOutputTokens = function (outputTokensValue) {
+        this._outputTokens = outputTokensValue;
+        return this;
+    };
+
+    CompletionGeneration.prototype.withTokensPerSecond = function (tokensPerSecondValue) {
+        var spec = tokensPerSecondValue && typeof tokensPerSecondValue.toJSON === "function"
+            ? tokensPerSecondValue.toJSON() : tokensPerSecondValue;
+        if (spec && ((isSet(spec.median) && spec.median > MAX_GENERATE_TOKENS_PER_SECOND)
+            || (isSet(spec.min) && spec.min > MAX_GENERATE_TOKENS_PER_SECOND))) {
+            throw new Error("tokensPerSecond median and min must be <= " + MAX_GENERATE_TOKENS_PER_SECOND);
+        }
+        this._tokensPerSecond = tokensPerSecondValue;
+        return this;
+    };
+
+    CompletionGeneration.prototype.withTtft = function (ttftValue) {
+        this._ttft = ttftValue;
+        return this;
+    };
+
+    CompletionGeneration.prototype.withSeed = function (seed) {
+        if (isSet(seed) && !Number.isInteger(seed)) {
+            throw new Error("seed must be an integer");
+        }
+        this._seed = seed;
+        return this;
+    };
+
+    CompletionGeneration.prototype.toJSON = function () {
+        return omitNullFields({
+            outputTokens: this._outputTokens,
+            tokensPerSecond: this._tokensPerSecond,
+            ttft: this._ttft,
+            seed: this._seed
+        });
+    };
+
+    function generation() {
+        return new CompletionGeneration();
+    }
+
+    // =====================================================================
     // Completion
     // =====================================================================
     function Completion() {
@@ -239,6 +394,7 @@
         this._streamingPhysics = null;
         this._outputSchema = null;
         this._model = null;
+        this._generate = null;
     }
 
     Completion.prototype.withText = function (text) {
@@ -295,6 +451,13 @@
         return this;
     };
 
+    // generates text, usage and streaming physics per request instead of serving a fixed text;
+    // the server rejects it alongside a non-blank outputSchema
+    Completion.prototype.withGenerate = function (generate) {
+        this._generate = generate;
+        return this;
+    };
+
     Completion.prototype.toJSON = function () {
         return omitNullFields({
             text: this._text,
@@ -304,7 +467,8 @@
             streaming: this._streaming,
             streamingPhysics: this._streamingPhysics,
             outputSchema: this._outputSchema,
-            model: this._model
+            model: this._model,
+            generate: this._generate
         });
     };
 
@@ -819,6 +983,9 @@
         tokensPerSecond: tokensPerSecond,
         jitter: jitter,
         timeToFirstToken: timeToFirstToken,
+        generation: generation,
+        logNormal: logNormal,
+        ttft: ttft,
         embedding: embedding,
         // isolation sources
         header: header,
@@ -829,6 +996,9 @@
         ToolUse: ToolUse,
         Usage: Usage,
         StreamingPhysics: StreamingPhysics,
+        CompletionGeneration: CompletionGeneration,
+        LogNormal: LogNormal,
+        Ttft: Ttft,
         EmbeddingResponse: EmbeddingResponse,
         LlmMockBuilder: LlmMockBuilder,
         LlmConversationBuilder: LlmConversationBuilder,

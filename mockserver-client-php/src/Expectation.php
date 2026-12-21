@@ -444,22 +444,22 @@ class Expectation implements \JsonSerializable
             $data['httpRequest'] = $this->httpRequest->toArray() ?: new \stdClass();
         }
         if ($this->httpResponse !== null) {
-            $data['httpResponse'] = $this->httpResponse->toArray();
+            $data['httpResponse'] = $this->httpResponse->toArray() ?: new \stdClass();
         }
         if ($this->httpForward !== null) {
-            $data['httpForward'] = $this->httpForward->toArray();
+            $data['httpForward'] = $this->httpForward->toArray() ?: new \stdClass();
         }
         if ($this->httpResponseTemplate !== null) {
-            $data['httpResponseTemplate'] = $this->httpResponseTemplate->toArray();
+            $data['httpResponseTemplate'] = $this->httpResponseTemplate->toArray() ?: new \stdClass();
         }
         if ($this->httpForwardTemplate !== null) {
-            $data['httpForwardTemplate'] = $this->httpForwardTemplate->toArray();
+            $data['httpForwardTemplate'] = $this->httpForwardTemplate->toArray() ?: new \stdClass();
         }
         if ($this->httpForwardValidateAction !== null) {
-            $data['httpForwardValidateAction'] = $this->httpForwardValidateAction->toArray();
+            $data['httpForwardValidateAction'] = $this->httpForwardValidateAction->toArray() ?: new \stdClass();
         }
         if ($this->httpForwardWithFallback !== null) {
-            $data['httpForwardWithFallback'] = $this->httpForwardWithFallback->toArray();
+            $data['httpForwardWithFallback'] = $this->httpForwardWithFallback->toArray() ?: new \stdClass();
         }
         if ($this->httpResponseClassCallback !== null) {
             $data['httpResponseClassCallback'] = $this->httpResponseClassCallback->toArray();
@@ -468,28 +468,28 @@ class Expectation implements \JsonSerializable
             $data['httpForwardClassCallback'] = $this->httpForwardClassCallback->toArray();
         }
         if ($this->httpError !== null) {
-            $data['httpError'] = $this->httpError->toArray();
+            $data['httpError'] = $this->httpError->toArray() ?: new \stdClass();
         }
         if ($this->httpSseResponse !== null) {
-            $data['httpSseResponse'] = $this->httpSseResponse->toArray();
+            $data['httpSseResponse'] = $this->httpSseResponse->toArray() ?: new \stdClass();
         }
         if ($this->httpWebSocketResponse !== null) {
-            $data['httpWebSocketResponse'] = $this->httpWebSocketResponse->toArray();
+            $data['httpWebSocketResponse'] = $this->httpWebSocketResponse->toArray() ?: new \stdClass();
         }
         if ($this->grpcStreamResponse !== null) {
-            $data['grpcStreamResponse'] = $this->grpcStreamResponse->toArray();
+            $data['grpcStreamResponse'] = $this->grpcStreamResponse->toArray() ?: new \stdClass();
         }
         if ($this->grpcBidiResponse !== null) {
-            $data['grpcBidiResponse'] = $this->grpcBidiResponse->toArray();
+            $data['grpcBidiResponse'] = $this->grpcBidiResponse->toArray() ?: new \stdClass();
         }
         if ($this->binaryResponse !== null) {
-            $data['binaryResponse'] = $this->binaryResponse->toArray();
+            $data['binaryResponse'] = $this->binaryResponse->toArray() ?: new \stdClass();
         }
         if ($this->dnsResponse !== null) {
-            $data['dnsResponse'] = $this->dnsResponse->toArray();
+            $data['dnsResponse'] = $this->dnsResponse->toArray() ?: new \stdClass();
         }
         if ($this->httpLlmResponse !== null) {
-            $data['httpLlmResponse'] = $this->httpLlmResponse->toArray();
+            $data['httpLlmResponse'] = $this->httpLlmResponse->toArray() ?: new \stdClass();
         }
         if ($this->scenarioName !== null) {
             $data['scenarioName'] = $this->scenarioName;
@@ -502,7 +502,7 @@ class Expectation implements \JsonSerializable
         }
         if ($this->httpResponses !== []) {
             $data['httpResponses'] = array_map(
-                static fn(HttpResponse $response): array => $response->toArray(),
+                static fn(HttpResponse $response): array|\stdClass => $response->toArray() ?: new \stdClass(),
                 $this->httpResponses,
             );
         }
@@ -545,8 +545,10 @@ class Expectation implements \JsonSerializable
      *
      * The decoded array is stored verbatim and replayed by {@see toArray()},
      * so every expectation field — including action types not yet modelled by
-     * the typed builder — round-trips faithfully without lossy field-by-field
-     * reconstruction.
+     * the typed builder — round-trips without field-by-field reconstruction.
+     * One exception: {@code json_decode($json, true)} turns an empty JSON object
+     * into an empty array, which is replayed as {@code []}; empty objects are not
+     * yet preserved.
      *
      * The {@code httpRequest} is also read into a typed {@see HttpRequest}
      * (see {@see HttpRequest::fromArray()}), returned by

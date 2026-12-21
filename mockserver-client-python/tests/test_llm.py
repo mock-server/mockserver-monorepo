@@ -11,11 +11,13 @@ import pytest
 
 from mockserver.llm import (
     Completion,
+    CompletionGeneration,
     ContentFilter,
     ConversationPredicates,
     EmbeddingResponse,
     HttpLlmResponse,
     LlmChaosProfile,
+    LogNormal,
     ModerationResponse,
     NormalizationOptions,
     Provider,
@@ -23,22 +25,26 @@ from mockserver.llm import (
     Role,
     StreamingPhysics,
     ToolUse,
+    Ttft,
     Usage,
     completion,
     content_filter,
     conversation,
     cookie,
     embedding,
+    generation,
     header,
     llm_failover,
     llm_mock,
     llm_response,
+    log_normal,
     moderation,
     query_parameter,
     rerank,
     streaming_physics,
     time_to_first_token,
     tool_use,
+    ttft,
     usage,
 )
 from mockserver.models import Delay, Expectation, Times, TimeToLive
@@ -623,6 +629,89 @@ class TestCompletionExtras:
             "reasoningSignature": "sig",
         }
         assert Completion.from_dict(data).to_dict() == data
+
+
+class TestCompletionGenerate:
+    # the wire form of httpLlmResponse.json's completion.generate
+    SCHEMA_FORM = {
+        "streaming": True,
+        "generate": {
+            "outputTokens": {"median": 250, "sigma": 0.8, "min": 16},
+            "tokensPerSecond": {"median": 60, "sigma": 0.15},
+            "ttft": {"baseMs": 120, "msPerKiloInputTokens": 85, "jitter": 0.25},
+            "seed": 42,
+        },
+    }
+
+    def test_builder_serialises_to_schema_wire_form(self):
+        exp = (
+            llm_mock("/v1/chat/completions")
+            .with_provider(Provider.OPENAI)
+            .with_model("gpt-4o")
+            .responding_with(
+                completion()
+                .streaming_on()
+                .with_generate(
+                    generation()
+                    .with_output_tokens(LogNormal().with_median(250).with_sigma(0.8).with_min(16))
+                    .with_tokens_per_second(log_normal(median=60, sigma=0.15))
+                    .with_ttft(Ttft().with_base_ms(120).with_ms_per_kilo_input_tokens(85).with_jitter(0.25))
+                    .with_seed(42)
+                )
+            )
+            .build()
+        )
+        assert exp.to_dict()["httpLlmResponse"]["completion"] == self.SCHEMA_FORM
+
+    def test_keyword_factories_match_fluent_builders(self):
+        assert generation(
+            output_tokens=log_normal(250, 0.8, 16),
+            tokens_per_second=log_normal(60, 0.15),
+            ttft=ttft(120, 85, 0.25),
+            seed=42,
+        ).to_dict() == self.SCHEMA_FORM["generate"]
+        assert completion(generate=generation(output_tokens=log_normal(512, 0))).to_dict() == {
+            "generate": {"outputTokens": {"median": 512, "sigma": 0}}
+        }
+
+    def test_schema_form_deserialises_without_loss(self):
+        parsed = Completion.from_dict(self.SCHEMA_FORM)
+        assert isinstance(parsed.generate, CompletionGeneration)
+        assert parsed.generate.ttft.ms_per_kilo_input_tokens == 85
+        assert parsed.to_dict() == self.SCHEMA_FORM
+
+    def test_schema_form_round_trips_through_expectation(self):
+        wire = {
+            "httpRequest": {"method": "POST", "path": "/v1/chat/completions"},
+            "httpLlmResponse": {"provider": "OPENAI", "model": "gpt-4o", "completion": self.SCHEMA_FORM},
+        }
+        assert Expectation.from_dict(wire).to_dict()["httpLlmResponse"] == wire["httpLlmResponse"]
+
+    def test_completion_without_generate_omits_it(self):
+        assert completion(text="fixed").to_dict() == {"text": "fixed"}
+        assert Completion.from_dict({"text": "fixed"}).generate is None
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda: LogNormal(median=0),
+            lambda: LogNormal(median=200000),
+            lambda: LogNormal(sigma=-1),
+            lambda: LogNormal(sigma=float("inf")),
+            lambda: LogNormal().with_min(3000000000),
+            lambda: generation().with_tokens_per_second(log_normal(median=50, min=20000)),
+            lambda: CompletionGeneration.from_dict({"tokensPerSecond": {"median": 20000}}),
+            lambda: Ttft(base_ms=-1),
+            lambda: Ttft().with_ms_per_kilo_input_tokens(2000000),
+            lambda: Ttft.from_dict({"jitter": 2}),
+            lambda: generation().with_seed(4.2),
+            lambda: generation().with_seed(True),
+            lambda: CompletionGeneration(seed="42"),
+        ],
+    )
+    def test_rejects_values_outside_schema_bounds(self, build):
+        with pytest.raises(ValueError):
+            build()
 
 
 class TestLlmChaosExtras:

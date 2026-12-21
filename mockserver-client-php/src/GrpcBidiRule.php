@@ -75,7 +75,7 @@ class GrpcBidiRule implements \JsonSerializable
         }
         if (!empty($this->responses)) {
             $data['responses'] = array_map(
-                static fn(GrpcBidiMessage $r): array => $r->toArray(),
+                static fn(GrpcBidiMessage $r): array|\stdClass => $r->toArray() ?: new \stdClass(),
                 $this->responses,
             );
         }

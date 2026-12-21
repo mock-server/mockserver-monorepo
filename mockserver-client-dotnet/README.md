@@ -339,6 +339,22 @@ Completions also support tool calls (`WithToolCall(ToolUse.Of("name")...)`), str
 output (`WithOutputSchema`), and streaming physics (`Stream().WithStreamingPhysics(
 StreamingPhysics.Create().WithTokensPerSecond(50).WithJitter(0.2))`).
 
+Instead of a fixed text, a completion can be generated per request from distributions
+(`completion.generate`): the output length and streaming rate are sampled from log-normals,
+and time to first token grows with the prompt size. Usage is computed from the generated
+text. It cannot be combined with `WithOutputSchema`.
+
+```csharp
+LlmMockBuilder.LlmMock("/v1/chat/completions")
+    .WithProvider(Provider.OPENAI)
+    .RespondingWith(Completion.Create().Stream().WithGenerate(CompletionGeneration.Create()
+        .WithOutputTokens(LogNormal.Create().WithMedian(250).WithSigma(0.8).WithMin(16))
+        .WithTokensPerSecond(LogNormal.Create().WithMedian(60).WithSigma(0.15))
+        .WithTtft(Ttft.Create().WithBaseMs(120).WithMsPerKiloInputTokens(85).WithJitter(0.25))
+        .WithSeed(42)))
+    .ApplyTo(client);
+```
+
 ### Multi-turn conversations
 
 Conversation mocks advance MockServer scenario state turn-by-turn (`Started` -> `turn_1`

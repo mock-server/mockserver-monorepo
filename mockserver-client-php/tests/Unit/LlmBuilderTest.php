@@ -4,18 +4,23 @@ declare(strict_types=1);
 
 namespace MockServer\Tests\Unit;
 
+use MockServer\Expectation;
 use MockServer\Llm\Completion;
+use MockServer\Llm\CompletionGeneration;
 use MockServer\Llm\HttpLlmResponse;
 use MockServer\Llm\EmbeddingResponse;
 use MockServer\Llm\IsolationSource;
 use MockServer\Llm\LlmConversationBuilder;
 use MockServer\Llm\LlmFailoverBuilder;
 use MockServer\Llm\LlmMockBuilder;
+use MockServer\Llm\LogNormal;
 use MockServer\Llm\Provider;
 use MockServer\Llm\Role;
 use MockServer\Llm\StreamingPhysics;
 use MockServer\Llm\ToolUse;
+use MockServer\Llm\Ttft;
 use MockServer\Llm\Usage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -254,6 +259,119 @@ class LlmBuilderTest extends TestCase
 
         $this->assertArrayHasKey('primary', $arr);
         $this->assertFalse($arr['primary']);
+    }
+
+    /**
+     * The wire form of httpLlmResponse.json's completion.generate.
+     *
+     * @return array<string, mixed>
+     */
+    private static function generateSchemaForm(): array
+    {
+        return [
+            'streaming' => true,
+            'generate' => [
+                'outputTokens' => ['median' => 250, 'sigma' => 0.8, 'min' => 16],
+                'tokensPerSecond' => ['median' => 60, 'sigma' => 0.15],
+                'ttft' => ['baseMs' => 120, 'msPerKiloInputTokens' => 85, 'jitter' => 0.25],
+                'seed' => 42,
+            ],
+        ];
+    }
+
+    public function testCompletionGenerateSerialisesToSchemaWireForm(): void
+    {
+        $expectation = LlmMockBuilder::llmMock('/v1/chat/completions')
+            ->withProvider(Provider::OPENAI)
+            ->withModel('gpt-4o')
+            ->respondingWith(
+                Completion::completion()
+                    ->streaming()
+                    ->withGenerate(
+                        CompletionGeneration::generation()
+                            ->withOutputTokens(LogNormal::logNormal()->withMedian(250)->withSigma(0.8)->withMin(16))
+                            ->withTokensPerSecond(LogNormal::logNormal()->withMedian(60)->withSigma(0.15))
+                            ->withTtft(Ttft::ttft()->withBaseMs(120)->withMsPerKiloInputTokens(85)->withJitter(0.25))
+                            ->withSeed(42)
+                    )
+            )
+            ->build();
+
+        $completion = $expectation->toArray()['httpLlmResponse']['completion'];
+        $this->assertSame(self::generateSchemaForm(), $completion);
+        $this->assertSame(
+            json_encode(self::generateSchemaForm(), JSON_THROW_ON_ERROR),
+            json_encode($completion, JSON_THROW_ON_ERROR)
+        );
+    }
+
+    public function testCompletionGenerateSchemaFormDeserialisesWithoutLoss(): void
+    {
+        $wire = [
+            'httpRequest' => ['method' => 'POST', 'path' => '/v1/chat/completions'],
+            'httpLlmResponse' => ['provider' => 'OPENAI', 'model' => 'gpt-4o', 'completion' => self::generateSchemaForm()],
+        ];
+        $decoded = json_decode(json_encode($wire, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertSame($wire, Expectation::fromArray($decoded)->toArray());
+    }
+
+    public function testCompletionGenerateOmitsUnsetParts(): void
+    {
+        $this->assertSame(['text' => 'fixed'], Completion::completion()->withText('fixed')->toArray());
+        $this->assertSame(
+            ['outputTokens' => ['median' => 512, 'sigma' => 0]],
+            CompletionGeneration::generation()->withOutputTokens(LogNormal::logNormal()->withMedian(512)->withSigma(0))->toArray()
+        );
+    }
+
+    public function testEmptyNestedLlmObjectsSerialiseAsJsonObjects(): void
+    {
+        $this->assertSame(
+            '{"generate":{"ttft":{}}}',
+            json_encode(Completion::completion()->withGenerate(CompletionGeneration::generation()->withTtft(Ttft::ttft())), JSON_THROW_ON_ERROR)
+        );
+        $this->assertSame(
+            '{"generate":{"outputTokens":{},"tokensPerSecond":{}}}',
+            json_encode(Completion::completion()->withGenerate(CompletionGeneration::generation()
+                ->withOutputTokens(LogNormal::logNormal())
+                ->withTokensPerSecond(LogNormal::logNormal())), JSON_THROW_ON_ERROR)
+        );
+        $this->assertSame(
+            '{"generate":{}}',
+            json_encode(Completion::completion()->withGenerate(CompletionGeneration::generation()), JSON_THROW_ON_ERROR)
+        );
+        $this->assertSame('{"usage":{}}', json_encode(Completion::completion()->withUsage(Usage::usage()), JSON_THROW_ON_ERROR));
+        $this->assertSame(
+            '{"streamingPhysics":{}}',
+            json_encode(Completion::completion()->withStreamingPhysics(StreamingPhysics::streamingPhysics()), JSON_THROW_ON_ERROR)
+        );
+    }
+
+    /**
+     * @return array<string, array{callable(): mixed}>
+     */
+    public static function outOfBoundsGenerateValues(): array
+    {
+        return [
+            'zero median' => [static fn () => LogNormal::logNormal()->withMedian(0)],
+            'median above max' => [static fn () => LogNormal::logNormal()->withMedian(200000)],
+            'negative sigma' => [static fn () => LogNormal::logNormal()->withSigma(-1)],
+            'infinite sigma' => [static fn () => LogNormal::logNormal()->withSigma(INF)],
+            'min above max' => [static fn () => LogNormal::logNormal()->withMin(3000000000)],
+            'rate min above max' => [static fn () => CompletionGeneration::generation()
+                ->withTokensPerSecond(LogNormal::logNormal()->withMedian(50)->withMin(20000))],
+            'negative baseMs' => [static fn () => Ttft::ttft()->withBaseMs(-1)],
+            'msPerKiloInputTokens above max' => [static fn () => Ttft::ttft()->withMsPerKiloInputTokens(2000000)],
+            'jitter above 1' => [static fn () => Ttft::ttft()->withJitter(2)],
+        ];
+    }
+
+    #[DataProvider('outOfBoundsGenerateValues')]
+    public function testCompletionGenerateRejectsValuesOutsideSchemaBounds(callable $build): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $build();
     }
 
     public function testHttpLlmResponsePrimaryOmittedWhenNotSet(): void

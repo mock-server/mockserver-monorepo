@@ -119,13 +119,13 @@ class HttpLlmResponse implements \JsonSerializable
             $data['model'] = $this->model;
         }
         if ($this->completion !== null) {
-            $data['completion'] = $this->completion->toArray();
+            $data['completion'] = $this->completion->toArray() ?: new \stdClass();
         }
         if ($this->embedding !== null) {
-            $data['embedding'] = $this->embedding->toArray();
+            $data['embedding'] = $this->embedding->toArray() ?: new \stdClass();
         }
         if ($this->conversationPredicates !== null) {
-            $data['conversationPredicates'] = $this->conversationPredicates->toArray();
+            $data['conversationPredicates'] = $this->conversationPredicates->toArray() ?: new \stdClass();
         }
         if ($this->chaos !== null) {
             $data['chaos'] = $this->chaos;

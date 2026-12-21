@@ -331,7 +331,7 @@ class MockServerClient
      */
     public function upsertExpectation(Expectation $expectation): array
     {
-        $body = json_encode([$expectation->toArray()], JSON_THROW_ON_ERROR);
+        $body = json_encode([$expectation->toArray() ?: new \stdClass()], JSON_THROW_ON_ERROR);
         $response = $this->put('/mockserver/expectation', $body);
 
         $status = $response->getStatusCode();
@@ -374,7 +374,7 @@ class MockServerClient
     ): void {
         $payload = ['httpRequest' => $request->toArray() ?: new \stdClass()];
         if ($httpResponse !== null) {
-            $payload['httpResponse'] = $httpResponse->toArray();
+            $payload['httpResponse'] = $httpResponse->toArray() ?: new \stdClass();
         }
         if ($times !== null) {
             $payload['times'] = $times->toArray();
@@ -444,7 +444,7 @@ class MockServerClient
         HttpResponse $httpResponse,
         ?VerificationTimes $times = null,
     ): void {
-        $payload = ['httpResponse' => $httpResponse->toArray()];
+        $payload = ['httpResponse' => $httpResponse->toArray() ?: new \stdClass()];
         if ($times !== null) {
             $payload['times'] = $times->toArray();
         }
@@ -537,7 +537,7 @@ class MockServerClient
         }
 
         $payload['httpResponses'] = array_map(
-            fn(HttpResponse $r) => $r->toArray(),
+            fn(HttpResponse $r) => $r->toArray() ?: new \stdClass(),
             $responses,
         );
 
@@ -716,8 +716,9 @@ class MockServerClient
      * ({@code limit} / {@code offset}).
      *
      * Each metadata object is returned exactly as sent (empty or list-like JSON
-     * objects as {@code \stdClass}), so passing an entry to
-     * {@see Expectation::fromArray()} re-submits it unchanged.
+     * objects as {@code \stdClass}). Elsewhere in an entry an empty JSON object
+     * is decoded as an empty array and is not yet preserved, so passing the entry
+     * to {@see Expectation::fromArray()} re-submits it as {@code []}.
      *
      * @param HttpRequest|null $request Matcher (null = all)
      * @param ExpectationFilter $filter The selection and paging
@@ -1145,7 +1146,7 @@ class MockServerClient
      */
     public function openApiExpectation(OpenAPIExpectation $expectation): void
     {
-        $body = json_encode($expectation->toArray(), JSON_THROW_ON_ERROR);
+        $body = json_encode($expectation->toArray() ?: new \stdClass(), JSON_THROW_ON_ERROR);
         $response = $this->put('/mockserver/openapi', $body);
 
         $status = $response->getStatusCode();
@@ -1574,7 +1575,7 @@ class MockServerClient
         }
         if ($requestFilter !== null) {
             $payload['requestFilter'] = $requestFilter instanceof HttpRequest
-                ? $requestFilter->toArray()
+                ? ($requestFilter->toArray() ?: new \stdClass())
                 : $requestFilter;
         }
         if ($target !== null) {
@@ -2502,7 +2503,7 @@ class MockServerClient
             return $value;
         }
         if (method_exists($value, 'toArray')) {
-            return $value->toArray();
+            return $value->toArray() ?: new \stdClass();
         }
         if ($value instanceof \JsonSerializable) {
             $serialized = $value->jsonSerialize();

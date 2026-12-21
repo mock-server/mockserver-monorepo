@@ -59,6 +59,36 @@ export interface StreamingPhysics {
     toJSON(): object;
 }
 
+/** A log-normal distribution for `completion.generate`: a sample is `median * exp(sigma * z)`, at least `min`. */
+export interface LogNormal {
+    /** Greater than 0 and at most 100000. */
+    withMedian(median: number): LogNormal;
+    /** At least 0; 0 always gives the median. */
+    withSigma(sigma: number): LogNormal;
+    /** Lowest value a sample can take (0 to 100000); the server uses 1 when unset. */
+    withMin(min: number): LogNormal;
+    toJSON(): object;
+}
+
+/** Time-to-first-token for a generated completion: `baseMs + msPerKiloInputTokens * inputTokens / 1000`, jittered. */
+export interface Ttft {
+    withBaseMs(baseMs: number): Ttft;
+    withMsPerKiloInputTokens(msPerKiloInputTokens: number): Ttft;
+    withJitter(jitter: number): Ttft;
+    toJSON(): object;
+}
+
+/** Generates each completion from distributions instead of a fixed text (`completion.generate`). */
+export interface CompletionGeneration {
+    withOutputTokens(outputTokens: LogNormal): CompletionGeneration;
+    /** The median and min must be at most 10000. */
+    withTokensPerSecond(tokensPerSecond: LogNormal): CompletionGeneration;
+    withTtft(ttft: Ttft): CompletionGeneration;
+    /** Combined with a per-request seed, so a run is reproducible yet distinct requests vary. */
+    withSeed(seed: number): CompletionGeneration;
+    toJSON(): object;
+}
+
 /** A mocked LLM completion (chat/completion response). */
 export interface Completion {
     withText(text: string): Completion;
@@ -73,6 +103,8 @@ export interface Completion {
     /** Accepts a JSON-schema string (as in the Java API) or an object. */
     withOutputSchema(outputSchema: string | object): Completion;
     withModel(model: string): Completion;
+    /** Generate text, usage and streaming physics per request; the server rejects it with a non-blank outputSchema. */
+    withGenerate(generate: CompletionGeneration): Completion;
     toJSON(): object;
 }
 
@@ -160,6 +192,9 @@ export interface Llm {
     tokensPerSecond(n: number): StreamingPhysics;
     jitter(j: number): StreamingPhysics;
     timeToFirstToken(value: number, timeUnit?: string): Delay;
+    generation(): CompletionGeneration;
+    logNormal(): LogNormal;
+    ttft(): Ttft;
     embedding(): EmbeddingResponse;
 
     header(name: string): IsolationSource;

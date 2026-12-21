@@ -22,6 +22,7 @@ class Completion implements \JsonSerializable
     private ?StreamingPhysics $streamingPhysics = null;
     private ?string $outputSchema = null;
     private ?string $model = null;
+    private ?CompletionGeneration $generate = null;
 
     /**
      * Static factory mirroring {@code Completion.completion()}.
@@ -105,6 +106,16 @@ class Completion implements \JsonSerializable
     }
 
     /**
+     * Generate text, usage and streaming physics per request instead of serving a
+     * fixed text. The server rejects it combined with a non-blank output schema.
+     */
+    public function withGenerate(CompletionGeneration $generate): self
+    {
+        $this->generate = $generate;
+        return $this;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function jsonSerialize(): array
@@ -122,25 +133,28 @@ class Completion implements \JsonSerializable
             $data['text'] = $this->text;
         }
         if ($this->toolCalls !== null) {
-            $data['toolCalls'] = array_map(static fn (ToolUse $t): array => $t->toArray(), $this->toolCalls);
+            $data['toolCalls'] = array_map(static fn (ToolUse $t): array|\stdClass => $t->toArray() ?: new \stdClass(), $this->toolCalls);
         }
         if ($this->stopReason !== null) {
             $data['stopReason'] = $this->stopReason;
         }
         if ($this->usage !== null) {
-            $data['usage'] = $this->usage->toArray();
+            $data['usage'] = $this->usage->toArray() ?: new \stdClass();
         }
         if ($this->streaming !== null) {
             $data['streaming'] = $this->streaming;
         }
         if ($this->streamingPhysics !== null) {
-            $data['streamingPhysics'] = $this->streamingPhysics->toArray();
+            $data['streamingPhysics'] = $this->streamingPhysics->toArray() ?: new \stdClass();
         }
         if ($this->outputSchema !== null) {
             $data['outputSchema'] = $this->outputSchema;
         }
         if ($this->model !== null) {
             $data['model'] = $this->model;
+        }
+        if ($this->generate !== null) {
+            $data['generate'] = $this->generate->toArray() ?: new \stdClass();
         }
         return $data;
     }
