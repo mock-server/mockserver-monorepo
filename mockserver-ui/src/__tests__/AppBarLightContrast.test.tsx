@@ -52,10 +52,25 @@ function renderLight() {
 }
 
 describe('light title bar contrast', () => {
+  const jsdomMatchMedia = window.matchMedia;
   beforeEach(() => {
+    // Wide viewport: jsdom 31.1+ evaluates max-width queries against 1024px, which collapses the nav.
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
     useDashboardStore.setState({ themeMode: 'light', autoScroll: true, view: 'dashboard' as ViewMode });
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    window.matchMedia = jsdomMatchMedia;
+  });
 
   for (const status of ['connected', 'connecting', 'disconnected', 'error'] as ConnectionStatus[]) {
     it(`the "${status}" chip reads at 4.5:1 on the bar`, () => {

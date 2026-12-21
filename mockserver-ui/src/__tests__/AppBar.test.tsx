@@ -25,13 +25,22 @@ function renderAppBar(overrides = {}) {
   };
 }
 
+// jsdom 31.1+ evaluates matchMedia against a fixed 1024px viewport, which is
+// below the lg breakpoint, so each suite stubs the viewport it asserts on.
+const jsdomMatchMedia = window.matchMedia;
+
 describe('AppBar', () => {
   beforeEach(() => {
+    stubMatchMedia(false);
     useDashboardStore.setState({
       connectionStatus: 'connected',
       themeMode: 'dark',
       autoScroll: true,
     });
+  });
+
+  afterEach(() => {
+    window.matchMedia = jsdomMatchMedia;
   });
 
   it('displays the MockServer title', () => {
@@ -250,9 +259,9 @@ describe('AppBar', () => {
 });
 
 /**
- * Drive the AppBar at a narrow viewport by stubbing matchMedia so every media
- * query matches — this makes `useMediaQuery(theme.breakpoints.down('lg'))`
- * resolve to true and the nav collapses into the "hamburger" Menu.
+ * Stub matchMedia so every media query reports `matches`. `true` makes
+ * `useMediaQuery(theme.breakpoints.down('lg'))` resolve to true and the nav
+ * collapses into the "hamburger" Menu; `false` gives the wide layout.
  */
 function stubMatchMedia(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -269,6 +278,7 @@ function stubMatchMedia(matches: boolean) {
 
 describe('AppBar responsive navigation', () => {
   beforeEach(() => {
+    stubMatchMedia(false);
     useDashboardStore.setState({
       connectionStatus: 'connected',
       themeMode: 'dark',
@@ -278,12 +288,11 @@ describe('AppBar responsive navigation', () => {
   });
 
   afterEach(() => {
-    // @ts-expect-error allow deleting the optional stub so other suites see desktop
-    delete window.matchMedia;
+    window.matchMedia = jsdomMatchMedia;
   });
 
   it('renders a top-level group button bar on wide screens with no hamburger', () => {
-    // jsdom default: no matchMedia → useMediaQuery returns false → wide layout.
+    // beforeEach stubs matchMedia to false → useMediaQuery returns false → wide layout.
     // The nav now renders one group button per category; individual views live
     // inside each group's dropdown rather than as inline toggle buttons.
     renderAppBar();
