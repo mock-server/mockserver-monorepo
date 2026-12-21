@@ -257,25 +257,20 @@ public class HttpChunkLineLimiterTest {
     }
 
     @Test
-    public void shouldForgetAChunkedBodyAbandonedByARefusedExpectation() {
+    public void shouldCloseTheConnectionRatherThanReadAChunkedBodyOfARefusedExpectationAsARequest() {
         HttpChunkLineLimiter limiter = new HttpChunkLineLimiter(null);
-        EmbeddedChannel channel = channel(limiter.beforeCodec(), new HttpServerCodec(Integer.MAX_VALUE, Integer.MAX_VALUE, 8192), limiter.afterCodec(), new HttpObjectAggregator(1 << 20));
-        // the aggregator answers 417 and resets the decoder, so the chunked body ends without a LastHttpContent
-        channel.writeInbound(buffer("POST /refused HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nExpect: something-else\r\n\r\n"));
-        assertThat(response(channel), startsWith("HTTP/1.1 417 Expectation Failed\r\n"));
+        EmbeddedChannel channel = channel(limiter.beforeCodec(), new HttpServerCodec(Integer.MAX_VALUE, Integer.MAX_VALUE, 8192), limiter.afterCodec(), HttpObjectAggregators.httpObjectAggregator(1 << 20));
 
-        String longHeader = "h".repeat(2 * MAX_CHUNK_LINE_BYTES);
-        writeInReads(channel, ascii("GET /next HTTP/1.1\r\nHost: localhost\r\nX-Long: " + longHeader + "\r\n\r\n"), READ_BYTES);
+        // the client sends its "body" without waiting for the answer to its expectation
+        channel.writeInbound(buffer("POST /refused HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nExpect: something-else\r\n\r\n"
+            + "GET /next HTTP/1.1\r\nHost: localhost\r\n\r\n"));
 
-        assertThat(channel.isOpen(), is(true));
-        assertThat(channel.outboundMessages(), is(empty()));
-        FullHttpRequest next = channel.readInbound();
-        try {
-            assertThat(next.uri(), is("/next"));
-            assertThat(next.headers().get("X-Long"), is(longHeader));
-        } finally {
-            next.release();
-        }
+        assertThat("the body is never read as a request", channel.inboundMessages(), is(empty()));
+        String response = response(channel);
+        assertThat(response, startsWith("HTTP/1.1 417 Expectation Failed\r\n"));
+        assertThat(response, containsString("connection: close\r\n"));
+        assertThat("answered once, with no 400 for the body", response, not(containsString("HTTP/1.1 400")));
+        assertThat(channel.isOpen(), is(false));
     }
 
     @Test

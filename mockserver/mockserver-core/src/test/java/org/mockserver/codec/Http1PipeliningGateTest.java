@@ -21,7 +21,6 @@ import io.netty.handler.codec.http.DefaultLastHttpContent;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpContent;
-import io.netty.handler.codec.http.HttpExpectationFailedEvent;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import io.netty.handler.codec.http.HttpMethod;
@@ -58,6 +57,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
 
@@ -496,8 +496,7 @@ public class Http1PipeliningGateTest {
     @Test
     public void shouldStripExpectFromACompleteRequestAndKeepItOnTheCurrentOne() {
         Tail tail = new Tail();
-        ExpectationProbe probe = new ExpectationProbe();
-        EmbeddedChannel codecChannel = codecChannel(probe, tail);
+        EmbeddedChannel codecChannel = codecChannel(tail);
 
         codecChannel.writeInbound(ascii("GET /1 HTTP/1.1\r\nHost: x\r\n\r\n"
             + "POST /2 HTTP/1.1\r\nHost: x\r\nExpect: foo\r\nContent-Length: 5\r\n\r\nhello"
@@ -509,7 +508,7 @@ public class Http1PipeliningGateTest {
         assertThat("the complete request is released without its expectation", tail.uris(), contains("/1", "/2"));
         assertThat(tail.requests.get(1).headers().contains(HttpHeaderNames.EXPECT), is(false));
         assertThat(tail.requests.get(1).content().toString(StandardCharsets.US_ASCII), is("hello"));
-        assertThat("no 417 and no decoder reset", probe.events, is(0));
+        assertThat("no 417, which would close the connection under /3", outbound(codecChannel), not(containsString("417")));
 
         tail.answer(ok());
         codecChannel.runPendingTasks();
@@ -517,7 +516,7 @@ public class Http1PipeliningGateTest {
         codecChannel.writeInbound(ascii("world"));
         assertThat(tail.uris(), contains("/1", "/2", "/3"));
         assertThat(tail.requests.get(2).content().toString(StandardCharsets.US_ASCII), is("world"));
-        assertThat(probe.events, is(0));
+        assertThat(codecChannel.isOpen(), is(true));
         tail.releaseAll();
         codecChannel.finishAndReleaseAll();
     }
@@ -674,36 +673,63 @@ public class Http1PipeliningGateTest {
     // ---- U-13 (real codec and aggregator) ----
 
     @Test
-    public void shouldEndAReleasedRequestsBodyWhenTheAggregatorFailsItsExpectationInsideTheRelease() {
-        assertExpectationFailureInsideRelease("Expect: 100-continue\r\nContent-Length: 1048576", "HTTP/1.1 413 Request Entity Too Large");
+    public void shouldCloseTheConnectionWhenTheAggregatorFailsAReleasedRequestsExpectation() {
+        assertExpectationRejectedInsideRelease("Expect: 100-continue\r\nContent-Length: 1048576", "HTTP/1.1 413 Request Entity Too Large");
     }
 
     @Test
-    public void shouldEndAReleasedRequestsBodyWhenTheAggregatorRejectsAnUnsupportedExpectationInsideTheRelease() {
-        assertExpectationFailureInsideRelease("Expect: foo\r\nContent-Length: 10", "HTTP/1.1 417 Expectation Failed");
+    public void shouldCloseTheConnectionWhenTheAggregatorRejectsAReleasedRequestsUnsupportedExpectation() {
+        assertExpectationRejectedInsideRelease("Expect: foo\r\nContent-Length: 64", "HTTP/1.1 417 Expectation Failed");
     }
 
-    private void assertExpectationFailureInsideRelease(String headers, String rejection) {
+    private void assertExpectationRejectedInsideRelease(String headers, String rejection) {
         Tail tail = new Tail();
-        ExpectationProbe probe = new ExpectationProbe();
-        EmbeddedChannel codecChannel = codecChannel(probe, tail);
+        EmbeddedChannel codecChannel = codecChannel(tail);
 
-        // nothing after the POST yet: until the reset, the decoder reads any further bytes as its body
-        codecChannel.writeInbound(ascii("GET /first HTTP/1.1\r\nHost: x\r\n\r\nPOST /upload HTTP/1.1\r\nHost: x\r\n" + headers + "\r\n\r\n"));
+        // the start of the POST's body, sent without waiting for the answer to its expectation, is a request
+        codecChannel.writeInbound(ascii("GET /first HTTP/1.1\r\nHost: x\r\n\r\nPOST /upload HTTP/1.1\r\nHost: x\r\n" + headers + "\r\n\r\n"
+            + "GET /smuggled HTTP/1.1\r\nHost: x\r\n\r\n"));
         assertThat(tail.uris(), contains("/first"));
         assertThat(accounting.open, is(1));
 
         tail.answer(ok());
         codecChannel.runPendingTasks();
 
-        assertThat(outbound(codecChannel), containsString(rejection));
-        assertThat("the event reached the gate while it was releasing the request", probe.duringRelease, contains(true));
+        String written = outbound(codecChannel);
+        assertThat(written, containsString(rejection));
+        assertThat(written, containsString("connection: close"));
+        assertThat("the connection is closed, not reused", codecChannel.isOpen(), is(false));
+        assertThat("the body is never read as a request", tail.uris(), contains("/first"));
         assertThat(accounting.open, is(0));
-        assertThat(Http1PipeliningGate.isSlowPath(codecChannel), is(false));
+        tail.releaseAll();
+        codecChannel.finishAndReleaseAll();
+    }
 
-        codecChannel.pipeline().fireChannelRead(ascii("GET /fast HTTP/1.1\r\nHost: x\r\n\r\n"));
-        assertThat("answered from the read itself, on the hot path", tail.uris(), contains("/first", "/fast"));
-        assertThat(Http1PipeliningGate.isSlowPath(codecChannel), is(false));
+    @Test
+    public void shouldProcessNothingAfterARejectedExpectationWithAContentLengthBody() {
+        assertNothingProcessedAfterRejection("Content-Length: 5\r\n\r\nhello");
+    }
+
+    @Test
+    public void shouldProcessNothingAfterARejectedExpectationWithAChunkedBody() {
+        assertNothingProcessedAfterRejection("Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n");
+    }
+
+    private void assertNothingProcessedAfterRejection(String framingAndBody) {
+        Tail tail = new Tail();
+        EmbeddedChannel codecChannel = codecChannel(tail);
+
+        // not pipelined behind anything, so the gate takes its hot path for both requests
+        codecChannel.writeInbound(ascii("POST /upload HTTP/1.1\r\nHost: x\r\nExpect: foo\r\n" + framingAndBody
+            + "GET /after HTTP/1.1\r\nHost: x\r\n\r\n"));
+        codecChannel.runPendingTasks();
+
+        String written = outbound(codecChannel);
+        assertThat(written, startsWith("HTTP/1.1 417 Expectation Failed"));
+        assertThat("one response only", written.split("HTTP/1.1 ", -1).length, is(2));
+        assertThat("no request after the rejection is processed", tail.uris(), empty());
+        assertThat(codecChannel.isOpen(), is(false));
+        assertThat(accounting.open, is(0));
         tail.releaseAll();
         codecChannel.finishAndReleaseAll();
     }
@@ -1002,16 +1028,14 @@ public class Http1PipeliningGateTest {
                 }
                 request.received = true;
                 if (((HttpRequest) msg).headers().contains(HttpHeaderNames.EXPECT)) {
-                    // as the aggregator does: the event, then a keep-alive 417, both inside the head's fire
+                    // as the aggregator does, inside the head's fire: a 417 that closes the connection, while the
+                    // decoder keeps reading the rest of the body as this request's
                     coverage.expectationFailedInsideRelease |= gate.releasing() && gate.bodyArriving();
-                    channel.pipeline().fireUserEventTriggered(HttpExpectationFailedEvent.INSTANCE);
                     request.answered = true;
                     writes.holding = random.nextBoolean();
-                    downstream.write(new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.EXPECTATION_FAILED));
-                    if (random.nextBoolean()) {
-                        // the decoder reset drops the rest of the body
-                        request.dropRest();
-                    }
+                    DefaultFullHttpResponse expectationFailed = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.EXPECTATION_FAILED);
+                    expectationFailed.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
+                    downstream.write(expectationFailed);
                 }
             }
             if (msg instanceof LastHttpContent) {
@@ -1125,10 +1149,9 @@ public class Http1PipeliningGateTest {
             .alwaysCloseSocketConnections(false);
     }
 
-    private EmbeddedChannel codecChannel(ExpectationProbe probe, Tail tail) {
+    private EmbeddedChannel codecChannel(Tail tail) {
         gate = gate(1 << 20, 300_000);
-        probe.gate = gate;
-        return new EmbeddedChannel(new HttpServerCodec(), gate, probe, HttpObjectAggregators.httpObjectAggregator(1024), tail);
+        return new EmbeddedChannel(new HttpServerCodec(), gate, HttpObjectAggregators.httpObjectAggregator(1024), tail);
     }
 
     private void feed(Object... objects) {
@@ -1482,24 +1505,6 @@ public class Http1PipeliningGateTest {
 
         void releaseAll() {
             requests.forEach(ReferenceCountUtil::release);
-        }
-    }
-
-    /**
-     * Between the gate and the aggregator: records whether an expectation failure reached the gate inside its release.
-     */
-    private static final class ExpectationProbe extends ChannelInboundHandlerAdapter {
-        private final List<Boolean> duringRelease = new ArrayList<>();
-        private Http1PipeliningGate gate;
-        private int events;
-
-        @Override
-        public void userEventTriggered(ChannelHandlerContext ctx, Object evt) {
-            if (evt instanceof HttpExpectationFailedEvent) {
-                events++;
-                duringRelease.add(gate.releasing());
-            }
-            ctx.fireUserEventTriggered(evt);
         }
     }
 

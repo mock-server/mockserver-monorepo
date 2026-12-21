@@ -8,7 +8,8 @@ import io.netty.util.AttributeKey;
  * Records that a connection will close, for a close its HTTP/1.1 pipelining gate cannot otherwise see in time: one
  * decided off the event loop after the response is written, one that is delayed, or one issued beneath the gate (a
  * lingering close, a reset). Call {@link #mark} before writing the response or ending the exchange; closes issued on
- * the event loop through the pipeline, and responses that say {@code Connection: close}, need no mark.
+ * the event loop through the pipeline need no mark, and neither does a response that says {@code Connection: close}
+ * while the gate is holding requests (with none held, the gate does not look at responses).
  */
 public final class ConnectionClosing {
 

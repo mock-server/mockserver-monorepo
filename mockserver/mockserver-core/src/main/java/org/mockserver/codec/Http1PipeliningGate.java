@@ -11,7 +11,6 @@ import io.netty.channel.ChannelPipeline;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.socket.DuplexChannel;
 import io.netty.handler.codec.http.HttpContent;
-import io.netty.handler.codec.http.HttpExpectationFailedEvent;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpResponse;
@@ -406,13 +405,6 @@ public final class Http1PipeliningGate extends ChannelDuplexHandler {
                 progress++;
                 settle();
             }
-        } else if (evt instanceof HttpExpectationFailedEvent) {
-            // the decoder will not emit the released request's LastHttpContent
-            if (bodyArriving) {
-                bodyArriving = false;
-                closeToken();
-                settle();
-            }
         } else if (evt == ConnectionClosingEvent.INSTANCE) {
             enterClosing();
         }
@@ -482,10 +474,10 @@ public final class Http1PipeliningGate extends ChannelDuplexHandler {
         HttpRequest head = (HttpRequest) held.pollFirst();
         heldRequests--;
         boolean complete = head instanceof LastHttpContent || heldHoldsLastOfFirst();
-        // before the fire: the aggregator can end the body from inside it, with HttpExpectationFailedEvent
+        // before the fire: the aggregator can answer it from inside it, with a 417 or 413 for its Expect header
         outstanding = true;
         if (complete) {
-            // its body has arrived, so a 417 or 413 now would reset the decoder in a later request's body
+            // its body has arrived, so a 417 or 413 now would close the connection under the requests held behind it
             head.headers().remove(HttpHeaderNames.EXPECT);
         } else {
             bodyArriving = true;

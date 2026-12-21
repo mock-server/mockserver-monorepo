@@ -18,6 +18,8 @@ import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
+import io.netty.util.ReferenceCountUtil;
+import org.mockserver.socket.ConnectionClosing;
 import org.mockserver.socket.LingeringClose;
 
 import java.util.ArrayList;
@@ -88,9 +90,41 @@ public class CoalescingHttpObjectAggregator extends HttpObjectAggregator {
     private ByteBuf lastRoot;
     private Use lastUse;
     private HttpRequest requestBeingAggregated;
+    private boolean closingAfterRejection;
 
+    /**
+     * A request rejected for its {@code Expect} header (417, or 413 for {@code 100-continue} over the limit) is answered
+     * with {@code Connection: close} and the connection closed: kept open, a body the client sent anyway could be read
+     * as a new request (Netty GHSA-q5q7-jv2r-2vfm).
+     */
     public CoalescingHttpObjectAggregator(int maxContentLength) {
-        super(maxContentLength);
+        super(maxContentLength, true);
+    }
+
+    /**
+     * Once a rejection with {@code Connection: close} is decided, nothing the connection carries after it is passed on,
+     * as no later request may be processed (RFC 9112 section 9.6): one in the same read would otherwise be dispatched
+     * before the close, or by the pipelining gate when the connection closes. The mark tells the gate at once.
+     */
+    @Override
+    protected boolean closeAfterContinueResponse(Object msg) {
+        boolean close = super.closeAfterContinueResponse(msg);
+        if (close) {
+            closingAfterRejection = true;
+            if (ctx().channel() instanceof DuplexChannel) {
+                ConnectionClosing.mark(ctx().channel());
+            }
+        }
+        return close;
+    }
+
+    @Override
+    public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+        if (closingAfterRejection) {
+            ReferenceCountUtil.release(msg);
+            return;
+        }
+        super.channelRead(ctx, msg);
     }
 
     /**

@@ -12,7 +12,6 @@ import io.netty.channel.ChannelPipeline;
 import io.netty.channel.ChannelPromise;
 import io.netty.handler.codec.PrematureChannelClosureException;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
-import io.netty.handler.codec.http.HttpExpectationFailedEvent;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
@@ -240,11 +239,6 @@ public final class HttpChunkLineLimiter {
         public void userEventTriggered(ChannelHandlerContext ctx, Object evt) {
             if (evt instanceof HttpExchangeEndedEvent) {
                 responseEnded();
-            }
-            if (evt instanceof HttpExpectationFailedEvent) {
-                // the decoder has reset to read a new request, abandoning the body without a LastHttpContent
-                inChunkedBody = false;
-                bytesSinceLastDecoded = 0;
             }
             ctx.fireUserEventTriggered(evt);
         }
