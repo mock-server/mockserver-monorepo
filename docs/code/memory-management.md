@@ -1371,9 +1371,14 @@ The tests' `EchoServer` upstream stops its own event log, and with it that log's
 (`EchoServerStopTest`).
 
 In `mockserver-netty`'s unit-test fork, `ClearInlineMocksAfterEachTestClass` (a surefire listener set in
-that module's pom) clears Mockito's inline mocks after each test class: a handler mocked into a real
-pipeline records invocations whose arguments reach the mock itself, so Mockito would otherwise keep it, its
-channel and the stopped server behind it until the fork ends.
+that module's pom) clears Mockito's inline mocks after each test class, on `testSuiteFinished`. A handler mocked
+into a real pipeline records invocations whose arguments reach the mock itself, so Mockito would otherwise keep
+it, its channel and the stopped server behind it until the fork ends. `testSuiteFinished` marks a class's end
+only because surefire runs each class as its own test plan while JUnit 4 is the only test framework on the
+module's test classpath (no junit-jupiter-api, TestNG, or junit-platform-engine dependency, direct, transitive or on the surefire
+plugin) and vintage parallel class execution is off; otherwise the whole fork is one plan and mocks are cleared only at fork end, which
+`ClearInlineMocksAfterEachTestClassPremiseTest` guards against. `testStarted`/`testFinished` cannot mark it
+either: since surefire 3.7.0 they fire once per method.
 
 **Clearing expectations does NOT clear the log.** `PUT /mockserver/clear?type=EXPECTATIONS` only clears stored expectations; the request/event log is independent and keeps its entries (bounded by `maxLogEntries` and `maxEventLogSizeInBytes`). To free the log, use `PUT /mockserver/clear?type=LOG` (or `?type=ALL`), or `PUT /mockserver/reset` (clears both). Long-running, high-throughput servers should either lower `maxLogEntries`, set a byte budget, or periodically clear the log.
 

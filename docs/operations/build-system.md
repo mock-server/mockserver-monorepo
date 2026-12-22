@@ -368,12 +368,12 @@ Manual activation"]
 | Plugin | Version | Phase | Purpose |
 |--------|---------|-------|---------|
 | `maven-compiler-plugin` | 3.15.0 | compile | Java 17 compilation with `-Xlint:all` |
-| `git-commit-id-maven-plugin` | 10.0.1 | initialize | Resolves the abbreviated git commit hash into `${git.commit.id.abbrev}` for the version class (mockserver-core only) with JGit; degrades to an empty hash when no git metadata is present. In a linked git worktree the `git-worktree-commit-hash` profile replaces it. `failOnUnableToExtractRepoInfo` is declared but never read by 10.0.1, so it cannot stop a native git failure from failing the build |
+| `git-commit-id-maven-plugin` | 10.1.0 | initialize | Resolves the abbreviated git commit hash into `${git.commit.id.abbrev}` for the version class (mockserver-core only) with JGit; degrades to an empty hash when no git metadata is present. In a linked git worktree the `git-worktree-commit-hash` profile replaces it. `failOnUnableToExtractRepoInfo` is declared but never read by the 10.x plugin line, so it cannot stop a native git failure from failing the build |
 | `templating-maven-plugin` | 3.1.1 | generate-sources | Generates version class from templates (version, group/artifact id, git hash) |
 | `maven-jar-plugin` | 3.5.0 | package | JAR packaging with MANIFEST.MF metadata |
 | `maven-clean-plugin` | 3.5.0 | clean | Removes `.log`, keystore, and temp files |
-| `maven-surefire-plugin` | 3.6.0 | test | Unit tests (`*Test.java`, excludes `*IntegrationTest.java`) |
-| `maven-failsafe-plugin` | 3.6.0 | integration-test | Integration tests (`*IntegrationTest.java`) |
+| `maven-surefire-plugin` | 3.7.0 | test | Unit tests (`*Test.java`, excludes `*IntegrationTest.java`) |
+| `maven-failsafe-plugin` | 3.7.0 | integration-test | Integration tests (`*IntegrationTest.java`) |
 | `maven-checkstyle-plugin` | 3.6.0 | validate | Code style enforcement via `checkstyle.xml` |
 | `maven-enforcer-plugin` | 3.6.3 | validate | Dependency convergence checks |
 | `exec-maven-plugin` | 3.6.3 | clean | Runs `stop_MockServer.sh` (Unix profile) |

@@ -180,7 +180,7 @@ Unit tests use JUnit 4 (or JUnit 5 in `mockserver-junit-jupiter`) and run via th
 | Test listener | `org.mockserver.test.PrintOutCurrentTestRunListener` |
 | XML reports | Controlled by `${disableXmlReport}` (default: `true`) |
 | Forked process timeout | 1800 seconds |
-| Fork count | Default (1 fork per module; `forkCount=0` commented out for debugging) |
+| Fork count | Default (1 fork per module; `forkCount=0` commented out for debugging; since Surefire 3.7.0 it fails the build unless `argLine` is also overridden, so prefer `-Dmaven.surefire.debug`) |
 
 ### Running Unit Tests
 

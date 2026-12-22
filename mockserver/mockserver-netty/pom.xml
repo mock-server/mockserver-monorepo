@@ -288,7 +288,9 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <!-- ClearInlineMocksAfterEachTestClass lets the fork release the mocks, channels and stopped servers
-                     each test class leaves behind; restates the inherited listener. -->
+                     each test class leaves behind, on testSuiteFinished; that fires once per class only while JUnit 4
+                     is the only test framework on the test classpath (no junit-jupiter-api, TestNG, or junit-platform-engine
+                     dependency, direct, transitive or on this plugin) and vintage parallel class execution is off. Restates the inherited listener. -->
                 <configuration>
                     <properties>
                         <property>
