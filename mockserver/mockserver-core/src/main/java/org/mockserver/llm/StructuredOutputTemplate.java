@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  * <p>Built once when the expectation is created ({@link #forSchema}) and kept on its
  * {@link org.mockserver.model.Completion}. The schema must be self-contained: only local
  * {@code #/...} references, which are inlined before the skeleton is synthesized, and a
- * {@code $schema}, if any, from a fixed list of standard meta-schemas, so building a template
+ * {@code $schema}, if any, from the standard draft-04 to 2020-12 meta-schemas, so building a template
  * never reads a file, the classpath or the network. A string field is padded only
  * when its own subschema limits it by {@code type}, {@code minLength} and {@code maxLength}
  * alone and no enclosing schema constrains it conditionally; its length range comes from those
@@ -81,7 +81,7 @@ public final class StructuredOutputTemplate {
     private static Set<String> metaSchemas() {
         Set<String> metaSchemas = new HashSet<>();
         for (String scheme : new String[]{"http", "https"}) {
-            for (String path : new String[]{"draft-03/schema", "draft-04/schema", "draft-06/schema", "draft-07/schema",
+            for (String path : new String[]{"draft-04/schema", "draft-06/schema", "draft-07/schema",
                 "draft/2019-09/schema", "draft/2020-12/schema"}) {
                 metaSchemas.add(scheme + "://json-schema.org/" + path);
             }
@@ -347,6 +347,8 @@ public final class StructuredOutputTemplate {
             if (target.isMissingNode()) {
                 throw new IllegalArgumentException("$ref \"" + reference + "\" does not resolve within outputSchema");
             }
+            // the validator compiles a $ref target as a schema, even one the walk above saw as data or names
+            checkSelfContained(target, isDraft4(root), false, false);
             resolving.push(reference);
             JsonNode resolved = inline(target, root, resolving, budget, false);
             resolving.pop();

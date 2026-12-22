@@ -162,7 +162,8 @@ public class StructuredOutputTemplateTest {
             "https://json-schema.org/org/mockserver/model/schema/body.json",
             "http://json-schema.org/META-INF/MANIFEST.MF",
             "https://json-schema.org/draft-07/schema/../../org/mockserver/model/schema/body.json",
-            "https://json-schema.org/draft-07/schema##"
+            "https://json-schema.org/draft-07/schema##",
+            "http://json-schema.org/draft-03/schema#"
         };
         for (String metaSchema : metaSchemas) {
             String schema = "{\"$schema\":\"" + metaSchema + "\"," + answerSchema("").substring(1);
@@ -172,6 +173,31 @@ public class StructuredOutputTemplateTest {
             assertThat(metaSchema, rejection(schema), containsString("outputSchema must be self-contained, but $schema \"" + metaSchema
                 + "\" is not a supported meta-schema"));
             assertThat(metaSchema, anyContains(read, "body.json") || anyContains(read, "MANIFEST.MF"), is(false));
+        }
+    }
+
+    @Test
+    public void shouldCheckARefTargetAsASchemaEvenWhenItIsDataOrNames() throws Exception {
+        String draft4 = "{\"$schema\":\"http://json-schema.org/draft-04/schema#\",\"type\":\"object\",\"properties\":{";
+        String[] schemas = {
+            // a $ref into instance data under default, enum and examples
+            draft4 + "\"answer\":{\"type\":\"string\",\"default\":{\"id\":\"org/mockserver/model/schema/body.json\",\"type\":\"string\"}},"
+                + "\"other\":{\"$ref\":\"#/properties/answer/default\"}}}",
+            draft4 + "\"answer\":{\"type\":\"string\",\"enum\":[{\"id\":\"classpath:org/mockserver/model/schema/body.json\"}]},"
+                + "\"other\":{\"$ref\":\"#/properties/answer/enum/0\"}}}",
+            draft4 + "\"answer\":{\"type\":\"string\",\"examples\":[{\"id\":\"org/mockserver/model/schema/body.json\"}]},"
+                + "\"other\":{\"$ref\":\"#/properties/answer/examples/0\"}}}",
+            // a $ref to a $defs map, whose keys the walk reads as names
+            "{\"type\":\"object\",\"$defs\":{\"$id\":\"classpath:org/mockserver/model/schema/body.json\","
+                + "\"$schema\":\"classpath:org/mockserver/model/schema/body.json\"},"
+                + "\"properties\":{\"answer\":{\"type\":\"string\"},\"other\":{\"$ref\":\"#/$defs\"}}}"
+        };
+        for (String schema : schemas) {
+            StructuredOutputTemplate.clearCache();
+            List<String> read = resourcesReadDuring(() -> StructuredOutputTemplate.forSchema(schema, null));
+
+            assertThat(schema, rejection(schema), containsString("outputSchema must be self-contained"));
+            assertThat(schema, anyContains(read, "body.json"), is(false));
         }
     }
 
