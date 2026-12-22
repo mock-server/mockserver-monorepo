@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -338,5 +339,31 @@ public class StructuredOutputTemplateSelfContainedTest {
             + "\"example\":[" + example + "]}}");
 
         assertThat(rejection(schema), containsString(TOO_LARGE));
+    }
+
+    private static String discriminatorMappingToTheRoot(int depth, String branch, String required) {
+        String mapped = "{\"type\":\"object\",\"oneOf\":[" + branch + "],\"discriminator\":{\"propertyName\":\"k\",\"mapping\":{\"a\":\"#/GeneratedResponse\"}}}";
+        return "{\"type\":\"object\",\"properties\":{" + ANS + ",\"big\":{\"type\":\"string\",\"minLength\":100000},"
+            + "\"n\":" + arrays(depth, mapped) + "},\"required\":[" + required + "]}";
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldNotExpandTheRootWhereADiscriminatorMapsToIt() throws Exception {
+        // with n required and a branch the synthesizer fills, dropping oneOf on retry cannot give a valid document
+        String[][] cases = {
+            {"{\"type\":\"object\"}", "\"answer\""},
+            {"{\"type\":\"object\",\"properties\":{\"v\":{\"type\":\"integer\"}},\"required\":[\"v\"]}", "\"answer\",\"n\""}
+        };
+        for (String[] each : cases) {
+            for (int depth = 2; depth <= 4; depth++) {
+                String schema = discriminatorMappingToTheRoot(depth, each[0], each[1]);
+                StructuredOutputTemplate.clearCache();
+                String document = StructuredOutputTemplate.forSchema(schema, null).render(50, new Random(1));
+
+                assertThat("depth " + depth, document.length() < 200_000, is(true));
+                assertThat("depth " + depth, StructuredOutputTemplate.validationErrors(
+                    StructuredOutputTemplate.compileValidator(MAPPER.readTree(schema)), document), is((String) null));
+            }
+        }
     }
 }

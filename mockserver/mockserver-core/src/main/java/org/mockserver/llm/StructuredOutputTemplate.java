@@ -18,6 +18,7 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 import com.networknt.schema.path.PathType;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
@@ -29,6 +30,8 @@ import java.io.UncheckedIOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -86,6 +89,7 @@ public final class StructuredOutputTemplate {
         "enum", "const", "patternProperties", "unevaluatedProperties", "unevaluatedItems", "contains",
         "dependentSchemas", "dependencies", "uniqueItems"));
     private static final List<String> CONDITIONALS = Arrays.asList("anyOf", "oneOf", "not", "if", "then", "else");
+    private static final List<String> DISCRIMINATOR = Collections.singletonList("discriminator");
     private static final Set<String> NAME_MAPS = new HashSet<>(Arrays.asList(
         "properties", "patternProperties", "$defs", "definitions", "dependentSchemas"));
     private static final Set<String> STRING_KEYWORDS = new HashSet<>(Arrays.asList("$ref", "$dynamicRef", "$recursiveRef", "$id", "$schema"));
@@ -217,11 +221,15 @@ public final class StructuredOutputTemplate {
         return choosePaddedField(validator, inlined, skeleton, fields);
     }
 
-    /** {@code schema} without anyOf/oneOf/not/if/then/else, keeping names in properties-style maps. */
     private static JsonNode withoutConditionals(JsonNode schema) {
+        return without(schema, CONDITIONALS);
+    }
+
+    /** {@code schema} without {@code keywords}, keeping names in properties-style maps and instance data. */
+    private static JsonNode without(JsonNode schema, Collection<String> keywords) {
         if (schema.isArray()) {
             ArrayNode copy = MAPPER.createArrayNode();
-            schema.forEach(element -> copy.add(withoutConditionals(element)));
+            schema.forEach(element -> copy.add(without(element, keywords)));
             return copy;
         }
         if (!schema.isObject()) {
@@ -233,16 +241,16 @@ public final class StructuredOutputTemplate {
             Map.Entry<String, JsonNode> entry = entries.next();
             String key = entry.getKey();
             JsonNode value = entry.getValue();
-            if (CONDITIONALS.contains(key)) {
+            if (keywords.contains(key)) {
                 continue;
             }
             if (DATA_KEYWORDS.contains(key) || !value.isContainerNode()) {
                 copy.set(key, value);
             } else if (NAME_MAPS.contains(key) && value.isObject()) {
                 ObjectNode names = copy.putObject(key);
-                value.fields().forEachRemaining(named -> names.set(named.getKey(), withoutConditionals(named.getValue())));
+                value.fields().forEachRemaining(named -> names.set(named.getKey(), without(named.getValue(), keywords)));
             } else {
-                copy.set(key, withoutConditionals(value));
+                copy.set(key, without(value, keywords));
             }
         }
         return copy;
@@ -493,13 +501,16 @@ public final class StructuredOutputTemplate {
         GenerationOptions options = new GenerationOptions(SKELETON_SEED, null, Boolean.TRUE);
         JsonNode skeleton = null;
         try {
+            // with every definition inlined, a discriminator mapping can only name the root, which the
+            // synthesizer would expand again at each position; validation does not use discriminator
             String synthesized = new JsonSchemaResponseSynthesizer(LOGGER, configuration)
-                .synthesizeResponse(MAPPER.writeValueAsString(view), options);
-            if (synthesized != null && synthesized.length() > MAX_CHARS) {
+                .synthesizeResponse(MAPPER.writeValueAsString(without(view, DISCRIMINATOR)), options, MAX_CHARS);
+            skeleton = synthesized != null ? MAPPER.readTree(synthesized) : null;
+        } catch (JsonSchemaResponseSynthesisException e) {
+            if (ExceptionUtils.indexOfType(e, JsonSchemaResponseSynthesizer.ResponseTooLargeException.class) >= 0) {
                 throw new IllegalArgumentException(tooLarge());
             }
-            skeleton = synthesized != null ? MAPPER.readTree(synthesized) : null;
-        } catch (JsonProcessingException | JsonSchemaResponseSynthesisException e) {
+        } catch (JsonProcessingException e) {
             // reported below, like an empty result
         }
         if (skeleton == null) {

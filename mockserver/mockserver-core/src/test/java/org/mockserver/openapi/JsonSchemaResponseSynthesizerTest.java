@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockserver.log.model.LogEntry;
+import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.logging.MockServerLogger;
 import org.slf4j.event.Level;
 
@@ -19,6 +20,7 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.core.Is.is;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeast;
@@ -159,5 +161,38 @@ public class JsonSchemaResponseSynthesizerTest {
         List<LogEntry> warnings = logged(specLogger, Level.WARN);
         assertThat(warnings, hasSize(1));
         assertThat(warnings.get(0).getMessageFormat(), containsString("loaded OpenAPI spec with problems"));
+    }
+
+    private static final GenerationOptions SEEDED = new GenerationOptions(42L, null, Boolean.TRUE);
+
+    @Test
+    public void shouldStopSerializingOncePastMaxChars() {
+        String schema = "{\"type\":\"string\",\"minLength\":50,\"maxLength\":50}";
+
+        assertThat(synthesizer.synthesizeResponse(schema, SEEDED, 52).length(), is(52));
+        JsonSchemaResponseSynthesisException exception = assertThrows(JsonSchemaResponseSynthesisException.class,
+            () -> synthesizer.synthesizeResponse(schema, SEEDED, 51));
+        assertThat(exception.getCause() instanceof JsonSchemaResponseSynthesizer.ResponseTooLargeException, is(true));
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldBoundTheSerializationOfASharedSubtree() {
+        // the mapping names the root component, so each array position serializes the whole root again
+        String mapped = "{\"oneOf\":[{\"type\":\"object\"}],\"discriminator\":{\"propertyName\":\"k\",\"mapping\":{\"a\":\"#/GeneratedResponse\"}}}";
+        for (int depth = 2; depth <= 4; depth++) {
+            String items = mapped;
+            for (int i = 0; i < depth; i++) {
+                items = "{\"type\":\"array\",\"minItems\":5,\"items\":" + items + "}";
+            }
+            String schema = "{\"type\":\"object\",\"properties\":{\"big\":{\"type\":\"string\",\"minLength\":100000},"
+                + "\"n\":" + items + "},\"required\":[\"big\"]}";
+
+            if (depth == 2) {
+                assertThat(synthesizer.synthesizeResponse(schema, SEEDED).length(), greaterThanOrEqualTo(2_500_000));
+            }
+            JsonSchemaResponseSynthesisException exception = assertThrows(JsonSchemaResponseSynthesisException.class,
+                () -> synthesizer.synthesizeResponse(schema, SEEDED, 600_000));
+            assertThat("depth " + depth, exception.getCause() instanceof JsonSchemaResponseSynthesizer.ResponseTooLargeException, is(true));
+        }
     }
 }

@@ -15,6 +15,8 @@ import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
 
+import java.io.IOException;
+import java.io.Writer;
 import java.util.Map;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
@@ -80,6 +82,15 @@ public class JsonSchemaResponseSynthesizer {
      * passed to the example engine; {@code null} keeps the historic behaviour.
      */
     public String synthesizeResponse(String jsonSchema, GenerationOptions generationOptions) {
+        return synthesizeResponse(jsonSchema, generationOptions, Integer.MAX_VALUE);
+    }
+
+    /**
+     * As {@link #synthesizeResponse(String, GenerationOptions)}, but serialization stops once the body
+     * passes {@code maxChars}, failing with a {@link JsonSchemaResponseSynthesisException} caused by a
+     * {@link ResponseTooLargeException}.
+     */
+    public String synthesizeResponse(String jsonSchema, GenerationOptions generationOptions, int maxChars) {
         if (!isNotBlank(jsonSchema)) {
             return null;
         }
@@ -96,12 +107,50 @@ public class JsonSchemaResponseSynthesizer {
             if (example == null) {
                 return null;
             }
-            if (example instanceof StringExample stringExample) {
-                return EXAMPLE_WRITER.writeValueAsString(stringExample.getValue());
-            }
-            return EXAMPLE_WRITER.writeValueAsString(example);
+            BoundedWriter writer = new BoundedWriter(maxChars);
+            EXAMPLE_WRITER.writeValue(writer, example instanceof StringExample stringExample ? stringExample.getValue() : example);
+            return writer.toString();
         } catch (Exception | StackOverflowError throwable) {
             throw new JsonSchemaResponseSynthesisException("unable to generate a schema-valid response from the supplied JSON schema", throwable);
+        }
+    }
+
+    /** Signals that a synthesized body passed the {@code maxChars} it was given. */
+    public static final class ResponseTooLargeException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        private ResponseTooLargeException(int maxChars) {
+            super("the generated response is longer than " + maxChars + " characters");
+        }
+    }
+
+    private static final class BoundedWriter extends Writer {
+        private final StringBuilder buffer = new StringBuilder();
+        private final int maxChars;
+
+        private BoundedWriter(int maxChars) {
+            this.maxChars = maxChars;
+        }
+
+        @Override
+        public void write(char[] chars, int offset, int length) throws IOException {
+            if (length > maxChars - buffer.length()) {
+                throw new ResponseTooLargeException(maxChars);
+            }
+            buffer.append(chars, offset, length);
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public String toString() {
+            return buffer.toString();
         }
     }
 
