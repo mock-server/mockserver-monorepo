@@ -21,6 +21,7 @@ import com.networknt.schema.path.PathType;
 import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.openapi.JsonSchemaResponseSynthesisException;
 import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
 import org.mockserver.openapi.examples.GenerationOptions;
 
@@ -46,8 +47,10 @@ import java.util.concurrent.TimeUnit;
  * {@link org.mockserver.model.Completion}. The schema must be self-contained: only local
  * {@code #/...} references, which are inlined before the skeleton is synthesized, and a root
  * {@code $schema}, if any, from the standard draft-04 to 2020-12 meta-schemas. Building a template
- * never reads a file, the classpath or the network: the schema is validated by a registry whose
- * loader refuses every resource except the bundled meta-schemas. A string field is padded only
+ * never loads a resource the schema names, other than the bundled meta-schemas: validation uses its
+ * own registry, whose loader refuses everything else, and the synthesizer only sees the inlined copy,
+ * with no {@code $ref} in schema positions and only {@code #/} references in instance data. The
+ * skeleton is bounded before and after synthesis. A string field is padded only
  * when its own subschema limits it by {@code type}, {@code minLength} and {@code maxLength}
  * alone and no enclosing schema constrains it conditionally; its length range comes from those
  * keywords. The chosen field is then checked against the full schema at both ends of its range.
@@ -482,18 +485,201 @@ public final class StructuredOutputTemplate {
     }
 
     private static JsonNode synthesizeSkeleton(JsonNode view, Configuration configuration) {
+        double[] bound = new SkeletonBound().of(view);
+        if (bound[0] > MAX_SCHEMA_NODES || bound[1] > MAX_CHARS) {
+            throw new IllegalArgumentException(tooLarge());
+        }
         // a fixed seed and fixed realistic-values setting make the skeleton the same on every build
         GenerationOptions options = new GenerationOptions(SKELETON_SEED, null, Boolean.TRUE);
+        JsonNode skeleton = null;
         try {
             String synthesized = new JsonSchemaResponseSynthesizer(LOGGER, configuration)
                 .synthesizeResponse(MAPPER.writeValueAsString(view), options);
-            if (synthesized != null) {
-                return MAPPER.readTree(synthesized);
+            if (synthesized != null && synthesized.length() > MAX_CHARS) {
+                throw new IllegalArgumentException(tooLarge());
             }
-        } catch (JsonProcessingException | RuntimeException e) {
+            skeleton = synthesized != null ? MAPPER.readTree(synthesized) : null;
+        } catch (JsonProcessingException | JsonSchemaResponseSynthesisException e) {
             // reported below, like an empty result
         }
-        throw new NoSkeletonException("no schema-valid document could be generated from it");
+        if (skeleton == null) {
+            throw new NoSkeletonException("no schema-valid document could be generated from it");
+        }
+        if (countNodes(skeleton, MAX_SCHEMA_NODES + 1) > MAX_SCHEMA_NODES) {
+            throw new IllegalArgumentException(tooLarge());
+        }
+        return skeleton;
+    }
+
+    private static String tooLarge() {
+        return "a document generated from it could be larger than " + MAX_SCHEMA_NODES + " nodes or "
+            + MAX_CHARS + " characters, before any text is padded";
+    }
+
+    private static int countNodes(JsonNode node, int stopAt) {
+        int count = 1;
+        for (JsonNode child : node) {
+            if (count >= stopAt) {
+                break;
+            }
+            count += countNodes(child, stopAt - count);
+        }
+        return count;
+    }
+
+    /**
+     * An upper bound, as {nodes, characters}, on the skeleton the synthesizer generates for a schema:
+     * it emits at most 5 items per array and 10 extra properties per free-form object, and a string as
+     * long as its {@code minLength}, its longest {@code pattern} expansion or a declared example.
+     */
+    private static final class SkeletonBound {
+        private static final int ARRAY_ITEMS = 5;
+        private static final int FREE_FORM_PROPERTIES = 10;
+        private static final int FREE_FORM_DEFAULT = 3;
+        private static final int SCALAR_CHARS = 64;
+        private static final int UNBOUNDED_REPEAT = 32;
+
+        private double[] of(JsonNode schema) {
+            if (!schema.isObject()) {
+                return new double[]{1, SCALAR_CHARS};
+            }
+            double nodes = 1;
+            double chars = SCALAR_CHARS + dataChars(schema);
+            JsonNode minLength = schema.get("minLength");
+            if (minLength != null && minLength.isNumber()) {
+                chars += minLength.asDouble();
+            }
+            JsonNode pattern = schema.get("pattern");
+            if (pattern != null && pattern.isTextual()) {
+                chars += patternLength(pattern.textValue());
+            }
+            JsonNode properties = schema.get("properties");
+            if (properties != null && properties.isObject()) {
+                for (JsonNode property : properties) {
+                    double[] child = of(property);
+                    nodes += child[0];
+                    chars += child[1] + SCALAR_CHARS;
+                }
+            }
+            JsonNode additional = schema.get("additionalProperties");
+            if (additional != null && additional.isObject()) {
+                int count = Math.min(Math.max(FREE_FORM_DEFAULT, schema.path("minProperties").asInt(0)), FREE_FORM_PROPERTIES);
+                double[] child = of(additional);
+                nodes += count * child[0];
+                chars += count * (child[1] + SCALAR_CHARS);
+            }
+            JsonNode items = schema.get("items");
+            if (items != null && items.isArray()) {
+                for (JsonNode item : items) {
+                    double[] child = of(item);
+                    nodes += child[0];
+                    chars += child[1];
+                }
+            } else if (items != null) {
+                int count = Math.min(Math.max(1, schema.path("minItems").asInt(1)), ARRAY_ITEMS);
+                double[] child = of(items);
+                nodes += count * child[0];
+                chars += count * child[1];
+            }
+            JsonNode allOf = schema.get("allOf");
+            if (allOf != null && allOf.isArray()) {
+                for (JsonNode member : allOf) {
+                    double[] child = of(member);
+                    nodes += child[0];
+                    chars += child[1];
+                }
+            }
+            for (String keyword : Arrays.asList("anyOf", "oneOf")) {
+                JsonNode branches = schema.get(keyword);
+                if (branches != null && branches.isArray()) {
+                    double[] widest = {0, 0};
+                    for (JsonNode branch : branches) {
+                        double[] child = of(branch);
+                        widest[0] = Math.max(widest[0], child[0]);
+                        widest[1] = Math.max(widest[1], child[1]);
+                    }
+                    nodes += widest[0];
+                    chars += widest[1];
+                }
+            }
+            return new double[]{nodes, chars};
+        }
+
+        /** The longest serialized example, default, const or enum value the synthesizer might copy. */
+        private static double dataChars(JsonNode schema) {
+            double longest = 0;
+            for (String keyword : DATA_KEYWORDS) {
+                JsonNode value = schema.get(keyword);
+                if (value != null) {
+                    longest = Math.max(longest, value.toString().length());
+                }
+            }
+            return longest;
+        }
+
+        /** An upper bound on the length of a string matching {@code pattern}, with unbounded repeats taken as 32. */
+        private static double patternLength(String pattern) {
+            Deque<double[]> groups = new ArrayDeque<>();
+            // each frame: {length of the current alternative, longest finished alternative}
+            double[] frame = {0, 0};
+            double last = 0;
+            for (int i = 0; i < pattern.length(); i++) {
+                char ch = pattern.charAt(i);
+                if (ch == '\\') {
+                    i++;
+                    last = 1;
+                    frame[0] += last;
+                } else if (ch == '[') {
+                    int end = i + 1;
+                    while (end < pattern.length() && pattern.charAt(end) != ']') {
+                        end += pattern.charAt(end) == '\\' ? 2 : 1;
+                    }
+                    i = end;
+                    last = 1;
+                    frame[0] += last;
+                } else if (ch == '(') {
+                    groups.push(frame);
+                    frame = new double[]{0, 0};
+                    last = 0;
+                } else if (ch == ')' && !groups.isEmpty()) {
+                    last = Math.max(frame[0], frame[1]);
+                    frame = groups.pop();
+                    frame[0] += last;
+                } else if (ch == '|') {
+                    frame[1] = Math.max(frame[1], frame[0]);
+                    frame[0] = 0;
+                    last = 0;
+                } else if (ch == '{') {
+                    int end = pattern.indexOf('}', i);
+                    double repeat = end < 0 ? 1 : repeatUpperBound(pattern.substring(i + 1, end));
+                    frame[0] += last * (repeat - 1);
+                    last *= repeat;
+                    i = end < 0 ? i : end;
+                } else if (ch == '*' || ch == '+') {
+                    frame[0] += last * (UNBOUNDED_REPEAT - 1);
+                    last *= UNBOUNDED_REPEAT;
+                } else if (ch != '?' && ch != '^' && ch != '$') {
+                    last = 1;
+                    frame[0] += last;
+                }
+            }
+            while (!groups.isEmpty()) {
+                double open = Math.max(frame[0], frame[1]);
+                frame = groups.pop();
+                frame[0] += open;
+            }
+            return Math.max(frame[0], frame[1]);
+        }
+
+        private static double repeatUpperBound(String quantifier) {
+            String[] bounds = quantifier.split(",", -1);
+            try {
+                String upper = bounds.length > 1 ? bounds[1].trim() : bounds[0].trim();
+                return upper.isEmpty() ? Math.max(Double.parseDouble(bounds[0].trim()), UNBOUNDED_REPEAT) : Double.parseDouble(upper);
+            } catch (NumberFormatException e) {
+                return 1;
+            }
+        }
     }
 
     /**

@@ -100,7 +100,7 @@ public class JsonSchemaResponseSynthesizer {
                 return EXAMPLE_WRITER.writeValueAsString(stringExample.getValue());
             }
             return EXAMPLE_WRITER.writeValueAsString(example);
-        } catch (Throwable throwable) {
+        } catch (Exception | StackOverflowError throwable) {
             throw new JsonSchemaResponseSynthesisException("unable to generate a schema-valid response from the supplied JSON schema", throwable);
         }
     }

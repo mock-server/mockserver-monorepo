@@ -8,6 +8,9 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import org.junit.Test;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -20,6 +23,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.fail;
 import static org.mockserver.llm.StructuredOutputTemplateTest.anyContains;
 import static org.mockserver.llm.StructuredOutputTemplateTest.resourcesReadDuring;
 
@@ -127,19 +131,45 @@ public class StructuredOutputTemplateSelfContainedTest {
             containsString("is percent-encoded"));
     }
 
+    /** The error compiling and validating {@code document} against {@code schema} with the early check bypassed. */
+    private static String bypassingTheEarlyCheck(String schema, String document) throws Exception {
+        try {
+            return StructuredOutputTemplate.validationErrors(StructuredOutputTemplate.compileValidator(MAPPER.readTree(schema)), document);
+        } catch (RuntimeException e) {
+            return e.getMessage();
+        }
+    }
+
     @Test
     public void shouldNotLoadAnyResourceFromTheValidatorEvenWithoutTheEarlyCheck() throws Exception {
-        String schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"$ref\":\"" + CP + "\"}}}";
         String document = "{\"answer\":\"text\"}";
+        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            listener.setSoTimeout(300);
+            String http = "http://127.0.0.1:" + listener.getLocalPort();
+            Map<String, String> schemas = new LinkedHashMap<>();
+            schemas.put("classpath", "{\"type\":\"object\",\"properties\":{\"answer\":{\"$ref\":\"" + CP + "\"}}}");
+            schemas.put("file", "{\"type\":\"object\",\"properties\":{\"answer\":{\"$ref\":\"file:///etc/hosts\"}}}");
+            schemas.put("http", "{\"type\":\"object\",\"properties\":{\"answer\":{\"$ref\":\"" + http + "/answer.json\"}}}");
+            schemas.put("resource", "{\"type\":\"object\",\"properties\":{\"answer\":{\"$ref\":\"resource:/org/mockserver/model/schema/body.json\"}}}");
+            schemas.put("$id-relative", "{\"$id\":\"" + http + "/root.json\",\"type\":\"object\",\"properties\":{\"answer\":{\"$ref\":\"answer.json\"}}}");
 
-        String[] error = new String[1];
-        List<String> read = resourcesReadDuring(() -> error[0] = StructuredOutputTemplate.validationErrors(
-            StructuredOutputTemplate.compileValidator(MAPPER.readTree(schema)), document));
+            for (Map.Entry<String, String> entry : schemas.entrySet()) {
+                String[] error = new String[1];
+                List<String> read = resourcesReadDuring(() -> error[0] = bypassingTheEarlyCheck(entry.getValue(), document));
 
-        assertThat(anyContains(read, "body.json"), is(false));
-        assertThat(error[0], containsString("is not allowed to be loaded"));
+                assertThat(entry.getKey(), anyContains(read, "body.json") || anyContains(read, "hosts"), is(false));
+                assertThat(entry.getKey(), error[0], containsString("is not allowed to be loaded"));
+            }
+            try {
+                listener.accept().close();
+                fail("validation must not open a connection");
+            } catch (SocketTimeoutException expected) {
+                // nothing connected
+            }
+        }
 
         // a registry without that loader does read it, so the recorder would see a lookup
+        String schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"$ref\":\"" + CP + "\"}}}";
         List<String> readByDefault = resourcesReadDuring(() -> SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7)
             .getSchema(schema, InputFormat.JSON).validate(document, InputFormat.JSON));
         assertThat(anyContains(readByDefault, "body.json"), is(true));
@@ -171,5 +201,46 @@ public class StructuredOutputTemplateSelfContainedTest {
 
         assertThat(assertThrows(IllegalArgumentException.class, () -> StructuredOutputTemplate.forSchema(schema, null)).getMessage(),
             containsString("larger than 10000 nodes"));
+    }
+
+    private static String nestedArrays(int depth) {
+        String schema = "{\"type\":\"integer\"}";
+        for (int i = 0; i < depth; i++) {
+            schema = "{\"type\":\"array\",\"minItems\":5,\"items\":" + schema + "}";
+        }
+        return "{\"type\":\"object\",\"properties\":{" + ANS + ",\"n\":" + schema + "},\"required\":[\"answer\"]}";
+    }
+
+    @Test(timeout = 20_000)
+    public void shouldRejectSchemasWhoseGeneratedDocumentWouldBeTooLarge() {
+        String freeForm = "{\"type\":\"integer\"}";
+        for (int i = 0; i < 6; i++) {
+            freeForm = "{\"type\":\"object\",\"minProperties\":10,\"additionalProperties\":" + freeForm + "}";
+        }
+        StringBuilder longStrings = new StringBuilder(ANS);
+        for (int i = 0; i < 2; i++) {
+            longStrings.append(",\"s").append(i).append("\":{\"type\":\"string\",\"minLength\":400000}");
+        }
+        String[] schemas = {
+            nestedArrays(10),
+            nestedArrays(9),
+            "{\"type\":\"object\",\"properties\":{" + ANS + ",\"code\":{\"type\":\"string\",\"pattern\":\"^a{5000000}$\"}},\"required\":[\"answer\"]}",
+            "{\"type\":\"object\",\"properties\":{" + ANS + ",\"code\":{\"type\":\"string\",\"pattern\":\"^((a{100}){100}){100}$\"}},\"required\":[\"answer\"]}",
+            "{\"type\":\"object\",\"properties\":{" + ANS + ",\"n\":" + freeForm + "},\"required\":[\"answer\"]}",
+            "{\"type\":\"object\",\"properties\":{" + longStrings + "}}"
+        };
+        for (String schema : schemas) {
+            StructuredOutputTemplate.clearCache();
+            assertThat(schema.substring(0, Math.min(120, schema.length())),
+                assertThrows(IllegalArgumentException.class, () -> StructuredOutputTemplate.forSchema(schema, null)).getMessage(),
+                containsString("a document generated from it could be larger than 10000 nodes or 600000 characters"));
+        }
+    }
+
+    @Test
+    public void shouldAcceptModeratelyNestedArraysAndPatterns() {
+        assertThat(StructuredOutputTemplate.forSchema(nestedArrays(4), null).paddedField(), is("/answer"));
+        String patterned = "{\"type\":\"object\",\"properties\":{" + ANS + ",\"code\":{\"type\":\"string\",\"pattern\":\"^[A-Z]{3}-[0-9]{4}(-[a-z]{2,8})?$\"}},\"required\":[\"answer\",\"code\"]}";
+        assertThat(StructuredOutputTemplate.forSchema(patterned, null).paddedField(), is("/answer"));
     }
 }
