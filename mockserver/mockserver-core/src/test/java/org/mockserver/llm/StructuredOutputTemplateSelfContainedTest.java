@@ -243,4 +243,100 @@ public class StructuredOutputTemplateSelfContainedTest {
         String patterned = "{\"type\":\"object\",\"properties\":{" + ANS + ",\"code\":{\"type\":\"string\",\"pattern\":\"^[A-Z]{3}-[0-9]{4}(-[a-z]{2,8})?$\"}},\"required\":[\"answer\",\"code\"]}";
         assertThat(StructuredOutputTemplate.forSchema(patterned, null).paddedField(), is("/answer"));
     }
+
+    private static final String TOO_LARGE = "a document generated from it could be larger than 10000 nodes or 600000 characters";
+
+    private static String rejection(String schema) {
+        StructuredOutputTemplate.clearCache();
+        return assertThrows(IllegalArgumentException.class, () -> StructuredOutputTemplate.forSchema(schema, null)).getMessage();
+    }
+
+    private static String withField(String field) {
+        return "{\"type\":\"object\",\"properties\":{" + ANS + ",\"x\":" + field + "},\"required\":[\"answer\"]}";
+    }
+
+    private static String arrays(int depth, String leaf) {
+        String schema = leaf;
+        for (int i = 0; i < depth; i++) {
+            schema = "{\"type\":\"array\",\"minItems\":5,\"items\":" + schema + "}";
+        }
+        return schema;
+    }
+
+    private static String repeat(String text, int times) {
+        StringBuilder repeated = new StringBuilder();
+        for (int i = 0; i < times; i++) {
+            repeated.append(text);
+        }
+        return repeated.toString();
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldNotLetANegativeLengthOffsetTheEstimate() {
+        String schema = "{\"type\":\"object\",\"properties\":{" + ANS + ",\"poison\":{\"type\":\"string\",\"minLength\":-10000000000},"
+            + "\"n\":" + arrays(2, "{\"type\":\"string\",\"minLength\":590000}") + "},\"required\":[\"answer\"]}";
+
+        assertThat(rejection(schema), containsString(TOO_LARGE));
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldRejectAQuantifierThatIsNotANonNegativeInteger() {
+        for (String quantifier : new String[]{"{NaN}", "{-10000000000}", "{1e9}", "{,5}", "{"}) {
+            // the validator's regex compiler may refuse it first; either way it is rejected
+            assertThat(quantifier, rejection(withField("{\"type\":\"string\",\"pattern\":\"^a" + quantifier + "$\"}")),
+                containsString("cannot use its outputSchema"));
+            assertThat(quantifier, assertThrows(IllegalArgumentException.class,
+                () -> StructuredOutputTemplate.estimatePatternLength("^a" + quantifier + "$")).getMessage(), containsString("quantifier"));
+        }
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldCountMaxLengthTowardsTheEstimate() {
+        assertThat(rejection(withField("{\"type\":\"string\",\"maxLength\":2000000}")), containsString(TOO_LARGE));
+        assertThat(rejection(withField(arrays(2, "{\"type\":\"string\",\"maxLength\":100000}"))), containsString(TOO_LARGE));
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldRejectBackreferencesAndQuoting() {
+        assertThat(rejection(withField("{\"type\":\"string\",\"pattern\":\"^(a{50000})\\\\1\\\\1$\"}")), containsString("uses a backreference"));
+        assertThat(rejection(withField("{\"type\":\"string\",\"pattern\":\"^(?<g>a{50000})\\\\k<g>$\"}")), containsString("uses a backreference"));
+        assertThat(rejection(withField("{\"type\":\"string\",\"pattern\":\"^\\\\Q{NaN}\\\\E$\",\"default\":\"{NaN}\"}")), containsString("uses \\Q quoting"));
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldCountPropertyNamesTowardsTheEstimate() {
+        String key = repeat("k", 49_000);
+        StringBuilder properties = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            properties.append(i == 0 ? "" : ",").append("\"").append(key).append(i).append("\":{\"type\":\"integer\"}");
+        }
+        assertThat(rejection(withField(arrays(1, "{\"type\":\"object\",\"properties\":{" + properties + "}}"))), containsString(TOO_LARGE));
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldEstimateUnboundedRepeatsAsTheGeneratorDoes() {
+        assertThat(rejection(withField("{\"type\":\"string\",\"pattern\":\"^(((a{15})*)*)*$\"}")), containsString(TOO_LARGE));
+    }
+
+    @Test(timeout = 1_000)
+    public void shouldScanLongPatternsInLinearTime() {
+        assertThat(assertThrows(IllegalArgumentException.class,
+            () -> StructuredOutputTemplate.estimatePatternLength("^\\Q" + repeat("{", 400_000) + "\\E$")).getMessage(), containsString("uses \\Q quoting"));
+        assertThat(assertThrows(IllegalArgumentException.class,
+            () -> StructuredOutputTemplate.estimatePatternLength("^a" + repeat("{", 400_000) + "$")).getMessage(), containsString("quantifier"));
+        assertThat(StructuredOutputTemplate.estimatePatternLength("^" + repeat("a{2}", 200_000) + "$"), is(400_000.0));
+        assertThat(StructuredOutputTemplate.estimatePatternLength("^" + repeat("(b", 50_000) + repeat(")", 50_000) + "$"), is(50_000.0));
+    }
+
+    @Test(timeout = 20_000)
+    public void shouldRejectASkeletonTheEstimateMissesAfterSynthesis() {
+        StringBuilder example = new StringBuilder();
+        for (int i = 0; i < 3_000; i++) {
+            example.append(i == 0 ? "" : ",").append(1);
+        }
+        String schema = withField("{\"type\":\"array\",\"minItems\":5,\"items\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},"
+            + "\"example\":[" + example + "]}}");
+
+        assertThat(rejection(schema), containsString(TOO_LARGE));
+    }
 }

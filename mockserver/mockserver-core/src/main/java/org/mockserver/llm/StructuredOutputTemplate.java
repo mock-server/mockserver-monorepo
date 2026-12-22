@@ -50,7 +50,7 @@ import java.util.concurrent.TimeUnit;
  * never loads a resource the schema names, other than the bundled meta-schemas: validation uses its
  * own registry, whose loader refuses everything else, and the synthesizer only sees the inlined copy,
  * with no {@code $ref} in schema positions and only {@code #/} references in instance data. The
- * skeleton is bounded before and after synthesis. A string field is padded only
+ * skeleton's size is estimated before synthesis and measured after it. A string field is padded only
  * when its own subschema limits it by {@code type}, {@code minLength} and {@code maxLength}
  * alone and no enclosing schema constrains it conditionally; its length range comes from those
  * keywords. The chosen field is then checked against the full schema at both ends of its range.
@@ -486,7 +486,7 @@ public final class StructuredOutputTemplate {
 
     private static JsonNode synthesizeSkeleton(JsonNode view, Configuration configuration) {
         double[] bound = new SkeletonBound().of(view);
-        if (bound[0] > MAX_SCHEMA_NODES || bound[1] > MAX_CHARS) {
+        if (!(bound[0] <= MAX_SCHEMA_NODES && bound[1] <= MAX_CHARS)) {
             throw new IllegalArgumentException(tooLarge());
         }
         // a fixed seed and fixed realistic-values setting make the skeleton the same on every build
@@ -511,6 +511,11 @@ public final class StructuredOutputTemplate {
         return skeleton;
     }
 
+    /** Test seam: the skeleton estimate for a {@code pattern}. */
+    static double estimatePatternLength(String pattern) {
+        return SkeletonBound.patternLength(pattern);
+    }
+
     private static String tooLarge() {
         return "a document generated from it could be larger than " + MAX_SCHEMA_NODES + " nodes or "
             + MAX_CHARS + " characters, before any text is padded";
@@ -528,16 +533,21 @@ public final class StructuredOutputTemplate {
     }
 
     /**
-     * An upper bound, as {nodes, characters}, on the skeleton the synthesizer generates for a schema:
-     * it emits at most 5 items per array and 10 extra properties per free-form object, and a string as
-     * long as its {@code minLength}, its longest {@code pattern} expansion or a declared example.
+     * An estimate, as {nodes, characters}, of the skeleton the synthesizer generates for a schema, for
+     * an early and specific error; the post-synthesis size check in {@link #synthesizeSkeleton} is the
+     * backstop. It assumes at most 5 items per array and 10 extra properties per free-form object, and
+     * a string as long as its {@code minLength}, {@code maxLength}, longest {@code pattern} expansion
+     * or a declared example. Patterns it cannot estimate (backreferences, quoting) are rejected.
      */
     private static final class SkeletonBound {
         private static final int ARRAY_ITEMS = 5;
         private static final int FREE_FORM_PROPERTIES = 10;
         private static final int FREE_FORM_DEFAULT = 3;
+        private static final int DEFAULT_STRING = 20;
         private static final int SCALAR_CHARS = 64;
-        private static final int UNBOUNDED_REPEAT = 32;
+        private static final int FREE_FORM_KEY_CHARS = 16;
+        // the most times the pattern generator repeats an unbounded * or +
+        private static final int UNBOUNDED_REPEAT = 100;
 
         private double[] of(JsonNode schema) {
             if (!schema.isObject()) {
@@ -545,28 +555,28 @@ public final class StructuredOutputTemplate {
             }
             double nodes = 1;
             double chars = SCALAR_CHARS + dataChars(schema);
-            JsonNode minLength = schema.get("minLength");
-            if (minLength != null && minLength.isNumber()) {
-                chars += minLength.asDouble();
-            }
+            double minLength = nonNegative(schema.get("minLength"), 0);
+            chars += Math.max(minLength, schema.has("maxLength") ? nonNegative(schema.get("maxLength"), 0) : DEFAULT_STRING);
             JsonNode pattern = schema.get("pattern");
             if (pattern != null && pattern.isTextual()) {
                 chars += patternLength(pattern.textValue());
             }
             JsonNode properties = schema.get("properties");
             if (properties != null && properties.isObject()) {
-                for (JsonNode property : properties) {
-                    double[] child = of(property);
+                Iterator<Map.Entry<String, JsonNode>> entries = properties.fields();
+                while (entries.hasNext()) {
+                    Map.Entry<String, JsonNode> property = entries.next();
+                    double[] child = of(property.getValue());
                     nodes += child[0];
-                    chars += child[1] + SCALAR_CHARS;
+                    chars += child[1] + property.getKey().length() + SCALAR_CHARS;
                 }
             }
             JsonNode additional = schema.get("additionalProperties");
             if (additional != null && additional.isObject()) {
-                int count = Math.min(Math.max(FREE_FORM_DEFAULT, schema.path("minProperties").asInt(0)), FREE_FORM_PROPERTIES);
+                double count = Math.min(Math.max(FREE_FORM_DEFAULT, nonNegative(schema.get("minProperties"), 0)), FREE_FORM_PROPERTIES);
                 double[] child = of(additional);
                 nodes += count * child[0];
-                chars += count * (child[1] + SCALAR_CHARS);
+                chars += count * (child[1] + FREE_FORM_KEY_CHARS + SCALAR_CHARS);
             }
             JsonNode items = schema.get("items");
             if (items != null && items.isArray()) {
@@ -576,7 +586,7 @@ public final class StructuredOutputTemplate {
                     chars += child[1];
                 }
             } else if (items != null) {
-                int count = Math.min(Math.max(1, schema.path("minItems").asInt(1)), ARRAY_ITEMS);
+                double count = Math.min(Math.max(1, nonNegative(schema.get("minItems"), 1)), ARRAY_ITEMS);
                 double[] child = of(items);
                 nodes += count * child[0];
                 chars += count * child[1];
@@ -605,6 +615,15 @@ public final class StructuredOutputTemplate {
             return new double[]{nodes, chars};
         }
 
+        /** A numeric keyword as a finite, non-negative number; {@code otherwise} when absent or not a number. */
+        private static double nonNegative(JsonNode value, double otherwise) {
+            if (value == null || !value.isNumber()) {
+                return otherwise;
+            }
+            double number = value.asDouble();
+            return Double.isFinite(number) ? Math.max(0, number) : Double.MAX_VALUE;
+        }
+
         /** The longest serialized example, default, const or enum value the synthesizer might copy. */
         private static double dataChars(JsonNode schema) {
             double longest = 0;
@@ -617,7 +636,7 @@ public final class StructuredOutputTemplate {
             return longest;
         }
 
-        /** An upper bound on the length of a string matching {@code pattern}, with unbounded repeats taken as 32. */
+        /** An estimate of the longest string matching {@code pattern}, in one linear scan. */
         private static double patternLength(String pattern) {
             Deque<double[]> groups = new ArrayDeque<>();
             // each frame: {length of the current alternative, longest finished alternative}
@@ -626,7 +645,7 @@ public final class StructuredOutputTemplate {
             for (int i = 0; i < pattern.length(); i++) {
                 char ch = pattern.charAt(i);
                 if (ch == '\\') {
-                    i++;
+                    i = escapeEnd(pattern, i);
                     last = 1;
                     frame[0] += last;
                 } else if (ch == '[') {
@@ -650,11 +669,11 @@ public final class StructuredOutputTemplate {
                     frame[0] = 0;
                     last = 0;
                 } else if (ch == '{') {
-                    int end = pattern.indexOf('}', i);
-                    double repeat = end < 0 ? 1 : repeatUpperBound(pattern.substring(i + 1, end));
+                    int end = quantifierEnd(pattern, i);
+                    double repeat = repeatUpperBound(pattern.substring(i + 1, end));
                     frame[0] += last * (repeat - 1);
                     last *= repeat;
-                    i = end < 0 ? i : end;
+                    i = end;
                 } else if (ch == '*' || ch == '+') {
                     frame[0] += last * (UNBOUNDED_REPEAT - 1);
                     last *= UNBOUNDED_REPEAT;
@@ -671,14 +690,57 @@ public final class StructuredOutputTemplate {
             return Math.max(frame[0], frame[1]);
         }
 
-        private static double repeatUpperBound(String quantifier) {
-            String[] bounds = quantifier.split(",", -1);
-            try {
-                String upper = bounds.length > 1 ? bounds[1].trim() : bounds[0].trim();
-                return upper.isEmpty() ? Math.max(Double.parseDouble(bounds[0].trim()), UNBOUNDED_REPEAT) : Double.parseDouble(upper);
-            } catch (NumberFormatException e) {
-                return 1;
+        /** The index of the last character of the escape starting at {@code start}. */
+        private static int escapeEnd(String pattern, int start) {
+            if (start + 1 >= pattern.length()) {
+                return start;
             }
+            char escaped = pattern.charAt(start + 1);
+            if ((escaped >= '1' && escaped <= '9') || escaped == 'k') {
+                throw new IllegalArgumentException("pattern \"" + abbreviate(pattern) + "\" uses a backreference, which is not supported in outputSchema");
+            }
+            if (escaped == 'Q') {
+                throw new IllegalArgumentException("pattern \"" + abbreviate(pattern) + "\" uses \\Q quoting, which is not supported in outputSchema");
+            }
+            if ("pPxN".indexOf(escaped) >= 0 && start + 2 < pattern.length() && pattern.charAt(start + 2) == '{') {
+                int close = pattern.indexOf('}', start + 2);
+                return close < 0 ? pattern.length() - 1 : close;
+            }
+            return start + 1;
+        }
+
+        /** The index of the {@code '}'} closing a {@code {n}}, {@code {n,}} or {@code {n,m}} quantifier at {@code start}. */
+        private static int quantifierEnd(String pattern, int start) {
+            int i = start + 1;
+            int digits = 0;
+            while (i < pattern.length() && Character.isDigit(pattern.charAt(i)) && pattern.charAt(i) < 128) {
+                i++;
+                digits++;
+            }
+            if (digits > 0 && i < pattern.length() && pattern.charAt(i) == ',') {
+                i++;
+                while (i < pattern.length() && Character.isDigit(pattern.charAt(i)) && pattern.charAt(i) < 128) {
+                    i++;
+                }
+            }
+            if (digits == 0 || i >= pattern.length() || pattern.charAt(i) != '}') {
+                throw new IllegalArgumentException("pattern \"" + abbreviate(pattern) + "\" has a { that is not a {n}, {n,} or {n,m} quantifier");
+            }
+            return i;
+        }
+
+        private static double repeatUpperBound(String quantifier) {
+            int comma = quantifier.indexOf(',');
+            if (comma < 0) {
+                return Double.parseDouble(quantifier);
+            }
+            String upper = quantifier.substring(comma + 1);
+            double lower = Double.parseDouble(quantifier.substring(0, comma));
+            return upper.isEmpty() ? Math.max(lower, UNBOUNDED_REPEAT) : Math.max(lower, Double.parseDouble(upper));
+        }
+
+        private static String abbreviate(String pattern) {
+            return pattern.length() > 40 ? pattern.substring(0, 40) + "..." : pattern;
         }
     }
 
