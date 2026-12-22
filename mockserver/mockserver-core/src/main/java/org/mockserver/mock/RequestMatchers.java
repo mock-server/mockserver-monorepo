@@ -454,10 +454,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         Expectation upsertedExpectation = null;
         if (expectation != null) {
             validateRespondBeforeBody(expectation);
-            if (expectation.getHttpLlmResponse() != null) {
-                // an expectation built in-process (e.g. an initializer class) skips CompletionDTO
-                LlmCompletionGenerator.prepareStructuredOutput(expectation.getHttpLlmResponse().getCompletion(), configuration);
-            }
+            prepareStructuredOutput(expectation);
             final String expectationId = expectation.getId();
             // CONCURRENCY (issue #2579): register this id as an in-flight add BEFORE any
             // node-local mutation, and deregister it in the finally below only AFTER the
@@ -594,6 +591,16 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         update(expectations, cause, fileWatcherReload ? Origin.FILE_WATCHER : Origin.CAUSE);
     }
 
+    /**
+     * Builds the structured-output template of an LLM expectation that has none yet: one built in
+     * Java rather than deserialized, from an initializer class, an extension or a client in the same JVM.
+     */
+    private void prepareStructuredOutput(Expectation expectation) {
+        if (expectation.getHttpLlmResponse() != null) {
+            LlmCompletionGenerator.prepareStructuredOutput(expectation.getHttpLlmResponse().getCompletion(), configuration);
+        }
+    }
+
     private void update(Expectation[] expectations, Cause cause, Origin origin) {
         AtomicInteger numberOfChanges = new AtomicInteger(0);
         if (expectations != null) {
@@ -609,6 +616,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                 }
             }
             distinct.values().forEach(this::validateRespondBeforeBody);
+            distinct.values().forEach(this::prepareStructuredOutput);
             // CONCURRENCY (issue #2579): register every id in-flight BEFORE any node-local
             // mutation; deregister in the finally AFTER the backend writes return, so a
             // concurrent eviction trim treats them as protected (see trimEvictedFromBackend()).

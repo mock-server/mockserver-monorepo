@@ -134,10 +134,26 @@ public class JsonSchemaResponseSynthesizer {
 
         @Override
         public void write(char[] chars, int offset, int length) throws IOException {
+            reserve(length);
+            buffer.append(chars, offset, length);
+        }
+
+        @Override
+        public void write(String text, int offset, int length) throws IOException {
+            reserve(length);
+            buffer.append(text, offset, offset + length);
+        }
+
+        @Override
+        public void write(int character) throws IOException {
+            reserve(1);
+            buffer.append((char) character);
+        }
+
+        private void reserve(int length) throws IOException {
             if (length > maxChars - buffer.length()) {
                 throw new ResponseTooLargeException(maxChars);
             }
-            buffer.append(chars, offset, length);
         }
 
         @Override

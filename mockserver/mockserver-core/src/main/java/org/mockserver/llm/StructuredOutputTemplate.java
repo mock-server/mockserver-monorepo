@@ -18,6 +18,8 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 import com.networknt.schema.path.PathType;
+import com.networknt.schema.regex.RegularExpression;
+import com.networknt.schema.regex.RegularExpressions;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
@@ -40,6 +42,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Generated text for a completion that declares both {@code generate} and an
@@ -66,6 +69,10 @@ public final class StructuredOutputTemplate {
     static final int MAX_CHARS = 6 * LlmCompletionGenerator.MAX_OUTPUT_TOKENS;
     private static final long SKELETON_SEED = 42L;
     private static final String PREFIX = "completion.generate cannot use its outputSchema: ";
+    static final long VALIDATION_MILLIS = 250;
+    static final long BUILD_MILLIS = 2_000;
+    private static final ThreadLocal<Long> BUILD_DEADLINE = new ThreadLocal<>();
+    private static final ThreadLocal<PatternBudget> PATTERN_BUDGET = new ThreadLocal<>();
 
     private static final ObjectMapper STRICT = JsonMapper.builder()
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -152,10 +159,14 @@ public final class StructuredOutputTemplate {
         if (schema == null || schema.trim().isEmpty()) {
             return null;
         }
-        Built built = CACHE.getOrCompute(schema, key -> build(key, configuration));
-        if (built.error != null) {
-            CACHE.delete(schema);
-            throw new IllegalArgumentException(PREFIX + built.error);
+        // built outside the cache's lock, so a slow build never blocks another lookup
+        Built built = CACHE.get(schema);
+        if (built == null) {
+            built = build(schema, configuration);
+            if (built.error != null) {
+                throw new IllegalArgumentException(PREFIX + built.error);
+            }
+            CACHE.put(schema, built);
         }
         return built.template;
     }
@@ -172,7 +183,16 @@ public final class StructuredOutputTemplate {
         }
     }
 
+    /** A schema whose patterns did not finish matching within their time limit. */
+    private static final class PatternsTooSlowException extends IllegalArgumentException {
+        private PatternsTooSlowException() {
+            super("its patterns take too long to check (over " + VALIDATION_MILLIS + " ms for a document, or "
+                + BUILD_MILLIS + " ms in all)");
+        }
+    }
+
     private static Built build(String schema, Configuration configuration) {
+        BUILD_DEADLINE.set(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BUILD_MILLIS));
         try {
             JsonNode root = parseStrictly(schema);
             checkSelfContained(root, isDraft4(root), false, false, root);
@@ -186,6 +206,9 @@ public final class StructuredOutputTemplate {
             try {
                 return new Built(templateFrom(inlined, inlined, validator, configuration), null);
             } catch (IllegalArgumentException first) {
+                if (first instanceof PatternsTooSlowException) {
+                    throw first;
+                }
                 // the synthesizer gives up on some anyOf/oneOf/not/if shapes; the full schema still
                 // decides, so a skeleton synthesized without them is only accepted if it validates
                 JsonNode simplified = withoutConditionals(inlined);
@@ -202,6 +225,8 @@ public final class StructuredOutputTemplate {
             return new Built(null, e.getMessage());
         } catch (Exception | StackOverflowError e) {
             return new Built(null, "no schema-valid document could be generated from it");
+        } finally {
+            BUILD_DEADLINE.remove();
         }
     }
 
@@ -275,7 +300,8 @@ public final class StructuredOutputTemplate {
      */
     static Schema compileValidator(JsonNode root) {
         SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7, builder -> builder
-            .schemaRegistryConfig(SchemaRegistryConfig.builder().pathType(PathType.JSON_PATH).build())
+            .schemaRegistryConfig(SchemaRegistryConfig.builder().pathType(PathType.JSON_PATH)
+                .regularExpressionFactory(StructuredOutputTemplate::budgetedRegularExpression).build())
             .schemaLoader(loader -> loader.allow(StructuredOutputTemplate::isBundledMetaSchema)));
         return registry.getSchema(root.toString(), InputFormat.JSON);
     }
@@ -292,18 +318,98 @@ public final class StructuredOutputTemplate {
         return iri.endsWith("#") ? iri.substring(0, iri.length() - 1) : iri;
     }
 
-    /** The errors validating {@code json} against {@code validator}, or null when it is valid. */
+    /**
+     * The errors validating {@code json} against {@code validator}, or null when it is valid.
+     *
+     * @throws PatternsTooSlowException when its patterns pass {@link #VALIDATION_MILLIS} or the build's deadline
+     */
     static String validationErrors(Schema validator, String json) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(VALIDATION_MILLIS);
+        Long buildDeadline = BUILD_DEADLINE.get();
+        if (buildDeadline != null && buildDeadline - deadline < 0) {
+            deadline = buildDeadline;
+        }
+        PatternBudget budget = new PatternBudget(deadline);
+        PATTERN_BUDGET.set(budget);
+        String result;
         try {
             List<Error> errors = validator.validate(json, InputFormat.JSON);
-            if (errors.isEmpty()) {
-                return null;
-            }
             List<String> messages = new ArrayList<>();
             errors.forEach(error -> messages.add(String.valueOf(error)));
-            return String.join("; ", messages);
+            result = messages.isEmpty() ? null : String.join("; ", messages);
         } catch (RuntimeException e) {
-            return e.getClass().getSimpleName() + ": " + e.getMessage();
+            result = e.getClass().getSimpleName() + ": " + e.getMessage();
+        } finally {
+            PATTERN_BUDGET.remove();
+        }
+        // the validator reports a failed pattern match as an ordinary error, so the budget says why
+        if (budget.expired) {
+            throw new PatternsTooSlowException();
+        }
+        return result;
+    }
+
+    /** A JDK regex, as the validator's default, whose matching stops at the current {@link PatternBudget}. */
+    private static RegularExpression budgetedRegularExpression(String regex) {
+        Pattern pattern = Pattern.compile(RegularExpressions.replaceLongformCharacterProperties(RegularExpressions.replaceDollarAnchors(regex)));
+        return input -> {
+            PatternBudget budget = PATTERN_BUDGET.get();
+            return pattern.matcher(budget == null ? input : new BudgetedSequence(input, budget)).find();
+        };
+    }
+
+    private static final class PatternBudget {
+        private final long deadline;
+        private boolean expired;
+        private int reads;
+
+        private PatternBudget(long deadline) {
+            this.deadline = deadline;
+        }
+
+        private void charge() {
+            if (expired || ((++reads & 0xFF) == 0 && System.nanoTime() - deadline > 0)) {
+                expired = true;
+                throw new PatternTimeoutException();
+            }
+        }
+    }
+
+    private static final class PatternTimeoutException extends RuntimeException {
+        private PatternTimeoutException() {
+            super("pattern matching passed its time limit", null, false, false);
+        }
+    }
+
+    /** {@code text} read through a budget: the regex engine reads every character through charAt. */
+    private static final class BudgetedSequence implements CharSequence {
+        private final String text;
+        private final PatternBudget budget;
+
+        private BudgetedSequence(String text, PatternBudget budget) {
+            this.text = text;
+            this.budget = budget;
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            budget.charge();
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return new BudgetedSequence(text.substring(start, end), budget);
+        }
+
+        @Override
+        public String toString() {
+            return text;
         }
     }
 

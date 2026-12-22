@@ -5,6 +5,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.listeners.MockServerMatcherNotifier.Cause;
 import org.mockserver.model.Completion;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -32,7 +33,7 @@ import static org.mockserver.model.LogNormal.logNormal;
 
 /**
  * Creating a {@code completion.generate} expectation with an {@code outputSchema} through the
- * control plane ({@code PUT /mockserver/expectation} or an in-process add): the template is
+ * control plane ({@code PUT /mockserver/expectation}) or in Java ({@code add}, {@code update}): the template is
  * built at creation and an unusable schema is refused there.
  */
 public class HttpStateLlmGenerateOutputSchemaTest {
@@ -135,5 +136,44 @@ public class HttpStateLlmGenerateOutputSchemaTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> httpState.add(expectation));
 
         assertThat(e.getMessage(), containsString("no string field"));
+    }
+
+    private static Expectation generating(String outputSchema) {
+        return new Expectation(request("/v1/messages")).thenRespondWithLlm(llmResponse()
+            .withProvider(Provider.ANTHROPIC)
+            .withCompletion(completion()
+                .withOutputSchema(outputSchema)
+                .withGenerate(generation().withOutputTokens(logNormal().withMedian(20.0)))));
+    }
+
+    private static final Cause INITIALIZER = new Cause("org.example.Initializer", Cause.Type.CLASS_INITIALISER);
+
+    @Test
+    public void shouldPrepareAnExpectationLoadedByUpdate() {
+        Expectation expectation = generating(ANSWER_SCHEMA.replace("\\", ""));
+
+        httpState.getRequestMatchers().update(new Expectation[]{expectation}, INITIALIZER);
+
+        Expectation stored = httpState.firstMatchingExpectation(request("/v1/messages"));
+        assertThat(stored.getHttpLlmResponse().getCompletion().structuredOutputTemplate(), notNullValue());
+    }
+
+    @Test
+    public void shouldRefuseAnUnusableSchemaLoadedByUpdate() {
+        Expectation[] expectations = {generating("{\"type\":\"integer\"}")};
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> httpState.getRequestMatchers().update(expectations, INITIALIZER));
+
+        assertThat(e.getMessage(), containsString("no string field"));
+        assertThat(httpState.firstMatchingExpectation(request("/v1/messages")), is(nullValue()));
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldRejectSchemaWhosePatternsTakeTooLongToCheck() {
+        assertThat(rejectionOf("{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"answer\\\":{\\\"type\\\":\\\"string\\\"},"
+                + "\\\"p\\\":{\\\"type\\\":\\\"string\\\",\\\"pattern\\\":\\\"^([a-z]{1,100}){200}$\\\"}},\\\"required\\\":[\\\"answer\\\",\\\"p\\\"]}"),
+            containsString("its patterns take too long to check"));
+        assertThat(httpState.firstMatchingExpectation(request("/v1/chat/completions")), is(nullValue()));
     }
 }

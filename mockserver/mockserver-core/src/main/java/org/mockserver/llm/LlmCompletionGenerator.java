@@ -127,7 +127,7 @@ public final class LlmCompletionGenerator {
     }
 
     public static final String MISSING_TEMPLATE_MESSAGE = "completion.generate has an outputSchema but no structured-output"
-        + " template, because the expectation was not added through MockServer, which checks and prepares its outputSchema";
+        + " template; templates are prepared when an expectation is added, so its completion was changed or built after that";
 
     /**
      * Attaches the structured-output template a {@code generate} completion with a non-blank

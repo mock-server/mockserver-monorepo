@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -365,5 +366,14 @@ public class StructuredOutputTemplateSelfContainedTest {
                     StructuredOutputTemplate.compileValidator(MAPPER.readTree(schema)), document), is((String) null));
             }
         }
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldRejectAPatternThatTakesTooLongToCheck() {
+        long started = System.nanoTime();
+
+        assertThat(rejection(withField("{\"type\":\"string\",\"pattern\":\"^([a-z]{1,100}){200}$\"}")),
+            containsString("its patterns take too long to check"));
+        assertThat(System.nanoTime() - started < TimeUnit.MILLISECONDS.toNanos(StructuredOutputTemplate.BUILD_MILLIS + 2_000), is(true));
     }
 }
