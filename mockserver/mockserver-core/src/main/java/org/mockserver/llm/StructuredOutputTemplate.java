@@ -10,16 +10,21 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import com.networknt.schema.AbsoluteIri;
+import com.networknt.schema.Error;
+import com.networknt.schema.InputFormat;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
+import com.networknt.schema.path.PathType;
 import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
 import org.mockserver.openapi.examples.GenerationOptions;
-import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
 import java.io.UncheckedIOException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -39,9 +44,10 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Built once when the expectation is created ({@link #forSchema}) and kept on its
  * {@link org.mockserver.model.Completion}. The schema must be self-contained: only local
- * {@code #/...} references, which are inlined before the skeleton is synthesized, and a
- * {@code $schema}, if any, from the standard draft-04 to 2020-12 meta-schemas, so building a template
- * never reads a file, the classpath or the network. A string field is padded only
+ * {@code #/...} references, which are inlined before the skeleton is synthesized, and a root
+ * {@code $schema}, if any, from the standard draft-04 to 2020-12 meta-schemas. Building a template
+ * never reads a file, the classpath or the network: the schema is validated by a registry whose
+ * loader refuses every resource except the bundled meta-schemas. A string field is padded only
  * when its own subschema limits it by {@code type}, {@code minLength} and {@code maxLength}
  * alone and no enclosing schema constrains it conditionally; its length range comes from those
  * keywords. The chosen field is then checked against the full schema at both ends of its range.
@@ -63,7 +69,10 @@ public final class StructuredOutputTemplate {
     private static final MockServerLogger LOGGER = new MockServerLogger(StructuredOutputTemplate.class);
     private static final LRUCache<String, Built> CACHE = new LRUCache<>(LOGGER, 64, TimeUnit.HOURS.toMillis(1));
 
-    private static final Set<String> META_SCHEMAS = metaSchemas();
+    private static final Set<String> META_SCHEMAS = jsonSchemaOrg("draft-04/schema", "draft-06/schema", "draft-07/schema",
+        "draft/2019-09/schema", "draft/2020-12/schema");
+    // the meta-schemas and vocabularies bundled with the validator: the only resources it may load
+    private static final Set<String> BUNDLED_META_SCHEMAS = bundledMetaSchemas();
     private static final Set<String> REF_KEYWORDS = new HashSet<>(Arrays.asList("$ref", "$dynamicRef", "$recursiveRef"));
     private static final Set<String> DATA_KEYWORDS = new HashSet<>(Arrays.asList("const", "enum", "default", "examples", "example"));
     private static final Set<String> PADDABLE_KEYWORDS = new HashSet<>(Arrays.asList(
@@ -78,15 +87,26 @@ public final class StructuredOutputTemplate {
         "properties", "patternProperties", "$defs", "definitions", "dependentSchemas"));
     private static final Set<String> STRING_KEYWORDS = new HashSet<>(Arrays.asList("$ref", "$dynamicRef", "$recursiveRef", "$id", "$schema"));
 
-    private static Set<String> metaSchemas() {
-        Set<String> metaSchemas = new HashSet<>();
+    private static Set<String> jsonSchemaOrg(String... paths) {
+        Set<String> iris = new HashSet<>();
         for (String scheme : new String[]{"http", "https"}) {
-            for (String path : new String[]{"draft-04/schema", "draft-06/schema", "draft-07/schema",
-                "draft/2019-09/schema", "draft/2020-12/schema"}) {
-                metaSchemas.add(scheme + "://json-schema.org/" + path);
+            for (String path : paths) {
+                iris.add(scheme + "://json-schema.org/" + path);
             }
         }
-        return metaSchemas;
+        return iris;
+    }
+
+    private static Set<String> bundledMetaSchemas() {
+        Set<String> iris = new HashSet<>(META_SCHEMAS);
+        for (String vocabulary : new String[]{"applicator", "content", "core", "format", "meta-data", "validation"}) {
+            iris.addAll(jsonSchemaOrg("draft/2019-09/meta/" + vocabulary));
+        }
+        for (String vocabulary : new String[]{"applicator", "content", "core", "format-annotation", "format-assertion",
+            "meta-data", "unevaluated", "validation"}) {
+            iris.addAll(jsonSchemaOrg("draft/2020-12/meta/" + vocabulary));
+        }
+        return iris;
     }
 
     private final JsonNode skeleton;
@@ -116,7 +136,9 @@ public final class StructuredOutputTemplate {
     /**
      * The template for a non-blank {@code schema}; {@code null} for a blank one.
      *
-     * @param configuration the server's configuration, or null for the global properties
+     * @param configuration the server's configuration, or null for the global properties; the
+     *                      template does not depend on it (no reference leaves the schema and the
+     *                      generation options are fixed), so templates are cached by schema alone
      * @throws IllegalArgumentException naming why the schema cannot carry generated text
      */
     public static StructuredOutputTemplate forSchema(String schema, Configuration configuration) {
@@ -146,11 +168,11 @@ public final class StructuredOutputTemplate {
     private static Built build(String schema, Configuration configuration) {
         try {
             JsonNode root = parseStrictly(schema);
-            checkSelfContained(root, isDraft4(root), false, false);
+            checkSelfContained(root, isDraft4(root), false, false, root);
             JsonNode inlined = inlineLocalRefs(root);
-            JsonSchemaValidator validator;
+            Schema validator;
             try {
-                validator = new JsonSchemaValidator(LOGGER, root.toString(), root);
+                validator = compileValidator(root);
             } catch (RuntimeException e) {
                 throw new IllegalArgumentException("it is not a valid JSON Schema: " + e.getMessage());
             }
@@ -177,7 +199,7 @@ public final class StructuredOutputTemplate {
     }
 
     /** A template padding a string in the skeleton synthesized from {@code view}, analysed against {@code inlined}. */
-    private static StructuredOutputTemplate templateFrom(JsonNode inlined, JsonNode view, JsonSchemaValidator validator,
+    private static StructuredOutputTemplate templateFrom(JsonNode inlined, JsonNode view, Schema validator,
                                                          Configuration configuration) {
         JsonNode skeleton = synthesizeSkeleton(view, configuration);
         List<JsonPointer> fields = new ArrayList<>();
@@ -236,9 +258,47 @@ public final class StructuredOutputTemplate {
         return root;
     }
 
+    /**
+     * {@code root} compiled by a registry whose loader refuses every resource but the bundled
+     * meta-schemas, so no {@code $ref}, {@code id} or {@code $schema} can make validation read one.
+     */
+    static Schema compileValidator(JsonNode root) {
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7, builder -> builder
+            .schemaRegistryConfig(SchemaRegistryConfig.builder().pathType(PathType.JSON_PATH).build())
+            .schemaLoader(loader -> loader.allow(StructuredOutputTemplate::isBundledMetaSchema)));
+        return registry.getSchema(root.toString(), InputFormat.JSON);
+    }
+
+    private static boolean isBundledMetaSchema(AbsoluteIri iri) {
+        return iri != null && BUNDLED_META_SCHEMAS.contains(withoutEmptyFragment(iri.toString()));
+    }
+
+    private static boolean isMetaSchema(String iri) {
+        return META_SCHEMAS.contains(withoutEmptyFragment(iri));
+    }
+
+    private static String withoutEmptyFragment(String iri) {
+        return iri.endsWith("#") ? iri.substring(0, iri.length() - 1) : iri;
+    }
+
+    /** The errors validating {@code json} against {@code validator}, or null when it is valid. */
+    static String validationErrors(Schema validator, String json) {
+        try {
+            List<Error> errors = validator.validate(json, InputFormat.JSON);
+            if (errors.isEmpty()) {
+                return null;
+            }
+            List<String> messages = new ArrayList<>();
+            errors.forEach(error -> messages.add(String.valueOf(error)));
+            return String.join("; ", messages);
+        } catch (RuntimeException e) {
+            return e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+    }
+
     private static boolean isDraft4(JsonNode root) {
         String declared = root.path("$schema").asText("");
-        return declared.contains("draft-03") || declared.contains("draft-04");
+        return declared.contains("draft-04");
     }
 
     /**
@@ -246,12 +306,13 @@ public final class StructuredOutputTemplate {
      * schema: non-local references, unsupported local reference forms, a non-fragment {@code $id},
      * or a {@code $schema} other than a standard meta-schema. {@code inData} marks instance data
      * (e.g. under {@code const}), where draft-04 {@code id} is not a keyword; {@code names} marks
-     * a map such as {@code properties}, whose keys are names rather than keywords.
+     * a map such as {@code properties}, whose keys are names rather than keywords. This gives an
+     * early, specific error; {@link #compileValidator} is what keeps validation from loading anything.
      */
-    private static void checkSelfContained(JsonNode node, boolean draft4, boolean inData, boolean names) {
+    private static void checkSelfContained(JsonNode node, boolean draft4, boolean inData, boolean names, JsonNode root) {
         if (node.isArray()) {
             for (JsonNode element : node) {
-                checkSelfContained(element, draft4, inData, false);
+                checkSelfContained(element, draft4, inData, false, root);
             }
             return;
         }
@@ -264,9 +325,11 @@ public final class StructuredOutputTemplate {
             String key = entry.getKey();
             JsonNode value = entry.getValue();
             if (names) {
-                checkSelfContained(value, draft4, inData, false);
+                checkSelfContained(value, draft4, inData, false, root);
             } else if (!inData && STRING_KEYWORDS.contains(key) && !value.isTextual()) {
                 throw new IllegalArgumentException(key + " must be a string, but is " + value.getNodeType().toString().toLowerCase());
+            } else if (!inData && "$schema".equals(key) && node != root) {
+                throw new IllegalArgumentException("$schema is only supported at the root of outputSchema");
             } else if (!inData && "minLength".equals(key) && value.isNumber() && value.asDouble() > MAX_CHARS) {
                 throw new IllegalArgumentException("minLength " + value.asText() + " is above the longest text that can be generated ("
                     + MAX_CHARS + " characters)");
@@ -277,7 +340,7 @@ public final class StructuredOutputTemplate {
                 } else if (("$id".equals(key) || (draft4 && !inData && "id".equals(key))) && !text.startsWith("#")) {
                     throw new IllegalArgumentException("outputSchema must be self-contained, but " + key + " \"" + text
                         + "\" is not a local #fragment");
-                } else if ("$schema".equals(key) && !META_SCHEMAS.contains(text.endsWith("#") ? text.substring(0, text.length() - 1) : text)) {
+                } else if ("$schema".equals(key) && !isMetaSchema(text)) {
                     throw new IllegalArgumentException("outputSchema must be self-contained, but $schema \"" + text
                         + "\" is not a supported meta-schema");
                 }
@@ -286,7 +349,7 @@ public final class StructuredOutputTemplate {
                     value.path("mapping").forEach(target -> checkReference("discriminator mapping", target.asText()));
                 }
                 boolean data = inData || DATA_KEYWORDS.contains(key);
-                checkSelfContained(value, draft4, data, !data && NAME_MAPS.contains(key) && value.isObject());
+                checkSelfContained(value, draft4, data, !data && NAME_MAPS.contains(key) && value.isObject(), root);
             }
         }
     }
@@ -302,15 +365,18 @@ public final class StructuredOutputTemplate {
         if (reference.length() > 1 && reference.charAt(1) != '/') {
             throw new IllegalArgumentException("$ref \"" + reference + "\" names an anchor; use a #/... pointer instead");
         }
+        if (reference.indexOf('%') >= 0) {
+            throw new IllegalArgumentException("$ref \"" + reference + "\" is percent-encoded; write the pointer unencoded, with ~0 and ~1 escapes");
+        }
     }
 
     /**
      * A copy of {@code root} with every local {@code $ref} replaced by its target, so synthesis
      * resolves nothing itself. A reference with sibling keywords becomes an {@code allOf} of both.
+     * Every node copied, instance data included, counts towards {@link #MAX_SCHEMA_NODES}.
      */
     static JsonNode inlineLocalRefs(JsonNode root) {
-        int[] budget = {MAX_SCHEMA_NODES};
-        JsonNode inlined = inline(root, root, new ArrayDeque<>(), budget, false);
+        JsonNode inlined = new Inliner(root).inline(root, false);
         if (inlined.isObject()) {
             ((ObjectNode) inlined).remove("$defs");
             ((ObjectNode) inlined).remove("definitions");
@@ -318,24 +384,53 @@ public final class StructuredOutputTemplate {
         return inlined;
     }
 
-    /** As {@link #checkSelfContained}, {@code names} marks a properties-style map, whose keys are not keywords. */
-    private static JsonNode inline(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget, boolean names) {
-        if (--budget[0] < 0) {
-            throw new IllegalArgumentException("it is larger than " + MAX_SCHEMA_NODES + " nodes once its $refs are expanded");
+    private static final class Inliner {
+        private final JsonNode root;
+        private final boolean draft4;
+        private final Deque<String> resolving = new ArrayDeque<>();
+        private final Set<String> checkedTargets = new HashSet<>();
+        private int budget = MAX_SCHEMA_NODES;
+
+        private Inliner(JsonNode root) {
+            this.root = root;
+            this.draft4 = isDraft4(root);
         }
-        if (node.isArray()) {
-            ArrayNode copy = MAPPER.createArrayNode();
-            for (JsonNode element : node) {
-                copy.add(inline(element, root, resolving, budget, false));
+
+        private void charge() {
+            if (--budget < 0) {
+                throw new IllegalArgumentException("it is larger than " + MAX_SCHEMA_NODES + " nodes once its $refs are expanded");
             }
-            return copy;
         }
-        if (!node.isObject()) {
-            return node;
+
+        /** Charges every node of instance data {@code value}, which is copied as it is. */
+        private void chargeData(JsonNode value) {
+            charge();
+            for (JsonNode child : value) {
+                chargeData(child);
+            }
         }
-        JsonNode ref = names ? null : node.get("$ref");
-        if (ref != null && ref.isTextual()) {
-            String reference = ref.textValue();
+
+        /** {@code names} marks a properties-style map, whose keys are not keywords. */
+        private JsonNode inline(JsonNode node, boolean names) {
+            charge();
+            if (node.isArray()) {
+                ArrayNode copy = MAPPER.createArrayNode();
+                for (JsonNode element : node) {
+                    copy.add(inline(element, false));
+                }
+                return copy;
+            }
+            if (!node.isObject()) {
+                return node;
+            }
+            JsonNode ref = names ? null : node.get("$ref");
+            if (ref != null && ref.isTextual()) {
+                return inlineReference(node, ref.textValue());
+            }
+            return inlineFields(node, names);
+        }
+
+        private JsonNode inlineReference(JsonNode node, String reference) {
             if (!reference.startsWith("#")) {
                 throw new IllegalArgumentException("outputSchema must be self-contained, but $ref \"" + reference
                     + "\" is not a local #fragment");
@@ -343,19 +438,21 @@ public final class StructuredOutputTemplate {
             if (resolving.contains(reference)) {
                 throw new IllegalArgumentException("$ref \"" + reference + "\" is recursive, which is not supported");
             }
-            JsonNode target = root.at(JsonPointer.compile(decodeFragment(reference)));
+            JsonNode target = root.at(JsonPointer.compile(reference.substring(1)));
             if (target.isMissingNode()) {
                 throw new IllegalArgumentException("$ref \"" + reference + "\" does not resolve within outputSchema");
             }
-            // the validator compiles a $ref target as a schema, even one the walk above saw as data or names
-            checkSelfContained(target, isDraft4(root), false, false);
+            if (checkedTargets.add(reference)) {
+                // the walk may have read the target as data or names, but the validator compiles it as a schema
+                checkSelfContained(target, draft4, false, false, root);
+            }
             resolving.push(reference);
-            JsonNode resolved = inline(target, root, resolving, budget, false);
+            JsonNode resolved = inline(target, false);
             resolving.pop();
             if (node.size() == 1) {
                 return resolved;
             }
-            ObjectNode siblings = (ObjectNode) inlineFields(node, root, resolving, budget, false);
+            ObjectNode siblings = (ObjectNode) inlineFields(node, false);
             siblings.remove("$ref");
             ArrayNode allOf = siblings.has("allOf") && siblings.get("allOf").isArray()
                 ? (ArrayNode) siblings.get("allOf")
@@ -363,30 +460,25 @@ public final class StructuredOutputTemplate {
             allOf.add(resolved);
             return siblings;
         }
-        return inlineFields(node, root, resolving, budget, names);
-    }
 
-    private static JsonNode inlineFields(JsonNode node, JsonNode root, Deque<String> resolving, int[] budget, boolean names) {
-        ObjectNode copy = MAPPER.createObjectNode();
-        Iterator<Map.Entry<String, JsonNode>> entries = node.fields();
-        while (entries.hasNext()) {
-            Map.Entry<String, JsonNode> entry = entries.next();
-            String key = entry.getKey();
-            JsonNode value = entry.getValue();
-            if (names) {
-                copy.set(key, inline(value, root, resolving, budget, false));
-            } else if ("$ref".equals(key) || DATA_KEYWORDS.contains(key)) {
-                copy.set(key, value);
-            } else {
-                copy.set(key, inline(value, root, resolving, budget, NAME_MAPS.contains(key) && value.isObject()));
+        private JsonNode inlineFields(JsonNode node, boolean names) {
+            ObjectNode copy = MAPPER.createObjectNode();
+            Iterator<Map.Entry<String, JsonNode>> entries = node.fields();
+            while (entries.hasNext()) {
+                Map.Entry<String, JsonNode> entry = entries.next();
+                String key = entry.getKey();
+                JsonNode value = entry.getValue();
+                if (names) {
+                    copy.set(key, inline(value, false));
+                } else if ("$ref".equals(key) || DATA_KEYWORDS.contains(key)) {
+                    chargeData(value);
+                    copy.set(key, value);
+                } else {
+                    copy.set(key, inline(value, NAME_MAPS.contains(key) && value.isObject()));
+                }
             }
+            return copy;
         }
-        return copy;
-    }
-
-    private static String decodeFragment(String reference) {
-        String fragment = reference.substring(1);
-        return URLDecoder.decode(fragment.replace("+", "%2B"), StandardCharsets.UTF_8);
     }
 
     private static JsonNode synthesizeSkeleton(JsonNode view, Configuration configuration) {
@@ -408,7 +500,7 @@ public final class StructuredOutputTemplate {
      * The template padding the paddable field with the widest range that the full schema accepts
      * at both ends of that range.
      */
-    private static StructuredOutputTemplate choosePaddedField(JsonSchemaValidator validator, JsonNode inlined, JsonNode skeleton, List<JsonPointer> fields) {
+    private static StructuredOutputTemplate choosePaddedField(Schema validator, JsonNode inlined, JsonNode skeleton, List<JsonPointer> fields) {
         List<String> obstacles = new ArrayList<>();
         List<StructuredOutputTemplate> candidates = new ArrayList<>();
         for (JsonPointer field : fields) {
@@ -444,16 +536,16 @@ public final class StructuredOutputTemplate {
     }
 
     /** Null when the document validates with this field at its shortest and longest, else the first error. */
-    private String validationError(JsonSchemaValidator validator) {
+    private String validationError(Schema validator) {
         Random random = new Random(SKELETON_SEED);
         String[] probes = {
             fillerWithin(1, minChars, maxChars, random),
             fillerWithin(maxChars / 2 + 1, minChars, maxChars, random)
         };
         for (String probe : probes) {
-            String error = validator.isValid(render(skeleton, paddedField, probe), false);
-            if (error != null && !error.isEmpty()) {
-                return error.trim();
+            String error = validationErrors(validator, render(skeleton, paddedField, probe));
+            if (error != null) {
+                return error;
             }
         }
         return null;

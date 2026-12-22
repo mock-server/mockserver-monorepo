@@ -73,7 +73,7 @@ public class StructuredOutputTemplateTest {
     }
 
     /** Records every resource name looked up through the thread context class loader while {@code action} runs. */
-    private static List<String> resourcesReadDuring(Callable<?> action) throws Exception {
+    static List<String> resourcesReadDuring(Callable<?> action) throws Exception {
         List<String> names = Collections.synchronizedList(new ArrayList<>());
         Thread thread = Thread.currentThread();
         ClassLoader original = thread.getContextClassLoader();
@@ -100,7 +100,7 @@ public class StructuredOutputTemplateTest {
         return names;
     }
 
-    private static boolean anyContains(List<String> names, String fragment) {
+    static boolean anyContains(List<String> names, String fragment) {
         synchronized (names) {
             return names.stream().anyMatch(name -> name.contains(fragment));
         }
