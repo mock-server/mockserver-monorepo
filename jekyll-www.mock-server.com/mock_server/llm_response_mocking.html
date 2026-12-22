@@ -841,7 +841,7 @@ data: [DONE]</code></pre>
     with a message naming the reason. A schema is also rejected when a document generated from it could exceed
     10,000 JSON nodes or 600,000 characters, when it has more than 32 string fields, or when its regular expressions
     take more than 250 ms to check against one generated document (2 seconds for the whole schema). All the
-    <span class="inline_code">outputSchema</span> expectations created by one REST or MCP request share 2 seconds of
+    <span class="inline_code">outputSchema</span> expectations created by one REST request, or one MCP HTTP request including a batch, share 2 seconds of
     schema-checking time, which is usually enough for a few hundred different simple schemas (identical schemas are
     checked once); any left unchecked when it runs out are rejected. Expectations loaded at start-up or from files
     are not limited this way. When expectations are loaded from an

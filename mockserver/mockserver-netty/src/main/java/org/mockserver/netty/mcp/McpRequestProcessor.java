@@ -203,6 +203,11 @@ public class McpRequestProcessor {
      */
     public McpResult handlePost(String requestBody, String mcpSessionId, ControlPlaneAuthentication authentication) {
         java.util.Objects.requireNonNull(authentication, "authentication");
+        // one template-building budget per HTTP request, shared by every call in a JSON-RPC batch
+        return StructuredOutputTemplate.withBuildBudget(() -> handlePostWithinBuildBudget(requestBody, mcpSessionId, authentication));
+    }
+
+    private McpResult handlePostWithinBuildBudget(String requestBody, String mcpSessionId, ControlPlaneAuthentication authentication) {
         if (requestBody == null || requestBody.isEmpty()) {
             return jsonResponse(400,
                 JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.PARSE_ERROR, "Empty request body"), null);
@@ -614,7 +619,7 @@ public class McpRequestProcessor {
         }
 
         JsonNode arguments = params.path("arguments");
-        JsonNode toolResult = StructuredOutputTemplate.withBuildBudget(() -> toolRegistry.callTool(toolName, arguments.isMissingNode() ? null : arguments));
+        JsonNode toolResult = toolRegistry.callTool(toolName, arguments.isMissingNode() ? null : arguments);
         Metrics.incrementMcpToolCall(toolName);
 
         ObjectNode result = objectMapper.createObjectNode();
