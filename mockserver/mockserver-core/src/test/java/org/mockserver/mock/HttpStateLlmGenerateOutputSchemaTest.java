@@ -4,6 +4,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.llm.StructuredOutputTemplate;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.listeners.MockServerMatcherNotifier.Cause;
 import org.mockserver.model.Completion;
@@ -12,6 +13,7 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.model.Provider;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.scheduler.Scheduler;
+import org.mockserver.serialization.ExpectationSerializer;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -202,9 +204,10 @@ public class HttpStateLlmGenerateOutputSchemaTest {
             request("/mockserver/expectation").withMethod("PUT").withBody(body.toString()), new CapturingResponseWriter(), false)).getMessage();
 
         long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-        assertThat("took " + elapsedMillis + " ms", elapsedMillis < 4_000, is(true));
+        // without the budget each of the 40 variants takes at least 250 ms of matching
+        assertThat("took " + elapsedMillis + " ms", elapsedMillis < 8_000, is(true));
         assertThat(message, containsString("its patterns take too long to check"));
-        assertThat(message, containsString("for building outputSchema templates in one request or batch ran out"));
+        assertThat(message, containsString("for building outputSchema templates in one request ran out"));
         assertThat(httpState.firstMatchingExpectation(request("/v1/chat/completions")), is(nullValue()));
     }
 
@@ -221,5 +224,45 @@ public class HttpStateLlmGenerateOutputSchemaTest {
         long template = with.getHttpLlmResponse().getCompletion().structuredOutputTemplate().estimatedHeapSize();
         assertThat("template " + template, template > 2 * 590_000, is(true));
         assertThat("with " + with.estimatedHeapSize() + " without " + without.estimatedHeapSize(), with.estimatedHeapSize() - without.estimatedHeapSize() > 1_000_000, is(true));
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldNotCountTimeOutsideTemplateBuildsAgainstTheRequestBudget() {
+        ExpectationSerializer serializer = new ExpectationSerializer(new MockServerLogger());
+        String entry = "[" + generatingEntry(ANSWER_SCHEMA.replace("answer", "slowStep")) + "]";
+
+        Expectation[] expectations = StructuredOutputTemplate.withBuildBudget(() -> {
+            // stands in for a slow step of the same request, such as fetching a spec URL
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500);
+            while (System.nanoTime() < until) {
+                Thread.onSpinWait();
+            }
+            return serializer.deserializeArray(entry, false);
+        });
+
+        assertThat(expectations.length, is(1));
+        assertThat(expectations[0].getHttpLlmResponse().getCompletion().structuredOutputTemplate(), notNullValue());
+    }
+
+    @Test(timeout = 120_000)
+    public void shouldNotBudgetLoadersOutsideTheControlPlane() {
+        // enough distinct schemas that building them all takes well over one request's budget
+        int count = 800;
+        Expectation[] expectations = new Expectation[count];
+        StringBuilder file = new StringBuilder("[");
+        for (int i = 0; i < count; i++) {
+            expectations[i] = generating(ANSWER_SCHEMA.replace("\\", "").replace("answer", "answer" + i));
+            file.append(i == 0 ? "" : ",").append(generatingEntry(ANSWER_SCHEMA.replace("answer", "fileAnswer" + i)));
+        }
+        file.append("]");
+
+        httpState.getRequestMatchers().update(expectations, INITIALIZER);
+        Expectation[] loaded = new ExpectationSerializer(new MockServerLogger())
+            .deserializeArrayDroppingInvalidEntries(file.toString(), (entry, deserialised) -> deserialised, (entry, errors) -> {
+                throw new AssertionError(entry + ": " + errors);
+            });
+
+        assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null).size(), is(count));
+        assertThat(loaded.length, is(count));
     }
 }

@@ -17,6 +17,7 @@ import org.mockserver.grpc.GrpcProtoDescriptorStore;
 import org.mockserver.grpc.GrpcProtoFileCompiler;
 import org.mockserver.llm.ParsedConversation;
 import org.mockserver.llm.ParsedMessage;
+import org.mockserver.llm.StructuredOutputTemplate;
 import org.mockserver.log.MockServerEventLog;
 import org.mockserver.mock.crud.CrudActionHandler;
 import org.mockserver.mock.crud.CrudDataStore;
@@ -2989,6 +2990,11 @@ public class HttpState {
     }
 
     private boolean dispatch(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {
+        // one template-building budget per control-plane request, so many outputSchema expectations cannot hold this thread
+        return StructuredOutputTemplate.withBuildBudget(() -> dispatchWithinBuildBudget(request, responseWriter, warDeployment));
+    }
+
+    private boolean dispatchWithinBuildBudget(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {
         if (request.matches("PUT")) {
 
             CompletableFuture<Boolean> canHandle = new CompletableFuture<>();

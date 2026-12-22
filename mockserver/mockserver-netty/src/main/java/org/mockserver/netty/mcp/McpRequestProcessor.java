@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mockserver.authentication.ControlPlaneAuthentication;
 import org.mockserver.lifecycle.LifeCycle;
+import org.mockserver.llm.StructuredOutputTemplate;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.metrics.Metrics;
 import org.mockserver.mock.HttpState;
@@ -613,7 +614,7 @@ public class McpRequestProcessor {
         }
 
         JsonNode arguments = params.path("arguments");
-        JsonNode toolResult = toolRegistry.callTool(toolName, arguments.isMissingNode() ? null : arguments);
+        JsonNode toolResult = StructuredOutputTemplate.withBuildBudget(() -> toolRegistry.callTool(toolName, arguments.isMissingNode() ? null : arguments));
         Metrics.incrementMcpToolCall(toolName);
 
         ObjectNode result = objectMapper.createObjectNode();

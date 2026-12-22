@@ -381,11 +381,10 @@ public class StructuredOutputTemplateSelfContainedTest {
     public void shouldRememberAPatternThatTakesTooLongToCheck() {
         String schema = withField("{\"type\":\"string\",\"pattern\":\"^([a-z]{1,100}){200}$\"}");
         String first = rejection(schema);
-        long started = System.nanoTime();
 
+        assertThat(StructuredOutputTemplate.isCached(schema), is(true));
         String second = assertThrows(IllegalArgumentException.class, () -> StructuredOutputTemplate.forSchema(schema, null)).getMessage();
 
         assertThat(second, is(first));
-        assertThat(System.nanoTime() - started < TimeUnit.MILLISECONDS.toNanos(100), is(true));
     }
 }

@@ -76,9 +76,11 @@ public final class StructuredOutputTemplate {
     static final long REQUEST_MILLIS = 2_000;
     private static final int MAX_ERROR_CHARS = 500;
     private static final long TOO_SLOW_CACHE_MILLIS = TimeUnit.MINUTES.toMillis(1);
-    // heap per skeleton node beyond its text, a rough JsonNode object and container-slot cost
+    // roughly what a retained skeleton measures per character of its JSON, and per node beyond that
+    private static final long BYTES_PER_CHAR = 3;
     private static final long BYTES_PER_NODE = 48;
-    private static final ThreadLocal<long[]> REQUEST_DEADLINE = new ThreadLocal<>();
+    // the template-building time a control-plane request has left, in nanoseconds
+    private static final ThreadLocal<long[]> REQUEST_BUDGET = new ThreadLocal<>();
     private static final ThreadLocal<BuildClock> BUILD_CLOCK = new ThreadLocal<>();
     private static final ThreadLocal<PatternBudget> PATTERN_BUDGET = new ThreadLocal<>();
 
@@ -151,36 +153,40 @@ public final class StructuredOutputTemplate {
         private final StructuredOutputTemplate template;
         private final String error;
         private final long cacheMillis;
+        // a cached failure is forgotten at this time even if it keeps being looked up
+        private final long expiresAtMillis;
 
         private Built(StructuredOutputTemplate template, String error, long cacheMillis) {
             this.template = template;
             this.error = error;
             this.cacheMillis = cacheMillis;
+            this.expiresAtMillis = error != null ? System.currentTimeMillis() + cacheMillis : Long.MAX_VALUE;
         }
     }
 
-    /** The heap this template retains: its skeleton's text, as UTF-16, plus a per-node overhead. */
+    /** The heap this template retains, estimated from its skeleton's JSON length and node count. */
     public long estimatedHeapSize() {
         if (estimatedHeapSize < 0) {
-            estimatedHeapSize = 2L * skeleton.toString().length() + BYTES_PER_NODE * countNodes(skeleton, Integer.MAX_VALUE);
+            estimatedHeapSize = BYTES_PER_CHAR * skeleton.toString().length() + BYTES_PER_NODE * countNodes(skeleton, Integer.MAX_VALUE);
         }
         return estimatedHeapSize;
     }
 
     /**
-     * Runs {@code work} with one budget of {@link #REQUEST_MILLIS} for every template it builds, so a
-     * request or batch with many outputSchema expectations cannot spend longer building them. A
-     * nested call shares the outer budget.
+     * Runs {@code work}, a control-plane request, with {@link #REQUEST_MILLIS} of template-building
+     * time between all the templates it builds; only time spent inside builds counts. A nested call
+     * shares the outer budget. Loaders the operator controls (initializers, files, extensions) and
+     * clients are not budgeted; they keep the per-schema limits.
      */
     public static <T> T withBuildBudget(Supplier<T> work) {
-        if (REQUEST_DEADLINE.get() != null) {
+        if (REQUEST_BUDGET.get() != null) {
             return work.get();
         }
-        REQUEST_DEADLINE.set(new long[]{System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(REQUEST_MILLIS)});
+        REQUEST_BUDGET.set(new long[]{TimeUnit.MILLISECONDS.toNanos(REQUEST_MILLIS)});
         try {
             return work.get();
         } finally {
-            REQUEST_DEADLINE.remove();
+            REQUEST_BUDGET.remove();
         }
     }
 
@@ -198,12 +204,16 @@ public final class StructuredOutputTemplate {
         }
         // built outside the cache's lock, so a slow build never blocks another lookup
         Built built = CACHE.get(schema);
+        if (built != null && System.currentTimeMillis() > built.expiresAtMillis) {
+            CACHE.delete(schema);
+            built = null;
+        }
         if (built == null) {
-            long[] requestDeadline = REQUEST_DEADLINE.get();
-            if (requestDeadline != null && System.nanoTime() - requestDeadline[0] > 0) {
+            long[] requestBudget = REQUEST_BUDGET.get();
+            if (requestBudget != null && requestBudget[0] <= 0) {
                 throw new IllegalArgumentException(PREFIX + new TimeLimitException(false).getMessage());
             }
-            built = build(schema, configuration, requestDeadline);
+            built = build(schema, configuration, requestBudget);
             if (built.cacheMillis > 0) {
                 CACHE.put(schema, built, built.cacheMillis);
             }
@@ -212,6 +222,11 @@ public final class StructuredOutputTemplate {
             throw new IllegalArgumentException(PREFIX + built.error);
         }
         return built.template;
+    }
+
+    /** Test seam: whether a build result for {@code schema} is cached. */
+    static boolean isCached(String schema) {
+        return CACHE.get(schema) != null;
     }
 
     /** Test seam: forget every cached template. */
@@ -237,23 +252,29 @@ public final class StructuredOutputTemplate {
             super(perSchema
                 ? "its patterns take too long to check (over " + VALIDATION_MILLIS + " ms of matching for a document, or "
                     + BUILD_MILLIS + " ms for the schema)"
-                : "the " + REQUEST_MILLIS + " ms for building outputSchema templates in one request or batch ran out");
+                : "the " + REQUEST_MILLIS + " ms for building outputSchema templates in one request ran out");
             this.perSchema = perSchema;
         }
     }
 
-    /** Regex matching time spent during one build, and the request's deadline when there is one. */
+    /** Regex matching time spent during one build, and the request's remaining budget when there is one. */
     private static final class BuildClock {
-        private final long[] requestDeadline;
+        private final long[] requestBudget;
+        private final long started = System.nanoTime();
         private long matchingNanos;
 
-        private BuildClock(long[] requestDeadline) {
-            this.requestDeadline = requestDeadline;
+        private BuildClock(long[] requestBudget) {
+            this.requestBudget = requestBudget;
+        }
+
+        private boolean requestBudgetSpent(long now) {
+            return requestBudget != null && requestBudget[0] - (now - started) < 0;
         }
     }
 
-    private static Built build(String schema, Configuration configuration, long[] requestDeadline) {
-        BUILD_CLOCK.set(new BuildClock(requestDeadline));
+    private static Built build(String schema, Configuration configuration, long[] requestBudget) {
+        BuildClock clock = new BuildClock(requestBudget);
+        BUILD_CLOCK.set(clock);
         try {
             JsonNode root = parseStrictly(schema);
             checkSelfContained(root, isDraft4(root), false, false, root);
@@ -290,6 +311,9 @@ public final class StructuredOutputTemplate {
             return new Built(null, "no schema-valid document could be generated from it", 0);
         } finally {
             BUILD_CLOCK.remove();
+            if (requestBudget != null) {
+                requestBudget[0] -= System.nanoTime() - clock.started;
+            }
         }
     }
 
@@ -454,7 +478,7 @@ public final class StructuredOutputTemplate {
                 long inMatch = now - matchStarted;
                 if (documentNanos + inMatch > DOCUMENT_NANOS || build.matchingNanos + inMatch > BUILD_NANOS) {
                     expired = true;
-                } else if (build.requestDeadline != null && now - build.requestDeadline[0] > 0) {
+                } else if (build.requestBudgetSpent(now)) {
                     expired = true;
                     requestSpent = true;
                 }

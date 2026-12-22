@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.ObjectWriter;
 import com.google.common.base.Joiner;
 import org.apache.commons.lang3.Strings;
 import org.mockserver.configuration.Configuration;
-import org.mockserver.llm.StructuredOutputTemplate;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
@@ -175,10 +174,6 @@ public class ExpectationSerializer implements Serializer<Expectation> {
     }
 
     public Expectation deserialize(String jsonExpectation) {
-        return StructuredOutputTemplate.withBuildBudget(() -> deserializeWithinBuildBudget(jsonExpectation));
-    }
-
-    private Expectation deserializeWithinBuildBudget(String jsonExpectation) {
         if (isBlank(jsonExpectation)) {
             throw new IllegalArgumentException(
                 "1 error:" + NEW_LINE
@@ -263,11 +258,6 @@ public class ExpectationSerializer implements Serializer<Expectation> {
     }
 
     private Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, @Nullable BiConsumer<String, String> invalidEntryHandler) {
-        // one template-building budget for the whole array, so many outputSchema entries cannot build for longer
-        return StructuredOutputTemplate.withBuildBudget(() -> deserializeArrayWithinBuildBudget(jsonExpectations, allowEmpty, expectationModifier, invalidEntryHandler));
-    }
-
-    private Expectation[] deserializeArrayWithinBuildBudget(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, @Nullable BiConsumer<String, String> invalidEntryHandler) {
         List<Expectation> expectations = new ArrayList<>();
         if (isBlank(jsonExpectations)) {
             throw new IllegalArgumentException("1 error:" + NEW_LINE + " - an expectation or expectation array is required but value was \"" + jsonExpectations + "\"");
