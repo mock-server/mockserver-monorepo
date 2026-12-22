@@ -66,6 +66,22 @@ public class HttpStateEndpointFailureTest {
     private static final String FAULT_DETAIL = "internal detail of the fault";
     private static final String UNREADABLE_JSON = "{not json";
     private static final String UNLOADABLE_SPEC = "{\"spec\":\"not a spec\",\"baseUrl\":\"http://localhost:1\"}";
+    // thirty operations of 900000 characters each pass the 20000000-character totals for one import
+    private static final String TOO_LARGE_EXAMPLE_SPEC = "{\"specUrlOrPayload\":{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{" +
+        java.util.stream.IntStream.range(0, 30)
+            .mapToObj(i -> "\"/p" + i + "\":{\"get\":{\"operationId\":\"op" + i + "\",\"responses\":{\"200\":{\"description\":\"ok\"," +
+                "\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/Big\"}}}}}}}")
+            .collect(java.util.stream.Collectors.joining(",")) +
+        "},\"components\":{\"schemas\":{\"Big\":{\"type\":\"string\",\"pattern\":\"^a{900000}$\"}}}}}";
+    // two specs of twelve 900000-character operations: each fits the total, but one request shares it
+    private static final String SPECS_TOGETHER_TOO_LARGE = "[" + java.util.stream.IntStream.range(0, 2)
+        .mapToObj(spec -> "{\"specUrlOrPayload\":{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t" + spec + "\",\"version\":\"1\"},\"paths\":{" +
+            java.util.stream.IntStream.range(0, 12)
+                .mapToObj(i -> "\"/s" + spec + "p" + i + "\":{\"get\":{\"operationId\":\"s" + spec + "op" + i + "\",\"responses\":{\"200\":{\"description\":\"ok\"," +
+                    "\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/Big\"}}}}}}}")
+                .collect(java.util.stream.Collectors.joining(",")) +
+            "},\"components\":{\"schemas\":{\"Big\":{\"type\":\"string\",\"pattern\":\"^a{900000}$\"}}}}}")
+        .collect(java.util.stream.Collectors.joining(",")) + "]";
 
     @Parameterized.Parameter
     public Case testCase;
@@ -193,6 +209,11 @@ public class HttpStateEndpointFailureTest {
             fault("PUT", "/mockserver/trafficValidate"),
             badInput("PUT", "/mockserver/trafficValidate", UNREADABLE_JSON, "Unexpected character"),
             badInput("PUT", "/mockserver/trafficValidate", UNLOADABLE_SPEC, "Unable to load API spec"),
+            // OpenAPI import
+            badInput("PUT", "/mockserver/openapi", TOO_LARGE_EXAMPLE_SPEC, "generated examples would be too large"),
+            badInput("PUT", "/mockserver/openapi", SPECS_TOGETHER_TOO_LARGE, "generated examples would be too large"),
+            badInput("PUT", "/mockserver/expectation", SPECS_TOGETHER_TOO_LARGE, "generated examples would be too large"),
+            badInput("PUT", "/mockserver/baseline/compare", "{\"baseline\":" + SPECS_TOGETHER_TOO_LARGE + "}", "generated examples would be too large"),
             fault("PUT", "/mockserver/replay"),
             badInput("PUT", "/mockserver/replay", UNREADABLE_JSON, "incorrect"),
             // endpoints that read no input: every exception is a fault
@@ -280,6 +301,8 @@ public class HttpStateEndpointFailureTest {
         } else {
             assertThat(response.getStatusCode(), is(400));
             assertThat(response.getBodyAsString(), containsString(testCase.clientErrorFragment));
+            // a rejected request adds nothing, even when part of it (an earlier spec of an array) was valid
+            assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null), hasSize(0));
             assertThat(response.getBodyAsString(), not(containsString(UNEXPECTED_FAILURE_MESSAGE)));
             String contentType = response.getBody() != null ? response.getBody().getContentType() : null;
             if (contentType != null && contentType.contains("json")) {

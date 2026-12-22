@@ -3,7 +3,9 @@ package org.mockserver.mock.action.http;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.FileBody;
 import org.mockserver.model.GraphQLBody;
@@ -12,6 +14,7 @@ import org.mockserver.model.HttpTemplate;
 import org.mockserver.model.BinaryBody;
 import org.mockserver.model.MediaType;
 import org.mockserver.model.StringBody;
+import org.slf4j.event.Level;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -249,6 +252,29 @@ public class HttpResponseActionHandlerTest {
 
         // then - body remains unset rather than throwing
         assertThat(actual.getBody(), is(nullValue()));
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldServeResponseWithoutBodyAndWarnWhenGeneratedExampleWouldBeTooLarge() {
+        // given - arrays nested ten deep, five items each, would need about ten million values
+        StringBuilder schema = new StringBuilder("{\"type\":\"integer\"}");
+        for (int i = 0; i < 10; i++) {
+            schema.insert(0, "{\"type\":\"array\",\"minItems\":5,\"items\":").append("}");
+        }
+        MockServerLogger logger = mock(MockServerLogger.class);
+        when(logger.isEnabledForInstance(any())).thenReturn(true);
+        HttpResponse responseAction = response().withStatusCode(200).withGenerateFromSchema(schema.toString());
+
+        // when
+        HttpResponse actual = new HttpResponseActionHandler(logger, new Configuration()).handle(responseAction);
+
+        // then - the response is still served, without a body, and the WARN says why
+        assertThat(actual.getStatusCode(), is(200));
+        assertThat(actual.getBody(), is(nullValue()));
+        ArgumentCaptor<LogEntry> entries = ArgumentCaptor.forClass(LogEntry.class);
+        verify(logger, atLeastOnce()).logEvent(entries.capture());
+        LogEntry warning = entries.getAllValues().stream().filter(entry -> entry.getLogLevel() == Level.WARN).findFirst().orElseThrow();
+        assertThat(warning.getMessage(), containsString("generated example would be too large, it exceeds the limit of 100000 values"));
     }
 
     @Test

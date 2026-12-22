@@ -27,6 +27,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.openapi.JsonSchemaResponseSynthesisException;
 import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
 import org.mockserver.openapi.examples.GenerationOptions;
 
 import java.io.UncheckedIOException;
@@ -717,8 +718,9 @@ public final class StructuredOutputTemplate {
         if (!(bound[0] <= MAX_SCHEMA_NODES && bound[1] <= MAX_CHARS)) {
             throw new IllegalArgumentException(tooLarge());
         }
-        // a fixed seed and fixed realistic-values setting make the skeleton the same on every build
-        GenerationOptions options = new GenerationOptions(SKELETON_SEED, null, Boolean.TRUE);
+        // a fixed seed and fixed realistic-values setting make the skeleton the same on every build;
+        // the generation budget matches the template limits, so an overrun stops generation early
+        GenerationOptions options = new GenerationOptions(SKELETON_SEED, null, Boolean.TRUE, MAX_SCHEMA_NODES, MAX_CHARS);
         JsonNode skeleton = null;
         try {
             // with every definition inlined, a discriminator mapping can only name the root, which the
@@ -727,7 +729,7 @@ public final class StructuredOutputTemplate {
                 .synthesizeResponse(MAPPER.writeValueAsString(without(view, DISCRIMINATOR)), options, MAX_CHARS);
             skeleton = synthesized != null ? MAPPER.readTree(synthesized) : null;
         } catch (JsonSchemaResponseSynthesisException e) {
-            if (ExceptionUtils.indexOfType(e, JsonSchemaResponseSynthesizer.ResponseTooLargeException.class) >= 0) {
+            if (ExceptionUtils.indexOfType(e, GeneratedExampleTooLargeException.class) >= 0) {
                 throw new IllegalArgumentException(tooLarge());
             }
         } catch (JsonProcessingException e) {

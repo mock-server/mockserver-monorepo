@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockserver.log.model.LogEntry;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
 import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.logging.MockServerLogger;
 import org.slf4j.event.Level;
@@ -164,6 +165,8 @@ public class JsonSchemaResponseSynthesizerTest {
     }
 
     private static final GenerationOptions SEEDED = new GenerationOptions(42L, null, Boolean.TRUE);
+    // limits well above the defaults, so only the maxChars passed to the synthesizer bounds the body
+    private static final GenerationOptions SEEDED_UNBOUNDED = new GenerationOptions(42L, null, Boolean.TRUE, 10_000_000L, 10_000_000L);
 
     @Test
     public void shouldStopSerializingOncePastMaxChars() {
@@ -172,7 +175,18 @@ public class JsonSchemaResponseSynthesizerTest {
         assertThat(synthesizer.synthesizeResponse(schema, SEEDED, 52).length(), is(52));
         JsonSchemaResponseSynthesisException exception = assertThrows(JsonSchemaResponseSynthesisException.class,
             () -> synthesizer.synthesizeResponse(schema, SEEDED, 51));
-        assertThat(exception.getCause() instanceof JsonSchemaResponseSynthesizer.ResponseTooLargeException, is(true));
+        assertThat(exception.getCause() instanceof GeneratedExampleTooLargeException, is(true));
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldBoundTheSerializationOfTheDefaultOverload() {
+        // 900,000 generated U+0001 characters are within the default generation budget, but escape to 5,400,000
+        String schema = "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\",\"pattern\":\"^[\\u0001]{900000}$\"}},\"required\":[\"x\"]}";
+
+        JsonSchemaResponseSynthesisException exception = assertThrows(JsonSchemaResponseSynthesisException.class,
+            () -> synthesizer.synthesizeResponse(schema));
+        assertThat(exception.getCause() instanceof GeneratedExampleTooLargeException, is(true));
+        assertThat(exception.getCause().getMessage(), containsString("exceeds the limit of 4000000 characters"));
     }
 
     @Test(timeout = 10_000)
@@ -188,11 +202,15 @@ public class JsonSchemaResponseSynthesizerTest {
                 + "\"n\":" + items + "},\"required\":[\"big\"]}";
 
             if (depth == 2) {
-                assertThat(synthesizer.synthesizeResponse(schema, SEEDED).length(), greaterThanOrEqualTo(2_500_000));
+                assertThat(synthesizer.synthesizeResponse(schema, SEEDED_UNBOUNDED).length(), greaterThanOrEqualTo(2_500_000));
+                // the default generation budget bounds the overload without maxChars
+                JsonSchemaResponseSynthesisException defaultLimits = assertThrows(JsonSchemaResponseSynthesisException.class,
+                    () -> synthesizer.synthesizeResponse(schema, SEEDED));
+                assertThat(defaultLimits.getCause() instanceof GeneratedExampleTooLargeException, is(true));
             }
             JsonSchemaResponseSynthesisException exception = assertThrows(JsonSchemaResponseSynthesisException.class,
-                () -> synthesizer.synthesizeResponse(schema, SEEDED, 600_000));
-            assertThat("depth " + depth, exception.getCause() instanceof JsonSchemaResponseSynthesizer.ResponseTooLargeException, is(true));
+                () -> synthesizer.synthesizeResponse(schema, SEEDED_UNBOUNDED, 600_000));
+            assertThat("depth " + depth, exception.getCause() instanceof GeneratedExampleTooLargeException, is(true));
         }
     }
 }

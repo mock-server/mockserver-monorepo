@@ -8,10 +8,14 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 import org.apache.commons.lang3.tuple.Pair;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.openapi.examples.BoundedExampleWriter;
 import org.mockserver.openapi.examples.ExampleBuilder;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
+import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.serialization.ObjectMapperFactory;
@@ -23,6 +27,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.openapi.OpenAPIParser.buildOpenAPI;
 import static org.mockserver.openapi.OpenAPIParser.mapOperations;
+import static org.slf4j.event.Level.WARN;
 
 /**
  * Given an OpenAPI spec, builds representative example requests for each operation,
@@ -66,6 +71,8 @@ public class OpenApiContractTest {
     ) {
         List<ContractTestResult> results = new ArrayList<>();
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
+        // every result keeps its example request, so all the examples of one run share one total
+        GenerationOptions generationOptions = GenerationOptions.forImport(null);
 
         // A valid OpenAPI document may have no paths (e.g. a webhooks-only or components-only spec)
         if (openAPI.getPaths() == null) {
@@ -88,7 +95,7 @@ public class OpenApiContractTest {
                 }
 
                 try {
-                    HttpRequest exampleRequest = buildExampleRequest(openAPI, method, pathTemplate, operation);
+                    HttpRequest exampleRequest = buildExampleRequest(openAPI, method, pathTemplate, operation, generationOptions);
                     HttpResponse response = httpSender.apply(exampleRequest);
 
                     // Validate the response
@@ -121,15 +128,19 @@ public class OpenApiContractTest {
      * query parameters, required headers, and a request body.
      */
     HttpRequest buildExampleRequest(OpenAPI openAPI, String method, String pathTemplate, Operation operation) {
+        return buildExampleRequest(openAPI, method, pathTemplate, operation, null);
+    }
+
+    HttpRequest buildExampleRequest(OpenAPI openAPI, String method, String pathTemplate, Operation operation, GenerationOptions generationOptions) {
         // Resolve path parameters (shared with OpenAPIConverter via OpenApiParameterExamples)
-        String resolvedPath = OpenApiParameterExamples.resolvePath(pathTemplate, operation, openAPI);
+        String resolvedPath = OpenApiParameterExamples.resolvePath(pathTemplate, operation, openAPI, generationOptions);
 
         HttpRequest httpRequest = request()
             .withMethod(method)
             .withPath(resolvedPath);
 
         // Add query/header/cookie example parameters
-        OpenApiParameterExamples.applyExampleParameters(httpRequest, operation, openAPI, null);
+        OpenApiParameterExamples.applyExampleParameters(httpRequest, operation, openAPI, generationOptions);
 
         // Add request body
         RequestBody requestBody = operation.getRequestBody();
@@ -145,7 +156,7 @@ public class OpenApiContractTest {
             httpRequest.withHeader("content-type", contentEntry.getKey());
             MediaType mediaType = contentEntry.getValue();
             if (mediaType != null && mediaType.getSchema() != null) {
-                String bodyString = generateExampleBody(mediaType, openAPI);
+                String bodyString = generateExampleBody(mediaType, openAPI, generationOptions);
                 if (bodyString != null) {
                     httpRequest.withBody(bodyString);
                 }
@@ -155,17 +166,37 @@ public class OpenApiContractTest {
         return httpRequest;
     }
 
+    private String generateExampleBody(MediaType mediaType, OpenAPI openAPI, GenerationOptions generationOptions) {
+        try {
+            return buildExampleBody(mediaType, openAPI, generationOptions);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            // over the run's total: fail this operation; over this body's own limit: send it without a body
+            if (tooLarge.isImportTotalExceeded()) {
+                throw tooLarge;
+            }
+            if (mockServerLogger.isEnabledForInstance(WARN)) {
+                mockServerLogger.logEvent(
+                    new LogEntry()
+                        .setLogLevel(WARN)
+                        .setMessageFormat("leaving contract test request body unset because:{}")
+                        .setArguments(tooLarge.getMessage())
+                );
+            }
+            return null;
+        }
+    }
+
     @SuppressWarnings("rawtypes")
-    private String generateExampleBody(MediaType mediaType, OpenAPI openAPI) {
+    private String buildExampleBody(MediaType mediaType, OpenAPI openAPI, GenerationOptions generationOptions) {
         // 1. Check inline example
         if (mediaType.getExample() != null) {
-            return serialise(mediaType.getExample());
+            return serialise(mediaType.getExample(), generationOptions);
         }
         // 2. Check examples map
         if (mediaType.getExamples() != null && !mediaType.getExamples().isEmpty()) {
             io.swagger.v3.oas.models.examples.Example example = mediaType.getExamples().values().iterator().next();
             if (example != null && example.getValue() != null) {
-                return serialise(example.getValue());
+                return serialise(example.getValue(), generationOptions);
             }
         }
         // 3. Generate from schema
@@ -173,23 +204,36 @@ public class OpenApiContractTest {
         if (schema != null) {
             // Check schema example
             if (schema.getExample() != null) {
-                return serialise(schema.getExample());
+                return serialise(schema.getExample(), generationOptions);
             }
             // Generate from ExampleBuilder
             Map<String, Schema> definitions = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
-            Example generatedExample = ExampleBuilder.fromSchema(schema, definitions, null, ExampleBuilder.Direction.REQUEST);
+            Example generatedExample = ExampleBuilder.fromSchema(schema, definitions, generationOptions, ExampleBuilder.Direction.REQUEST);
             if (generatedExample != null) {
-                return serialise(generatedExample);
+                return serialiseGenerated(generatedExample, generationOptions);
             }
         }
         return null;
     }
 
-    private String serialise(Object example) {
+    // an author example is copied into every request that uses it, so each copy is charged to the run's total
+    private String serialise(Object example, GenerationOptions generationOptions) {
         try {
-            return OBJECT_WRITER.writeValueAsString(example);
-        } catch (Throwable throwable) {
-            return String.valueOf(example);
+            return BoundedExampleWriter.writeAuthorJson(OBJECT_WRITER, example, generationOptions);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            throw tooLarge;
+        } catch (Exception | StackOverflowError failure) {
+            return GenerationOptions.keep(generationOptions, String.valueOf(example));
+        }
+    }
+
+    private String serialiseGenerated(Example example, GenerationOptions generationOptions) {
+        try {
+            return BoundedExampleWriter.writeJson(OBJECT_WRITER, example, generationOptions);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            throw tooLarge;
+        } catch (Exception | StackOverflowError failure) {
+            return GenerationOptions.keep(generationOptions, String.valueOf(example));
         }
     }
 

@@ -27,6 +27,15 @@ import java.util.Map;
  * <p>Overrides only take effect when there is no explicit {@code example} already declared on the
  * schema (an author-declared example always wins), and they apply whether or not realistic value
  * generation is enabled.</p>
+ *
+ * <p>The options also carry the output limits for a run ({@link GenerationBudget#DEFAULT_MAX_NODES}
+ * values and {@link GenerationBudget#DEFAULT_MAX_CHARACTERS} characters by default).
+ * {@link ExampleBuilder} calls {@link #forRun(GenerationOptions)} to get a copy holding a fresh
+ * {@link GenerationBudget}, so one options instance can be shared by many runs.
+ * {@link #forImport(GenerationOptions)} adds a total shared by every run of one OpenAPI import
+ * ({@link GenerationBudget#DEFAULT_MAX_IMPORT_NODES} values,
+ * {@link GenerationBudget#DEFAULT_MAX_IMPORT_CHARACTERS} generated characters and
+ * {@link GenerationBudget#DEFAULT_MAX_IMPORT_SERIALISED_CHARACTERS} kept serialised characters).</p>
  */
 public class GenerationOptions {
 
@@ -42,17 +51,150 @@ public class GenerationOptions {
     private final Long seed;
     private final Map<String, Object> fieldOverrides;
     private final Boolean realisticValues;
+    private final long maxNodes;
+    private final long maxCharacters;
+    private final GenerationBudget budget;
+    private final GenerationBudget importTotal;
 
     public GenerationOptions(Long seed, Map<String, Object> fieldOverrides) {
         this(seed, fieldOverrides, null);
     }
 
     public GenerationOptions(Long seed, Map<String, Object> fieldOverrides, Boolean realisticValues) {
+        this(seed, fieldOverrides, realisticValues, GenerationBudget.DEFAULT_MAX_NODES, GenerationBudget.DEFAULT_MAX_CHARACTERS);
+    }
+
+    /**
+     * @param maxNodes      the most values one generated example may contain
+     * @param maxCharacters the most characters of string values and property names one generated example may contain
+     */
+    public GenerationOptions(Long seed, Map<String, Object> fieldOverrides, Boolean realisticValues, long maxNodes, long maxCharacters) {
+        if (maxNodes < 1 || maxCharacters < 0) {
+            throw new IllegalArgumentException("maxNodes must be at least 1 and maxCharacters must not be negative");
+        }
         this.seed = seed;
         this.fieldOverrides = fieldOverrides == null || fieldOverrides.isEmpty()
             ? Collections.emptyMap()
             : Collections.unmodifiableMap(new LinkedHashMap<>(fieldOverrides));
         this.realisticValues = realisticValues;
+        this.maxNodes = maxNodes;
+        this.maxCharacters = maxCharacters;
+        this.budget = null;
+        this.importTotal = null;
+    }
+
+    private GenerationOptions(GenerationOptions template, GenerationBudget budget, GenerationBudget importTotal) {
+        this.seed = template.seed;
+        this.fieldOverrides = template.fieldOverrides;
+        this.realisticValues = template.realisticValues;
+        this.maxNodes = template.maxNodes;
+        this.maxCharacters = template.maxCharacters;
+        this.budget = budget;
+        this.importTotal = importTotal;
+    }
+
+    private static final GenerationOptions DEFAULTS = new GenerationOptions(null, (Map<String, Object>) null, null);
+
+    /**
+     * @return a copy of {@code options} (or of the defaults when {@code null}) holding a fresh
+     * {@link GenerationBudget} for one generation run
+     */
+    public static GenerationOptions forRun(GenerationOptions options) {
+        GenerationOptions template = options != null ? options : DEFAULTS;
+        return new GenerationOptions(template, new GenerationBudget(template.maxNodes, template.maxCharacters, template.importTotal), template.importTotal);
+    }
+
+    /**
+     * @return a copy of {@code options} (or of the defaults when {@code null}) whose runs all also charge
+     * one total of {@link GenerationBudget#DEFAULT_MAX_IMPORT_NODES} values and
+     * {@link GenerationBudget#DEFAULT_MAX_IMPORT_CHARACTERS} characters, for the examples of one OpenAPI import
+     */
+    public static GenerationOptions forImport(GenerationOptions options) {
+        return forImport(options, GenerationBudget.newImportTotal());
+    }
+
+    /**
+     * @param importTotal a total from {@link GenerationBudget#newImportTotal()} shared with other specs of
+     *                    the same request, or {@code null} for a new one
+     */
+    public static GenerationOptions forImport(GenerationOptions options, GenerationBudget importTotal) {
+        return new GenerationOptions(options != null ? options : DEFAULTS, null, importTotal != null ? importTotal : GenerationBudget.newImportTotal());
+    }
+
+    public static GenerationOptions forImport(GenerationOptions options, long maxImportNodes, long maxImportCharacters) {
+        return forImport(options, maxImportNodes, maxImportCharacters, GenerationBudget.DEFAULT_MAX_IMPORT_SERIALISED_CHARACTERS);
+    }
+
+    public static GenerationOptions forImport(GenerationOptions options, long maxImportNodes, long maxImportCharacters, long maxImportSerialisedCharacters) {
+        return new GenerationOptions(options != null ? options : DEFAULTS, null, GenerationBudget.importTotal(maxImportNodes, maxImportCharacters, maxImportSerialisedCharacters));
+    }
+
+    /**
+     * @return the import total these options charge, or {@code null} when they are not part of an import
+     */
+    public GenerationBudget getImportTotal() {
+        return importTotal;
+    }
+
+    /**
+     * @return the most serialised characters one generated example may have: the per-example limit, or
+     * what is left of the import total when that is smaller
+     */
+    public long maxSerialisedCharacters() {
+        long perExample = GenerationBudget.maxSerialisedCharacters(maxCharacters);
+        return importTotal != null ? Math.min(perExample, importTotal.remainingSerialisedCharacters()) : perExample;
+    }
+
+    /**
+     * Charges a serialised example the import keeps (a body, header, parameter value or author example)
+     * to the import total, failing the import once the total is passed; a no-op outside an import.
+     *
+     * @return {@code value}
+     */
+    public static String keep(GenerationOptions options, String value) {
+        if (options != null && options.importTotal != null && value != null) {
+            options.importTotal.keepSerialised(value.length());
+        }
+        return value;
+    }
+
+    /**
+     * @return a budget for how far one author example (one written in the spec) may expand: its
+     * {@code $ref}s and reused schemas are copied, so the copies count against the per-example limits
+     * and the import total, but the example as written does not
+     */
+    public GenerationBudget authorExampleBudget() {
+        return GenerationBudget.authorExample(maxNodes, maxCharacters, importTotal);
+    }
+
+    GeneratedExampleTooLargeException serialisedTooLarge(long limit) {
+        if (importTotal != null && importTotal.remainingSerialisedCharacters() < GenerationBudget.maxSerialisedCharacters(maxCharacters)) {
+            return importTotal.tooManySerialisedCharacters();
+        }
+        return new GeneratedExampleTooLargeException("generated example would be too large, its serialised form exceeds the limit of " + limit + " characters");
+    }
+
+    GeneratedExampleTooLargeException authorSerialisedTooLarge(long limit) {
+        if (importTotal != null && importTotal.remainingSerialisedCharacters() < GenerationBudget.maxSerialisedCharacters(maxCharacters)) {
+            return importTotal.tooManySerialisedCharacters();
+        }
+        return new GeneratedExampleTooLargeException("the specification's example would be too large, its serialised form exceeds the limit of " + limit + " characters");
+    }
+
+    /**
+     * @return the budget of the run these options were created for by {@link #forRun(GenerationOptions)},
+     * or {@code null} for options that are not bound to a run
+     */
+    public GenerationBudget getBudget() {
+        return budget;
+    }
+
+    public long getMaxNodes() {
+        return maxNodes;
+    }
+
+    public long getMaxCharacters() {
+        return maxCharacters;
     }
 
     /**

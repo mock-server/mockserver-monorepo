@@ -140,8 +140,16 @@ public class OpenAPIExpectationSerializer implements Serializer<OpenAPIExpectati
     }
 
     public List<Expectation> deserializeToExpectations(String jsonOpenAPIExpectation) {
+        return deserializeToExpectations(jsonOpenAPIExpectation, null);
+    }
+
+    /**
+     * @param importTotal the generated-example total shared with the other OpenAPI entries of one request,
+     *                    or {@code null} for a total of this entry's own
+     */
+    public List<Expectation> deserializeToExpectations(String jsonOpenAPIExpectation, org.mockserver.openapi.examples.GenerationBudget importTotal) {
         OpenAPIExpectation openAPIExpectation = deserialize(jsonOpenAPIExpectation);
-        return openAPIConverter.buildExpectations(openAPIExpectation.getSpecUrlOrPayload(), openAPIExpectation.getOperationsAndResponses(), openAPIExpectation.getContextPathPrefix());
+        return openAPIConverter.buildExpectations(openAPIExpectation.getSpecUrlOrPayload(), openAPIExpectation.getOperationsAndResponses(), openAPIExpectation.getContextPathPrefix(), importTotal);
     }
 
     @Override

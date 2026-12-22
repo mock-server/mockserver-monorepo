@@ -14,6 +14,9 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.openapi.examples.BoundedExampleWriter;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
+import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.serialization.ObjectMapperFactory;
 
@@ -171,21 +174,23 @@ public class OpenApiResiliencyTest {
             if (mediaType != null && mediaType.getSchema() != null) {
                 Schema schema = mediaType.getSchema();
                 Map<String, Schema> definitions = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
+                // every mutated body of this operation shares one total, so N fields x a large body cannot exhaust the heap
+                MutationBudget budget = new MutationBudget(GenerationBudget.DEFAULT_MAX_IMPORT_CHARACTERS);
 
                 // 3a. Omit required body fields
-                mutations.addAll(omitRequiredBodyFields(validRequest, schema, definitions));
+                mutations.addAll(omitRequiredBodyFields(validRequest, schema, definitions, budget));
 
                 // 3b. Type violations on body fields
-                mutations.addAll(typeViolations(validRequest, schema, definitions));
+                mutations.addAll(typeViolations(validRequest, schema, definitions, budget));
 
                 // 3c. Numeric boundary violations
-                mutations.addAll(numericBoundaryViolations(validRequest, schema, definitions));
+                mutations.addAll(numericBoundaryViolations(validRequest, schema, definitions, budget));
 
                 // 3d. String length boundary violations
-                mutations.addAll(stringLengthBoundaryViolations(validRequest, schema, definitions));
+                mutations.addAll(stringLengthBoundaryViolations(validRequest, schema, definitions, budget));
 
                 // 3e. Oversized string body field
-                mutations.addAll(oversizedStringFields(validRequest, schema, definitions));
+                mutations.addAll(oversizedStringFields(validRequest, schema, definitions, budget));
 
                 // 3f. Malformed/unparseable JSON body
                 mutations.add(malformedJsonBody(validRequest));
@@ -248,7 +253,7 @@ public class OpenApiResiliencyTest {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private List<Mutation> omitRequiredBodyFields(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions) {
+    private List<Mutation> omitRequiredBodyFields(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions, MutationBudget budget) {
         List<Mutation> mutations = new ArrayList<>();
         List<String> required = schema.getRequired();
         Map<String, Schema> properties = schema.getProperties();
@@ -257,12 +262,12 @@ public class OpenApiResiliencyTest {
                 try {
                     String bodyStr = validRequest.getBodyAsString();
                     if (bodyStr != null && !bodyStr.isEmpty()) {
-                        JsonNode bodyJson = objectMapper.readTree(bodyStr);
+                        JsonNode bodyJson = readBodyWithinBudget(bodyStr, budget);
                         if (bodyJson.isObject()) {
                             ObjectNode modified = ((ObjectNode) bodyJson).deepCopy();
                             modified.remove(fieldName);
                             HttpRequest mutated = cloneRequest(validRequest);
-                            mutated.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modified));
+                            mutated.withBody(mutatedBody(modified, budget));
                             mutations.add(new Mutation(
                                 MutationType.OMIT_REQUIRED_BODY_FIELD,
                                 "omit required body field '" + fieldName + "'",
@@ -279,7 +284,7 @@ public class OpenApiResiliencyTest {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private List<Mutation> typeViolations(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions) {
+    private List<Mutation> typeViolations(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions, MutationBudget budget) {
         List<Mutation> mutations = new ArrayList<>();
         Map<String, Schema> properties = schema.getProperties();
         if (properties == null) {
@@ -295,7 +300,7 @@ public class OpenApiResiliencyTest {
             try {
                 String bodyStr = validRequest.getBodyAsString();
                 if (bodyStr != null && !bodyStr.isEmpty()) {
-                    JsonNode bodyJson = objectMapper.readTree(bodyStr);
+                    JsonNode bodyJson = readBodyWithinBudget(bodyStr, budget);
                     if (bodyJson.isObject()) {
                         ObjectNode modified = ((ObjectNode) bodyJson).deepCopy();
                         // Insert a value of the wrong type
@@ -320,7 +325,7 @@ public class OpenApiResiliencyTest {
                                 continue;
                         }
                         HttpRequest mutated = cloneRequest(validRequest);
-                        mutated.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modified));
+                        mutated.withBody(mutatedBody(modified, budget));
                         mutations.add(new Mutation(
                             MutationType.TYPE_VIOLATION,
                             "type violation on field '" + fieldName + "' (expected " + fieldType + ")",
@@ -336,7 +341,7 @@ public class OpenApiResiliencyTest {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private List<Mutation> numericBoundaryViolations(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions) {
+    private List<Mutation> numericBoundaryViolations(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions, MutationBudget budget) {
         List<Mutation> mutations = new ArrayList<>();
         Map<String, Schema> properties = schema.getProperties();
         if (properties == null) {
@@ -354,7 +359,7 @@ public class OpenApiResiliencyTest {
                 if (bodyStr == null || bodyStr.isEmpty()) {
                     continue;
                 }
-                JsonNode bodyJson = objectMapper.readTree(bodyStr);
+                JsonNode bodyJson = readBodyWithinBudget(bodyStr, budget);
                 if (!bodyJson.isObject()) {
                     continue;
                 }
@@ -371,7 +376,7 @@ public class OpenApiResiliencyTest {
                         modified.put(fieldName, belowMin.doubleValue());
                     }
                     HttpRequest mutated = cloneRequest(validRequest);
-                    mutated.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modified));
+                    mutated.withBody(mutatedBody(modified, budget));
                     mutations.add(new Mutation(
                         MutationType.NUMERIC_BOUNDARY_VIOLATION,
                         "numeric boundary violation on field '" + fieldName + "' (minimum-1 = " + belowMin + ")",
@@ -388,7 +393,7 @@ public class OpenApiResiliencyTest {
                         modified.put(fieldName, aboveMax.doubleValue());
                     }
                     HttpRequest mutated = cloneRequest(validRequest);
-                    mutated.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modified));
+                    mutated.withBody(mutatedBody(modified, budget));
                     mutations.add(new Mutation(
                         MutationType.NUMERIC_BOUNDARY_VIOLATION,
                         "numeric boundary violation on field '" + fieldName + "' (maximum+1 = " + aboveMax + ")",
@@ -403,7 +408,7 @@ public class OpenApiResiliencyTest {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private List<Mutation> stringLengthBoundaryViolations(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions) {
+    private List<Mutation> stringLengthBoundaryViolations(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions, MutationBudget budget) {
         List<Mutation> mutations = new ArrayList<>();
         Map<String, Schema> properties = schema.getProperties();
         if (properties == null) {
@@ -420,7 +425,7 @@ public class OpenApiResiliencyTest {
                 if (bodyStr == null || bodyStr.isEmpty()) {
                     continue;
                 }
-                JsonNode bodyJson = objectMapper.readTree(bodyStr);
+                JsonNode bodyJson = readBodyWithinBudget(bodyStr, budget);
                 if (!bodyJson.isObject()) {
                     continue;
                 }
@@ -431,10 +436,10 @@ public class OpenApiResiliencyTest {
                 if (minLength != null && minLength > 0) {
                     ObjectNode modified = ((ObjectNode) bodyJson).deepCopy();
                     // Generate a string that is minLength-1 characters
-                    String tooShort = repeatChar('x', minLength - 1);
+                    String tooShort = repeatCharWithinBudget('x', minLength - 1L, budget);
                     modified.put(fieldName, tooShort);
                     HttpRequest mutated = cloneRequest(validRequest);
-                    mutated.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modified));
+                    mutated.withBody(mutatedBody(modified, budget));
                     mutations.add(new Mutation(
                         MutationType.STRING_LENGTH_BOUNDARY_VIOLATION,
                         "string length violation on field '" + fieldName + "' (minLength-1 = " + (minLength - 1) + ")",
@@ -445,10 +450,10 @@ public class OpenApiResiliencyTest {
                 if (maxLength != null) {
                     ObjectNode modified = ((ObjectNode) bodyJson).deepCopy();
                     // Generate a string that is maxLength+1 characters
-                    String tooLong = repeatChar('x', maxLength + 1);
+                    String tooLong = repeatCharWithinBudget('x', maxLength + 1L, budget);
                     modified.put(fieldName, tooLong);
                     HttpRequest mutated = cloneRequest(validRequest);
-                    mutated.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modified));
+                    mutated.withBody(mutatedBody(modified, budget));
                     mutations.add(new Mutation(
                         MutationType.STRING_LENGTH_BOUNDARY_VIOLATION,
                         "string length violation on field '" + fieldName + "' (maxLength+1 = " + (maxLength + 1) + ")",
@@ -463,7 +468,7 @@ public class OpenApiResiliencyTest {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private List<Mutation> oversizedStringFields(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions) {
+    private List<Mutation> oversizedStringFields(HttpRequest validRequest, Schema schema, Map<String, Schema> definitions, MutationBudget budget) {
         List<Mutation> mutations = new ArrayList<>();
         Map<String, Schema> properties = schema.getProperties();
         if (properties == null) {
@@ -484,17 +489,17 @@ public class OpenApiResiliencyTest {
                 if (bodyStr == null || bodyStr.isEmpty()) {
                     continue;
                 }
-                JsonNode bodyJson = objectMapper.readTree(bodyStr);
+                JsonNode bodyJson = readBodyWithinBudget(bodyStr, budget);
                 if (!bodyJson.isObject()) {
                     continue;
                 }
 
                 ObjectNode modified = ((ObjectNode) bodyJson).deepCopy();
                 // Use a 10KB oversized string
-                String oversized = repeatChar('A', 10_000);
+                String oversized = repeatCharWithinBudget('A', 10_000, budget);
                 modified.put(fieldName, oversized);
                 HttpRequest mutated = cloneRequest(validRequest);
-                mutated.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modified));
+                mutated.withBody(mutatedBody(modified, budget));
                 mutations.add(new Mutation(
                     MutationType.OVERSIZED_STRING_FIELD,
                     "oversized string for field '" + fieldName + "' (10000 chars)",
@@ -543,11 +548,41 @@ public class OpenApiResiliencyTest {
         return clone;
     }
 
-    private static String repeatChar(char c, int count) {
+    /**
+     * Characters the mutated bodies of one operation may still use; a mutation that would pass it
+     * throws {@link GeneratedExampleTooLargeException}, which the mutation loops treat as "skip".
+     */
+    private static final class MutationBudget {
+        private long remaining;
+
+        private MutationBudget(long remaining) {
+            this.remaining = remaining;
+        }
+
+        private void require(long characters) {
+            if (characters > remaining) {
+                throw new GeneratedExampleTooLargeException("mutated request body would be too large, it exceeds the remaining limit of " + remaining + " characters");
+            }
+        }
+    }
+
+    private JsonNode readBodyWithinBudget(String body, MutationBudget budget) throws java.io.IOException {
+        budget.require(body.length());
+        return objectMapper.readTree(body);
+    }
+
+    private String mutatedBody(JsonNode modified, MutationBudget budget) throws java.io.IOException {
+        String body = BoundedExampleWriter.writeJson(objectMapper.writerWithDefaultPrettyPrinter(), modified, budget.remaining);
+        budget.remaining -= body.length();
+        return body;
+    }
+
+    private static String repeatCharWithinBudget(char c, long count, MutationBudget budget) {
         if (count <= 0) {
             return "";
         }
-        char[] chars = new char[count];
+        budget.require(count);
+        char[] chars = new char[(int) count];
         Arrays.fill(chars, c);
         return new String(chars);
     }

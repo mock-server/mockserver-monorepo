@@ -10,6 +10,8 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
+import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.serialization.model.ExpectationDTO;
 import org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator;
 import org.slf4j.event.Level;
@@ -226,7 +228,15 @@ public class ExpectationSerializer implements Serializer<Expectation> {
     }
 
     public Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier) {
-        return deserializeArray(jsonExpectations, allowEmpty, expectationModifier, null);
+        return deserializeArray(jsonExpectations, allowEmpty, expectationModifier, null, null);
+    }
+
+    /**
+     * @param importTotal the generated-example total its OpenAPI ({@code specUrlOrPayload}) entries share with
+     *                    other arrays of the same request, or {@code null} for a total of this array's own
+     */
+    public Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, @Nullable GenerationBudget importTotal) {
+        return deserializeArray(jsonExpectations, allowEmpty, (s, expectation) -> expectation, null, importTotal);
     }
 
     /**
@@ -236,7 +246,7 @@ public class ExpectationSerializer implements Serializer<Expectation> {
      * cost the rest; the control-plane API stays strict.
      */
     public Expectation[] deserializeArrayDroppingInvalidEntries(String jsonExpectations, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, BiConsumer<String, String> invalidEntryHandler) {
-        return deserializeArray(jsonExpectations, true, expectationModifier, invalidEntryHandler);
+        return deserializeArray(jsonExpectations, true, expectationModifier, invalidEntryHandler, null);
     }
 
     /**
@@ -257,8 +267,11 @@ public class ExpectationSerializer implements Serializer<Expectation> {
         return description.toString();
     }
 
-    private Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, @Nullable BiConsumer<String, String> invalidEntryHandler) {
+    private Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, @Nullable BiConsumer<String, String> invalidEntryHandler, @Nullable GenerationBudget importTotal) {
         List<Expectation> expectations = new ArrayList<>();
+        // every OpenAPI entry of the array shares one generated-example total; created only when one is present
+        GenerationBudget sharedImportTotal = importTotal;
+        boolean importTotalExceeded = false;
         if (isBlank(jsonExpectations)) {
             throw new IllegalArgumentException("1 error:" + NEW_LINE + " - an expectation or expectation array is required but value was \"" + jsonExpectations + "\"");
         } else {
@@ -285,7 +298,14 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                     }
                     try {
                         if (jsonExpectationList.get(i).has("specUrlOrPayload")) {
-                            expectations.addAll(expectationModifier.apply(jsonExpectation, openAPIExpectationSerializer.deserializeToExpectations(jsonExpectation)));
+                            if (importTotalExceeded) {
+                                // the request already fails with the shared total's error, once
+                                continue;
+                            }
+                            if (sharedImportTotal == null) {
+                                sharedImportTotal = GenerationBudget.newImportTotal();
+                            }
+                            expectations.addAll(expectationModifier.apply(jsonExpectation, openAPIExpectationSerializer.deserializeToExpectations(jsonExpectation, sharedImportTotal)));
                         } else {
                             expectations.addAll(expectationModifier.apply(jsonExpectation, Collections.singletonList(deserialize(jsonExpectation))));
                         }
@@ -294,6 +314,9 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                             invalidEntryHandler.accept(describeEntry(jsonExpectationList.get(i), i, jsonExpectationList.size()), iae.getMessage());
                         } else {
                             validationErrorsList.add(iae.getMessage());
+                            if (iae instanceof GeneratedExampleTooLargeException tooLarge && tooLarge.isImportTotalExceeded()) {
+                                importTotalExceeded = true;
+                            }
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 package org.mockserver.openapi;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -20,7 +21,10 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.model.AfterAction;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.OpenAPIDefinition;
+import org.mockserver.openapi.examples.BoundedExampleWriter;
 import org.mockserver.openapi.examples.ExampleBuilder;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
+import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.XmlExampleSerializer;
@@ -45,6 +49,8 @@ import static org.slf4j.event.Level.WARN;
 public class OpenAPIConverter {
 
     private static final ObjectWriter OBJECT_WRITER = ObjectMapperFactory.createObjectMapper(new JsonNodeExampleSerializer()).writerWithDefaultPrettyPrinter();
+    // writes exactly what JsonNode.toString() does, but through the bounded writer
+    private static final ObjectWriter NODE_TEXT_WRITER = new ObjectMapper().writer();
     private static final int MAX_REF_DEPTH = 100;
     private static final int MAX_STRUCTURE_DEPTH = 1000;
     private final MockServerLogger mockServerLogger;
@@ -87,7 +93,8 @@ public class OpenAPIConverter {
 
     public Map<String, org.mockserver.model.HttpRequest> buildExampleRequests(String specUrlOrPayload, Map<String, Object> operationsAndResponses) {
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
-        GenerationOptions generationOptions = GenerationOptions.fromOperationsMap(operationsAndResponses);
+        // one total for every example of this call, so many operations cannot add up without limit
+        GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses));
         Map<String, org.mockserver.model.HttpRequest> exampleRequests = new LinkedHashMap<>();
         if (openAPI.getPaths() == null) {
             return exampleRequests;
@@ -102,6 +109,9 @@ public class OpenAPIConverter {
                 }
                 try {
                     exampleRequests.put(operation.getOperationId(), buildExampleRequest(openAPI, method, pathTemplate, operation, generationOptions));
+                } catch (GeneratedExampleTooLargeException tooLarge) {
+                    rethrowIfImportTotalExceeded(tooLarge);
+                    warnExampleTooLarge("request for " + method + " " + pathTemplate, tooLarge);
                 } catch (Exception e) {
                     if (mockServerLogger.isEnabledForInstance(WARN)) {
                         mockServerLogger.logEvent(
@@ -140,7 +150,7 @@ public class OpenAPIConverter {
                     configuration
                 );
                 if (example != null) {
-                    httpRequest.withBody(serialise(example));
+                    httpRequest.withBody(serialiseGenerated(example, generationOptions));
                 }
             }
         }
@@ -148,11 +158,19 @@ public class OpenAPIConverter {
     }
 
     public List<Expectation> buildExpectations(String specUrlOrPayload, Map<String, Object> operationsAndResponses, String contextPathPrefix) {
+        return buildExpectations(specUrlOrPayload, operationsAndResponses, contextPathPrefix, null);
+    }
+
+    /**
+     * @param importTotal the total shared by every spec of one request (see {@link GenerationBudget#newImportTotal()}),
+     *                    or {@code null} for a total of this spec's own
+     */
+    public List<Expectation> buildExpectations(String specUrlOrPayload, Map<String, Object> operationsAndResponses, String contextPathPrefix, GenerationBudget importTotal) {
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
         String specKey = deriveSpecKey(openAPI, specUrlOrPayload);
         // Optional per-run example-generation options (seed + per-field overrides) embedded under a
         // reserved namespaced key in operationsAndResponses; null when neither is supplied.
-        GenerationOptions generationOptions = GenerationOptions.fromOperationsMap(operationsAndResponses);
+        GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), importTotal);
         // Track how many times each operationId appears so we can disambiguate
         // when the same operationId maps to multiple expectations (e.g. multiple response codes)
         Map<String, Integer> operationIdCounts = new HashMap<>();
@@ -195,7 +213,7 @@ public class OpenAPIConverter {
                     openAPIDefinition.withContextPathPrefix(contextPathPrefix);
                 }
                 Expectation expectation = new Expectation(openAPIDefinition)
-                    .thenRespond(buildHttpResponse(openAPI, operation.getResponses(), apiResponseKey, exampleName, generationOptions));
+                    .thenRespond(buildHttpResponse(openAPI, operation.getOperationId(), operation.getResponses(), apiResponseKey, exampleName, generationOptions));
                 List<AfterAction> afterActions = buildAfterActions(openAPI, operation, generationOptions);
                 if (!afterActions.isEmpty()) {
                     expectation.withAfterActions(afterActions);
@@ -281,12 +299,15 @@ public class OpenAPIConverter {
                                         configuration
                                     );
                                     if (example != null) {
-                                        callbackRequest.withBody(serialise(example));
+                                        callbackRequest.withBody(serialiseGenerated(example, generationOptions));
                                     }
                                 }
                             });
                         }
                         afterActions.add(new AfterAction().withHttpRequest(callbackRequest));
+                    } catch (GeneratedExampleTooLargeException tooLarge) {
+                        rethrowIfImportTotalExceeded(tooLarge);
+                        warnExampleTooLarge("callback request for " + method + " " + callbackUrl, tooLarge);
                     } catch (Exception e) {
                         if (mockServerLogger.isEnabledForInstance(WARN)) {
                             mockServerLogger.logEvent(
@@ -312,7 +333,7 @@ public class OpenAPIConverter {
         return callbackUrl;
     }
 
-    private HttpResponse buildHttpResponse(OpenAPI openAPI, ApiResponses apiResponses, String apiResponseKey, String exampleName, GenerationOptions generationOptions) {
+    private HttpResponse buildHttpResponse(OpenAPI openAPI, String operationId, ApiResponses apiResponses, String apiResponseKey, String exampleName, GenerationOptions generationOptions) {
         HttpResponse response = response();
         Optional
             .ofNullable(apiResponses)
@@ -329,17 +350,19 @@ public class OpenAPIConverter {
                     .ifPresent(stream -> stream
                         .forEach(entry -> {
                             Header value = entry.getValue();
-                            Object headerExample = findHeaderExample(value, openAPI, exampleName);
-                            if (headerExample != null) {
-                                response.withHeader(entry.getKey(), String.valueOf(headerExample));
-                            } else if (value.getSchema() != null) {
-                                org.mockserver.openapi.examples.models.Example generatedExample = ExampleBuilder.fromSchema(value.getSchema(), openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
-                                if (generatedExample instanceof StringExample stringExample) {
-                                    response.withHeader(entry.getKey(), stringExample.getValue());
-                                } else {
-                                    response.withHeader(entry.getKey(), serialise(generatedExample));
+                            skipExampleIfTooLarge("header " + entry.getKey() + " of operation " + operationId, () -> {
+                                Object headerExample = findHeaderExample(value, openAPI, exampleName, authorExampleBudget(generationOptions));
+                                if (headerExample != null) {
+                                    response.withHeader(entry.getKey(), authorText(headerExample, generationOptions));
+                                } else if (value.getSchema() != null) {
+                                    org.mockserver.openapi.examples.models.Example generatedExample = ExampleBuilder.fromSchema(value.getSchema(), openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
+                                    if (generatedExample instanceof StringExample stringExample) {
+                                        response.withHeader(entry.getKey(), GenerationOptions.keep(generationOptions, stringExample.getValue()));
+                                    } else {
+                                        response.withHeader(entry.getKey(), serialiseGenerated(generatedExample, generationOptions));
+                                    }
                                 }
-                            }
+                            });
                         })
                     );
                 Optional
@@ -353,45 +376,46 @@ public class OpenAPIConverter {
                         response.withHeader("content-type", contentType.getKey());
                         Optional
                             .ofNullable(contentType.getValue())
-                            .ifPresent(mediaType -> {
-                                Object example = findExample(mediaType, openAPI, exampleName);
+                            .ifPresent(mediaType -> skipExampleIfTooLarge("response body of operation " + operationId, () -> {
+                                GenerationBudget authorBudget = authorExampleBudget(generationOptions);
+                                Object example = findExample(mediaType, openAPI, exampleName, authorBudget);
                                 if (example != null) {
                                     if (isJsonContentType(contentType.getKey())) {
-                                        response.withBody(json(serialise(example)));
+                                        response.withBody(json(serialise(example, generationOptions)));
                                     } else {
-                                        response.withBody(String.valueOf(example));
+                                        response.withBody(authorText(example, generationOptions));
                                     }
                                 } else if (mediaType.getSchema() != null) {
-                                    Object schemaExample = resolveSchemaExample(mediaType.getSchema(), openAPI);
+                                    Object schemaExample = resolveSchemaExample(mediaType.getSchema(), openAPI, authorBudget);
                                     if (schemaExample != null) {
                                         if (isJsonContentType(contentType.getKey())) {
-                                            response.withBody(json(serialise(schemaExample)));
+                                            response.withBody(json(serialise(schemaExample, generationOptions)));
                                         } else {
-                                            response.withBody(serialise(schemaExample));
+                                            response.withBody(serialise(schemaExample, generationOptions));
                                         }
                                     } else {
                                         org.mockserver.openapi.examples.models.Example generatedExample = ExampleBuilder.fromSchema(mediaType.getSchema(), openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
                                         if (generatedExample instanceof StringExample stringExample) {
                                             if (isJsonContentType(contentType.getKey())) {
-                                                response.withBody(json(serialise(stringExample.getValue())));
+                                                response.withBody(json(serialiseGenerated(stringExample.getValue(), generationOptions)));
                                             } else {
-                                                response.withBody(stringExample.getValue());
+                                                response.withBody(GenerationOptions.keep(generationOptions, stringExample.getValue()));
                                             }
                                         } else if (generatedExample != null) {
                                             if (isJsonContentType(contentType.getKey())) {
-                                                response.withBody(json(serialise(generatedExample)));
+                                                response.withBody(json(serialiseGenerated(generatedExample, generationOptions)));
                                             } else if (isXmlContentType(contentType.getKey())) {
                                                 // common path: no inline example, so generate a real,
                                                 // spec-correct XML body from the generated Example tree
                                                 // rather than emitting a JSON-shaped string in an XML body
-                                                response.withBody(new XmlExampleSerializer().serialize(generatedExample));
+                                                response.withBody(new XmlExampleSerializer(generationOptions).serialize(generatedExample));
                                             } else {
-                                                response.withBody(serialise(generatedExample));
+                                                response.withBody(serialiseGenerated(generatedExample, generationOptions));
                                             }
                                         }
                                     }
                                 }
-                            });
+                            }));
                     });
             });
         return response;
@@ -463,25 +487,30 @@ public class OpenAPIConverter {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private Object resolveSchemaExample(io.swagger.v3.oas.models.media.Schema schema, OpenAPI openAPI) {
-        return resolveSchemaExample(schema, openAPI, Collections.newSetFromMap(new IdentityHashMap<>()));
+    private Object resolveSchemaExample(io.swagger.v3.oas.models.media.Schema schema, OpenAPI openAPI, GenerationBudget budget) {
+        return resolveSchemaExample(schema, openAPI, budget, Collections.newSetFromMap(new IdentityHashMap<>()));
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private Object resolveSchemaExample(io.swagger.v3.oas.models.media.Schema schema, OpenAPI openAPI, Set<io.swagger.v3.oas.models.media.Schema> activeStack) {
+    private Object resolveSchemaExample(io.swagger.v3.oas.models.media.Schema schema, OpenAPI openAPI, GenerationBudget budget, Set<io.swagger.v3.oas.models.media.Schema> activeStack) {
         if (schema == null || !activeStack.add(schema)) {
             return null;
         }
         try {
+            // the parser inlines a schema wherever it is used, so a reuse, and its example, is a copy
+            boolean repeatUse = budget.isRepeatUse(schema);
+            if (repeatUse) {
+                budget.countNode();
+            }
             if (schema.getExample() != null) {
                 Object example = ExampleBuilder.normalizeFlattenedExample(schema.getExample(), schema);
-                return resolveExampleRefs(normalizeTemporalExample(schema, example), openAPI);
+                return resolveExampleRefs(normalizeTemporalExample(schema, example), openAPI, budget, repeatUse);
             }
             if (schema instanceof ComposedSchema composedSchema) {
                 if (composedSchema.getAllOf() != null) {
                     Map<String, Object> merged = new LinkedHashMap<>();
                     for (Schema<?> subSchema : composedSchema.getAllOf()) {
-                        Object subExample = resolveSchemaExample(subSchema, openAPI, activeStack);
+                        Object subExample = resolveSchemaExample(subSchema, openAPI, budget, activeStack);
                         if (subExample instanceof Map) {
                             merged.putAll((Map<String, Object>) subExample);
                         }
@@ -489,7 +518,7 @@ public class OpenAPIConverter {
                     if (composedSchema.getProperties() != null) {
                         Map<String, Schema> ownProperties = composedSchema.getProperties();
                         for (Map.Entry<String, Schema> entry : ownProperties.entrySet()) {
-                            Object propExample = resolveSchemaExample(entry.getValue(), openAPI, activeStack);
+                            Object propExample = resolveSchemaExample(entry.getValue(), openAPI, budget, activeStack);
                             // Returning null for the WHOLE object when a property has no inline example is
                             // load-bearing: it makes the caller fall back to ExampleBuilder.fromSchema, which
                             // generates a COMPLETE example (samples for array/enum/sample-only properties).
@@ -505,7 +534,7 @@ public class OpenAPIConverter {
                 }
                 if (composedSchema.getAnyOf() != null) {
                     for (Schema<?> subSchema : composedSchema.getAnyOf()) {
-                        Object subExample = resolveSchemaExample(subSchema, openAPI, activeStack);
+                        Object subExample = resolveSchemaExample(subSchema, openAPI, budget, activeStack);
                         if (subExample != null) {
                             return subExample;
                         }
@@ -513,7 +542,7 @@ public class OpenAPIConverter {
                 }
                 if (composedSchema.getOneOf() != null) {
                     for (Schema<?> subSchema : composedSchema.getOneOf()) {
-                        Object subExample = resolveSchemaExample(subSchema, openAPI, activeStack);
+                        Object subExample = resolveSchemaExample(subSchema, openAPI, budget, activeStack);
                         if (subExample != null) {
                             return subExample;
                         }
@@ -524,7 +553,7 @@ public class OpenAPIConverter {
                 Map<String, io.swagger.v3.oas.models.media.Schema> properties = schema.getProperties();
                 Map<String, Object> result = new LinkedHashMap<>();
                 for (Map.Entry<String, io.swagger.v3.oas.models.media.Schema> entry : properties.entrySet()) {
-                    Object propExample = resolveSchemaExample(entry.getValue(), openAPI, activeStack);
+                    Object propExample = resolveSchemaExample(entry.getValue(), openAPI, budget, activeStack);
                     // Returning null for the whole object when one property has no inline example is
                     // load-bearing: it makes the caller fall back to ExampleBuilder.fromSchema, which produces
                     // a COMPLETE example (samples for properties without an explicit example). Keeping a partial
@@ -538,7 +567,7 @@ public class OpenAPIConverter {
             }
             if (schema instanceof io.swagger.v3.oas.models.media.ArraySchema arraySchema) {
                 if (arraySchema.getItems() != null) {
-                    Object itemExample = resolveSchemaExample(arraySchema.getItems(), openAPI, activeStack);
+                    Object itemExample = resolveSchemaExample(arraySchema.getItems(), openAPI, budget, activeStack);
                     if (itemExample != null) {
                         return Collections.singletonList(itemExample);
                     }
@@ -610,33 +639,33 @@ public class OpenAPIConverter {
         }
     }
 
-    private Object findHeaderExample(Header value, OpenAPI openAPI, String exampleName) {
+    private Object findHeaderExample(Header value, OpenAPI openAPI, String exampleName, GenerationBudget budget) {
         if (isNotBlank(exampleName) && (value.getExamples() == null || !value.getExamples().containsKey(exampleName))) {
             warnExampleNameNotFound(exampleName, value.getExamples());
         }
         if (exampleName != null && value.getExamples() != null && value.getExamples().containsKey(exampleName)) {
             Example example = value.getExamples().get(exampleName);
             if (example != null) {
-                Object resolved = resolveExampleRefs(example.getValue(), openAPI);
+                Object resolved = resolveExampleRefs(example.getValue(), openAPI, budget);
                 return resolved != null ? resolved : example.getValue();
             }
         }
         if (value.getExample() instanceof Example exampleObj) {
-            Object resolved = resolveExampleRefs(exampleObj.getValue(), openAPI);
+            Object resolved = resolveExampleRefs(exampleObj.getValue(), openAPI, budget);
             return resolved != null ? resolved : exampleObj.getValue();
         } else if (value.getExample() != null) {
-            return resolveExampleRefs(value.getExample(), openAPI);
+            return resolveExampleRefs(value.getExample(), openAPI, budget);
         } else if (value.getExamples() != null && !value.getExamples().isEmpty()) {
             Example example = value.getExamples().values().stream().findFirst().orElse(null);
             if (example != null) {
-                Object resolved = resolveExampleRefs(example.getValue(), openAPI);
+                Object resolved = resolveExampleRefs(example.getValue(), openAPI, budget);
                 return resolved != null ? resolved : example.getValue();
             }
         }
         return null;
     }
 
-    private Object findExample(MediaType mediaType, OpenAPI openAPI, String exampleName) {
+    private Object findExample(MediaType mediaType, OpenAPI openAPI, String exampleName, GenerationBudget budget) {
         Object example = null;
         if (isNotBlank(exampleName) && (mediaType.getExamples() == null || !mediaType.getExamples().containsKey(exampleName))) {
             // a specific example was requested but is not defined - warn before falling back rather
@@ -662,18 +691,34 @@ public class OpenAPIConverter {
             }
         }
         if (example != null) {
-            example = resolveExampleRefs(example, openAPI);
+            example = resolveExampleRefs(example, openAPI, budget);
         }
         return example;
     }
 
-    @SuppressWarnings("unchecked")
-    private Object resolveExampleRefs(Object value, OpenAPI openAPI) {
-        return resolveExampleRefs(value, openAPI, new HashSet<>(), 0, 0);
+    /**
+     * @return a budget for one author example: its {@code $ref}s are expanded into copies, so a value
+     * referenced twice at every level doubles per level; the copies, not the example as written, are
+     * counted against the per-example limit and the import total
+     */
+    private static GenerationBudget authorExampleBudget(GenerationOptions generationOptions) {
+        return (generationOptions != null ? generationOptions : GenerationOptions.forRun(null)).authorExampleBudget();
+    }
+
+    private Object resolveExampleRefs(Object value, OpenAPI openAPI, GenerationBudget budget) {
+        return resolveExampleRefs(value, openAPI, budget, false);
+    }
+
+    /**
+     * @param chargeLiteral whether the example as written is a copy too (a reused schema's example), so it
+     *                      is charged as well as what its {@code $ref}s expand into
+     */
+    private Object resolveExampleRefs(Object value, OpenAPI openAPI, GenerationBudget budget, boolean chargeLiteral) {
+        return resolveExampleRefs(value, openAPI, budget, chargeLiteral, new HashSet<>(), 0, 0);
     }
 
     @SuppressWarnings("unchecked")
-    private Object resolveExampleRefs(Object value, OpenAPI openAPI, Set<String> activeRefChain, int refDepth, int structureDepth) {
+    private Object resolveExampleRefs(Object value, OpenAPI openAPI, GenerationBudget budget, boolean chargeLiteral, Set<String> activeRefChain, int refDepth, int structureDepth) {
         // both depth guards use >= so the limit is the maximum *processed* depth (consistent with the
         // refDepth guard below); truncation is logged at WARN, matching the ref-depth and cycle guards,
         // so a silently-truncated example never goes unreported
@@ -687,6 +732,17 @@ public class OpenAPIConverter {
                 );
             }
             return value;
+        }
+        // only what $refs copy is charged: the example as written is already in the parsed spec
+        boolean charge = chargeLiteral || refDepth > 0;
+        if (charge) {
+            budget.countNode();
+            // a leaf referenced from many places is shared, not copied, but it is written out at every use
+            if (value instanceof JsonNode jsonNode && jsonNode.isValueNode()) {
+                budget.countCharacters(jsonNode.asText().length());
+            } else if (value instanceof CharSequence text) {
+                budget.countCharacters(text.length());
+            }
         }
         if (value instanceof ObjectNode node) {
             if (node.size() == 1 && node.has("$ref")) {
@@ -716,7 +772,7 @@ public class OpenAPIConverter {
                 Object resolved = resolveRef(ref, openAPI);
                 if (resolved != null) {
                     activeRefChain.add(ref);
-                    Object result = resolveExampleRefs(resolved, openAPI, activeRefChain, refDepth + 1, structureDepth + 1);
+                    Object result = resolveExampleRefs(resolved, openAPI, budget, chargeLiteral, activeRefChain, refDepth + 1, structureDepth + 1);
                     activeRefChain.remove(ref);
                     return result;
                 }
@@ -726,7 +782,10 @@ public class OpenAPIConverter {
             }
             ObjectNode resolvedNode = node.objectNode();
             node.properties().forEach(entry -> {
-                Object resolvedField = resolveExampleRefs(entry.getValue(), openAPI, activeRefChain, refDepth, structureDepth + 1);
+                if (charge) {
+                    budget.countCharacters(entry.getKey().length());
+                }
+                Object resolvedField = resolveExampleRefs(entry.getValue(), openAPI, budget, chargeLiteral, activeRefChain, refDepth, structureDepth + 1);
                 if (resolvedField instanceof JsonNode) {
                     resolvedNode.set(entry.getKey(), (JsonNode) resolvedField);
                 } else {
@@ -737,7 +796,7 @@ public class OpenAPIConverter {
         } else if (value instanceof ArrayNode node) {
             ArrayNode resolvedNode = node.arrayNode();
             for (JsonNode item : node) {
-                Object resolvedItem = resolveExampleRefs(item, openAPI, activeRefChain, refDepth, structureDepth + 1);
+                Object resolvedItem = resolveExampleRefs(item, openAPI, budget, chargeLiteral, activeRefChain, refDepth, structureDepth + 1);
                 if (resolvedItem instanceof JsonNode) {
                     resolvedNode.add((JsonNode) resolvedItem);
                 } else {
@@ -774,7 +833,7 @@ public class OpenAPIConverter {
                 Object resolved = resolveRef(ref, openAPI);
                 if (resolved != null) {
                     activeRefChain.add(ref);
-                    Object result = resolveExampleRefs(resolved, openAPI, activeRefChain, refDepth + 1, structureDepth + 1);
+                    Object result = resolveExampleRefs(resolved, openAPI, budget, chargeLiteral, activeRefChain, refDepth + 1, structureDepth + 1);
                     activeRefChain.remove(ref);
                     return result;
                 }
@@ -784,14 +843,17 @@ public class OpenAPIConverter {
             }
             Map<String, Object> resolvedMap = new LinkedHashMap<>();
             for (Map.Entry<String, Object> entry : map.entrySet()) {
-                resolvedMap.put(entry.getKey(), resolveExampleRefs(entry.getValue(), openAPI, activeRefChain, refDepth, structureDepth + 1));
+                if (charge) {
+                    budget.countCharacters(entry.getKey().length());
+                }
+                resolvedMap.put(entry.getKey(), resolveExampleRefs(entry.getValue(), openAPI, budget, chargeLiteral, activeRefChain, refDepth, structureDepth + 1));
             }
             return resolvedMap;
         } else if (value instanceof List) {
             List<Object> list = (List<Object>) value;
             List<Object> resolvedList = new ArrayList<>(list.size());
             for (Object item : list) {
-                resolvedList.add(resolveExampleRefs(item, openAPI, activeRefChain, refDepth, structureDepth + 1));
+                resolvedList.add(resolveExampleRefs(item, openAPI, budget, chargeLiteral, activeRefChain, refDepth, structureDepth + 1));
             }
             return resolvedList;
         }
@@ -859,18 +921,92 @@ public class OpenAPIConverter {
         return current;
     }
 
-    private String serialise(Object example) {
+    /**
+     * Serialises an AUTHOR example; it is copied into every operation that references it, so each copy
+     * is charged to the import total of {@code generationOptions}.
+     */
+    private String serialise(Object example, GenerationOptions generationOptions) {
         try {
-            return OBJECT_WRITER.writeValueAsString(example);
-        } catch (Throwable throwable) {
+            return BoundedExampleWriter.writeAuthorJson(OBJECT_WRITER, example, generationOptions);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            throw tooLarge;
+        } catch (Exception | StackOverflowError failure) {
+            logSerialisationFailure(example, failure);
+            return "";
+        }
+    }
+
+    /**
+     * The text form of an author example kept as a header or non-JSON body: what {@code String.valueOf}
+     * gave, but a JSON node is written within what is left of the import total.
+     */
+    private String authorText(Object example, GenerationOptions generationOptions) {
+        if (example instanceof JsonNode) {
+            try {
+                return BoundedExampleWriter.writeAuthorJson(NODE_TEXT_WRITER, example, generationOptions);
+            } catch (GeneratedExampleTooLargeException tooLarge) {
+                throw tooLarge;
+            } catch (Exception | StackOverflowError failure) {
+                logSerialisationFailure(example, failure);
+                return "";
+            }
+        }
+        return GenerationOptions.keep(generationOptions, String.valueOf(example));
+    }
+
+    /**
+     * Serialises a GENERATED example within its serialised limit (and what is left of the import
+     * total), failing with {@link GeneratedExampleTooLargeException} once the output passes it.
+     */
+    private String serialiseGenerated(Object example, GenerationOptions generationOptions) {
+        try {
+            return BoundedExampleWriter.writeJson(OBJECT_WRITER, example, generationOptions);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            throw tooLarge;
+        } catch (Exception | StackOverflowError failure) {
+            logSerialisationFailure(example, failure);
+            return "";
+        }
+    }
+
+    private void logSerialisationFailure(Object example, Throwable failure) {
+        // the example itself is not logged: it may be very large
+        mockServerLogger.logEvent(
+            new LogEntry()
+                .setLogLevel(ERROR)
+                .setMessageFormat("exception while serialising {} example:{}")
+                .setArguments(example != null ? example.getClass().getName() : "null", failure.getMessage())
+                .setThrowable(failure)
+        );
+    }
+
+    /**
+     * Generates one example; one over its own limit is left unset with a WARN, as for
+     * {@code generateFromSchema}, but exceeding the total for the whole import fails the import.
+     */
+    private void skipExampleIfTooLarge(String description, Runnable generation) {
+        try {
+            generation.run();
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            rethrowIfImportTotalExceeded(tooLarge);
+            warnExampleTooLarge(description, tooLarge);
+        }
+    }
+
+    private static void rethrowIfImportTotalExceeded(GeneratedExampleTooLargeException tooLarge) {
+        if (tooLarge.isImportTotalExceeded()) {
+            throw tooLarge;
+        }
+    }
+
+    private void warnExampleTooLarge(String description, GeneratedExampleTooLargeException tooLarge) {
+        if (mockServerLogger.isEnabledForInstance(WARN)) {
             mockServerLogger.logEvent(
                 new LogEntry()
-                    .setLogLevel(ERROR)
-                    .setMessageFormat("exception while serialising " + example.getClass() + " {}")
-                    .setArguments(example)
-                    .setThrowable(throwable)
+                    .setLogLevel(WARN)
+                    .setMessageFormat("leaving example {} unset because:{}")
+                    .setArguments(description, tooLarge.getMessage())
             );
-            return "";
         }
     }
 }

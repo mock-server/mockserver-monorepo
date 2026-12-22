@@ -1,6 +1,8 @@
 package org.mockserver.openapi.examples;
 
 import net.datafaker.Faker;
+import net.datafaker.shaded.curiousoddman.rgxgen.RgxGen;
+import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -9,7 +11,9 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Generates realistic, schema/format-aware example values using Datafaker with a fixed seed
@@ -19,6 +23,11 @@ import java.util.Random;
 public class SampleDataGenerator {
 
     private static final long FIXED_SEED = 42L;
+
+    static final long UNSUPPORTED_PATTERN = -1L;
+    private static final int MAX_CACHED_PATTERNS = 512;
+    private static final int MAX_CACHED_PATTERN_LENGTH = 1024;
+    private static final Map<String, Long> PATTERN_LENGTH_BOUNDS = new ConcurrentHashMap<>();
 
     private final Faker faker;
     private final Random random;
@@ -89,18 +98,60 @@ public class SampleDataGenerator {
      * pattern cannot be generated from (the caller falls back to its default behaviour).
      */
     public String regexify(String pattern) {
+        return regexify(pattern, GenerationBudget.DEFAULT_MAX_CHARACTERS);
+    }
+
+    /**
+     * As {@link #regexify(String)}, but first bounds the length of anything the pattern can generate
+     * and throws {@link GeneratedExampleTooLargeException}, without generating, when that bound is
+     * above {@code maxCharacters}.
+     */
+    public String regexify(String pattern, long maxCharacters) {
         if (pattern == null || pattern.isEmpty()) {
             return null;
         }
+        long maxLength = patternLengthBound(pattern);
+        if (maxLength == UNSUPPORTED_PATTERN) {
+            return null;
+        }
+        if (maxLength > maxCharacters) {
+            throw new GeneratedExampleTooLargeException("generated example would be too large, the pattern \"" + StringUtils.abbreviate(pattern, 100) + "\" can generate "
+                + (maxLength == RegexLengthBound.UNBOUNDED ? "an unbounded number of" : "up to " + maxLength)
+                + " characters, which exceeds the remaining limit of " + maxCharacters + " characters");
+        }
         try {
-            // also catch StackOverflowError: Datafaker's regex engine (dk.brics.automaton) can recurse
-            // on pathological patterns; it is an Error not a RuntimeException. We do NOT catch broader
-            // Throwable so unrecoverable JVM errors (OutOfMemoryError) still propagate. Either way the
-            // caller falls back to its default behaviour rather than failing generation.
+            // also catch StackOverflowError: RgxGen recurses on deeply nested patterns and that is an
+            // Error, not a RuntimeException. Broader Throwable is NOT caught, so OutOfMemoryError still
+            // propagates. Either way the caller falls back to its default behaviour.
             return faker.regexify(pattern);
         } catch (RuntimeException | StackOverflowError unsupportedPattern) {
             return null;
         }
+    }
+
+    /**
+     * @return the longest string RgxGen (Datafaker's regex generator) can generate for {@code pattern},
+     * or {@link #UNSUPPORTED_PATTERN} when RgxGen cannot parse it; cached because the same few patterns
+     * are generated on every request
+     */
+    static long patternLengthBound(String pattern) {
+        Long cached = PATTERN_LENGTH_BOUNDS.get(pattern);
+        if (cached != null) {
+            return cached;
+        }
+        long bound;
+        try {
+            bound = RegexLengthBound.maxLength(RgxGen.parse(pattern));
+        } catch (RuntimeException | StackOverflowError unsupportedPattern) {
+            bound = UNSUPPORTED_PATTERN;
+        }
+        if (pattern.length() <= MAX_CACHED_PATTERN_LENGTH) {
+            if (PATTERN_LENGTH_BOUNDS.size() >= MAX_CACHED_PATTERNS) {
+                PATTERN_LENGTH_BOUNDS.clear();
+            }
+            PATTERN_LENGTH_BOUNDS.put(pattern, bound);
+        }
+        return bound;
     }
 
     public String uri() {
@@ -134,10 +185,25 @@ public class SampleDataGenerator {
     }
 
     public String stringWithConstraints(Integer minLength, Integer maxLength) {
+        return stringWithConstraints(minLength, maxLength, GenerationBudget.DEFAULT_MAX_CHARACTERS);
+    }
+
+    /**
+     * As {@link #stringWithConstraints(Integer, Integer)}, but never builds a string longer than
+     * {@code maxCharacters}: a larger {@code maxLength} is clamped to it before the length is drawn,
+     * and a {@code minLength} above it throws {@link GeneratedExampleTooLargeException}.
+     */
+    public String stringWithConstraints(Integer minLength, Integer maxLength, long maxCharacters) {
         int min = minLength != null ? minLength : 1;
         int max = maxLength != null ? maxLength : Math.max(min, 20);
         if (max < min) {
             max = min;
+        }
+        if (min > maxCharacters) {
+            throw new GeneratedExampleTooLargeException("generated example would be too large, a minLength of " + min + " exceeds the remaining limit of " + maxCharacters + " characters");
+        }
+        if (max > maxCharacters) {
+            max = (int) maxCharacters;
         }
         int targetLength = min + (max > min ? random.nextInt(max - min + 1) : 0);
         StringBuilder sb = new StringBuilder();
@@ -153,9 +219,7 @@ public class SampleDataGenerator {
         }
         if (result.length() < min) {
             // pad with characters if the word generator didn't produce enough
-            while (result.length() < min) {
-                result = result + "a";
-            }
+            result = StringUtils.rightPad(result, min, 'a');
         }
         return result;
     }

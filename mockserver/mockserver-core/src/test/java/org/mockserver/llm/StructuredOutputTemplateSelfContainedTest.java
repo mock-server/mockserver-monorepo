@@ -316,6 +316,17 @@ public class StructuredOutputTemplateSelfContainedTest {
     }
 
     @Test(timeout = 10_000)
+    public void shouldRejectATemplateThatIsTooLargeOnlyOnceEscaped() {
+        // 120,000 generated U+0001 characters pass the estimate, but each serialises as a six-character escape
+        String schema = "{\"type\":\"object\",\"properties\":{" + ANS + ",\"x\":{\"type\":\"string\",\"pattern\":\"^[\\u0001]{120000}$\"}},"
+            + "\"required\":[\"answer\",\"x\"]}";
+
+        String rejection = rejection(schema);
+        assertThat(rejection, containsString(TOO_LARGE));
+        assertThat(rejection.contains("no schema-valid document"), is(false));
+    }
+
+    @Test(timeout = 10_000)
     public void shouldEstimateUnboundedRepeatsAsTheGeneratorDoes() {
         assertThat(rejection(withField("{\"type\":\"string\",\"pattern\":\"^(((a{15})*)*)*$\"}")), containsString(TOO_LARGE));
     }

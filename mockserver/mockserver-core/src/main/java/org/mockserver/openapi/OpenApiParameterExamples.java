@@ -6,13 +6,19 @@ import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.log.model.LogEntry;
+import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
+import org.mockserver.openapi.examples.BoundedExampleWriter;
 import org.mockserver.openapi.examples.ExampleBuilder;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
 import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
+
+import static org.slf4j.event.Level.WARN;
 
 /**
  * Shared, side-effect-free helper for deriving concrete example parameter values from an OpenAPI
@@ -35,6 +41,7 @@ public final class OpenApiParameterExamples {
     private static final ObjectWriter OBJECT_WRITER = ObjectMapperFactory
         .createObjectMapper(new JsonNodeExampleSerializer())
         .writerWithDefaultPrettyPrinter();
+    private static final MockServerLogger MOCK_SERVER_LOGGER = new MockServerLogger(OpenApiParameterExamples.class);
 
     private OpenApiParameterExamples() {
     }
@@ -63,13 +70,13 @@ public final class OpenApiParameterExamples {
         }
         // 1. explicit example on the parameter
         if (param.getExample() != null) {
-            return String.valueOf(param.getExample());
+            return GenerationOptions.keep(generationOptions, String.valueOf(param.getExample()));
         }
         // 2. examples map
         if (param.getExamples() != null && !param.getExamples().isEmpty()) {
             io.swagger.v3.oas.models.examples.Example example = param.getExamples().values().iterator().next();
             if (example != null && example.getValue() != null) {
-                return String.valueOf(example.getValue());
+                return GenerationOptions.keep(generationOptions, String.valueOf(example.getValue()));
             }
         }
         // 3. generate from schema
@@ -77,24 +84,38 @@ public final class OpenApiParameterExamples {
             Schema schema = param.getSchema();
             // schema default
             if (schema.getDefault() != null) {
-                return String.valueOf(schema.getDefault());
+                return GenerationOptions.keep(generationOptions, String.valueOf(schema.getDefault()));
             }
             // schema enum
             if (schema.getEnum() != null && !schema.getEnum().isEmpty()) {
-                return String.valueOf(schema.getEnum().get(0));
+                return GenerationOptions.keep(generationOptions, String.valueOf(schema.getEnum().get(0)));
             }
-            // generate from type
-            Example generatedExample = ExampleBuilder.fromSchema(
-                schema,
-                openAPI != null && openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null,
-                generationOptions,
-                ExampleBuilder.Direction.REQUEST,
-                configuration
-            );
-            if (generatedExample instanceof StringExample) {
-                return ((StringExample) generatedExample).getValue();
-            } else if (generatedExample != null) {
-                return serialise(generatedExample);
+            // generate from type; an example over its own limit is left unset, as elsewhere
+            try {
+                Example generatedExample = ExampleBuilder.fromSchema(
+                    schema,
+                    openAPI != null && openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null,
+                    generationOptions,
+                    ExampleBuilder.Direction.REQUEST,
+                    configuration
+                );
+                if (generatedExample instanceof StringExample) {
+                    return GenerationOptions.keep(generationOptions, ((StringExample) generatedExample).getValue());
+                } else if (generatedExample != null) {
+                    return serialise(generatedExample, generationOptions);
+                }
+            } catch (GeneratedExampleTooLargeException tooLarge) {
+                if (tooLarge.isImportTotalExceeded()) {
+                    throw tooLarge;
+                }
+                if (MOCK_SERVER_LOGGER.isEnabledForInstance(WARN)) {
+                    MOCK_SERVER_LOGGER.logEvent(
+                        new LogEntry()
+                            .setLogLevel(WARN)
+                            .setMessageFormat("unable to generate example for {} parameter {}, leaving it unset because:{}")
+                            .setArguments(param.getIn(), param.getName(), tooLarge.getMessage())
+                    );
+                }
             }
         }
         // 4. only emit a value for required parameters
@@ -184,10 +205,12 @@ public final class OpenApiParameterExamples {
     }
 
     @SuppressWarnings("rawtypes")
-    private static String serialise(Object example) {
+    private static String serialise(Object example, GenerationOptions generationOptions) {
         try {
-            return OBJECT_WRITER.writeValueAsString(example);
-        } catch (Throwable throwable) {
+            return BoundedExampleWriter.writeJson(OBJECT_WRITER, example, generationOptions);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            throw tooLarge;
+        } catch (Exception | StackOverflowError failure) {
             return String.valueOf(example);
         }
     }

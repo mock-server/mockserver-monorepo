@@ -1145,6 +1145,15 @@ public class HttpState {
     }
 
     public OpenAPIImport addOpenAPI(OpenAPIExpectation openAPIExpectation) {
+        return applyOpenAPI(prepareOpenAPI(openAPIExpectation, null));
+    }
+
+    private record PreparedOpenAPIImport(List<Expectation> newExpectations, List<OpenAPILoadProblems.Problem> loadProblems) {
+    }
+
+    // builds a spec's expectations without adding any (it only refreshes the parse cache), so a request
+    // can build every spec before adding any; importTotal is shared by every spec of the request, or null
+    private PreparedOpenAPIImport prepareOpenAPI(OpenAPIExpectation openAPIExpectation, org.mockserver.openapi.examples.GenerationBudget importTotal) {
         // A spec referenced by URL/file may have changed since it was last parsed and cached (the parse is
         // LRU-cached for up to 30 minutes keyed by the reference string). Re-importing is an explicit signal
         // to pick up the current content, so evict the cache entry first. Inline payloads are keyed by their
@@ -1157,9 +1166,15 @@ public class HttpState {
         List<Expectation> newExpectations = getOpenAPIConverter().buildExpectations(
             openAPIExpectation.getSpecUrlOrPayload(),
             openAPIExpectation.getOperationsAndResponses(),
-            openAPIExpectation.getContextPathPrefix()
+            openAPIExpectation.getContextPathPrefix(),
+            importTotal
         );
+        return new PreparedOpenAPIImport(newExpectations, loadProblems);
+    }
 
+    private OpenAPIImport applyOpenAPI(PreparedOpenAPIImport prepared) {
+        List<Expectation> newExpectations = prepared.newExpectations();
+        List<OpenAPILoadProblems.Problem> loadProblems = prepared.loadProblems();
         // Incremental sync: determine the namespace prefixes covered by this
         // import, find stale expectations in those namespaces, and prune them.
         Set<String> newIds = newExpectations.stream()
@@ -3359,8 +3374,10 @@ public class HttpState {
                         if (baselineNode == null || baselineNode.isNull()) {
                             throw new IllegalArgumentException("baseline compare request body must contain a \"baseline\" array of expectations");
                         }
+                        // the baseline and current arrays of one request share one generated-example total
+                        org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal();
                         List<Expectation> baselineExpectations = java.util.Arrays.asList(
-                            getExpectationSerializer().deserializeArray(baselineNode.toString(), true));
+                            getExpectationSerializer().deserializeArray(baselineNode.toString(), true, importTotal));
 
                         List<Expectation> currentExpectations;
                         com.fasterxml.jackson.databind.JsonNode currentNode = rootNode.get("current");
@@ -3369,7 +3386,7 @@ public class HttpState {
                             currentExpectations = requestMatchers.retrieveActiveExpectations(null);
                         } else {
                             currentExpectations = java.util.Arrays.asList(
-                                getExpectationSerializer().deserializeArray(currentNode.toString(), true));
+                                getExpectationSerializer().deserializeArray(currentNode.toString(), true, importTotal));
                         }
 
                         org.mockserver.mock.diff.BaselineDiffReport report =
@@ -8617,8 +8634,15 @@ public class HttpState {
             }
             com.fasterxml.jackson.databind.node.ArrayNode loadProblems = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
             OpenAPIExpectation[] openAPIExpectations = getOpenAPIExpectationSerializer().deserializeArray(requestBody, false);
+            // one generated-example total for every spec in this request, not one each; every spec is built
+            // before any is added, so a request that fails (for example on that total) adds nothing
+            org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal();
+            List<PreparedOpenAPIImport> preparedImports = new ArrayList<>();
+            for (OpenAPIExpectation openAPIExpectation : openAPIExpectations) {
+                preparedImports.add(prepareOpenAPI(openAPIExpectation, importTotal));
+            }
             for (int specIndex = 0; specIndex < openAPIExpectations.length; specIndex++) {
-                OpenAPIImport openAPIImport = addOpenAPI(openAPIExpectations[specIndex]);
+                OpenAPIImport openAPIImport = applyOpenAPI(preparedImports.get(specIndex));
                 upsertedExpectations.addAll(openAPIImport.expectations());
                 for (OpenAPILoadProblems.Problem problem : openAPIImport.loadProblems()) {
                     problem.writeTo(loadProblems.addObject().put("specIndex", specIndex));

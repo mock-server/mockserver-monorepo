@@ -8,9 +8,13 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.servers.Server;
 import org.apache.commons.lang3.tuple.Pair;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.openapi.OpenAPISerialiser;
+import org.mockserver.openapi.examples.BoundedExampleWriter;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
+import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
@@ -25,6 +29,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.openapi.OpenAPIConverter.isJsonContentType;
 import static org.mockserver.openapi.OpenAPIParser.buildOpenAPI;
+import static org.slf4j.event.Level.WARN;
 
 /**
  * Seeds an editable, runnable {@link LoadScenario} from an OpenAPI specification.
@@ -123,6 +128,8 @@ public class LoadScenarioFromOpenAPI {
         LoadScenario scenario = LoadScenario.loadScenario(name);
         Map<String, Schema> componentSchemas =
             openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
+        // one total for every request body of this scenario, as for an OpenAPI import
+        GenerationOptions generationOptions = GenerationOptions.forImport(null);
 
         operations.forEach((path, methodOperations) ->
             methodOperations.forEach(methodOperationPair -> {
@@ -132,7 +139,7 @@ public class LoadScenarioFromOpenAPI {
                     .withMethod(method)
                     .withPath(path);
                 applyTarget(httpRequest, effectiveTarget);
-                applyRequestBody(httpRequest, operation, componentSchemas);
+                applyRequestBody(httpRequest, operation, componentSchemas, generationOptions, mockServerLogger);
                 LoadStep step = LoadStep.loadStep(httpRequest);
                 if (isNotBlank(operation.getOperationId())) {
                     step.withName(operation.getOperationId());
@@ -203,7 +210,7 @@ public class LoadScenarioFromOpenAPI {
      * shared {@link org.mockserver.openapi.examples.ExampleBuilder}, and sets the matching
      * {@code Content-Type} header. Operations without a request body are left body-free.
      */
-    private static void applyRequestBody(HttpRequest httpRequest, Operation operation, Map<String, Schema> componentSchemas) {
+    private static void applyRequestBody(HttpRequest httpRequest, Operation operation, Map<String, Schema> componentSchemas, GenerationOptions generationOptions, MockServerLogger mockServerLogger) {
         if (operation.getRequestBody() == null || operation.getRequestBody().getContent() == null) {
             return;
         }
@@ -214,17 +221,32 @@ public class LoadScenarioFromOpenAPI {
             if (mediaType == null || mediaType.getSchema() == null) {
                 return;
             }
-            Example example = org.mockserver.openapi.examples.ExampleBuilder.fromSchema(mediaType.getSchema(), componentSchemas, null, org.mockserver.openapi.examples.ExampleBuilder.Direction.REQUEST);
-            if (example instanceof StringExample) {
-                httpRequest.withBody(((StringExample) example).getValue());
-            } else if (example != null) {
-                String body = serialise(example);
-                if (isNotBlank(body)) {
-                    if (isJsonContentType(contentType)) {
-                        httpRequest.withBody(org.mockserver.model.JsonBody.json(body));
-                    } else {
-                        httpRequest.withBody(body);
+            try {
+                Example example = org.mockserver.openapi.examples.ExampleBuilder.fromSchema(mediaType.getSchema(), componentSchemas, generationOptions, org.mockserver.openapi.examples.ExampleBuilder.Direction.REQUEST);
+                if (example instanceof StringExample) {
+                    httpRequest.withBody(GenerationOptions.keep(generationOptions, ((StringExample) example).getValue()));
+                } else if (example != null) {
+                    String body = serialise(example, generationOptions);
+                    if (isNotBlank(body)) {
+                        if (isJsonContentType(contentType)) {
+                            httpRequest.withBody(org.mockserver.model.JsonBody.json(body));
+                        } else {
+                            httpRequest.withBody(body);
+                        }
                     }
+                }
+            } catch (GeneratedExampleTooLargeException tooLarge) {
+                // over the scenario's total: fail the scenario; over this body's own limit: leave it unset
+                if (tooLarge.isImportTotalExceeded()) {
+                    throw tooLarge;
+                }
+                if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+                    mockServerLogger.logEvent(
+                        new LogEntry()
+                            .setLogLevel(WARN)
+                            .setMessageFormat("unable to generate request body for load step {}, leaving it unset because:{}")
+                            .setArguments(operation.getOperationId(), tooLarge.getMessage())
+                    );
                 }
             }
         });
@@ -235,10 +257,12 @@ public class LoadScenarioFromOpenAPI {
         return LoadProfile.constant(DEFAULT_VUS, DEFAULT_DURATION_MILLIS);
     }
 
-    private static String serialise(Example example) {
+    private static String serialise(Example example, GenerationOptions generationOptions) {
         try {
-            return OBJECT_WRITER.writeValueAsString(example);
-        } catch (Exception e) {
+            return BoundedExampleWriter.writeJson(OBJECT_WRITER, example, generationOptions);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            throw tooLarge;
+        } catch (Exception | StackOverflowError failure) {
             return "";
         }
     }

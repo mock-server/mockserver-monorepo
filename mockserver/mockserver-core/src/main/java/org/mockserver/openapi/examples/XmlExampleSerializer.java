@@ -40,19 +40,47 @@ public class XmlExampleSerializer {
 
     int depth = 0;
 
+    private final long maxBytes;
+    private final GenerationOptions options;
+
+    public XmlExampleSerializer() {
+        this(GenerationBudget.maxSerialisedCharacters(GenerationBudget.DEFAULT_MAX_CHARACTERS));
+    }
+
+    /**
+     * @param maxBytes the largest serialised document, in bytes, before {@link GeneratedExampleTooLargeException} is thrown
+     */
+    public XmlExampleSerializer(long maxBytes) {
+        this.maxBytes = maxBytes;
+        this.options = null;
+    }
+
+    /**
+     * Bounds the document by {@link GenerationOptions#maxSerialisedCharacters()} and charges it to the
+     * import total of {@code options}, if any.
+     */
+    public XmlExampleSerializer(GenerationOptions options) {
+        this.maxBytes = options != null ? options.maxSerialisedCharacters() : GenerationBudget.maxSerialisedCharacters(GenerationBudget.DEFAULT_MAX_CHARACTERS);
+        this.options = options;
+    }
+
     public String serialize(Example o) {
         XMLStreamWriter writer = null;
         try {
             XMLOutputFactory f = XMLOutputFactory.newFactory();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ByteArrayOutputStream out = new BoundedByteArrayOutputStream(maxBytes, options);
 
             writer = f.createXMLStreamWriter(out, StandardCharsets.UTF_8.name());
 
             writer.writeStartDocument("UTF-8", "1.0");
             writeTo(writer, o);
             writer.close();
-            return out.toString(StandardCharsets.UTF_8);
+            return GenerationOptions.keep(options, out.toString(StandardCharsets.UTF_8));
         } catch (XMLStreamException e) {
+            GeneratedExampleTooLargeException tooLarge = BoundedExampleWriter.tooLargeCause(e);
+            if (tooLarge != null) {
+                throw tooLarge;
+            }
             if (MOCK_SERVER_LOGGER.isEnabledForInstance(WARN)) {
                 MOCK_SERVER_LOGGER.logEvent(
                     new LogEntry()
@@ -63,6 +91,38 @@ public class XmlExampleSerializer {
                 );
             }
             return null;
+        }
+    }
+
+    // fails as soon as the document would pass its limit: element names repeat in end tags and
+    // namespace declarations repeat per element, so XML can be much larger than the generated example
+    private static final class BoundedByteArrayOutputStream extends ByteArrayOutputStream {
+        private final long maxBytes;
+        private final GenerationOptions options;
+
+        private BoundedByteArrayOutputStream(long maxBytes, GenerationOptions options) {
+            this.maxBytes = maxBytes;
+            this.options = options;
+        }
+
+        @Override
+        public synchronized void write(int b) {
+            ensureCapacity(1);
+            super.write(b);
+        }
+
+        @Override
+        public synchronized void write(byte[] b, int off, int len) {
+            ensureCapacity(len);
+            super.write(b, off, len);
+        }
+
+        private void ensureCapacity(int length) {
+            if (length > maxBytes - count) {
+                throw options != null
+                    ? options.serialisedTooLarge(maxBytes)
+                    : new GeneratedExampleTooLargeException("generated example would be too large, its serialised XML exceeds the limit of " + maxBytes + " bytes");
+            }
         }
     }
 

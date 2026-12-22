@@ -117,7 +117,8 @@ public class ExampleBuilder {
                 ? new SampleDataGenerator(generationOptions.getSeed())
                 : new SampleDataGenerator();
         }
-        return fromProperty(null, property, definitions, new ConcurrentHashMap<>(), new ConcurrentSkipListSet<>(), new StringBuilder(), generator, generationOptions, direction);
+        // a fresh budget per run bounds the generated example's size; see GenerationBudget
+        return fromProperty(null, property, definitions, new ConcurrentHashMap<>(), new ConcurrentSkipListSet<>(), new StringBuilder(), generator, GenerationOptions.forRun(generationOptions), direction);
     }
 
     public static Example fromProperty(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location) {
@@ -129,20 +130,35 @@ public class ExampleBuilder {
     }
 
     private static Example fromProperty(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location, SampleDataGenerator generator, GenerationOptions generationOptions, Direction direction) {
-        location = new StringBuilder(location);
+        if (generationOptions == null || generationOptions.getBudget() == null) {
+            generationOptions = GenerationOptions.forRun(generationOptions);
+        }
+        // extend the location in place and restore it on return: copying it per value made the heap
+        // grow with nesting depth times path length when property names are long
+        int parentLocationLength = location.length();
         if (isNotBlank(name)) {
             location.append(name).append(".");
         }
+        try {
+            return fromPropertyAtLocation(name, property, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
+        } finally {
+            location.setLength(parentLocationLength);
+        }
+    }
 
+    private static Example fromPropertyAtLocation(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location, SampleDataGenerator generator, GenerationOptions generationOptions, Direction direction) {
         if (property == null) {
             return null;
         }
+        GenerationBudget budget = generationOptions.getBudget();
+        budget.countNode();
 
         // Per-field override by leaf property name — pins a fixed value for every property with this
         // name, at any nesting depth. An author-declared schema example still wins (handled below).
-        if (generationOptions != null && property.getExample() == null && generationOptions.hasOverrideFor(name)) {
+        if (property.getExample() == null && generationOptions.hasOverrideFor(name)) {
             Example overrideExample = overrideToExample(generationOptions.getOverride(name));
             if (overrideExample != null) {
+                countStringCharacters(overrideExample, budget);
                 if (name != null) {
                     overrideExample.setName(name);
                 }
@@ -163,11 +179,14 @@ public class ExampleBuilder {
             prefix = xml.getPrefix();
             attribute = xml.getAttribute();
             wrapped = xml.getWrapped() != null ? xml.getWrapped() : false;
+            budget.countCharacters(lengthOf(name) + lengthOf(namespace) + lengthOf(prefix));
         }
 
         Example output = null;
 
         Object example = normalizeFlattenedExample(property.getExample(), property);
+        // the example as written is already in the parsed spec; only a reuse of the schema copies it
+        boolean chargeAuthorExample = example != null && budget.isRepeatUse(property);
 
         if (property.get$ref() != null) {
             String ref = property.get$ref();
@@ -186,9 +205,13 @@ public class ExampleBuilder {
             if (processedModels.containsKey(ref)) {
                 // return some sort of example
                 output = alreadyProcessedRefExample(ref, definitions, processedModels);
+                // the cached example is shared, not copied, but it is serialised again here
+                budget.chargeReferenceReuse(ref);
             } else if (definitions != null) {
                 Schema<?> model = definitions.get(ref);
                 if (model != null) {
+                    long nodesBefore = budget.getNodes();
+                    long charactersBefore = budget.getCharacters();
                     // resolve the referenced model under the CURRENT property name (the property key /
                     // array context / xml.name held in `name`), NOT the bare schema ref name. A schema
                     // component name (e.g. "Node") is not an XML element name; using it caused a recursive
@@ -197,6 +220,7 @@ public class ExampleBuilder {
                     // is keyed by the ref STRING below, so this does not affect cycle detection.
                     output = fromProperty(name, model, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
                     processedModels.put(ref, output);
+                    budget.recordReferenceCost(ref, nodesBefore, charactersBefore);
                 }
             }
         } else if (property instanceof EmailSchema emailSchema) {
@@ -251,7 +275,7 @@ public class ExampleBuilder {
                 if (defaultValue == null) {
                     // honour a pattern (regex) or time format before any generic generation, even when
                     // the realistic-values flag is off, so constrained fields produce valid example data
-                    output = constrainedStringExample(stringSchema, generator);
+                    output = constrainedStringExample(stringSchema, generator, budget);
                     if (output == null) {
                         if (generator != null) {
                             String format = stringSchema.getFormat();
@@ -264,7 +288,7 @@ public class ExampleBuilder {
                             } else if ("ipv6".equals(format)) {
                                 output = new StringExample(generator.ipv6());
                             } else {
-                                output = new StringExample(generator.stringWithConstraints(stringSchema.getMinLength(), stringSchema.getMaxLength()));
+                                output = new StringExample(generator.stringWithConstraints(stringSchema.getMinLength(), stringSchema.getMaxLength(), budget.remainingCharacters()));
                             }
                         } else {
                             output = new StringExample(SAMPLE_STRING_PROPERTY_VALUE);
@@ -418,7 +442,7 @@ public class ExampleBuilder {
         } else if (property instanceof ObjectSchema objectSchema) {
             if (example != null) {
                 try {
-                    output = Json.mapper().readValue(example.toString(), ObjectExample.class);
+                    output = Json.mapper().readValue(authorExampleJson(example, chargeAuthorExample ? budget : null), ObjectExample.class);
                 } catch (IOException e) {
                     if (MOCK_SERVER_LOGGER.isEnabledForInstance(Level.INFO)) {
                         MOCK_SERVER_LOGGER.logEvent(
@@ -439,6 +463,7 @@ public class ExampleBuilder {
                         if (excludedByDirection(inner, direction)) {
                             continue;
                         }
+                        budget.countCharacters(propertyname.length());
                         Example innerExample = fromProperty(propertyname, inner, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
                         outputExample.put(propertyname, innerExample);
                     }
@@ -449,7 +474,7 @@ public class ExampleBuilder {
         } else if (property instanceof ArraySchema arraySchema) {
             if (example != null) {
                 try {
-                    output = Json.mapper().readValue(example.toString(), ArrayExample.class);
+                    output = Json.mapper().readValue(authorExampleJson(example, chargeAuthorExample ? budget : null), ArrayExample.class);
                 } catch (IOException e) {
                     if (MOCK_SERVER_LOGGER.isEnabledForInstance(Level.INFO)) {
                         MOCK_SERVER_LOGGER.logEvent(
@@ -513,6 +538,7 @@ public class ExampleBuilder {
                             if (excludedByDirection(entry.getValue(), direction)) {
                                 continue;
                             }
+                            budget.countCharacters(entry.getKey().length());
                             Example propExample = fromProperty(entry.getKey(), entry.getValue(), definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
                             if (propExample != null) {
                                 ex.put(entry.getKey(), propExample);
@@ -561,12 +587,12 @@ public class ExampleBuilder {
             // OpenAPI 3.1 type arrays (e.g. type: [string, "null"]) — pick the first non-null type
             String primaryType = resolveOas31PrimaryType(property.getTypes());
             if (primaryType != null) {
-                output = generateExampleForType(primaryType, property, example, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
+                output = generateExampleForType(primaryType, property, example, chargeAuthorExample, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
             }
         } else if (property.getProperties() != null) {
             if (example != null) {
                 try {
-                    output = Json.mapper().readValue(example.toString(), ObjectExample.class);
+                    output = Json.mapper().readValue(authorExampleJson(example, chargeAuthorExample ? budget : null), ObjectExample.class);
                 } catch (IOException e) {
                     if (MOCK_SERVER_LOGGER.isEnabledForInstance(Level.INFO)) {
                         MOCK_SERVER_LOGGER.logEvent(
@@ -587,6 +613,7 @@ public class ExampleBuilder {
                         if (excludedByDirection(inner, direction)) {
                             continue;
                         }
+                        budget.countCharacters(propertyKey.length());
                         Example propExample = fromProperty(propertyKey, inner, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
                         ex.put(propertyKey, propExample);
                     }
@@ -625,6 +652,7 @@ public class ExampleBuilder {
                         }
 
                         if (on != null && !on.keySet().contains(key)) {
+                            budget.countCharacters(key.length());
                             on.put(key, innerExample);
                         }
                     }
@@ -648,7 +676,33 @@ public class ExampleBuilder {
             output.setPrefix(prefix);
             output.setWrapped(wrapped);
         }
+        // a $ref or composed schema passes through a value already charged where it was generated
+        if (property.get$ref() == null && !(property instanceof ComposedSchema) && (example == null || chargeAuthorExample)) {
+            countStringCharacters(output, budget);
+        }
         return output;
+    }
+
+    private static int lengthOf(String value) {
+        return value != null ? value.length() : 0;
+    }
+
+    private static void countStringCharacters(Example example, GenerationBudget budget) {
+        if (example instanceof StringExample stringExample && stringExample.getValue() != null) {
+            budget.countCharacters(stringExample.getValue().length());
+        }
+    }
+
+    /**
+     * @return the JSON of an author-declared object or array example, charged before it is parsed to
+     * {@code budget}, when that is not {@code null} (a repeat use of the schema)
+     */
+    private static String authorExampleJson(Object example, GenerationBudget budget) {
+        String json = example.toString();
+        if (budget != null) {
+            budget.countCharacters(json.length());
+        }
+        return json;
     }
 
     public static Example alreadyProcessedRefExample(String name, Map<String, Schema> definitions, Map<String, Example> processedModels) {
@@ -771,6 +825,7 @@ public class ExampleBuilder {
         }
         Example inner = fromProperty(null, chosenSchema, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
         if (inner instanceof ObjectExample objectExample && discriminatorValue != null) {
+            generationOptions.getBudget().countCharacters(propertyName.length() + discriminatorValue.length());
             objectExample.put(propertyName, new StringExample(discriminatorValue));
         }
         return inner;
@@ -944,13 +999,13 @@ public class ExampleBuilder {
      * A {@code pattern} takes priority over a recognised string {@code format} (uri/hostname/ipv4/ipv6):
      * a pattern is the more specific constraint and a format-shaped value may not satisfy it.
      */
-    private static StringExample constrainedStringExample(Schema<?> property, SampleDataGenerator generator) {
+    private static StringExample constrainedStringExample(Schema<?> property, SampleDataGenerator generator, GenerationBudget budget) {
         // reuse the shared deterministic generator when the realistic-values flag is off, rather than
         // allocating a Faker per field
         SampleDataGenerator effectiveGenerator = generator != null ? generator : STATIC_GENERATOR;
         String pattern = property.getPattern();
         if (isNotBlank(pattern)) {
-            String generated = effectiveGenerator.regexify(pattern);
+            String generated = effectiveGenerator.regexify(pattern, budget.remainingCharacters());
             if (generated != null) {
                 return new StringExample(generated);
             }
@@ -1015,6 +1070,7 @@ public class ExampleBuilder {
         String type,
         Schema<?> property,
         Object example,
+        boolean chargeAuthorExample,
         Map<String, Schema> definitions,
         Map<String, Example> processedModels,
         Set<String> modelsStartedProcessing,
@@ -1023,6 +1079,7 @@ public class ExampleBuilder {
         GenerationOptions generationOptions,
         Direction direction
     ) {
+        GenerationBudget budget = generationOptions.getBudget();
         return switch (type) {
             case "string" -> {
                 if (example != null) {
@@ -1038,7 +1095,7 @@ public class ExampleBuilder {
                 }
                 // pattern (and the time format) take priority over a recognised format — but after an
                 // explicit default/enum — matching the typed StringSchema branch's priority order
-                StringExample patternOrTime = constrainedStringExample(property, generator);
+                StringExample patternOrTime = constrainedStringExample(property, generator, budget);
                 if (patternOrTime != null) {
                     yield patternOrTime;
                 }
@@ -1059,7 +1116,7 @@ public class ExampleBuilder {
                     yield new StringExample(generator != null ? generator.password() : SAMPLE_STRING_PROPERTY_VALUE);
                 } else {
                     // default/enum/pattern/time already handled above
-                    yield new StringExample(generator != null ? generator.stringWithConstraints(property.getMinLength(), property.getMaxLength()) : SAMPLE_STRING_PROPERTY_VALUE);
+                    yield new StringExample(generator != null ? generator.stringWithConstraints(property.getMinLength(), property.getMaxLength(), budget.remainingCharacters()) : SAMPLE_STRING_PROPERTY_VALUE);
                 }
             }
             case "integer" -> {
@@ -1122,7 +1179,7 @@ public class ExampleBuilder {
             case "object" -> {
                 if (example != null) {
                     try {
-                        yield Json.mapper().readValue(example.toString(), ObjectExample.class);
+                        yield Json.mapper().readValue(authorExampleJson(example, chargeAuthorExample ? budget : null), ObjectExample.class);
                     } catch (IOException e) {
                         if (MOCK_SERVER_LOGGER.isEnabledForInstance(Level.INFO)) {
                             MOCK_SERVER_LOGGER.logEvent(
@@ -1141,6 +1198,7 @@ public class ExampleBuilder {
                         if (excludedByDirection(entry.getValue(), direction)) {
                             continue;
                         }
+                        budget.countCharacters(entry.getKey().length());
                         Example innerExample = fromProperty(entry.getKey(), entry.getValue(), definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
                         objectEx.put(entry.getKey(), innerExample);
                     }
@@ -1150,7 +1208,7 @@ public class ExampleBuilder {
             case "array" -> {
                 if (example != null) {
                     try {
-                        yield Json.mapper().readValue(example.toString(), ArrayExample.class);
+                        yield Json.mapper().readValue(authorExampleJson(example, chargeAuthorExample ? budget : null), ArrayExample.class);
                     } catch (IOException e) {
                         if (MOCK_SERVER_LOGGER.isEnabledForInstance(Level.INFO)) {
                             MOCK_SERVER_LOGGER.logEvent(

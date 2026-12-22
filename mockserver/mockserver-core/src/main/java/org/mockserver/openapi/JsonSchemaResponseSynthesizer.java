@@ -8,15 +8,16 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Schema;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.openapi.examples.BoundedExampleWriter;
 import org.mockserver.openapi.examples.ExampleBuilder;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
+import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
 
-import java.io.IOException;
-import java.io.Writer;
 import java.util.Map;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
@@ -87,8 +88,8 @@ public class JsonSchemaResponseSynthesizer {
 
     /**
      * As {@link #synthesizeResponse(String, GenerationOptions)}, but serialization stops once the body
-     * passes {@code maxChars}, failing with a {@link JsonSchemaResponseSynthesisException} caused by a
-     * {@link ResponseTooLargeException}.
+     * passes {@code maxChars} (or the generation budget's serialised limit, if smaller), failing with a
+     * {@link JsonSchemaResponseSynthesisException} caused by a {@link GeneratedExampleTooLargeException}.
      */
     public String synthesizeResponse(String jsonSchema, GenerationOptions generationOptions, int maxChars) {
         if (!isNotBlank(jsonSchema)) {
@@ -107,66 +108,16 @@ public class JsonSchemaResponseSynthesizer {
             if (example == null) {
                 return null;
             }
-            BoundedWriter writer = new BoundedWriter(maxChars);
-            EXAMPLE_WRITER.writeValue(writer, example instanceof StringExample stringExample ? stringExample.getValue() : example);
-            return writer.toString();
-        } catch (Exception | StackOverflowError throwable) {
-            throw new JsonSchemaResponseSynthesisException("unable to generate a schema-valid response from the supplied JSON schema", throwable);
-        }
-    }
-
-    /** Signals that a synthesized body passed the {@code maxChars} it was given. */
-    public static final class ResponseTooLargeException extends IOException {
-        private static final long serialVersionUID = 1L;
-
-        private ResponseTooLargeException(int maxChars) {
-            super("the generated response is longer than " + maxChars + " characters");
-        }
-    }
-
-    private static final class BoundedWriter extends Writer {
-        private final StringBuilder buffer = new StringBuilder();
-        private final int maxChars;
-
-        private BoundedWriter(int maxChars) {
-            this.maxChars = maxChars;
-        }
-
-        @Override
-        public void write(char[] chars, int offset, int length) throws IOException {
-            reserve(length);
-            buffer.append(chars, offset, length);
-        }
-
-        @Override
-        public void write(String text, int offset, int length) throws IOException {
-            reserve(length);
-            buffer.append(text, offset, offset + length);
-        }
-
-        @Override
-        public void write(int character) throws IOException {
-            reserve(1);
-            buffer.append((char) character);
-        }
-
-        private void reserve(int length) throws IOException {
-            if (length > maxChars - buffer.length()) {
-                throw new ResponseTooLargeException(maxChars);
-            }
-        }
-
-        @Override
-        public void flush() {
-        }
-
-        @Override
-        public void close() {
-        }
-
-        @Override
-        public String toString() {
-            return buffer.toString();
+            long maxSerialisedCharacters = Math.min(maxChars, generationOptions == null
+                ? GenerationBudget.maxSerialisedCharacters(GenerationBudget.DEFAULT_MAX_CHARACTERS)
+                : generationOptions.maxSerialisedCharacters());
+            Object value = example instanceof StringExample stringExample ? stringExample.getValue() : example;
+            return BoundedExampleWriter.writeJson(EXAMPLE_WRITER, value, maxSerialisedCharacters);
+        } catch (GeneratedExampleTooLargeException tooLarge) {
+            throw new JsonSchemaResponseSynthesisException("the response generated from the supplied JSON schema would be too large", tooLarge);
+        } catch (Exception | StackOverflowError failure) {
+            // not Throwable: an OutOfMemoryError (or any other Error) must propagate, not become a schema problem
+            throw new JsonSchemaResponseSynthesisException("unable to generate a schema-valid response from the supplied JSON schema", failure);
         }
     }
 
