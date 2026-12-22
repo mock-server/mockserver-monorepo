@@ -15,6 +15,7 @@ import org.mockserver.scheduler.Scheduler;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -175,5 +176,50 @@ public class HttpStateLlmGenerateOutputSchemaTest {
                 + "\\\"p\\\":{\\\"type\\\":\\\"string\\\",\\\"pattern\\\":\\\"^([a-z]{1,100}){200}$\\\"}},\\\"required\\\":[\\\"answer\\\",\\\"p\\\"]}"),
             containsString("its patterns take too long to check"));
         assertThat(httpState.firstMatchingExpectation(request("/v1/chat/completions")), is(nullValue()));
+    }
+
+    private static String slowPatternSchema(int maxRepeat) {
+        return "{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"answer\\\":{\\\"type\\\":\\\"string\\\"},"
+            + "\\\"p\\\":{\\\"type\\\":\\\"string\\\",\\\"pattern\\\":\\\"^([a-z]{1," + maxRepeat + "}){200}$\\\"}},\\\"required\\\":[\\\"answer\\\",\\\"p\\\"]}";
+    }
+
+    private static String generatingEntry(String outputSchemaJsonString) {
+        return "{\"httpRequest\":{\"path\":\"/v1/chat/completions\"},\"httpLlmResponse\":{\"provider\":\"OPENAI\",\"completion\":{"
+            + "\"outputSchema\":\"" + outputSchemaJsonString + "\",\"generate\":{\"outputTokens\":{\"median\":20}}}}}";
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldShareOneTemplateBuildBudgetAcrossARequest() {
+        StringBuilder body = new StringBuilder("[");
+        for (int i = 0; i < 40; i++) {
+            body.append(i == 0 ? "" : ",").append(generatingEntry(slowPatternSchema(100)))
+                .append(",").append(generatingEntry(slowPatternSchema(101 + i)));
+        }
+        body.append("]");
+        long started = System.nanoTime();
+
+        String message = assertThrows(IllegalArgumentException.class, () -> httpState.handle(
+            request("/mockserver/expectation").withMethod("PUT").withBody(body.toString()), new CapturingResponseWriter(), false)).getMessage();
+
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        assertThat("took " + elapsedMillis + " ms", elapsedMillis < 4_000, is(true));
+        assertThat(message, containsString("its patterns take too long to check"));
+        assertThat(message, containsString("for building outputSchema templates in one request or batch ran out"));
+        assertThat(httpState.firstMatchingExpectation(request("/v1/chat/completions")), is(nullValue()));
+    }
+
+    @Test
+    public void shouldCountTheTemplateTowardsTheExpectationsHeapEstimate() {
+        String schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\",\"minLength\":590000,\"maxLength\":590000}},"
+            + "\"required\":[\"answer\"]}";
+        Expectation without = generating(ANSWER_SCHEMA.replace("\\", ""));
+        Expectation with = generating(schema);
+
+        httpState.add(without);
+        httpState.add(with);
+
+        long template = with.getHttpLlmResponse().getCompletion().structuredOutputTemplate().estimatedHeapSize();
+        assertThat("template " + template, template > 2 * 590_000, is(true));
+        assertThat("with " + with.estimatedHeapSize() + " without " + without.estimatedHeapSize(), with.estimatedHeapSize() - without.estimatedHeapSize() > 1_000_000, is(true));
     }
 }

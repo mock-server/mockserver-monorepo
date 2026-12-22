@@ -838,7 +838,13 @@ data: [DONE]</code></pre>
     <span class="inline_code">$schema</span>, if given, must be a standard meta-schema such as
     <span class="inline_code">https://json-schema.org/draft/2020-12/schema</span>. An expectation whose
     schema breaks these rules, or has no string field that can carry generated text, is rejected when it is created,
-    with a message naming the reason.
+    with a message naming the reason. A schema is also rejected when a document generated from it could exceed
+    10,000 JSON nodes or 600,000 characters, when it has more than 32 string fields, or when its regular expressions
+    take more than 250 ms to check against one generated document (2 seconds for the whole schema). All the
+    <span class="inline_code">outputSchema</span> expectations in one request or expectation file share 2 seconds of
+    checking time; any left unchecked when it runs out are rejected. When expectations are loaded from an
+    initializer class or an extension, one rejected schema fails the whole set (an extension then fails to start),
+    while an expectation initializer JSON file skips only the rejected entry.
     Chaos injection still takes priority: when a chaos profile fires, the error response replaces the generated
     content. Because the reported token counts come from MockServer's approximate token counter (within about
     &plusmn;15% of a real tokenizer on ordinary English prose), they are internally consistent and close to &mdash;

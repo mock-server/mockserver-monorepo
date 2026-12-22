@@ -8,6 +8,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.llm.IsolationSource;
 import org.mockserver.llm.LlmCompletionGenerator;
 import org.mockserver.llm.LlmScenarioNames;
+import org.mockserver.llm.StructuredOutputTemplate;
 import org.mockserver.matchers.HttpRequestMatcher;
 import org.mockserver.matchers.HttpRequestPropertiesMatcher;
 import org.mockserver.matchers.LlmConversationMatcher;
@@ -454,7 +455,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         Expectation upsertedExpectation = null;
         if (expectation != null) {
             validateRespondBeforeBody(expectation);
-            prepareStructuredOutput(expectation);
+            StructuredOutputTemplate.withBuildBudget(() -> prepareStructuredOutput(expectation));
             final String expectationId = expectation.getId();
             // CONCURRENCY (issue #2579): register this id as an in-flight add BEFORE any
             // node-local mutation, and deregister it in the finally below only AFTER the
@@ -595,10 +596,11 @@ public class RequestMatchers extends MockServerMatcherNotifier {
      * Builds the structured-output template of an LLM expectation that has none yet: one built in
      * Java rather than deserialized, from an initializer class, an extension or a client in the same JVM.
      */
-    private void prepareStructuredOutput(Expectation expectation) {
+    private Expectation prepareStructuredOutput(Expectation expectation) {
         if (expectation.getHttpLlmResponse() != null) {
             LlmCompletionGenerator.prepareStructuredOutput(expectation.getHttpLlmResponse().getCompletion(), configuration);
         }
+        return expectation;
     }
 
     private void update(Expectation[] expectations, Cause cause, Origin origin) {
@@ -616,7 +618,11 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                 }
             }
             distinct.values().forEach(this::validateRespondBeforeBody);
-            distinct.values().forEach(this::prepareStructuredOutput);
+            // fails the whole batch on the first unusable outputSchema, before anything changes
+            StructuredOutputTemplate.withBuildBudget(() -> {
+                distinct.values().forEach(this::prepareStructuredOutput);
+                return null;
+            });
             // CONCURRENCY (issue #2579): register every id in-flight BEFORE any node-local
             // mutation; deregister in the finally AFTER the backend writes return, so a
             // concurrent eviction trim treats them as protected (see trimEvictedFromBackend()).

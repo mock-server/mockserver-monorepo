@@ -726,6 +726,10 @@ public class Expectation extends ObjectWithJsonToString {
             if (metadata != null) {
                 size += metadataJsonLength() * METADATA_EXPANSION;
             }
+            if (httpLlmResponse != null && httpLlmResponse.getCompletion() != null
+                && httpLlmResponse.getCompletion().structuredOutputTemplate() != null) {
+                size += httpLlmResponse.getCompletion().structuredOutputTemplate().estimatedHeapSize();
+            }
             estimatedHeapSize = size;
         }
         return estimatedHeapSize;

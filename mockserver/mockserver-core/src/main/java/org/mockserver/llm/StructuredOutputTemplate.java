@@ -20,6 +20,7 @@ import com.networknt.schema.SpecificationVersion;
 import com.networknt.schema.path.PathType;
 import com.networknt.schema.regex.RegularExpression;
 import com.networknt.schema.regex.RegularExpressions;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
@@ -42,6 +43,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -71,7 +73,13 @@ public final class StructuredOutputTemplate {
     private static final String PREFIX = "completion.generate cannot use its outputSchema: ";
     static final long VALIDATION_MILLIS = 250;
     static final long BUILD_MILLIS = 2_000;
-    private static final ThreadLocal<Long> BUILD_DEADLINE = new ThreadLocal<>();
+    static final long REQUEST_MILLIS = 2_000;
+    private static final int MAX_ERROR_CHARS = 500;
+    private static final long TOO_SLOW_CACHE_MILLIS = TimeUnit.MINUTES.toMillis(1);
+    // heap per skeleton node beyond its text, a rough JsonNode object and container-slot cost
+    private static final long BYTES_PER_NODE = 48;
+    private static final ThreadLocal<long[]> REQUEST_DEADLINE = new ThreadLocal<>();
+    private static final ThreadLocal<BuildClock> BUILD_CLOCK = new ThreadLocal<>();
     private static final ThreadLocal<PatternBudget> PATTERN_BUDGET = new ThreadLocal<>();
 
     private static final ObjectMapper STRICT = JsonMapper.builder()
@@ -80,7 +88,8 @@ public final class StructuredOutputTemplate {
         .build();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final MockServerLogger LOGGER = new MockServerLogger(StructuredOutputTemplate.class);
-    private static final LRUCache<String, Built> CACHE = new LRUCache<>(LOGGER, 64, TimeUnit.HOURS.toMillis(1));
+    private static final long CACHE_MILLIS = TimeUnit.HOURS.toMillis(1);
+    private static final LRUCache<String, Built> CACHE = new LRUCache<>(LOGGER, 64, CACHE_MILLIS);
 
     private static final Set<String> META_SCHEMAS = jsonSchemaOrg("draft-04/schema", "draft-06/schema", "draft-07/schema",
         "draft/2019-09/schema", "draft/2020-12/schema");
@@ -128,6 +137,7 @@ public final class StructuredOutputTemplate {
     private final int minChars;
     private final int maxChars;
     private final int overheadTokens;
+    private volatile long estimatedHeapSize = -1;
 
     private StructuredOutputTemplate(JsonNode skeleton, JsonPointer paddedField, int minChars, int maxChars) {
         this.skeleton = skeleton;
@@ -140,10 +150,37 @@ public final class StructuredOutputTemplate {
     private static final class Built {
         private final StructuredOutputTemplate template;
         private final String error;
+        private final long cacheMillis;
 
-        private Built(StructuredOutputTemplate template, String error) {
+        private Built(StructuredOutputTemplate template, String error, long cacheMillis) {
             this.template = template;
             this.error = error;
+            this.cacheMillis = cacheMillis;
+        }
+    }
+
+    /** The heap this template retains: its skeleton's text, as UTF-16, plus a per-node overhead. */
+    public long estimatedHeapSize() {
+        if (estimatedHeapSize < 0) {
+            estimatedHeapSize = 2L * skeleton.toString().length() + BYTES_PER_NODE * countNodes(skeleton, Integer.MAX_VALUE);
+        }
+        return estimatedHeapSize;
+    }
+
+    /**
+     * Runs {@code work} with one budget of {@link #REQUEST_MILLIS} for every template it builds, so a
+     * request or batch with many outputSchema expectations cannot spend longer building them. A
+     * nested call shares the outer budget.
+     */
+    public static <T> T withBuildBudget(Supplier<T> work) {
+        if (REQUEST_DEADLINE.get() != null) {
+            return work.get();
+        }
+        REQUEST_DEADLINE.set(new long[]{System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(REQUEST_MILLIS)});
+        try {
+            return work.get();
+        } finally {
+            REQUEST_DEADLINE.remove();
         }
     }
 
@@ -162,11 +199,17 @@ public final class StructuredOutputTemplate {
         // built outside the cache's lock, so a slow build never blocks another lookup
         Built built = CACHE.get(schema);
         if (built == null) {
-            built = build(schema, configuration);
-            if (built.error != null) {
-                throw new IllegalArgumentException(PREFIX + built.error);
+            long[] requestDeadline = REQUEST_DEADLINE.get();
+            if (requestDeadline != null && System.nanoTime() - requestDeadline[0] > 0) {
+                throw new IllegalArgumentException(PREFIX + new TimeLimitException(false).getMessage());
             }
-            CACHE.put(schema, built);
+            built = build(schema, configuration, requestDeadline);
+            if (built.cacheMillis > 0) {
+                CACHE.put(schema, built, built.cacheMillis);
+            }
+        }
+        if (built.error != null) {
+            throw new IllegalArgumentException(PREFIX + built.error);
         }
         return built.template;
     }
@@ -183,16 +226,34 @@ public final class StructuredOutputTemplate {
         }
     }
 
-    /** A schema whose patterns did not finish matching within their time limit. */
-    private static final class PatternsTooSlowException extends IllegalArgumentException {
-        private PatternsTooSlowException() {
-            super("its patterns take too long to check (over " + VALIDATION_MILLIS + " ms for a document, or "
-                + BUILD_MILLIS + " ms in all)");
+    /**
+     * Regex matching passed a time limit: the schema's own ({@code perSchema}), which is cached for a
+     * while so identical copies cost one build, or the request's, which is not.
+     */
+    private static final class TimeLimitException extends IllegalArgumentException {
+        private final boolean perSchema;
+
+        private TimeLimitException(boolean perSchema) {
+            super(perSchema
+                ? "its patterns take too long to check (over " + VALIDATION_MILLIS + " ms of matching for a document, or "
+                    + BUILD_MILLIS + " ms for the schema)"
+                : "the " + REQUEST_MILLIS + " ms for building outputSchema templates in one request or batch ran out");
+            this.perSchema = perSchema;
         }
     }
 
-    private static Built build(String schema, Configuration configuration) {
-        BUILD_DEADLINE.set(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BUILD_MILLIS));
+    /** Regex matching time spent during one build, and the request's deadline when there is one. */
+    private static final class BuildClock {
+        private final long[] requestDeadline;
+        private long matchingNanos;
+
+        private BuildClock(long[] requestDeadline) {
+            this.requestDeadline = requestDeadline;
+        }
+    }
+
+    private static Built build(String schema, Configuration configuration, long[] requestDeadline) {
+        BUILD_CLOCK.set(new BuildClock(requestDeadline));
         try {
             JsonNode root = parseStrictly(schema);
             checkSelfContained(root, isDraft4(root), false, false, root);
@@ -204,9 +265,9 @@ public final class StructuredOutputTemplate {
                 throw new IllegalArgumentException("it is not a valid JSON Schema: " + e.getMessage());
             }
             try {
-                return new Built(templateFrom(inlined, inlined, validator, configuration), null);
+                return new Built(templateFrom(inlined, inlined, validator, configuration), null, CACHE_MILLIS);
             } catch (IllegalArgumentException first) {
-                if (first instanceof PatternsTooSlowException) {
+                if (first instanceof TimeLimitException) {
                     throw first;
                 }
                 // the synthesizer gives up on some anyOf/oneOf/not/if shapes; the full schema still
@@ -216,17 +277,19 @@ public final class StructuredOutputTemplate {
                     throw first;
                 }
                 try {
-                    return new Built(templateFrom(inlined, simplified, validator, configuration), null);
+                    return new Built(templateFrom(inlined, simplified, validator, configuration), null, CACHE_MILLIS);
                 } catch (IllegalArgumentException second) {
                     throw first instanceof NoSkeletonException ? second : first;
                 }
             }
+        } catch (TimeLimitException e) {
+            return new Built(null, e.getMessage(), e.perSchema ? TOO_SLOW_CACHE_MILLIS : 0);
         } catch (IllegalArgumentException e) {
-            return new Built(null, e.getMessage());
+            return new Built(null, e.getMessage(), 0);
         } catch (Exception | StackOverflowError e) {
-            return new Built(null, "no schema-valid document could be generated from it");
+            return new Built(null, "no schema-valid document could be generated from it", 0);
         } finally {
-            BUILD_DEADLINE.remove();
+            BUILD_CLOCK.remove();
         }
     }
 
@@ -321,22 +384,20 @@ public final class StructuredOutputTemplate {
     /**
      * The errors validating {@code json} against {@code validator}, or null when it is valid.
      *
-     * @throws PatternsTooSlowException when its patterns pass {@link #VALIDATION_MILLIS} or the build's deadline
+     * @throws TimeLimitException when matching its patterns passes {@link #VALIDATION_MILLIS}, the
+     *                            build's {@link #BUILD_MILLIS} or the request's deadline
      */
     static String validationErrors(Schema validator, String json) {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(VALIDATION_MILLIS);
-        Long buildDeadline = BUILD_DEADLINE.get();
-        if (buildDeadline != null && buildDeadline - deadline < 0) {
-            deadline = buildDeadline;
-        }
-        PatternBudget budget = new PatternBudget(deadline);
+        BuildClock build = BUILD_CLOCK.get();
+        PatternBudget budget = new PatternBudget(build != null ? build : new BuildClock(null));
         PATTERN_BUDGET.set(budget);
         String result;
         try {
             List<Error> errors = validator.validate(json, InputFormat.JSON);
             List<String> messages = new ArrayList<>();
             errors.forEach(error -> messages.add(String.valueOf(error)));
-            result = messages.isEmpty() ? null : String.join("; ", messages);
+            // an error quotes the pattern it failed, which can be long, and ends up in rejection messages and logs
+            result = messages.isEmpty() ? null : StringUtils.abbreviate(String.join("; ", messages), MAX_ERROR_CHARS);
         } catch (RuntimeException e) {
             result = e.getClass().getSimpleName() + ": " + e.getMessage();
         } finally {
@@ -344,7 +405,7 @@ public final class StructuredOutputTemplate {
         }
         // the validator reports a failed pattern match as an ordinary error, so the budget says why
         if (budget.expired) {
-            throw new PatternsTooSlowException();
+            throw new TimeLimitException(!budget.requestSpent);
         }
         return result;
     }
@@ -354,22 +415,51 @@ public final class StructuredOutputTemplate {
         Pattern pattern = Pattern.compile(RegularExpressions.replaceLongformCharacterProperties(RegularExpressions.replaceDollarAnchors(regex)));
         return input -> {
             PatternBudget budget = PATTERN_BUDGET.get();
-            return pattern.matcher(budget == null ? input : new BudgetedSequence(input, budget)).find();
+            if (budget == null) {
+                return pattern.matcher(input).find();
+            }
+            budget.matchStarted = System.nanoTime();
+            try {
+                return pattern.matcher(new BudgetedSequence(input, budget)).find();
+            } finally {
+                budget.matchEnded();
+            }
         };
     }
 
+    /** Counts only the time spent matching, so parsing, synthesis or a cold JVM do not use the limits up. */
     private static final class PatternBudget {
-        private final long deadline;
+        private static final long DOCUMENT_NANOS = TimeUnit.MILLISECONDS.toNanos(VALIDATION_MILLIS);
+        private static final long BUILD_NANOS = TimeUnit.MILLISECONDS.toNanos(BUILD_MILLIS);
+        private final BuildClock build;
+        private long documentNanos;
+        private long matchStarted;
         private boolean expired;
+        private boolean requestSpent;
         private int reads;
 
-        private PatternBudget(long deadline) {
-            this.deadline = deadline;
+        private PatternBudget(BuildClock build) {
+            this.build = build;
+        }
+
+        private void matchEnded() {
+            long elapsed = System.nanoTime() - matchStarted;
+            documentNanos += elapsed;
+            build.matchingNanos += elapsed;
         }
 
         private void charge() {
-            if (expired || ((++reads & 0xFF) == 0 && System.nanoTime() - deadline > 0)) {
-                expired = true;
+            if (!expired && (++reads & 0xFF) == 0) {
+                long now = System.nanoTime();
+                long inMatch = now - matchStarted;
+                if (documentNanos + inMatch > DOCUMENT_NANOS || build.matchingNanos + inMatch > BUILD_NANOS) {
+                    expired = true;
+                } else if (build.requestDeadline != null && now - build.requestDeadline[0] > 0) {
+                    expired = true;
+                    requestSpent = true;
+                }
+            }
+            if (expired) {
                 throw new PatternTimeoutException();
             }
         }

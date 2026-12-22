@@ -376,4 +376,16 @@ public class StructuredOutputTemplateSelfContainedTest {
             containsString("its patterns take too long to check"));
         assertThat(System.nanoTime() - started < TimeUnit.MILLISECONDS.toNanos(StructuredOutputTemplate.BUILD_MILLIS + 2_000), is(true));
     }
+
+    @Test(timeout = 10_000)
+    public void shouldRememberAPatternThatTakesTooLongToCheck() {
+        String schema = withField("{\"type\":\"string\",\"pattern\":\"^([a-z]{1,100}){200}$\"}");
+        String first = rejection(schema);
+        long started = System.nanoTime();
+
+        String second = assertThrows(IllegalArgumentException.class, () -> StructuredOutputTemplate.forSchema(schema, null)).getMessage();
+
+        assertThat(second, is(first));
+        assertThat(System.nanoTime() - started < TimeUnit.MILLISECONDS.toNanos(100), is(true));
+    }
 }
