@@ -154,6 +154,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "lint": "eslint",
     "typecheck": "tsc && tsc -p test/exports/tsconfig.node16.json && tsc -p test/exports/tsconfig.bundler.json && tsc -p ../mockserver-node/test/typescript/tsconfig.node16.json && tsc -p ../mockserver-node/test/typescript/tsconfig.bundler.json",
     "pretest": "npm run typecheck",
     "test": "node test/run_with_local_server.js",
@@ -166,7 +167,7 @@
     "@playwright/test": "^1.60.0",
     "@types/node": "~26.6.1",
     "c8": "~12.0.0",
-    "grunt-contrib-jshint": "~3.2.0",
+    "eslint": "~10.17.0",
     "grunt-exec": "~3.0.0",
     "js-yaml": "^5.5.0",
     "mockserver-node": "9.4.1",
@@ -195,10 +196,6 @@
     "test-exclude": {
       "glob": "^14.0.3",
       "minimatch": "^11.0.10"
-    },
-    "jshint": {
-      "lodash": "^4.18.1",
-      "minimatch": "^3.1.5"
     }
   }
 }

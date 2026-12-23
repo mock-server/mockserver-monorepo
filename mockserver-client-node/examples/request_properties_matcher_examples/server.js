@@ -524,7 +524,7 @@ function matchRequestByEitherOrOptionalHeader() {
     );
 }
 
-function matchRequestByEitherOrOptionalHeader() {
+function matchRequestByEitherOrOptionalHeaderWithIdAndPriority() {
     var mockServerClient = require('mockserver-client').mockServerClient;
     mockServerClient("localhost", 1080).mockAnyResponse({
         "id": "2c4f2747-bf8f-42dc-8c82-99f497884cfa",

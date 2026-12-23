@@ -408,6 +408,10 @@ var mockServerClient;
      */
     mockServerClient = function (host, port, contextPath, tls, caCertPemFilePath, options) {
 
+        // The client object, assigned near the end of this function; declared
+        // up front because the methods below return it.
+        var _this;
+
         var runningInNode = function () {
             return (typeof require !== 'undefined') && require('browser-or-node').isNode;
         };
@@ -3800,8 +3804,7 @@ var mockServerClient;
             return builder;
         };
 
-        /* jshint -W003 */
-        var _this = {
+        _this = {
             openAPIExpectation: openAPIExpectation,
             mockAnyResponse: mockAnyResponse,
             mockWithLLM: mockWithLLM,

@@ -12,26 +12,8 @@ module.exports = function (grunt) {
 
     grunt.initConfig({
         exec: {
-            stop_existing_mockservers: '../scripts/stop_MockServer.sh'
-        },
-        jshint: {
-            all: [
-                'Gruntfile.js',
-                'tasks/*.js',
-                'downloadBinary.js',
-                'bin/mockserver.js',
-                'test/downloadBinary_test.js',
-                'test/downloadJar_test.js',
-                'test/esModuleImport_test.js',
-                'test/packageContents.js',
-                'test/packageContents_test.js',
-                'test/grunt/started/*_test.js',
-                'test/grunt/stopped/*_test.js',
-                'test/grunt/failure/*_test.js'
-            ],
-            options: {
-                jshintrc: '.jshintrc'
-            }
+            stop_existing_mockservers: '../scripts/stop_MockServer.sh',
+            lint: 'npm run lint'
         },
         start_mockserver: {
             options: {
@@ -79,7 +61,6 @@ module.exports = function (grunt) {
     grunt.loadTasks('tasks');
 
     grunt.loadNpmTasks('grunt-exec');
-    grunt.loadNpmTasks('grunt-contrib-jshint');
 
-    grunt.registerTask('default', ['jshint']);
+    grunt.registerTask('default', ['exec:lint']);
 };

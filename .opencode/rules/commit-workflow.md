@@ -131,8 +131,8 @@ A **regression** (a recorded `.result` flips from its expected verdict), a malfo
 1. Identify affected package from file path (`mockserver-ui/`, `mockserver-client-node/`, or `mockserver-node/`)
 2. Run validation for the affected package:
    - `mockserver-ui/`: `cd mockserver-ui && npm ci && npm run lint && npm run typecheck && npm test`
-   - `mockserver-client-node/`: `cd mockserver-client-node && npm ci && npx grunt jshint && npx grunt ts`
-   - `mockserver-node/`: `cd mockserver-node && npm ci && npx grunt jshint`
+   - `mockserver-client-node/`: `cd mockserver-client-node && npm ci && npm run lint && npx grunt ts`
+   - `mockserver-node/`: `cd mockserver-node && npm ci && npm run lint`
 3. If tests or lint fail, fix before committing
 
 ### Python changes (`python`)

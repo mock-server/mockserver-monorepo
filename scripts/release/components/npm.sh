@@ -157,10 +157,9 @@ publish_one() {
       # which would require Java in this node container (we do not, and
       # do not need to, install Java here).
       if [ "$PKG_DIR" = "mockserver-node" ]; then
-        npx grunt deleted_jars download_jar jshint
-      else
-        npx grunt jshint
+        npx grunt deleted_jars download_jar
       fi
+      npm run lint
     '
 
   if is_dry_run; then

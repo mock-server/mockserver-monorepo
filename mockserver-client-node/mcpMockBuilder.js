@@ -391,7 +391,7 @@
 
         // Forward declaration: the nested builders' .and() returns the root
         // builder, which is defined below.  Declared up front so the reference
-        // resolves cleanly (and satisfies jshint's latedef).
+        // resolves cleanly (and satisfies ESLint's no-use-before-define).
         var rootApi;
 
         var toolBuilder = function (name) {

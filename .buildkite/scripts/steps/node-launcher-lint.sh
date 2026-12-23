@@ -7,4 +7,4 @@ exec "$SCRIPT_DIR/../run-in-docker.sh" \
   -i node:22 \
   -w /build/mockserver-node \
   --cache npm \
-  -- bash -c 'npm ci && npx grunt jshint'
+  -- bash -c 'npm ci && npm run lint'

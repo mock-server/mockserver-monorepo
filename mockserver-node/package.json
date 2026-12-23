@@ -25,7 +25,7 @@
     "node": ">= 14.17.0"
   },
   "scripts": {
-    "lint": "grunt jshint",
+    "lint": "eslint",
     "test": "node --test 'test/**/*_test.js'"
   },
   "files": [
@@ -84,9 +84,9 @@
     "./package.json": "./package.json"
   },
   "devDependencies": {
+    "eslint": "~10.17.0",
     "glob": "~14.0.3",
     "grunt": "~1.6.2",
-    "grunt-contrib-jshint": "~3.2.0",
     "grunt-exec": "~3.0.0"
   },
   "keywords": [
@@ -106,10 +106,6 @@
   },
   "overrides": {
     "uuid": "^11.1.1",
-    "js-yaml": "^4.3.2",
-    "jshint": {
-      "lodash": "^4.18.1",
-      "minimatch": "^3.1.5"
-    }
+    "js-yaml": "^4.3.2"
   }
 }
