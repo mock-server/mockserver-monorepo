@@ -1445,6 +1445,24 @@ curl_close($ch);</code></pre>
 }</code></pre>
 <p>The MCP tool <span class="inline_code">create_expectation_from_openapi</span> returns the same problems in its <span class="inline_code">loadProblems</span> field, at most 50 of them, with <span class="inline_code">loadProblemsNotShown</span> counting any more.</p>
 
+<a id="openapi_import_response_body" class="anchor" href="#openapi_import_response_body">&nbsp;</a>
+
+<h3>Smaller import responses</h3>
+
+<p>By default the <span class="inline_code">201 Created</span> body lists every expectation the import created or updated (upserted), in full. Each one holds the spec it came from, so when you send the spec inline (rather than as a URL or file path) the response repeats the whole spec once per operation. For a large spec that can be a much bigger response than the request. If you don't need the expectations back, add the <span class="inline_code">responseBody</span> query parameter:</p>
+<ul>
+    <li><span class="inline_code">responseBody=expectations</span> &mdash; the default: the list of upserted expectations.</li>
+    <li><span class="inline_code">responseBody=ids</span> &mdash; only their ids, as <span class="inline_code">{"ids": [ ... ]}</span>. The ids have the form <span class="inline_code">openapi:&lt;specKey&gt;:&lt;operationId&gt;</span>, where <span class="inline_code">specKey</span> is the spec's title (lowercased, with each character other than a letter or digit replaced by <span class="inline_code">_</span>) followed by a hash of the spec URL or inline spec text. Importing the same URL, or the same inline text, again gives the same ids. You can pass any of them as <span class="inline_code">{"id": "..."}</span> to <a href="/mock_server/clearing_and_resetting.html">clear</a> or retrieve that expectation later.</li>
+    <li><span class="inline_code">responseBody=count</span> &mdash; only how many expectations were upserted, as <span class="inline_code">{"count": 3}</span>.</li>
+</ul>
+<p>Write the value in lowercase and give the parameter once: any other value, an empty value, or a repeated parameter is rejected with a <span class="inline_code">400 Bad Request</span> before anything is imported. With <span class="inline_code">includeLoadProblems=true</span> as well, the object also holds <span class="inline_code">loadProblems</span>, for example <span class="inline_code">{"count": 3, "loadProblems": [ ... ]}</span>.</p>
+<pre class="code"><code class="code">curl -X PUT "http://localhost:1080/mockserver/openapi?responseBody=ids" -d '{
+    "specUrlOrPayload": "file:/Users/me/petstore.yaml"
+}'</code></pre>
+<pre class="code"><code class="code">{
+  "ids" : [ "openapi:swagger_petstore_3f7905c464325e74:listPets", "openapi:swagger_petstore_3f7905c464325e74:createPets", "openapi:swagger_petstore_3f7905c464325e74:showPetById" ]
+}</code></pre>
+
 <a id="openapi_incremental_sync" class="anchor" href="#openapi_incremental_sync">&nbsp;</a>
 
 <h2>Incremental / Idempotent Re-import</h2>
@@ -1458,9 +1476,9 @@ curl_close($ch);</code></pre>
     <li><strong>Other expectations untouched</strong> &mdash; manually created expectations and expectations from other specs are never affected.</li>
 </ul>
 
-<p>Incremental sync is scoped by <strong>spec identity</strong>. MockServer assigns each OpenAPI-generated expectation a stable id of the form <span class="inline_code">openapi:&lt;specKey&gt;:&lt;operationId&gt;</span>, where <span class="inline_code">specKey</span> is derived from the spec title (lowercased, non-alphanumeric characters replaced with <span class="inline_code">_</span>) or, when no title is present, from an 8-character hash of the spec URL or payload. Re-importing a spec with the same title updates exactly those expectations; importing a differently titled spec creates a separate namespace of expectations and does not affect the first.</p>
+<p>Incremental sync is scoped by <strong>spec identity</strong>. MockServer assigns each OpenAPI-generated expectation a stable id of the form <span class="inline_code">openapi:&lt;specKey&gt;:&lt;operationId&gt;</span>, where <span class="inline_code">specKey</span> is the spec title (lowercased, non-alphanumeric characters replaced with <span class="inline_code">_</span>) followed by <span class="inline_code">_</span> and a 16-character hex SHA-256 hash of the spec's source: the URL or file path when you give one, or the spec text itself when you send it inline. With no title, the key is the hash alone. Re-importing from the same source with the same title updates exactly those expectations; any other spec gets a separate namespace of expectations and does not affect the first.</p>
 
-<p>This means you can safely call <span class="inline_code">PUT /mockserver/openapi</span> on every test run or CI build &mdash; you will always end up with a consistent set of mock expectations matching the current spec, with no stale duplicates.</p>
+<p>For a spec given by URL or file path, this means you can safely call <span class="inline_code">PUT /mockserver/openapi</span> on every test run or CI build &mdash; you will always end up with a consistent set of mock expectations matching the current spec, with no stale duplicates. An inline spec is different: when its text changes, its hash and so its namespace change, and the expectations from the previous text are left in place rather than pruned. Use a URL or file path for specs that change, or <a href="/mock_server/clearing_and_resetting.html">clear</a> the old expectations first.</p>
 
 <a id="contract_testing" class="anchor" href="#contract_testing">&nbsp;</a>
 

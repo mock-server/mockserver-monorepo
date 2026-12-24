@@ -65,6 +65,11 @@
                   "key": "includeLoadProblems",
                   "value": "false",
                   "disabled": true
+                },
+                {
+                  "key": "responseBody",
+                  "value": "expectations",
+                  "disabled": true
                 }
               ]
             },

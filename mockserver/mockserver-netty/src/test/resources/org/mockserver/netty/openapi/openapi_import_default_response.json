@@ -1,0 +1,254 @@
+[ {
+  "httpRequest" : {
+    "operationId" : "listPets",
+    "specUrlOrPayload" : {
+      "openapi" : "3.0.0",
+      "info" : {
+        "title" : "Compact Import",
+        "version" : "1.0.0"
+      },
+      "paths" : {
+        "/pets" : {
+          "get" : {
+            "operationId" : "listPets",
+            "responses" : {
+              "200" : {
+                "description" : "ok",
+                "content" : {
+                  "application/json" : {
+                    "example" : [ {
+                      "id" : 1,
+                      "name" : "Fido"
+                    } ]
+                  }
+                }
+              }
+            }
+          },
+          "post" : {
+            "operationId" : "createPet",
+            "responses" : {
+              "201" : {
+                "description" : "created"
+              }
+            }
+          }
+        },
+        "/pets/{petId}" : {
+          "get" : {
+            "operationId" : "showPetById",
+            "parameters" : [ {
+              "name" : "petId",
+              "in" : "path",
+              "required" : true,
+              "schema" : {
+                "type" : "integer"
+              }
+            } ],
+            "responses" : {
+              "200" : {
+                "description" : "ok",
+                "content" : {
+                  "application/json" : {
+                    "schema" : {
+                      "type" : "object",
+                      "properties" : {
+                        "id" : {
+                          "type" : "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "httpResponse" : {
+    "statusCode" : 200,
+    "headers" : {
+      "content-type" : [ "application/json" ]
+    },
+    "body" : [ {
+      "id" : 1,
+      "name" : "Fido"
+    } ]
+  },
+  "id" : "openapi:compact_import_5a551aa60ef403e8:listPets",
+  "priority" : 0,
+  "timeToLive" : {
+    "unlimited" : true
+  },
+  "times" : {
+    "unlimited" : true
+  }
+}, {
+  "httpRequest" : {
+    "operationId" : "createPet",
+    "specUrlOrPayload" : {
+      "openapi" : "3.0.0",
+      "info" : {
+        "title" : "Compact Import",
+        "version" : "1.0.0"
+      },
+      "paths" : {
+        "/pets" : {
+          "get" : {
+            "operationId" : "listPets",
+            "responses" : {
+              "200" : {
+                "description" : "ok",
+                "content" : {
+                  "application/json" : {
+                    "example" : [ {
+                      "id" : 1,
+                      "name" : "Fido"
+                    } ]
+                  }
+                }
+              }
+            }
+          },
+          "post" : {
+            "operationId" : "createPet",
+            "responses" : {
+              "201" : {
+                "description" : "created"
+              }
+            }
+          }
+        },
+        "/pets/{petId}" : {
+          "get" : {
+            "operationId" : "showPetById",
+            "parameters" : [ {
+              "name" : "petId",
+              "in" : "path",
+              "required" : true,
+              "schema" : {
+                "type" : "integer"
+              }
+            } ],
+            "responses" : {
+              "200" : {
+                "description" : "ok",
+                "content" : {
+                  "application/json" : {
+                    "schema" : {
+                      "type" : "object",
+                      "properties" : {
+                        "id" : {
+                          "type" : "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "httpResponse" : {
+    "statusCode" : 201
+  },
+  "id" : "openapi:compact_import_5a551aa60ef403e8:createPet",
+  "priority" : 0,
+  "timeToLive" : {
+    "unlimited" : true
+  },
+  "times" : {
+    "unlimited" : true
+  }
+}, {
+  "httpRequest" : {
+    "operationId" : "showPetById",
+    "specUrlOrPayload" : {
+      "openapi" : "3.0.0",
+      "info" : {
+        "title" : "Compact Import",
+        "version" : "1.0.0"
+      },
+      "paths" : {
+        "/pets" : {
+          "get" : {
+            "operationId" : "listPets",
+            "responses" : {
+              "200" : {
+                "description" : "ok",
+                "content" : {
+                  "application/json" : {
+                    "example" : [ {
+                      "id" : 1,
+                      "name" : "Fido"
+                    } ]
+                  }
+                }
+              }
+            }
+          },
+          "post" : {
+            "operationId" : "createPet",
+            "responses" : {
+              "201" : {
+                "description" : "created"
+              }
+            }
+          }
+        },
+        "/pets/{petId}" : {
+          "get" : {
+            "operationId" : "showPetById",
+            "parameters" : [ {
+              "name" : "petId",
+              "in" : "path",
+              "required" : true,
+              "schema" : {
+                "type" : "integer"
+              }
+            } ],
+            "responses" : {
+              "200" : {
+                "description" : "ok",
+                "content" : {
+                  "application/json" : {
+                    "schema" : {
+                      "type" : "object",
+                      "properties" : {
+                        "id" : {
+                          "type" : "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "httpResponse" : {
+    "statusCode" : 200,
+    "headers" : {
+      "content-type" : [ "application/json" ]
+    },
+    "body" : {
+      "id" : 0
+    }
+  },
+  "id" : "openapi:compact_import_5a551aa60ef403e8:showPetById",
+  "priority" : 0,
+  "timeToLive" : {
+    "unlimited" : true
+  },
+  "times" : {
+    "unlimited" : true
+  }
+} ]

@@ -141,7 +141,7 @@ Every response's `httpResponse.timing` block (`org.mockserver.model.Timing`) rec
 | Endpoint | Action |
 |----------|--------|
 | `PUT /mockserver/expectation` | Deserialize + add/update expectations |
-| `PUT /mockserver/openapi` | Convert OpenAPI spec to expectations (idempotent/incremental sync) |
+| `PUT /mockserver/openapi` | Convert OpenAPI spec to expectations (idempotent/incremental sync); `?responseBody=ids` or `count` returns the ids or a count instead of the expectations (see [Import response body](#import-response-body)) |
 | `PUT /mockserver/wsdl` | Convert a WSDL 1.1 document (SOAP 1.1/1.2) to expectations |
 | `PUT /mockserver/pact` | Export active response expectations as a Pact v3 consumer contract (`?consumer=&provider=`) |
 | `PUT /mockserver/pact/verify` | Verify that active expectations satisfy a Pact v3 contract (202 all-pass / 406 failures) |
@@ -2084,7 +2084,7 @@ Remaining limitations:
 
 The `PUT /mockserver/openapi` endpoint performs **idempotent, incremental synchronization** when re-importing an OpenAPI specification. Each generated expectation receives a stable, deterministic id of the form `openapi:<specKey>:<operationId>` (with `:<n>` appended only to disambiguate multiple expectations for the same operation, e.g. different response codes).
 
-The `specKey` is derived from the parsed `info.title` field of the OpenAPI spec (lowercased, non-alphanumeric characters replaced with `_`). If the title is blank, a short hex hash of the raw spec payload/URL is used instead.
+The `specKey` is `OpenApiSyncPlanner.deriveSpecKey(title, specUrlOrPayload)`: the parsed `info.title` (lowercased, non-alphanumeric characters replaced with `_`), then `_`, then the first 16 hex characters of the SHA-256 of the raw `specUrlOrPayload` string; with a blank title, the hash alone. A spec imported by URL or file path therefore keeps its ids when its content other than the title changes, while an inline spec gets new ids (a new namespace, so its old expectations are not pruned) whenever its text changes.
 
 When the endpoint processes an import:
 
@@ -2100,6 +2100,18 @@ This means:
 - **Other specs and manually created expectations** are never affected (different namespace or no `openapi:` prefix)
 
 The prune logic is encapsulated in `OpenApiSyncPlanner.idsToPrune()` for testability.
+
+### Import response body
+
+The `201` body is chosen by the `responseBody` query parameter, which `HttpState.importOpenAPI` checks before it parses any spec, so an unknown value is a `400` that imports nothing:
+
+| `responseBody` | Body | With `includeLoadProblems=true` |
+|----------------|------|---------------------------------|
+| `expectations` (default, or absent) | the upserted expectations, serialised by `ExpectationSerializer` exactly as before the parameter existed | `{"expectations": [...], "loadProblems": [...]}` |
+| `ids` | `{"ids": [...]}`, the upserted ids in order | `{"ids": [...], "loadProblems": [...]}` |
+| `count` | `{"count": n}` | `{"count": n, "loadProblems": [...]}` |
+
+Each expectation's matcher is an `OpenAPIDefinition` holding `specUrlOrPayload`, so the default body repeats an inline spec once per operation; `ids` and `count` exist so a large inline import need not echo it. The ids are the ids above (stable for the same `specUrlOrPayload` string, because `specKey` hashes it), so each one can be sent as an `ExpectationId` (`{"id": "..."}`) to clear or retrieve. The check is strict because the parameter is new: when present it must appear once, with one of the three lowercase values exactly; an empty, repeated or differently cased value is a `400`, logged at `ERROR`.
 
 ## Detailed Verification Failures (Diff Mode)
 

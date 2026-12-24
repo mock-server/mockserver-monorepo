@@ -273,6 +273,14 @@ paths:
             default: false
           required: false
           description: when true, the 201 body is an object holding the upserted expectations and the load problems of each spec, instead of a bare list of upserted expectations
+        - in: query
+          name: responseBody
+          schema:
+            type: string
+            enum: [ "expectations", "ids", "count" ]
+            default: expectations
+          required: false
+          description: "what the 201 body holds: expectations (the default) lists the upserted expectations in full, which repeats an inline spec once per operation; ids is {\"ids\": [...]}, the ids of the upserted expectations, each usable as {\"id\": \"...\"} in a later clear or retrieve; count is {\"count\": n}, how many expectations were upserted. The value must be given once and written exactly as shown; any other value, an empty value or a repeated parameter is rejected with a 400 before anything is imported. With includeLoadProblems=true the object also holds loadProblems"
       responses:
         '201':
           description: expectations created; a spec that loads but breaks the OpenAPI rules still creates expectations, and its load problems are counted in the x-mockserver-openapi-load-problems header
@@ -285,20 +293,28 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - description: "list of upserted expectations, the body unless includeLoadProblems=true"
+                  - description: "list of upserted expectations, the body unless includeLoadProblems=true or responseBody is ids or count"
                     type: array
                     additionalProperties: false
                     items:
                       $ref: "#/components/schemas/Expectation"
-                  - description: "upserted expectations and load problems, the body when includeLoadProblems=true"
+                  - description: "the body when includeLoadProblems=true or responseBody is ids or count: expectations, ids or count as responseBody chooses, plus loadProblems when includeLoadProblems=true"
                     type: object
                     additionalProperties: false
                     properties:
                       expectations:
-                        description: "list of upserted expectations"
+                        description: "list of upserted expectations, when responseBody is expectations"
                         type: array
                         items:
                           $ref: "#/components/schemas/Expectation"
+                      ids:
+                        description: "ids of the upserted expectations in the same order, when responseBody=ids"
+                        type: array
+                        items:
+                          type: string
+                      count:
+                        description: "number of upserted expectations, when responseBody=count"
+                        type: integer
                       loadProblems:
                         description: "where a spec that loaded breaks the OpenAPI rules, which may stop parts of it working as expected"
                         type: array
@@ -329,7 +345,7 @@ paths:
                               description: "what to change, for common causes"
                               type: string
         '400':
-          description: incorrect request format
+          description: incorrect request format, a spec that cannot be loaded, or an invalid responseBody value
         '406':
           description: invalid expectation
       requestBody:

@@ -8621,7 +8621,56 @@ public class HttpState {
         }
     }
 
+    /**
+     * What the 201 body of {@code PUT /mockserver/openapi} holds, chosen by its {@code responseBody} query parameter.
+     */
+    private enum OpenAPIImportResponseBody {
+        EXPECTATIONS,
+        IDS,
+        COUNT;
+
+        String parameterValue() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+
+        /**
+         * Strict, as the parameter is new: when present it must have exactly one value, written exactly as one of
+         * {@link #parameterValue()}; otherwise the message for a 400 is thrown.
+         */
+        static OpenAPIImportResponseBody fromQueryParameters(Parameters queryStringParameters) {
+            if (queryStringParameters == null || !queryStringParameters.containsEntry("responseBody")) {
+                return EXPECTATIONS;
+            }
+            List<String> values = queryStringParameters.getValues("responseBody");
+            List<String> supported = Arrays.stream(values()).map(OpenAPIImportResponseBody::parameterValue).collect(Collectors.toList());
+            if (values.size() != 1) {
+                throw new IllegalArgumentException("\"responseBody\" parameter must be given once, got " + values.size() + " values " + values + ", only the following values are supported " + supported);
+            }
+            for (OpenAPIImportResponseBody responseBody : values()) {
+                if (responseBody.parameterValue().equals(values.get(0))) {
+                    return responseBody;
+                }
+            }
+            throw new IllegalArgumentException("\"" + values.get(0) + "\" is not a valid value for \"responseBody\" parameter, only the following values are supported " + supported);
+        }
+    }
+
     private void importOpenAPI(HttpRequest request, ResponseWriter responseWriter) {
+        OpenAPIImportResponseBody responseBodyType;
+        try {
+            responseBodyType = OpenAPIImportResponseBody.fromQueryParameters(request.getQueryStringParameters());
+        } catch (IllegalArgumentException iae) {
+            // checked before any spec is parsed, so a bad value imports nothing
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.ERROR)
+                    .setMessageFormat("exception handling request for open api expectation:{}error:{}")
+                    .setArguments(request, iae.getMessage())
+                    .setThrowable(iae)
+            );
+            responseWriter.writeResponse(request, BAD_REQUEST, iae.getMessage(), MediaType.create("text", "plain").toString());
+            return;
+        }
         try {
             List<Expectation> upsertedExpectations = new ArrayList<>();
             String requestBody = request.getBodyAsJsonOrXmlString();
@@ -8653,11 +8702,25 @@ public class HttpState {
                 created.withHeader(OPENAPI_LOAD_PROBLEMS_HEADER, String.valueOf(loadProblems.size()));
             }
             // the default body stays a bare array of expectations, which every client parses
-            if ("true".equalsIgnoreCase(request.getFirstQueryStringParameter("includeLoadProblems"))) {
+            boolean includeLoadProblems = "true".equalsIgnoreCase(request.getFirstQueryStringParameter("includeLoadProblems"));
+            if (includeLoadProblems || responseBodyType != OpenAPIImportResponseBody.EXPECTATIONS) {
                 com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
                 com.fasterxml.jackson.databind.node.ObjectNode body = objectMapper.createObjectNode();
-                body.set("expectations", objectMapper.readTree(getExpectationSerializer().serialize(upsertedExpectations)));
-                body.set("loadProblems", loadProblems);
+                switch (responseBodyType) {
+                    case IDS:
+                        com.fasterxml.jackson.databind.node.ArrayNode ids = body.putArray("ids");
+                        upsertedExpectations.forEach(expectation -> ids.add(expectation.getId()));
+                        break;
+                    case COUNT:
+                        body.put("count", upsertedExpectations.size());
+                        break;
+                    default:
+                        body.set("expectations", objectMapper.readTree(getExpectationSerializer().serialize(upsertedExpectations)));
+                        break;
+                }
+                if (includeLoadProblems) {
+                    body.set("loadProblems", loadProblems);
+                }
                 created.withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(body), MediaType.JSON_UTF_8);
             } else {
                 created.withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8);
