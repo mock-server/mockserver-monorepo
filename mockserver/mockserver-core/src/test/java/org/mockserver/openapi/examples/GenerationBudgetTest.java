@@ -307,4 +307,17 @@ public class GenerationBudgetTest {
         assertThat(GenerationBudget.DEFAULT_MAX_IMPORT_NODES, is(2_000_000L));
         assertThat(GenerationBudget.DEFAULT_MAX_IMPORT_CHARACTERS, is(20_000_000L));
     }
+
+    @Test(timeout = 10_000)
+    public void shouldCountSeveralNodesAtOnceUpToTheLimit() {
+        GenerationBudget budget = GenerationOptions.forRun(limits(10, 100)).getBudget();
+
+        budget.countNodes(4);
+        budget.countNodes(6);
+
+        assertThat(budget.getNodes(), is(10L));
+        GeneratedExampleTooLargeException tooLarge = assertThrows(GeneratedExampleTooLargeException.class, () -> budget.countNodes(1));
+        assertThat(tooLarge.getMessage(), is("generated example would be too large, it exceeds the limit of 10 values"));
+        assertThrows(IllegalArgumentException.class, () -> GenerationOptions.forRun(limits(10, 100)).getBudget().countNodes(-1));
+    }
 }

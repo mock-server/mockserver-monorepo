@@ -1,9 +1,11 @@
 package org.mockserver.netty.grpc;
 
+import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.Descriptors;
 import io.netty.channel.embedded.EmbeddedChannel;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockserver.grpc.GrpcFrameCodec;
 import org.mockserver.grpc.GrpcHealthCheckHandler;
 import org.mockserver.grpc.GrpcHealthRegistry;
@@ -11,6 +13,7 @@ import org.mockserver.grpc.GrpcJsonMessageConverter;
 import org.mockserver.grpc.GrpcProtoDescriptorStore;
 import org.mockserver.grpc.GrpcStatusMapper;
 import org.mockserver.grpc.GrpcWebTranslator;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.action.http.GrpcChaosRegistry;
 import org.mockserver.mock.action.http.HttpQuotaRegistry;
@@ -18,6 +21,7 @@ import org.mockserver.model.GrpcChaosProfile;
 import org.mockserver.model.Headers;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.netty.unification.PortUnificationHandler;
+import org.slf4j.event.Level;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -33,6 +37,11 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockserver.model.HttpRequest.request;
 
 /**
@@ -1171,5 +1180,60 @@ public class GrpcToHttpResponseHandlerTest {
         assertThat("the -text variant is base64 encoded end to end",
             trailerFrameText(java.util.Base64.getDecoder().decode(result.getBodyAsRawBytes())),
             containsString("grpc-status: " + GrpcStatusMapper.GrpcStatusCode.DEADLINE_EXCEEDED.getCode()));
+    }
+
+    // ---- a synthesized example over the generation budget ----
+
+    @Test
+    public void shouldSendNoMessageAndWarnWhenTheSynthesizedExampleWouldBeTooLarge() {
+        GrpcProtoDescriptorStore store = new GrpcProtoDescriptorStore(mockServerLogger);
+        store.loadDescriptorSet(tooLargeExampleDescriptorSet());
+        MockServerLogger logger = mock(MockServerLogger.class);
+        when(logger.isEnabledForInstance(any(Level.class))).thenReturn(true);
+        EmbeddedChannel channel = new EmbeddedChannel(new GrpcToHttpResponseHandler(logger, store));
+        recordServiceMethod(channel, "t.Large", "Get");
+
+        channel.writeOutbound(HttpResponse.response()
+            .withStatusCode(200)
+            .withHeader(GrpcStatusMapper.GRPC_STATUS_HEADER, "0"));
+
+        HttpResponse result = channel.readOutbound();
+        assertThat("no message frame", result.getBodyAsRawBytes().length, is(0));
+        assertThat(firstTrailer(result, GrpcStatusMapper.GRPC_STATUS_HEADER), is("0"));
+        assertThat(result.getFirstHeader("content-type"), is(GrpcStatusMapper.GRPC_CONTENT_TYPE));
+        ArgumentCaptor<LogEntry> logged = ArgumentCaptor.forClass(LogEntry.class);
+        verify(logger, atLeastOnce()).logEvent(logged.capture());
+        LogEntry warning = logged.getAllValues().stream()
+            .filter(entry -> entry.getLogLevel() == Level.WARN)
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("no WARN logged"));
+        assertThat(warning.getMessageFormat(), containsString("failed to synthesize gRPC example response"));
+        assertThat(String.valueOf(warning.getArguments()[0]), is("t.Large"));
+        assertThat(String.valueOf(warning.getArguments()[1]), is("Get"));
+        assertThat(String.valueOf(warning.getArguments()[2]), containsString("generated example would be too large"));
+    }
+
+    /**
+     * Service {@code t.Large/Get} whose output {@code M0} references {@code M1} twice, {@code M1}
+     * references {@code M2} twice, and so on, so its example is far past the value budget.
+     */
+    private static byte[] tooLargeExampleDescriptorSet() {
+        int levels = 25;
+        DescriptorProtos.FileDescriptorProto.Builder file = DescriptorProtos.FileDescriptorProto.newBuilder()
+            .setName("large.proto").setSyntax("proto3").setPackage("t");
+        for (int level = 0; level <= levels; level++) {
+            DescriptorProtos.DescriptorProto.Builder message = DescriptorProtos.DescriptorProto.newBuilder().setName("M" + level);
+            for (int number = 1; level < levels && number <= 2; number++) {
+                message.addField(DescriptorProtos.FieldDescriptorProto.newBuilder()
+                    .setName("f" + number).setNumber(number)
+                    .setLabel(DescriptorProtos.FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                    .setType(DescriptorProtos.FieldDescriptorProto.Type.TYPE_MESSAGE)
+                    .setTypeName(".t.M" + (level + 1)));
+            }
+            file.addMessageType(message);
+        }
+        file.addService(DescriptorProtos.ServiceDescriptorProto.newBuilder().setName("Large")
+            .addMethod(DescriptorProtos.MethodDescriptorProto.newBuilder().setName("Get").setInputType(".t.M" + levels).setOutputType(".t.M0")));
+        return DescriptorProtos.FileDescriptorSet.newBuilder().addFile(file).build().toByteArray();
     }
 }

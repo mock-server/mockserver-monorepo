@@ -3,8 +3,15 @@ package org.mockserver.grpc;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.DynamicMessage;
+import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
+import org.mockserver.openapi.examples.GenerationBudget;
+import org.mockserver.openapi.examples.GenerationOptions;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -29,11 +36,14 @@ import java.util.Set;
  *   <li>enums produce their first declared value (index 0)</li>
  *   <li>nested messages recurse into a synthesized sub-message</li>
  *   <li>repeated fields produce a single synthesized element</li>
- *   <li>map fields produce a single synthesized entry</li>
+ *   <li>map fields produce a single synthesized entry; a map whose entry type has more than a
+ *       key and a value, or a field of a map entry type outside a map, is left empty</li>
  *   <li>well-known message types ({@code Timestamp}, {@code Duration}, the scalar wrappers,
  *       {@code Struct}/{@code Value}/{@code Empty}) get sensible canonical values</li>
  *   <li>recursion is bounded; a message type already on the current path is left at its
  *       proto default to avoid infinite recursion on self-referential schemas</li>
+ *   <li>each synthesis runs within the shared example {@link GenerationBudget}; a synthesis
+ *       over it fails with a {@link GrpcException}</li>
  * </ul>
  *
  * <p>Instances are stateless and thread-safe.
@@ -41,6 +51,7 @@ import java.util.Set;
 public class GrpcExampleSynthesizer {
 
     private static final int MAX_RECURSION_DEPTH = 25;
+    private static final String STRING_PLACEHOLDER = "string";
 
     /**
      * Synthesize a schema-valid example message for the supplied message descriptor and
@@ -49,7 +60,7 @@ public class GrpcExampleSynthesizer {
      * @param messageDescriptor the message type to synthesize (e.g. a method's output type)
      * @param converter         the converter used to render the message as protobuf-JSON
      * @return a protobuf-JSON string that is a valid instance of {@code messageDescriptor}
-     * @throws GrpcException if synthesis or rendering fails
+     * @throws GrpcException if synthesis or rendering fails or exceeds the {@link GenerationBudget}
      */
     public String synthesizeJson(Descriptors.Descriptor messageDescriptor, GrpcJsonMessageConverter converter) {
         if (messageDescriptor == null) {
@@ -58,8 +69,13 @@ public class GrpcExampleSynthesizer {
         if (converter == null) {
             throw new GrpcException("cannot synthesize gRPC example without a message converter");
         }
-        DynamicMessage message = synthesizeMessage(messageDescriptor);
-        return converter.toJson(message.toByteArray(), messageDescriptor);
+        Run run = new Run();
+        DynamicMessage message = synthesize(messageDescriptor, run);
+        try {
+            return converter.toJson(message.toByteArray(), messageDescriptor, run.budget.getMaxSerialisedCharacters());
+        } catch (GeneratedExampleTooLargeException e) {
+            throw tooLarge(messageDescriptor, e);
+        }
     }
 
     /**
@@ -70,32 +86,64 @@ public class GrpcExampleSynthesizer {
         if (messageDescriptor == null) {
             throw new GrpcException("cannot synthesize gRPC example for a null message descriptor");
         }
-        return buildMessage(messageDescriptor, new HashSet<>(), 0);
+        return synthesize(messageDescriptor, new Run());
     }
 
-    private DynamicMessage buildMessage(Descriptors.Descriptor descriptor, Set<String> path, int depth) {
+    private DynamicMessage synthesize(Descriptors.Descriptor messageDescriptor, Run run) {
+        try {
+            return buildMessage(messageDescriptor, 0, run);
+        } catch (GeneratedExampleTooLargeException e) {
+            throw tooLarge(messageDescriptor, e);
+        }
+    }
+
+    private static GrpcException tooLarge(Descriptors.Descriptor messageDescriptor, GeneratedExampleTooLargeException e) {
+        return new GrpcException("cannot synthesize gRPC example for " + messageDescriptor.getFullName() + ", " + e.getMessage(), e, GrpcStatusMapper.GrpcStatusCode.RESOURCE_EXHAUSTED);
+    }
+
+    private static final class Run {
+        private final GenerationBudget budget = GenerationOptions.forRun(null).getBudget();
+        private final Set<String> path = new HashSet<>();
+        private final Map<Descriptors.Descriptor, List<Descriptors.FieldDescriptor>> fieldsToPopulate = new HashMap<>();
+
+        private List<Descriptors.FieldDescriptor> fieldsToPopulate(Descriptors.Descriptor descriptor) {
+            return fieldsToPopulate.computeIfAbsent(descriptor, GrpcExampleSynthesizer::fieldsToPopulate);
+        }
+    }
+
+    // only the first field of each oneof, so the example is valid
+    private static List<Descriptors.FieldDescriptor> fieldsToPopulate(Descriptors.Descriptor descriptor) {
+        List<Descriptors.FieldDescriptor> fields = new ArrayList<>();
+        Set<Descriptors.OneofDescriptor> populatedOneofs = new HashSet<>();
+        for (Descriptors.FieldDescriptor field : descriptor.getFields()) {
+            Descriptors.OneofDescriptor oneof = field.getContainingOneof();
+            if (oneof == null || populatedOneofs.add(oneof)) {
+                fields.add(field);
+            }
+        }
+        return fields;
+    }
+
+    // protobuf sizes and walks every instance, even an empty one, by its type's fields and oneofs
+    private static long instanceCost(Descriptors.Descriptor type) {
+        return 1L + type.getFields().size() + type.getOneofs().size();
+    }
+
+    private DynamicMessage buildMessage(Descriptors.Descriptor descriptor, int depth, Run run) {
+        run.budget.countNodes(instanceCost(descriptor));
         DynamicMessage.Builder builder = DynamicMessage.newBuilder(descriptor);
         if (depth > MAX_RECURSION_DEPTH) {
             return builder.build();
         }
 
-        Set<String> nextPath = new HashSet<>(path);
-        nextPath.add(descriptor.getFullName());
+        // a type on the path is never built again, so removing it below restores the parent's path
+        run.path.add(descriptor.getFullName());
 
-        // only populate the first field of a synthetic oneof so the emitted message is valid
-        Set<Descriptors.OneofDescriptor> populatedOneofs = new HashSet<>();
-
-        for (Descriptors.FieldDescriptor field : descriptor.getFields()) {
-            Descriptors.OneofDescriptor oneof = field.getContainingOneof();
-            if (oneof != null) {
-                if (populatedOneofs.contains(oneof)) {
-                    continue;
-                }
-                populatedOneofs.add(oneof);
-            }
+        for (Descriptors.FieldDescriptor field : run.fieldsToPopulate(descriptor)) {
+            run.budget.countCharacters(field.getJsonName().length());
 
             if (field.isMapField()) {
-                Object entry = buildMapEntry(field, nextPath, depth);
+                Object entry = buildMapEntry(field, depth, run);
                 if (entry != null) {
                     builder.addRepeatedField(field, entry);
                 }
@@ -103,32 +151,34 @@ public class GrpcExampleSynthesizer {
             }
 
             if (field.isRepeated()) {
-                Object element = buildFieldValue(field, nextPath, depth);
+                Object element = buildFieldValue(field, depth, run);
                 if (element != null) {
                     builder.addRepeatedField(field, element);
                 }
                 continue;
             }
 
-            Object value = buildFieldValue(field, nextPath, depth);
+            Object value = buildFieldValue(field, depth, run);
             if (value != null) {
                 builder.setField(field, value);
             }
         }
 
+        run.path.remove(descriptor.getFullName());
         return builder.build();
     }
 
-    private Object buildMapEntry(Descriptors.FieldDescriptor mapField, Set<String> path, int depth) {
+    private Object buildMapEntry(Descriptors.FieldDescriptor mapField, int depth, Run run) {
+        run.budget.countNodes(instanceCost(mapField.getMessageType()));
         Descriptors.Descriptor entryType = mapField.getMessageType();
         Descriptors.FieldDescriptor keyField = entryType.findFieldByName("key");
         Descriptors.FieldDescriptor valueField = entryType.findFieldByName("value");
-        if (keyField == null || valueField == null) {
+        if (keyField == null || valueField == null || !isPlainMapEntry(entryType)) {
             return null;
         }
         DynamicMessage.Builder entryBuilder = DynamicMessage.newBuilder(entryType);
-        Object key = buildFieldValue(keyField, path, depth);
-        Object value = buildFieldValue(valueField, path, depth);
+        Object key = buildFieldValue(keyField, depth, run);
+        Object value = buildFieldValue(valueField, depth, run);
         if (key != null) {
             entryBuilder.setField(keyField, key);
         }
@@ -138,7 +188,28 @@ public class GrpcExampleSynthesizer {
         return entryBuilder.build();
     }
 
-    private Object buildFieldValue(Descriptors.FieldDescriptor field, Set<String> path, int depth) {
+    // protobuf fills in every field of a map entry left unset, so only build an entry whose key and value are set here
+    private static boolean isPlainMapEntry(Descriptors.Descriptor entryType) {
+        if (entryType.getFields().size() != 2) {
+            return false;
+        }
+        for (Descriptors.FieldDescriptor field : entryType.getFields()) {
+            if (field.getJavaType() == Descriptors.FieldDescriptor.JavaType.MESSAGE && isMapEntry(field.getMessageType())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isMapEntry(Descriptors.Descriptor type) {
+        return type.getOptions().getMapEntry();
+    }
+
+    private Object buildFieldValue(Descriptors.FieldDescriptor field, int depth, Run run) {
+        if (field.getJavaType() == Descriptors.FieldDescriptor.JavaType.MESSAGE) {
+            return buildMessageField(field.getMessageType(), depth, run);
+        }
+        run.budget.countNode();
         switch (field.getJavaType()) {
             case INT:
                 return 0;
@@ -151,36 +222,42 @@ public class GrpcExampleSynthesizer {
             case BOOLEAN:
                 return true;
             case STRING:
-                return "string";
+                run.budget.countCharacters(STRING_PLACEHOLDER.length());
+                return STRING_PLACEHOLDER;
             case BYTE_STRING:
                 return ByteString.EMPTY;
             case ENUM:
-                return firstEnumValue(field.getEnumType());
-            case MESSAGE:
-                return buildMessageField(field.getMessageType(), path, depth);
+                return firstEnumValue(field.getEnumType(), run);
             default:
                 return null;
         }
     }
 
-    private Descriptors.EnumValueDescriptor firstEnumValue(Descriptors.EnumDescriptor enumType) {
+    private Descriptors.EnumValueDescriptor firstEnumValue(Descriptors.EnumDescriptor enumType, Run run) {
         if (enumType.getValues().isEmpty()) {
             return null;
         }
-        return enumType.getValues().get(0);
+        Descriptors.EnumValueDescriptor value = enumType.getValues().get(0);
+        run.budget.countCharacters(value.getName().length());
+        return value;
     }
 
-    private Object buildMessageField(Descriptors.Descriptor messageType, Set<String> path, int depth) {
+    private Object buildMessageField(Descriptors.Descriptor messageType, int depth, Run run) {
+        if (isMapEntry(messageType)) {
+            return null;
+        }
         Object wellKnown = wellKnownValue(messageType);
         if (wellKnown != null) {
+            run.budget.countNodes(instanceCost(messageType));
             return wellKnown;
         }
         // guard against infinite recursion on self-referential schemas: leave the field
         // at its proto default (an empty sub-message) rather than recursing forever
-        if (path.contains(messageType.getFullName())) {
+        if (run.path.contains(messageType.getFullName())) {
+            run.budget.countNodes(instanceCost(messageType));
             return DynamicMessage.getDefaultInstance(messageType);
         }
-        return buildMessage(messageType, path, depth + 1);
+        return buildMessage(messageType, depth + 1, run);
     }
 
     /**

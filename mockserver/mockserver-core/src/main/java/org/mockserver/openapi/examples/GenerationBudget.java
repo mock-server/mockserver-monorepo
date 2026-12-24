@@ -217,6 +217,17 @@ public final class GenerationBudget {
         addNodes(1);
     }
 
+    /**
+     * Counts {@code count} values at once, for a generator whose output costs more than one value
+     * per element, failing once this run or its import total passes its limit.
+     */
+    public void countNodes(long count) {
+        if (count < 0) {
+            throw new IllegalArgumentException("count must not be negative");
+        }
+        addNodes(count);
+    }
+
     private void addNodes(long count) {
         if (count > maxNodes - nodes) {
             nodes = maxNodes + 1;
