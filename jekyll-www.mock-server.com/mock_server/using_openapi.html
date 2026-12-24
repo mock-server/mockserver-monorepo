@@ -306,6 +306,7 @@ curl_close($ch);</code></pre>
             <li><strong><a href="#button_open_api_inline_json_specification">inline JSON object</a></strong></li>
             <li><strong><a href="#button_open_api_inline_yaml_specification">inline escaped YAML string</a></strong></li>
         </ul>
+        <p>A <span class="inline_code">$ref</span> to another document on the network is fetched when the specification is loaded. A <span class="inline_code">$ref</span> to a standard JSON Schema meta-schema, such as <span class="inline_code">http://json-schema.org/draft-04/schema</span>, is the exception for a specification loaded from a URL, file or classpath location or an inline specification whose text contains <span class="inline_code">json-schema.org</span>, a <span class="inline_code">\u</span>, <span class="inline_code">\x</span> or <span class="inline_code">\U</span> escape, or an escaped line break, and for every specification loaded after the first such one: MockServer then uses the copy it bundles for drafts 4, 6 and 7, 2019-09 and 2020-12, so the meta-schema needs no internet access. MockServer's own specification is always covered. An inline specification that reaches a meta-schema only through another document it fetches, parsed before any such specification, still fetches it.</p>
     </li>
     <li><strong><a href="#button_open_api_remote_specification_with_filtering">operationsAndResponses</a></strong>
         <ul>

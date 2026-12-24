@@ -742,6 +742,8 @@
                         <exclude>**/NettySslContextFactoryGlobalStateTest.java</exclude>
                         <!-- Points the JVM-wide javax.net.ssl.trustStore at a KeyStoreFactory store. -->
                         <exclude>**/CredentialClientSslContextsJvmTrustStoreTest.java</exclude>
+                        <!-- Replaces the JVM-wide default ProxySelector to record every connection a spec import opens. -->
+                        <exclude>**/OwnSpecImportNetworkTest.java</exclude>
                         <!-- Pauses the server context build through the static sslServerContextBuilderCustomizer. -->
                         <exclude>**/ServerSslContextConcurrentUpdateGlobalStateTest.java</exclude>
                         <exclude>**/OtelMetricsExporterTest.java</exclude>
@@ -1031,6 +1033,7 @@
                                 <include>**/MutualAuthenticationRuntimeReconfigurationTest.java</include>
                                 <include>**/NettySslContextFactoryGlobalStateTest.java</include>
                                 <include>**/CredentialClientSslContextsJvmTrustStoreTest.java</include>
+                                <include>**/OwnSpecImportNetworkTest.java</include>
                                 <include>**/ServerSslContextConcurrentUpdateGlobalStateTest.java</include>
                                 <include>**/OtelMetricsExporterTest.java</include>
                                 <include>**/TimeServiceTest.java</include>
