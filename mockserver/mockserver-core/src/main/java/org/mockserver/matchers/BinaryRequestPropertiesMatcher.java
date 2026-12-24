@@ -3,6 +3,7 @@ package org.mockserver.matchers;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.BinaryRequestDefinition;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.RequestDefinition;
@@ -29,17 +30,19 @@ public class BinaryRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    public boolean apply(RequestDefinition requestDefinition) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
         BinaryRequestDefinition binaryRequest = requestDefinition instanceof BinaryRequestDefinition ? (BinaryRequestDefinition) requestDefinition : null;
         if (this.binaryRequestDefinition == null || !this.binaryRequestDefinition.equals(binaryRequest)) {
-            this.hashCode = 0;
-            this.binaryRequestDefinition = binaryRequest;
-            if (binaryRequest != null) {
-                this.binaryMatcher = new BinaryMatcher(mockServerLogger, binaryRequest.getBinaryData());
-            }
-            return true;
+            BinaryMatcher rebuiltMatcher = binaryRequest != null ? new BinaryMatcher(mockServerLogger, binaryRequest.getBinaryData()) : null;
+            return () -> {
+                this.hashCode = 0;
+                this.binaryRequestDefinition = binaryRequest;
+                if (rebuiltMatcher != null) {
+                    this.binaryMatcher = rebuiltMatcher;
+                }
+            };
         } else {
-            return false;
+            return null;
         }
     }
 

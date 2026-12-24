@@ -31,19 +31,7 @@ public class MatcherBuilder {
     public HttpRequestMatcher transformsToMatcher(RequestDefinition requestDefinition) {
         HttpRequestMatcher httpRequestMatcher = requestMatcherLRUCache.get(requestDefinition);
         if (httpRequestMatcher == null) {
-            if (requestDefinition instanceof OpenAPIDefinition) {
-                httpRequestMatcher = new HttpRequestsPropertiesMatcher(configuration, mockServerLogger);
-            } else if (requestDefinition instanceof BinaryRequestDefinition) {
-                httpRequestMatcher = new BinaryRequestPropertiesMatcher(configuration, mockServerLogger);
-            } else if (requestDefinition instanceof DnsRequestDefinition) {
-                httpRequestMatcher = new DnsRequestPropertiesMatcher(configuration, mockServerLogger);
-            } else if (requestDefinition instanceof ConditionalRequestDefinition) {
-                httpRequestMatcher = new ConditionalRequestMatcher(configuration, mockServerLogger);
-            } else if (requestDefinition instanceof AnyOfRequestDefinition) {
-                httpRequestMatcher = new AnyOfRequestMatcher(configuration, mockServerLogger);
-            } else {
-                httpRequestMatcher = new HttpRequestPropertiesMatcher(configuration, mockServerLogger);
-            }
+            httpRequestMatcher = newMatcher(requestDefinition);
             httpRequestMatcher.update(requestDefinition);
             requestMatcherLRUCache.put(requestDefinition, httpRequestMatcher);
         }
@@ -51,22 +39,50 @@ public class MatcherBuilder {
     }
 
     public HttpRequestMatcher transformsToMatcher(Expectation expectation) {
-        HttpRequestMatcher httpRequestMatcher;
-        if (expectation.getHttpRequest() instanceof OpenAPIDefinition) {
-            httpRequestMatcher = new HttpRequestsPropertiesMatcher(configuration, mockServerLogger);
-        } else if (expectation.getHttpRequest() instanceof BinaryRequestDefinition) {
-            httpRequestMatcher = new BinaryRequestPropertiesMatcher(configuration, mockServerLogger);
-        } else if (expectation.getHttpRequest() instanceof DnsRequestDefinition) {
-            httpRequestMatcher = new DnsRequestPropertiesMatcher(configuration, mockServerLogger);
-        } else if (expectation.getHttpRequest() instanceof ConditionalRequestDefinition) {
-            httpRequestMatcher = new ConditionalRequestMatcher(configuration, mockServerLogger);
-        } else if (expectation.getHttpRequest() instanceof AnyOfRequestDefinition) {
-            httpRequestMatcher = new AnyOfRequestMatcher(configuration, mockServerLogger);
-        } else {
-            httpRequestMatcher = new HttpRequestPropertiesMatcher(configuration, mockServerLogger);
-        }
+        HttpRequestMatcher httpRequestMatcher = newMatcher(expectation.getHttpRequest());
         httpRequestMatcher.update(expectation);
         return httpRequestMatcher;
+    }
+
+    /**
+     * Whether {@code matcher} is of the class this builder makes for {@code requestDefinition}, so it can take
+     * {@code requestDefinition} by an in-place update; a matcher of another class would compile it to nothing.
+     */
+    public static boolean canUpdateInPlace(HttpRequestMatcher matcher, RequestDefinition requestDefinition) {
+        return matcher.getClass() == matcherClassFor(requestDefinition);
+    }
+
+    static Class<? extends HttpRequestMatcher> matcherClassFor(RequestDefinition requestDefinition) {
+        if (requestDefinition instanceof OpenAPIDefinition) {
+            return HttpRequestsPropertiesMatcher.class;
+        } else if (requestDefinition instanceof BinaryRequestDefinition) {
+            return BinaryRequestPropertiesMatcher.class;
+        } else if (requestDefinition instanceof DnsRequestDefinition) {
+            return DnsRequestPropertiesMatcher.class;
+        } else if (requestDefinition instanceof ConditionalRequestDefinition) {
+            return ConditionalRequestMatcher.class;
+        } else if (requestDefinition instanceof AnyOfRequestDefinition) {
+            return AnyOfRequestMatcher.class;
+        } else {
+            return HttpRequestPropertiesMatcher.class;
+        }
+    }
+
+    private HttpRequestMatcher newMatcher(RequestDefinition requestDefinition) {
+        Class<? extends HttpRequestMatcher> matcherClass = matcherClassFor(requestDefinition);
+        if (matcherClass == HttpRequestsPropertiesMatcher.class) {
+            return new HttpRequestsPropertiesMatcher(configuration, mockServerLogger);
+        } else if (matcherClass == BinaryRequestPropertiesMatcher.class) {
+            return new BinaryRequestPropertiesMatcher(configuration, mockServerLogger);
+        } else if (matcherClass == DnsRequestPropertiesMatcher.class) {
+            return new DnsRequestPropertiesMatcher(configuration, mockServerLogger);
+        } else if (matcherClass == ConditionalRequestMatcher.class) {
+            return new ConditionalRequestMatcher(configuration, mockServerLogger);
+        } else if (matcherClass == AnyOfRequestMatcher.class) {
+            return new AnyOfRequestMatcher(configuration, mockServerLogger);
+        } else {
+            return new HttpRequestPropertiesMatcher(configuration, mockServerLogger);
+        }
     }
 
 }

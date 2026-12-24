@@ -1,5 +1,6 @@
 package org.mockserver.mock;
 
+import com.google.common.annotations.VisibleForTesting;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.collections.CircularPriorityQueue;
 import org.mockserver.configuration.Configuration;
@@ -31,6 +32,7 @@ import org.slf4j.event.Level;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -94,6 +96,14 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     // only non-sort fields (e.g. response body) — without this, such updates
     // would leave a stale matcher serving the old behaviour.
     private final ConcurrentHashMap<String, Long> lastReconciledVersion = new ConcurrentHashMap<>();
+    // Peer-written versions, by id, that this node could not build a matcher for, so a reconcile retries the
+    // same version only after a backoff, and warns about it once
+    private final ConcurrentHashMap<String, UnbuildablePeerVersion> unbuildablePeerVersions = new ConcurrentHashMap<>();
+    @VisibleForTesting
+    long unbuildablePeerRetryMillis = TimeUnit.SECONDS.toMillis(10);
+    private static final long MAX_UNBUILDABLE_PEER_RETRY_MILLIS = TimeUnit.MINUTES.toMillis(5);
+    // sources (Cause.getSource) whose last batch update skipped an expectation it could not build
+    private final Set<String> sourcesWithSkippedExpectations = ConcurrentHashMap.newKeySet();
     // CONCURRENCY (issue #2579): ids of adds/updates whose node-local matcher has been
     // inserted but whose backend put has NOT yet returned. An id is registered here
     // BEFORE any node-local mutation and deregistered only AFTER its backend write
@@ -492,17 +502,18 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                     HttpRequestMatcher upsertedMatcher;
                     if (existingMatcher.isPresent()) {
                         HttpRequestMatcher httpRequestMatcher = existingMatcher.get();
-                        if (httpRequestMatcher.getExpectation() != null && httpRequestMatcher.getExpectation().getAction() != null) {
-                            metrics.decrement(httpRequestMatcher.getExpectation().getAction().getType());
-                        }
                         if (httpRequestMatcher.getExpectation() != null) {
                             // propagate created time from previous entry to avoid re-ordering on update
                             expectation.withCreated(httpRequestMatcher.getExpectation().getCreated());
                         }
-                        httpRequestMatchers.removePriorityKey(httpRequestMatcher);
-                        if (httpRequestMatcher.update(expectation)) {
+                        // throws for a rejected expectation before the existing one is touched
+                        PreparedUpsert upsert = prepareUpsert(httpRequestMatcher, expectation);
+                        if (httpRequestMatcher.getExpectation() != null && httpRequestMatcher.getExpectation().getAction() != null) {
+                            metrics.decrement(httpRequestMatcher.getExpectation().getAction().getType());
+                        }
+                        httpRequestMatcher = upsert.apply();
+                        if (upsert.changes()) {
                             changed = true;
-                            httpRequestMatchers.addPriorityKey(httpRequestMatcher);
                             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                                 mockServerLogger.logEvent(
                                     new LogEntry()
@@ -516,8 +527,6 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                             if (expectation.getAction() != null) {
                                 metrics.increment(expectation.getAction().getType());
                             }
-                        } else {
-                            httpRequestMatchers.addPriorityKey(httpRequestMatcher);
                         }
                         matcherCacheById.put(expectationId, httpRequestMatcher);
                         upsertedMatcher = httpRequestMatcher;
@@ -579,16 +588,21 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         return upsertedExpectation;
     }
 
-    public void update(Expectation[] expectations, Cause cause) {
-        update(expectations, cause, Origin.CAUSE);
+    /**
+     * Replaces the expectations from {@code cause} with {@code expectations}. An entry whose request matcher can't
+     * be built is skipped with a warning, keeping any stored expectation with its id; the skipped entries are
+     * returned, so a caller can refuse a load or protect the source it loaded from.
+     */
+    public List<Expectation> update(Expectation[] expectations, Cause cause) {
+        return update(expectations, cause, Origin.CAUSE);
     }
 
     /**
      * As {@link #update(Expectation[], Cause)}, telling lifecycle listeners the changes came from a watched
      * initialisation file reloading when {@code fileWatcherReload} is true.
      */
-    public void update(Expectation[] expectations, Cause cause, boolean fileWatcherReload) {
-        update(expectations, cause, fileWatcherReload ? Origin.FILE_WATCHER : Origin.CAUSE);
+    public List<Expectation> update(Expectation[] expectations, Cause cause, boolean fileWatcherReload) {
+        return update(expectations, cause, fileWatcherReload ? Origin.FILE_WATCHER : Origin.CAUSE);
     }
 
     /**
@@ -601,8 +615,10 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         }
     }
 
-    private void update(Expectation[] expectations, Cause cause, Origin origin) {
+    private List<Expectation> update(Expectation[] expectations, Cause cause, Origin origin) {
         AtomicInteger numberOfChanges = new AtomicInteger(0);
+        List<Expectation> applied = new ArrayList<>();
+        List<Expectation> unbuildable = new ArrayList<>();
         if (expectations != null) {
             // Distinct expectations by id: as an upsert of each entry in turn, the last entry for an id
             // is kept and served from the first entry's place (an update in place keeps its created time).
@@ -644,24 +660,50 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                         .filter(entry -> entry.getValue().getSource().equals(cause))
                         .map(Map.Entry::getKey)
                         .collect(Collectors.toSet());
+                    // Build and validate every matcher before any is applied. An entry whose matcher can't be
+                    // built is skipped, and the stored expectation with its id, if any, is kept as it was
+                    // rather than removed with the cause's other expectations that the batch no longer has.
+                    Map<String, PreparedUpsert> preparedUpserts = new HashMap<>();
+                    Map<String, HttpRequestMatcher> preparedAdds = new HashMap<>();
                     for (Expectation expectation : distinct.values()) {
+                        HttpRequestMatcher existing = httpRequestMatchersByKey.get(expectation.getId());
+                        try {
+                            if (existing != null) {
+                                if (existing.getExpectation() != null) {
+                                    // propagate created time from previous entry to avoid re-ordering on update
+                                    expectation.withCreated(existing.getExpectation().getCreated());
+                                }
+                                preparedUpserts.put(expectation.getId(), prepareUpsert(existing, expectation));
+                            } else {
+                                preparedAdds.put(expectation.getId(), matcherBuilder.transformsToMatcher(expectation));
+                            }
+                            applied.add(expectation);
+                        } catch (RuntimeException rejected) {
+                            existingKeysForCause.remove(expectation.getId());
+                            unbuildable.add(expectation);
+                            mockServerLogger.logEvent(
+                                new LogEntry()
+                                    .setLogLevel(Level.WARN)
+                                    .setMessageFormat("skipped expectation:{}from:{}as its request matcher could not be built, " + (existing != null ? "kept the stored version" : "nothing was added") + ", because:{}")
+                                    .setArguments(expectation.getId(), cause.getSource(), rejected.getMessage())
+                                    .setThrowable(rejected)
+                            );
+                        }
+                    }
+                    for (Expectation expectation : applied) {
                         retiredRequestDefinitions.forget(expectation.getId());
                         existingKeysForCause.remove(expectation.getId());
 
-                        if (httpRequestMatchersByKey.containsKey(expectation.getId())) {
-                            HttpRequestMatcher httpRequestMatcher = httpRequestMatchersByKey.get(expectation.getId());
+                        PreparedUpsert upsert = preparedUpserts.get(expectation.getId());
+                        if (upsert != null) {
+                            HttpRequestMatcher existing = httpRequestMatchersByKey.get(expectation.getId());
+                            if (existing.getExpectation() != null && existing.getExpectation().getAction() != null) {
+                                metrics.decrement(existing.getExpectation().getAction().getType());
+                            }
+                            HttpRequestMatcher httpRequestMatcher = upsert.apply();
                             // update source to new cause
                             httpRequestMatcher.withSource(cause);
-                            if (httpRequestMatcher.getExpectation() != null && httpRequestMatcher.getExpectation().getAction() != null) {
-                                metrics.decrement(httpRequestMatcher.getExpectation().getAction().getType());
-                            }
-                            if (httpRequestMatcher.getExpectation() != null) {
-                                // propagate created time from previous entry to avoid re-ordering on update
-                                expectation.withCreated(httpRequestMatcher.getExpectation().getCreated());
-                            }
-                            httpRequestMatchers.removePriorityKey(httpRequestMatcher);
-                            if (httpRequestMatcher.update(expectation)) {
-                                httpRequestMatchers.addPriorityKey(httpRequestMatcher);
+                            if (upsert.changes()) {
                                 numberOfChanges.getAndIncrement();
                                 if (lifecycleDispatch != null) {
                                     lifecycleDispatch.updated(expectation, changeCause(cause, origin));
@@ -679,12 +721,10 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                                 if (expectation.getAction() != null) {
                                     metrics.increment(expectation.getAction().getType());
                                 }
-                            } else {
-                                httpRequestMatchers.addPriorityKey(httpRequestMatcher);
                             }
                             matcherCacheById.put(expectation.getId(), httpRequestMatcher);
                         } else {
-                            addPrioritisedExpectation(expectation, cause);
+                            addPrioritisedExpectation(preparedAdds.get(expectation.getId()), expectation, cause);
                             numberOfChanges.getAndIncrement();
                             if (lifecycleDispatch != null) {
                                 lifecycleDispatch.added(expectation, changeCause(cause, origin));
@@ -708,7 +748,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
 
                 // Backend writes — OUTSIDE the monitor (a clustered put is a blocking round-trip).
                 if (expectationBackend != null) {
-                    for (Expectation expectation : distinct.values()) {
+                    for (Expectation expectation : applied) {
                         // EAGER-SEED before publishing each expectation (see add()).
                         seedSharedTimesCounter(expectation);
                         long newVersion = expectationBackend.put(expectation.getId(), new ExpectationEntry(expectation));
@@ -734,7 +774,23 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                 markMatchersModified();
                 notifyListeners(this, cause);
             }
+            if (cause.getSource() != null) {
+                if (unbuildable.isEmpty()) {
+                    sourcesWithSkippedExpectations.remove(cause.getSource());
+                } else {
+                    sourcesWithSkippedExpectations.add(cause.getSource());
+                }
+            }
         }
+        return unbuildable;
+    }
+
+    /**
+     * Whether the last {@link #update(Expectation[], Cause)} from {@code source} skipped an expectation whose request
+     * matcher could not be built; asking clears the answer, so it is true once per such load.
+     */
+    public boolean takeSkippedUnbuildableExpectations(String source) {
+        return source != null && sourcesWithSkippedExpectations.remove(source);
     }
 
     /**
@@ -857,7 +913,10 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     }
 
     private HttpRequestMatcher addPrioritisedExpectation(Expectation expectation, Cause cause) {
-        HttpRequestMatcher httpRequestMatcher = matcherBuilder.transformsToMatcher(expectation);
+        return addPrioritisedExpectation(matcherBuilder.transformsToMatcher(expectation), expectation, cause);
+    }
+
+    private HttpRequestMatcher addPrioritisedExpectation(HttpRequestMatcher httpRequestMatcher, Expectation expectation, Cause cause) {
         httpRequestMatchers.add(httpRequestMatcher);
         httpRequestMatcher.withSource(cause);
         matcherCacheById.put(expectation.getId(), httpRequestMatcher);
@@ -875,6 +934,101 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             );
         }
         return httpRequestMatcher;
+    }
+
+    /**
+     * Builds and validates the change of {@code existing} to {@code expectation} without touching the store or the
+     * matcher, so a rejected expectation throws while the existing one is still stored and served unchanged. The
+     * matcher is updated in place, keeping its identity, unless the request definition changed to a type that needs
+     * a different matcher class; then a new matcher replaces it in the expectation's slot.
+     */
+    private PreparedUpsert prepareUpsert(HttpRequestMatcher existing, Expectation expectation) {
+        if (MatcherBuilder.canUpdateInPlace(existing, expectation.getHttpRequest())) {
+            return new PreparedUpsert(existing, null, existing.prepareUpdate(expectation));
+        }
+        return new PreparedUpsert(existing, matcherBuilder.transformsToMatcher(expectation), null);
+    }
+
+    private static final class UnbuildablePeerVersion {
+        private final long version;
+        private final Expectation expectation;
+        private final long backoffMillis;
+        private final long retryAtMillis;
+
+        private UnbuildablePeerVersion(long version, Expectation expectation, long backoffMillis, long retryAtMillis) {
+            this.version = version;
+            this.expectation = expectation;
+            this.backoffMillis = backoffMillis;
+            this.retryAtMillis = retryAtMillis;
+        }
+
+        private boolean isFor(long version, Expectation expectation) {
+            return this.version == version && this.expectation.equals(expectation);
+        }
+    }
+
+    // false while this exact peer version failed to build and its retry backoff has not yet passed
+    private boolean dueToBuild(String id, long version, Expectation expectation) {
+        UnbuildablePeerVersion unbuildable = unbuildablePeerVersions.get(id);
+        return unbuildable == null || !unbuildable.isFor(version, expectation) || System.currentTimeMillis() >= unbuildable.retryAtMillis;
+    }
+
+    // a retry of the same version doubles its backoff (up to 5 minutes) and does not warn again
+    private void recordUnbuildable(String id, long version, Expectation expectation, RuntimeException rejected, boolean keptPreviousVersion) {
+        UnbuildablePeerVersion previous = unbuildablePeerVersions.get(id);
+        boolean retry = previous != null && previous.isFor(version, expectation);
+        long backoffMillis = retry ? Math.max(unbuildablePeerRetryMillis, Math.min(previous.backoffMillis * 2, MAX_UNBUILDABLE_PEER_RETRY_MILLIS)) : unbuildablePeerRetryMillis;
+        unbuildablePeerVersions.put(id, new UnbuildablePeerVersion(version, expectation, backoffMillis, System.currentTimeMillis() + backoffMillis));
+        if (!retry) {
+            warnUnbuildablePeerExpectation(id, rejected, keptPreviousVersion);
+        }
+    }
+
+    private void warnUnbuildablePeerExpectation(String id, RuntimeException rejected, boolean keptPreviousVersion) {
+        mockServerLogger.logEvent(
+            new LogEntry()
+                .setLogLevel(Level.WARN)
+                .setMessageFormat(keptPreviousVersion ? "kept the previous version of expectation:{}as this node could not build the request matcher of the version in the cluster, because:{}" : "skipped expectation:{}as this node could not build the request matcher of the version in the cluster, because:{}")
+                .setArguments(id, rejected.getMessage())
+                .setThrowable(rejected)
+        );
+    }
+
+    /**
+     * An upsert built by {@link #prepareUpsert}; {@link #apply} it straight away, under the monitor.
+     */
+    private final class PreparedUpsert {
+
+        private final HttpRequestMatcher existing;
+        private final HttpRequestMatcher replacement;
+        private final Runnable inPlaceUpdate;
+
+        private PreparedUpsert(HttpRequestMatcher existing, HttpRequestMatcher replacement, Runnable inPlaceUpdate) {
+            this.existing = existing;
+            this.replacement = replacement;
+            this.inPlaceUpdate = inPlaceUpdate;
+        }
+
+        private boolean changes() {
+            return replacement != null || inPlaceUpdate != null;
+        }
+
+        /**
+         * Applies the upsert and returns the matcher that now holds the expectation.
+         */
+        private HttpRequestMatcher apply() {
+            if (replacement != null) {
+                replacement.withSource(existing.getSource());
+                httpRequestMatchers.replaceValue(replacement.getExpectation().getId(), replacement);
+                return replacement;
+            }
+            httpRequestMatchers.removePriorityKey(existing);
+            if (inPlaceUpdate != null) {
+                inPlaceUpdate.run();
+            }
+            httpRequestMatchers.addPriorityKey(existing);
+            return existing;
+        }
     }
 
     /**
@@ -937,6 +1091,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         }
         retiredRequestDefinitions.clear();
         lastReconciledVersion.clear();
+        unbuildablePeerVersions.clear();
         if (expectationBackend != null) {
             expectationBackend.clear();
         }
@@ -1097,7 +1252,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                         if (casResult.exhausted) {
                             // Expectation is exhausted fleet-wide — schedule
                             // removal so it goes inactive on this node too
-                            scheduler.submit(() -> removeHttpRequestMatcher(httpRequestMatcher, Origin.FLEET_EXHAUSTED, UUIDService.getNonSecureUUID()));
+                            scheduler.submit(() -> removeHttpRequestMatcher(httpRequestMatcher, expectation, Origin.FLEET_EXHAUSTED));
                         }
                         continue;
                     }
@@ -1492,7 +1647,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                     if (!casResult.success) {
                         httpRequestMatcher.setResponseInProgress(false);
                         if (casResult.exhausted) {
-                            scheduler.submit(() -> removeHttpRequestMatcher(httpRequestMatcher, Origin.FLEET_EXHAUSTED, UUIDService.getNonSecureUUID()));
+                            scheduler.submit(() -> removeHttpRequestMatcher(httpRequestMatcher, expectation, Origin.FLEET_EXHAUSTED));
                         }
                         continue;
                     }
@@ -1898,6 +2053,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             }
 
             // 2. Add new entries and update stale entries (remote writes)
+            unbuildablePeerVersions.keySet().retainAll(backendIds);
             for (Map.Entry<String, KeyValueStore.Entry<ExpectationEntry>> entry : backendEntries.entrySet()) {
                 String id = entry.getKey();
                 long backendVersion = entry.getValue().getVersion();
@@ -1906,8 +2062,19 @@ public class RequestMatchers extends MockServerMatcherNotifier {
 
                 HttpRequestMatcher existing = matcherCacheById.get(id);
                 if (existing == null) {
+                    if (!dueToBuild(id, backendVersion, expectation)) {
+                        continue;
+                    }
                     // New entry from remote node — build matcher locally
-                    HttpRequestMatcher newMatcher = matcherBuilder.transformsToMatcher(expectation);
+                    HttpRequestMatcher newMatcher;
+                    try {
+                        newMatcher = matcherBuilder.transformsToMatcher(expectation);
+                    } catch (RuntimeException rejected) {
+                        // skip only this entry, so the rest of the reconcile still picks up peer writes
+                        recordUnbuildable(id, backendVersion, expectation, rejected, false);
+                        continue;
+                    }
+                    unbuildablePeerVersions.remove(id);
                     httpRequestMatchers.add(newMatcher);
                     newMatcher.withSource(Cause.API);
                     matcherCacheById.put(id, newMatcher);
@@ -1925,16 +2092,24 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                     // updates — not just sort-field changes (id/priority/created)
                     // but also response body, request pattern, or action changes.
                     Long lastVersion = lastReconciledVersion.get(id);
-                    if (lastVersion == null || backendVersion > lastVersion) {
+                    if ((lastVersion == null || backendVersion > lastVersion) && dueToBuild(id, backendVersion, expectation)) {
                         // Update the matcher preserving runtime state (Times,
                         // responseInProgress). Re-insert priority key if sort
                         // fields changed.
-                        httpRequestMatchers.removePriorityKey(existing);
-                        if (existing.update(expectation) && lifecycleDispatch != null) {
+                        PreparedUpsert upsert;
+                        try {
+                            upsert = prepareUpsert(existing, expectation);
+                        } catch (RuntimeException rejected) {
+                            // a peer's version this node cannot build a matcher for: keep serving the local one
+                            recordUnbuildable(id, backendVersion, expectation, rejected, true);
+                            continue;
+                        }
+                        unbuildablePeerVersions.remove(id);
+                        HttpRequestMatcher upserted = upsert.apply();
+                        if (upsert.changes() && lifecycleDispatch != null) {
                             lifecycleDispatch.updated(expectation, org.mockserver.extension.ChangeCause.CLUSTER);
                         }
-                        httpRequestMatchers.addPriorityKey(existing);
-                        matcherCacheById.put(id, existing);
+                        matcherCacheById.put(id, upserted);
                         retiredRequestDefinitions.forget(id);
                         lastReconciledVersion.put(id, backendVersion);
                     }
@@ -2068,7 +2243,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             HttpRequestMatcher cachedMatcher = matcherCacheById.get(expectation.getId());
             if (cachedMatcher != null && cachedMatcher.getExpectation() == expectation) {
                 if (!expectation.isActive()) {
-                    removeHttpRequestMatcher(cachedMatcher, Origin.RECLAIM, UUIDService.getNonSecureUUID());
+                    removeHttpRequestMatcher(cachedMatcher, expectation, Origin.RECLAIM);
                 }
                 cachedMatcher.setResponseInProgress(false);
             } else {
@@ -2077,7 +2252,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                     .findFirst()
                     .ifPresent(httpRequestMatcher -> {
                         if (!expectation.isActive()) {
-                            removeHttpRequestMatcher(httpRequestMatcher, Origin.RECLAIM, UUIDService.getNonSecureUUID());
+                            removeHttpRequestMatcher(httpRequestMatcher, expectation, Origin.RECLAIM);
                         }
                         httpRequestMatcher.setResponseInProgress(false);
                     });
@@ -2090,8 +2265,12 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         removeHttpRequestMatcher(httpRequestMatcher, Cause.API, true, logCorrelationId, Origin.CAUSE);
     }
 
-    private void removeHttpRequestMatcher(HttpRequestMatcher httpRequestMatcher, Origin origin, String logCorrelationId) {
-        removeHttpRequestMatcher(httpRequestMatcher, Cause.API, true, logCorrelationId, origin);
+    /**
+     * Removes a matcher found used up while it held {@code decidedFor}; a removal that runs after an upsert has
+     * since given the matcher another version, or replaced it, removes nothing.
+     */
+    private void removeHttpRequestMatcher(HttpRequestMatcher httpRequestMatcher, Expectation decidedFor, Origin origin) {
+        removeHttpRequestMatcher(httpRequestMatcher, Cause.API, true, UUIDService.getNonSecureUUID(), origin, decidedFor);
     }
 
     /**
@@ -2109,19 +2288,25 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         boolean shouldSchedule = !(httpRequestMatcher instanceof org.mockserver.matchers.AbstractHttpRequestMatcher)
             || ((org.mockserver.matchers.AbstractHttpRequestMatcher) httpRequestMatcher).tryScheduleRemoval();
         if (shouldSchedule) {
-            scheduler.submit(() -> removeHttpRequestMatcher(httpRequestMatcher, Origin.RECLAIM, UUIDService.getNonSecureUUID()));
+            Expectation decidedFor = httpRequestMatcher.getExpectation();
+            scheduler.submit(() -> removeHttpRequestMatcher(httpRequestMatcher, decidedFor, Origin.RECLAIM));
         }
     }
 
     @SuppressWarnings("rawtypes")
     private void removeHttpRequestMatcher(HttpRequestMatcher httpRequestMatcher, Cause cause, boolean notifyAndUpdateMetrics, String logCorrelationId, Origin origin) {
+        removeHttpRequestMatcher(httpRequestMatcher, cause, notifyAndUpdateMetrics, logCorrelationId, origin, null);
+    }
+
+    private void removeHttpRequestMatcher(HttpRequestMatcher httpRequestMatcher, Cause cause, boolean notifyAndUpdateMetrics, String logCorrelationId, Origin origin, Expectation decidedFor) {
         // CONCURRENCY (issue #2579): the CPQ removal is a structural mutation of a
         // non-thread-safe queue, so serialise ONLY it (and the in-memory retire) on the monitor. Everything
         // that follows (including expectationBackend.remove and the listener notify) runs
         // OUTSIDE the monitor, so no lock spans a backend call.
         final boolean removed;
         synchronized (this) {
-            removed = httpRequestMatchers.remove(httpRequestMatcher);
+            // CircularPriorityQueue.remove also refuses a matcher that a type-changing upsert has replaced
+            removed = (decidedFor == null || httpRequestMatcher.getExpectation() == decidedFor) && httpRequestMatchers.remove(httpRequestMatcher);
             // Retired under the same monitor as add()'s forget, so a concurrent re-add of this id
             // cannot be overtaken by a stale retire.
             if (removed && httpRequestMatcher.getExpectation() != null) {

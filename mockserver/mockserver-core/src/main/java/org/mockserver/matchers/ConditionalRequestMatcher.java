@@ -92,15 +92,15 @@ public class ConditionalRequestMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    public boolean apply(RequestDefinition requestDefinition) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
         ConditionalRequestDefinition conditional = requestDefinition instanceof ConditionalRequestDefinition definition ? definition : null;
         Compiled current = this.compiled;
         if (current.conditionalRequestDefinition == null || !current.conditionalRequestDefinition.equals(conditional)) {
             Compiled rebuilt;
             if (conditional != null) {
-                HttpRequestMatcher ifMatcher = buildBranchMatcher(conditional.getIf());
-                HttpRequestMatcher thenMatcher = buildBranchMatcher(conditional.getThen());
-                HttpRequestMatcher elseMatcher = buildBranchMatcher(conditional.getElse());
+                HttpRequestMatcher ifMatcher = buildBranchMatcher(conditional.getIf(), controlPlaneMatcher);
+                HttpRequestMatcher thenMatcher = buildBranchMatcher(conditional.getThen(), controlPlaneMatcher);
+                HttpRequestMatcher elseMatcher = buildBranchMatcher(conditional.getElse(), controlPlaneMatcher);
                 // surface the then/else branch requests for logging and verification; the
                 // if branch is the guard, not a request the expectation responds to
                 List<HttpRequest> requests = new ArrayList<>();
@@ -112,10 +112,9 @@ public class ConditionalRequestMatcher extends AbstractHttpRequestMatcher {
             }
             // single volatile publish — the happens-before edge that gives data-plane readers a
             // wholly-built (never torn) view of the new branch matchers
-            this.compiled = rebuilt;
-            return true;
+            return () -> this.compiled = rebuilt;
         }
-        return false;
+        return null;
     }
 
     private void addBranchRequests(List<HttpRequest> requests, HttpRequestMatcher branchMatcher) {
@@ -128,7 +127,7 @@ public class ConditionalRequestMatcher extends AbstractHttpRequestMatcher {
         }
     }
 
-    private HttpRequestMatcher buildBranchMatcher(RequestDefinition branch) {
+    private HttpRequestMatcher buildBranchMatcher(RequestDefinition branch, boolean controlPlaneMatcher) {
         if (branch == null) {
             return null;
         }

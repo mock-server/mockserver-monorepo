@@ -338,13 +338,20 @@ public class CircularPriorityQueue<K, V, SLK extends Keyed<K>> {
         return true;
     }
 
+    /**
+     * Removes {@code element} only while it (or a value equal to it) is the one stored under its key: a stale
+     * element, since replaced under the same key by {@link #replaceValue}, must not remove its replacement.
+     */
     public boolean remove(V element) {
         if (element != null) {
             K key = mapKeyFunction.apply(element);
+            V stored = byKey.get(key);
+            if (stored != null && stored != element && !stored.equals(element)) {
+                return false;
+            }
             if (insertionOrderQueue.remove(key)) {
                 queueSize.decrementAndGet();
                 // subtract the weight of the value actually stored for this key (exact after a replace)
-                V stored = byKey.get(key);
                 subtractWeight(stored != null ? stored : element);
             }
             byKey.remove(key);

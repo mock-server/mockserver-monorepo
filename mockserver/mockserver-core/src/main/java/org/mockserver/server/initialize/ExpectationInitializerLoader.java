@@ -132,7 +132,12 @@ public class ExpectationInitializerLoader {
                             .setArguments(Arrays.asList(expectations), initializationClass)
                     );
                 }
-                requestMatchers.update(expectations, new MockServerMatcherNotifier.Cause(initializationClass, Cause.Type.CLASS_INITIALISER));
+                List<Expectation> unbuildable = requestMatchers.update(expectations, new MockServerMatcherNotifier.Cause(initializationClass, Cause.Type.CLASS_INITIALISER));
+                failOnUnbuildable("class", initializationClass, unbuildable);
+                // only the applied ones: the caller adds them again, and an unbuildable one would throw there
+                Set<Expectation> skipped = Collections.newSetFromMap(new IdentityHashMap<>());
+                skipped.addAll(unbuildable);
+                expectations = Arrays.stream(expectations).filter(expectation -> !skipped.contains(expectation)).toArray(Expectation[]::new);
             }
         } catch (Throwable throwable) {
             if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
@@ -306,7 +311,15 @@ public class ExpectationInitializerLoader {
         if (fileWatcherReload) {
             requestMatchers.update(expectations, cause, true);
         } else {
-            requestMatchers.update(expectations, cause);
+            failOnUnbuildable("file", cause.getSource(), requestMatchers.update(expectations, cause));
+        }
+    }
+
+    // requestMatchers.update has already skipped each unbuildable expectation with a WARN naming it
+    private void failOnUnbuildable(String sourceType, String source, List<Expectation> unbuildable) {
+        if (!unbuildable.isEmpty() && configuration.failOnInitializationError()) {
+            throw new ExpectationInitializerException("could not build the request matcher of " + unbuildable.size() + " expectation(s) from " + sourceType
+                + " expectation initializer (failOnInitializationError=true), failing startup for:" + source, null);
         }
     }
 

@@ -16,6 +16,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.*;
 import org.mockserver.openapi.OpenAPIParser;
 import org.mockserver.openapi.OpenAPISerialiser;
@@ -64,18 +65,33 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    public boolean apply(RequestDefinition requestDefinition) {
-        return apply(requestDefinition, new ArrayList<>());
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
+        return compile(requestDefinition, controlPlaneMatcher, new ArrayList<>());
     }
 
     @VisibleForTesting
     public boolean apply(RequestDefinition requestDefinition, List<LogEntry> logEntries) {
+        Runnable publishCriterion = compile(requestDefinition, controlPlaneMatcher, logEntries);
+        if (publishCriterion == null) {
+            return false;
+        }
+        publishCriterion.run();
+        return true;
+    }
+
+    /**
+     * Loads the spec and builds every per-operation matcher into local lists, changing nothing, so a spec that cannot
+     * be loaded throws while this matcher still serves its previous definition. The lists are published as immutable
+     * copies, whose final fields give a concurrent {@link #matches} a wholly-built list.
+     */
+    private Runnable compile(RequestDefinition requestDefinition, boolean controlPlaneMatcher, List<LogEntry> logEntries) {
         OpenAPIDefinition openAPIDefinition = requestDefinition instanceof OpenAPIDefinition ? (OpenAPIDefinition) requestDefinition : null;
         if (this.openAPIDefinition == null || !this.openAPIDefinition.equals(openAPIDefinition)) {
-            this.openAPIDefinition = openAPIDefinition;
+            List<HttpRequestPropertiesMatcher> builtMatchers = null;
+            List<HttpRequest> builtRequests = null;
             if (openAPIDefinition != null && isNotBlank(openAPIDefinition.getSpecUrlOrPayload())) {
-                httpRequestPropertiesMatchers = new ArrayList<>();
-                httpRequests = new ArrayList<>();
+                List<HttpRequestPropertiesMatcher> matchers = new ArrayList<>();
+                List<HttpRequest> requests = new ArrayList<>();
                 OpenAPISerialiser openAPISerialiser = new OpenAPISerialiser(mockServerLogger, configuration);
                 try {
                     OpenAPI openAPI = buildOpenAPI(openAPIDefinition.getSpecUrlOrPayload(), mockServerLogger, configuration);
@@ -87,11 +103,11 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                                 .forEach(methodOperationPair -> {
                                     Operation operation = methodOperationPair.getValue();
                                     if (operation.getRequestBody() != null && operation.getRequestBody().getContent() != null) {
-                                        operation.getRequestBody().getContent().forEach(handleRequestBody(openAPIDefinition, openAPI, path, methodOperationPair, Boolean.TRUE.equals(operation.getRequestBody().getRequired()), logEntries));
+                                        operation.getRequestBody().getContent().forEach(handleRequestBody(openAPIDefinition, openAPI, path, methodOperationPair, Boolean.TRUE.equals(operation.getRequestBody().getRequired()), logEntries, matchers, requests, controlPlaneMatcher));
                                     } else {
                                         HttpRequest httpRequest = createHttpRequest(openAPIDefinition, openAPI, path, methodOperationPair);
                                         try {
-                                            addRequestMatcher(openAPIDefinition, methodOperationPair, httpRequest, "");
+                                            addRequestMatcher(openAPIDefinition, methodOperationPair, httpRequest, "", matchers, requests, controlPlaneMatcher);
                                         } catch (Throwable throwable) {
                                             logEntries.add(
                                                 new LogEntry()
@@ -116,20 +132,31 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                     throw new IllegalArgumentException(message, throwable);
                 }
                 logEntries.forEach(mockServerLogger::logEvent);
+                builtMatchers = List.copyOf(matchers);
+                builtRequests = List.copyOf(requests);
             }
-            this.hashCode = 0;
-            if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
-                mockServerLogger.logEvent(
-                    new LogEntry()
-                        .setLogLevel(TRACE)
-                        .setHttpRequest(requestDefinition)
-                        .setMessageFormat("created request matcher{}for open api definition{}")
-                        .setArguments(this, requestDefinition)
-                );
-            }
-            return true;
+            final List<HttpRequestPropertiesMatcher> publishedMatchers = builtMatchers;
+            final List<HttpRequest> publishedRequests = builtRequests;
+            return () -> {
+                this.openAPIDefinition = openAPIDefinition;
+                // a null or blank spec leaves the lists already built in place, as it always has
+                if (publishedMatchers != null) {
+                    this.httpRequests = publishedRequests;
+                    this.httpRequestPropertiesMatchers = publishedMatchers;
+                }
+                this.hashCode = 0;
+                if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
+                    mockServerLogger.logEvent(
+                        new LogEntry()
+                            .setLogLevel(TRACE)
+                            .setHttpRequest(requestDefinition)
+                            .setMessageFormat("created request matcher{}for open api definition{}")
+                            .setArguments(this, requestDefinition)
+                    );
+                }
+            };
         } else {
-            return false;
+            return null;
         }
     }
 
@@ -443,7 +470,7 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
         }
     }
 
-    private BiConsumer<String, MediaType> handleRequestBody(OpenAPIDefinition openAPIDefinition, OpenAPI openAPI, String path, Pair<String, Operation> methodOperationPair, Boolean required, List<LogEntry> logEntries) {
+    private BiConsumer<String, MediaType> handleRequestBody(OpenAPIDefinition openAPIDefinition, OpenAPI openAPI, String path, Pair<String, Operation> methodOperationPair, Boolean required, List<LogEntry> logEntries, List<HttpRequestPropertiesMatcher> matchers, List<HttpRequest> requests, boolean controlPlaneMatcher) {
         return (contentType, mediaType) -> {
             HttpRequest httpRequest = createHttpRequest(openAPIDefinition, openAPI, path, methodOperationPair);
             if (contentType.equals("multipart/form-data")) {
@@ -456,7 +483,7 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                     if (multipartBody != null) {
                         httpRequest.withBody(multipartBody.withOptional(!required));
                     }
-                    addRequestMatcher(openAPIDefinition, methodOperationPair, httpRequest, contentType);
+                    addRequestMatcher(openAPIDefinition, methodOperationPair, httpRequest, contentType, matchers, requests, controlPlaneMatcher);
                 } catch (Throwable throwable) {
                     logEntries.add(
                         new LogEntry()
@@ -491,7 +518,7 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                 }
             }
             try {
-                addRequestMatcher(openAPIDefinition, methodOperationPair, httpRequest, contentType);
+                addRequestMatcher(openAPIDefinition, methodOperationPair, httpRequest, contentType, matchers, requests, controlPlaneMatcher);
             } catch (Throwable throwable) {
                 logEntries.add(
                     new LogEntry()
@@ -527,8 +554,8 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
         return new org.mockserver.model.MultipartBody(fields);
     }
 
-    private void addRequestMatcher(OpenAPIDefinition openAPIDefinition, Pair<String, Operation> methodOperationPair, HttpRequest httpRequest, String contentType) {
-        httpRequests.add(httpRequest);
+    private void addRequestMatcher(OpenAPIDefinition openAPIDefinition, Pair<String, Operation> methodOperationPair, HttpRequest httpRequest, String contentType, List<HttpRequestPropertiesMatcher> matchers, List<HttpRequest> requests, boolean controlPlaneMatcher) {
+        requests.add(httpRequest);
         HttpRequestPropertiesMatcher httpRequestPropertiesMatcher = new HttpRequestPropertiesMatcher(configuration, mockServerLogger);
         httpRequestPropertiesMatcher.update(httpRequest);
         httpRequestPropertiesMatcher.setControlPlaneMatcher(controlPlaneMatcher);
@@ -541,7 +568,7 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
             (isNotBlank(methodOperationPair.getValue().getOperationId()) ? " operation \"" + methodOperationPair.getValue().getOperationId() + "\"" : "") +
             (isNotBlank(contentType) ? " content-type \"" + contentType + "\"" : "")
         );
-        httpRequestPropertiesMatchers.add(httpRequestPropertiesMatcher);
+        matchers.add(httpRequestPropertiesMatcher);
     }
 
     @Override

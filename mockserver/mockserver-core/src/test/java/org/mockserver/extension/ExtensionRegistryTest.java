@@ -178,6 +178,21 @@ public class ExtensionRegistryTest {
         }
     }
 
+    public static class UnbuildableInitializer extends Recording implements ExpectationInitializer {
+        @Override
+        public String name() {
+            return "unbuildable-initializer";
+        }
+
+        @Override
+        public Expectation[] initializeExpectations() {
+            return new Expectation[]{
+                new Expectation(request("/from-extension")).withId("buildable").thenRespond(response("hello")),
+                new Expectation(org.mockserver.model.OpenAPIDefinition.openAPI("file:/does/not/exist/unbuildable-initializer.json", "listPets")).withId("unbuildable").thenRespond(response("never"))
+            };
+        }
+    }
+
     public static class ContextCapturing extends Recording {
         static volatile ExtensionContext captured;
 
@@ -465,6 +480,23 @@ public class ExtensionRegistryTest {
             assertThat(registry.extensions().get(0).disabledReason(ExtensionHook.EXPECTATION_INITIALIZER), nullValue());
             assertThat(logger.messages(Level.WARN), hasItem(containsString("it is switched off for this test")));
             assertThat("disabling twice reports nothing new", registry.disableHook(ExtensionHook.EXPECTATION_INITIALIZER, "again"), is(0));
+        } finally {
+            registry.stop();
+        }
+    }
+
+    @Test
+    public void shouldRefuseStartupWhenTheMatcherOfAnExtensionExpectationCannotBeBuilt() {
+        Configuration configuration = configuration().extensions(UnbuildableInitializer.class);
+        ExtensionRegistry registry = ExtensionRegistry.start(configuration, logger);
+        try {
+            org.mockserver.mock.RequestMatchers requestMatchers = new org.mockserver.mock.RequestMatchers(configuration, logger, mock(Scheduler.class), mock(org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.class));
+
+            ExtensionException failure = assertThrows(ExtensionException.class, () -> registry.initializeExpectations(requestMatchers));
+
+            assertThat(failure.getMessage(), is("extension unbuildable-initializer initialised 1 expectation(s) whose request matcher could not be built"));
+            assertThat(logger.messages(Level.WARN), hasItem(org.hamcrest.Matchers.allOf(containsString("skipped expectation"), containsString("unbuildable"), containsString("nothing was added"))));
+            assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(Collectors.toList()), contains("buildable"));
         } finally {
             registry.stop();
         }

@@ -59,9 +59,22 @@ public abstract class AbstractHttpRequestMatcher extends NotMatcher<RequestDefin
 
     @Override
     public boolean update(Expectation expectation) {
-        if (this.expectation != null && this.expectation.equals(expectation)) {
+        Runnable applyUpdate = prepareUpdate(expectation);
+        if (applyUpdate == null) {
             return false;
-        } else {
+        }
+        applyUpdate.run();
+        return true;
+    }
+
+    @Override
+    public Runnable prepareUpdate(Expectation expectation) {
+        if (this.expectation != null && this.expectation.equals(expectation)) {
+            return null;
+        }
+        // built before anything changes, so a rejected expectation (compile throws) leaves this matcher as it was
+        Runnable publishCriterion = compile(expectation.getHttpRequest(), expectation, false);
+        return () -> {
             this.controlPlaneMatcher = false;
             this.expectation = expectation;
             this.hashCode = 0;
@@ -69,11 +82,11 @@ public abstract class AbstractHttpRequestMatcher extends NotMatcher<RequestDefin
             // A matcher reused in place with a new expectation may become active
             // again (e.g. Times reset); allow its lazy removal to be re-armed.
             this.removalScheduled.set(false);
-            apply(expectation.getHttpRequest());
-            return true;
-        }
+            if (publishCriterion != null) {
+                publishCriterion.run();
+            }
+        };
     }
-
 
     @Override
     public boolean update(RequestDefinition requestDefinition) {
@@ -88,7 +101,25 @@ public abstract class AbstractHttpRequestMatcher extends NotMatcher<RequestDefin
         this.controlPlaneMatcher = controlPlaneMatcher;
     }
 
-    abstract boolean apply(RequestDefinition requestDefinition);
+    /**
+     * Compiles and publishes {@code requestDefinition} as this matcher's criterion, for this matcher's current
+     * expectation and plane; returns {@code false} when it is already the published criterion.
+     */
+    public boolean apply(RequestDefinition requestDefinition) {
+        Runnable publishCriterion = compile(requestDefinition, expectation, controlPlaneMatcher);
+        if (publishCriterion == null) {
+            return false;
+        }
+        publishCriterion.run();
+        return true;
+    }
+
+    /**
+     * Builds the criterion for {@code requestDefinition} without changing anything a concurrent {@link #matches} can
+     * see, and returns the step that publishes it, or {@code null} when it equals the published criterion. Throws
+     * when {@code requestDefinition} is rejected; nothing has changed by then.
+     */
+    abstract Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher);
 
     @Override
     public boolean matches(RequestDefinition requestDefinition) {

@@ -138,7 +138,10 @@ public final class ExtensionRegistry {
                 } catch (RuntimeException e) {
                     throw new ExtensionException("extension " + extension.name() + " threw while initialising expectations: " + e, e);
                 }
-                requestMatchers.update(expectations != null ? expectations : new Expectation[0], new Cause("extension:" + extension.name(), Cause.Type.CLASS_INITIALISER));
+                List<Expectation> unbuildable = requestMatchers.update(expectations != null ? expectations : new Expectation[0], new Cause("extension:" + extension.name(), Cause.Type.CLASS_INITIALISER));
+                if (!unbuildable.isEmpty()) {
+                    throw new ExtensionException("extension " + extension.name() + " initialised " + unbuildable.size() + " expectation(s) whose request matcher could not be built");
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ import org.mockserver.codec.PathParametersDecoder;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.*;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.deserializers.body.StrictBodyDTODeserializer;
@@ -201,11 +202,10 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    public boolean apply(RequestDefinition requestDefinition) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
         HttpRequest httpRequest = requestDefinition instanceof HttpRequest httpReq ? httpReq : null;
         Compiled current = this.compiled;
         if (current.httpRequest == null || !current.httpRequest.equals(httpRequest)) {
-            this.hashCode = 0;
             Compiled rebuilt;
             if (httpRequest != null) {
                 // Build every per-criterion field matcher into a fully-populated immutable holder
@@ -218,7 +218,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                 // behaviour so administrative operations are unaffected. Header/cookie/query map
                 // matchers below always use the default case-insensitive constructors.
                 boolean caseSensitive = !controlPlaneMatcher && configuration.matchExactCase();
-                BodyMatcher bodyMatcher = buildBodyMatcher(httpRequest.getBody());
+                BodyMatcher bodyMatcher = BodyMatcherBuilder.buildBodyMatcher(configuration, mockServerLogger, httpRequest.getBody(), controlPlaneMatcher);
                 // The JsonSchemaBodyDecoder is only dereferenced (in BodyMatching.bodyMatches) when a
                 // JSON-type body matcher converts an XML/form actual body to JSON. On the data-plane
                 // path the body matcher is fixed at build time, so for any non-JSON (or absent) body
@@ -255,12 +255,14 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             } else {
                 rebuilt = new Compiled(null);
             }
-            // single volatile publish — the happens-before edge that gives data-plane readers a
-            // wholly-built (never torn) view of the new criterion
-            this.compiled = rebuilt;
-            return true;
+            return () -> {
+                this.hashCode = 0;
+                // single volatile publish — the happens-before edge that gives data-plane readers a
+                // wholly-built (never torn) view of the new criterion
+                this.compiled = rebuilt;
+            };
         } else {
-            return false;
+            return null;
         }
     }
 

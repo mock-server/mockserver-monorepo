@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -980,6 +981,32 @@ public class CircularPriorityQueueTest {
         queue.remove(new SortableExpectationId("1", 50, 1));
         // then
         assertThat(queue.getTotalBytes(), is(200L));
+    }
+
+    @Test
+    public void shouldNotRemoveTheReplacementWhenRemovingTheValueItReplaced() {
+        // given - "1" replaced by a value with another sort key
+        CircularPriorityQueue<String, SortableExpectationId, SortableExpectationId> queue = byteBudgetQueue(0L, sid -> 100L);
+        SortableExpectationId original = new SortableExpectationId("1", 0, 1);
+        SortableExpectationId replacement = new SortableExpectationId("1", 5, 1);
+        queue.add(original);
+        queue.add(new SortableExpectationId("2", 0, 2));
+        queue.replaceValue("1", replacement);
+
+        // when - the stale original is removed
+        boolean removed = queue.remove(original);
+
+        // then - nothing changes
+        assertThat(removed, is(false));
+        assertThat(queue.size(), is(2));
+        assertThat(queue.getTotalBytes(), is(200L));
+        assertThat(queue.getByKey("1").orElse(null), sameInstance(replacement));
+        assertThat(queue.stream().collect(Collectors.toList()), hasItem(sameInstance(replacement)));
+
+        // and the replacement itself is still removable
+        assertThat(queue.remove(replacement), is(true));
+        assertThat(queue.getByKey("1").isPresent(), is(false));
+        assertThat(queue.size(), is(1));
     }
 
     @Test

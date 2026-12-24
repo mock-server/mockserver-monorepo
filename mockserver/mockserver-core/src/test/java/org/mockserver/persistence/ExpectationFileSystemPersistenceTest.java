@@ -22,6 +22,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.mock.listeners.MockServerMatcherNotifier.Cause.API;
@@ -667,6 +668,121 @@ public class ExpectationFileSystemPersistenceTest {
             assertThat(String.valueOf(backups), backups.size(), is(1));
             assertThat(new String(Files.readAllBytes(backups.get(0).toPath()), StandardCharsets.UTF_8), is(ONE_INVALID_OF_THREE));
             backups.forEach(File::deleteOnExit);
+        } finally {
+            if (persistence != null) {
+                persistence.stop();
+            }
+        }
+    }
+
+    @Test
+    public void shouldLoadTheOtherExpectationsAndBackUpTheFileWhenTheMatcherOfOneCannotBeBuilt() throws Exception {
+        // given - persistence writes back to the file it was initialised from, and the spec of one entry can't be read
+        String oneUnbuildableOfThree = "[" +
+            " { \"id\" : \"good-one\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+            " { \"id\" : \"unbuildable\", \"httpRequest\" : { \"specUrlOrPayload\" : \"file:/does/not/exist/persistedWithUnbuildableEntry.json\", \"operationId\" : \"listPets\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+            " { \"id\" : \"good-two\", \"httpRequest\" : { \"path\" : \"/two\" }, \"httpResponse\" : { \"statusCode\" : 201 } }" +
+            " ]";
+        File persisted = File.createTempFile("persistedWithUnbuildableEntry", ".json");
+        persisted.deleteOnExit();
+        Files.write(persisted.toPath(), oneUnbuildableOfThree.getBytes(StandardCharsets.UTF_8));
+        Configuration configuration = configuration()
+            .persistExpectations(true)
+            .persistedExpectationsPath(persisted.getAbsolutePath())
+            .initializationJsonPath(persisted.getAbsolutePath());
+        MockServerLogger logger = new MockServerLogger(configuration, ExpectationFileSystemPersistenceTest.class);
+        ExpectationFileSystemPersistence persistence = null;
+        try {
+            persistence = new ExpectationFileSystemPersistence(configuration, logger, requestMatchers);
+            new org.mockserver.server.initialize.ExpectationInitializerLoader(configuration, logger, requestMatchers);
+            assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(java.util.stream.Collectors.toList()), contains("good-one", "good-two"));
+
+            // when - a save
+            requestMatchers.add(new Expectation(request().withPath("/added")).withId("added").thenRespond(response().withStatusCode(202)), API);
+            awaitContent(persisted, "added");
+
+            // then - the original, with the entry that could not be loaded, was copied first
+            java.util.List<File> backups = backupsOf(persisted);
+            assertThat(String.valueOf(backups), backups.size(), is(1));
+            assertThat(new String(Files.readAllBytes(backups.get(0).toPath()), StandardCharsets.UTF_8), is(oneUnbuildableOfThree));
+            backups.forEach(File::deleteOnExit);
+        } finally {
+            if (persistence != null) {
+                persistence.stop();
+            }
+        }
+    }
+
+    @Test
+    public void shouldBackUpAFileWithAnUnbuildableEntryEvenWhenNoSkipWasRecordedAtLoad() throws Exception {
+        // given - the file was never loaded through the initializer, so only the fallback check can see the entry
+        String oneUnbuildable = "[" +
+            " { \"id\" : \"good-one\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+            " { \"id\" : \"unbuildable\", \"httpRequest\" : { \"specUrlOrPayload\" : \"file:/does/not/exist/persistedNotLoaded.json\", \"operationId\" : \"listPets\" }, \"httpResponse\" : { \"statusCode\" : 200 } }" +
+            " ]";
+        File persisted = File.createTempFile("persistedNotLoaded", ".json");
+        persisted.deleteOnExit();
+        Files.write(persisted.toPath(), oneUnbuildable.getBytes(StandardCharsets.UTF_8));
+        Configuration configuration = configuration()
+            .persistExpectations(true)
+            .persistedExpectationsPath(persisted.getAbsolutePath())
+            .initializationJsonPath(persisted.getAbsolutePath());
+        MockServerLogger logger = new MockServerLogger(configuration, ExpectationFileSystemPersistenceTest.class);
+        ExpectationFileSystemPersistence persistence = null;
+        try {
+            persistence = new ExpectationFileSystemPersistence(configuration, logger, requestMatchers);
+
+            requestMatchers.add(new Expectation(request().withPath("/added")).withId("added").thenRespond(response().withStatusCode(202)), API);
+            awaitContent(persisted, "added");
+
+            java.util.List<File> backups = backupsOf(persisted);
+            assertThat(String.valueOf(backups), backups.size(), is(1));
+            assertThat(new String(Files.readAllBytes(backups.get(0).toPath()), StandardCharsets.UTF_8), is(oneUnbuildable));
+            backups.forEach(File::deleteOnExit);
+        } finally {
+            if (persistence != null) {
+                persistence.stop();
+            }
+        }
+    }
+
+    @Test
+    public void shouldBackUpTheFileWhenTheSpecOfASkippedExpectationBecomesReadableBeforeTheFirstSave() throws Exception {
+        // given - the spec of one entry is missing when the file is loaded
+        File directory = java.nio.file.Files.createTempDirectory("persistedWithLateSpec").toFile();
+        directory.deleteOnExit();
+        File spec = new File(directory, "spec.json");
+        File persisted = new File(directory, "persisted.json");
+        String original = "[" +
+            " { \"id\" : \"good\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+            " { \"id\" : \"late-spec\", \"httpRequest\" : { \"specUrlOrPayload\" : \"file:" + spec.getAbsolutePath() + "\", \"operationId\" : \"listPets\" }, \"httpResponse\" : { \"statusCode\" : 200 } }" +
+            " ]";
+        Files.write(persisted.toPath(), original.getBytes(StandardCharsets.UTF_8));
+        Configuration configuration = configuration()
+            .persistExpectations(true)
+            .persistedExpectationsPath(persisted.getAbsolutePath())
+            .initializationJsonPath(persisted.getAbsolutePath());
+        MockServerLogger logger = new MockServerLogger(configuration, ExpectationFileSystemPersistenceTest.class);
+        ExpectationFileSystemPersistence persistence = null;
+        try {
+            persistence = new ExpectationFileSystemPersistence(configuration, logger, requestMatchers);
+            new org.mockserver.server.initialize.ExpectationInitializerLoader(configuration, logger, requestMatchers);
+            assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(java.util.stream.Collectors.toList()), contains("good"));
+
+            // when - the spec becomes readable (say a network comes up late), then a save
+            try (java.io.InputStream petstore = ExpectationFileSystemPersistenceTest.class.getClassLoader().getResourceAsStream("org/mockserver/openapi/openapi_petstore_example.json")) {
+                Files.copy(petstore, spec.toPath());
+            }
+            spec.deleteOnExit();
+            requestMatchers.add(new Expectation(request().withPath("/added")).withId("added").thenRespond(response().withStatusCode(202)), API);
+            awaitContent(persisted, "added");
+
+            // then - the original, with the skipped entry, was still copied first
+            java.util.List<File> backups = backupsOf(persisted);
+            assertThat(String.valueOf(backups), backups.size(), is(1));
+            assertThat(new String(Files.readAllBytes(backups.get(0).toPath()), StandardCharsets.UTF_8), is(original));
+            backups.forEach(File::deleteOnExit);
+            persisted.deleteOnExit();
         } finally {
             if (persistence != null) {
                 persistence.stop();

@@ -3,6 +3,7 @@ package org.mockserver.matchers;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.DnsRequestDefinition;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.RequestDefinition;
@@ -29,14 +30,15 @@ public class DnsRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    public boolean apply(RequestDefinition requestDefinition) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
         DnsRequestDefinition dnsRequest = requestDefinition instanceof DnsRequestDefinition ? (DnsRequestDefinition) requestDefinition : null;
         if (this.dnsRequestDefinition == null || !this.dnsRequestDefinition.equals(dnsRequest)) {
-            this.hashCode = 0;
-            this.dnsRequestDefinition = dnsRequest;
-            return true;
+            return () -> {
+                this.hashCode = 0;
+                this.dnsRequestDefinition = dnsRequest;
+            };
         } else {
-            return false;
+            return null;
         }
     }
 

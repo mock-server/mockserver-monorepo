@@ -84,7 +84,7 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    boolean apply(RequestDefinition requestDefinition) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
         AnyOfRequestDefinition anyOf = requestDefinition instanceof AnyOfRequestDefinition definition ? definition : null;
         Compiled current = this.compiled;
         if (current.anyOfRequestDefinition == null || !current.anyOfRequestDefinition.equals(anyOf)) {
@@ -94,7 +94,7 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
                 List<HttpRequest> requests = new ArrayList<>();
                 for (RequestDefinition branch : anyOf.getAnyOf()) {
                     if (branch != null) {
-                        HttpRequestMatcher branchMatcher = buildBranchMatcher(branch);
+                        HttpRequestMatcher branchMatcher = buildBranchMatcher(branch, controlPlaneMatcher);
                         branchMatchers.add(branchMatcher);
                         if (branchMatcher.getHttpRequests() != null) {
                             for (HttpRequest request : branchMatcher.getHttpRequests()) {
@@ -109,13 +109,12 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
             } else {
                 rebuilt = new Compiled(null, NO_BRANCHES, Collections.emptyList());
             }
-            this.compiled = rebuilt;
-            return true;
+            return () -> this.compiled = rebuilt;
         }
-        return false;
+        return null;
     }
 
-    private HttpRequestMatcher buildBranchMatcher(RequestDefinition branch) {
+    private HttpRequestMatcher buildBranchMatcher(RequestDefinition branch, boolean controlPlaneMatcher) {
         if (controlPlaneMatcher) {
             return matcherBuilder.transformsToMatcher(branch);
         } else {

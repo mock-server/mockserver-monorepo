@@ -5,6 +5,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.file.FilePath;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.MatcherBuilder;
 import org.mockserver.mock.Expectation;
 import org.mockserver.mock.RequestMatchers;
 import org.mockserver.mock.listeners.MockServerMatcherListener;
@@ -193,7 +194,8 @@ public class ExpectationFileSystemPersistence implements MockServerMatcherListen
 
     /**
      * The first write replaces the document the expectations were loaded from. When that document holds
-     * expectations that could not be loaded (skipped as invalid, or the whole document unparseable), they
+     * expectations that could not be loaded (skipped as invalid or because their request matcher could not be
+     * built, or the whole document unparseable), they
      * would vanish from it, so the original is first copied, once, to
      * {@code <persisted file>.invalid-entries-<timestamp>.bak} and a WARN names the copy.
      *
@@ -201,15 +203,18 @@ public class ExpectationFileSystemPersistence implements MockServerMatcherListen
      * tried again on the next save
      */
     private boolean backUpUnloadableEntriesOnce() {
-        if (!unloadableEntriesChecked.compareAndSet(false, true)) {
+        boolean loadedFromThisFile = blobStore instanceof FilesystemBlobStore && initializationPathMatchesPersistencePath;
+        // recorded when the initializer skipped it: by now the cause (say an unreachable spec) may have gone away
+        boolean skippedAtLoad = loadedFromThisFile && requestMatchers.takeSkippedUnbuildableExpectations(configuration.persistedExpectationsPath());
+        if (!unloadableEntriesChecked.compareAndSet(false, true) && !skippedAtLoad) {
             return true;
         }
         byte[] original = restoredDocumentWithSkippedEntries;
         String backupKey = null;
         try {
-            if (original == null && blobStore instanceof FilesystemBlobStore && initializationPathMatchesPersistencePath) {
+            if (original == null && loadedFromThisFile) {
                 Optional<Blob> current = blobStore.get(blobKey);
-                if (current.isPresent() && holdsUnloadableExpectations(new String(current.get().getData(), UTF_8))) {
+                if (current.isPresent() && (skippedAtLoad || holdsUnloadableExpectations(new String(current.get().getData(), UTF_8)))) {
                     original = current.get().getData();
                 }
             }
@@ -238,12 +243,26 @@ public class ExpectationFileSystemPersistence implements MockServerMatcherListen
             return false;
         }
         AtomicBoolean skipped = new AtomicBoolean(false);
+        MockServerLogger logger = mockServerLogger != null ? mockServerLogger : new MockServerLogger(ExpectationFileSystemPersistence.class);
+        Expectation[] expectations;
         try {
-            new ExpectationSerializer(mockServerLogger != null ? mockServerLogger : new MockServerLogger(ExpectationFileSystemPersistence.class), configuration).deserializeArrayDroppingInvalidEntries(json, (entry, deserialised) -> deserialised, (entry, errors) -> skipped.set(true));
+            expectations = new ExpectationSerializer(logger, configuration).deserializeArrayDroppingInvalidEntries(json, (entry, deserialised) -> deserialised, (entry, errors) -> skipped.set(true));
         } catch (IllegalArgumentException unparseable) {
             return true;
         }
-        return skipped.get();
+        if (skipped.get()) {
+            return true;
+        }
+        // fallback for a skip the initializer did not record: one whose request matcher still can't be built
+        MatcherBuilder matcherBuilder = new MatcherBuilder(configuration, logger);
+        for (Expectation expectation : expectations != null ? expectations : new Expectation[0]) {
+            try {
+                matcherBuilder.transformsToMatcher(expectation);
+            } catch (RuntimeException unbuildable) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -347,8 +366,15 @@ public class ExpectationFileSystemPersistence implements MockServerMatcherListen
                 logEvent(INFO, "persisted expectations blob at key " + blobKey + " contained no expectations - nothing to restore", null);
                 return;
             }
-            requestMatchers.update(expectations, new Cause(BLOB_STORE_CAUSE_SOURCE_PREFIX + blobKey, Cause.Type.FILE_INITIALISER));
-            logEvent(INFO, "restored " + expectations.length + " persisted expectation(s) from blob store key " + blobKey, null);
+            // an entry whose request matcher can't be built (say its OpenAPI spec is unreachable) is skipped, not
+            // the whole restore; the original is then backed up before the first save could drop that entry
+            List<Expectation> unbuildable = requestMatchers.update(expectations, new Cause(BLOB_STORE_CAUSE_SOURCE_PREFIX + blobKey, Cause.Type.FILE_INITIALISER));
+            if (!unbuildable.isEmpty()) {
+                restoredDocumentWithSkippedEntries = blob.get().getData();
+                logEvent(WARN, "skipped " + unbuildable.size() + " persisted expectation(s) at blob store key " + blobKey
+                    + " whose request matcher could not be built; the other expectations are restored", null);
+            }
+            logEvent(INFO, "restored " + (expectations.length - unbuildable.size()) + " persisted expectation(s) from blob store key " + blobKey, null);
         } catch (Throwable throwable) {
             logEvent(Level.ERROR, "exception while restoring persisted expectations from blob store for " + configuration.persistedExpectationsPath(), throwable);
         } finally {

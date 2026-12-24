@@ -755,6 +755,75 @@ public class ExpectationInitializerLoaderTest {
         assertThat(exception.getCause().getMessage(), is("skipped 1 invalid expectation(s): expectation 2 of 3 (id \"bad-zero\") for path \"/zero\""));
     }
 
+    private static final String ONE_UNBUILDABLE_OF_THREE = "[" +
+        " { \"id\" : \"good-one\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+        " { \"id\" : \"unbuildable\", \"httpRequest\" : { \"specUrlOrPayload\" : \"file:/does/not/exist/initializerWithUnbuildableEntry.json\", \"operationId\" : \"listPets\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+        " { \"id\" : \"good-two\", \"httpRequest\" : { \"path\" : \"/two\" }, \"httpResponse\" : { \"statusCode\" : 201 } }" +
+        " ]";
+
+    private static RequestMatchers realRequestMatchers(Configuration configuration) {
+        MockServerLogger logger = new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class);
+        return new RequestMatchers(configuration, logger, new org.mockserver.scheduler.Scheduler(configuration, logger), new org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry(configuration, logger));
+    }
+
+    @Test
+    public void shouldLoadTheOtherExpectationsWhenTheMatcherOfOneCannotBeBuilt() throws Exception {
+        File file = initializerFile(ONE_UNBUILDABLE_OF_THREE);
+        Configuration configuration = configuration().initializationJsonPath(file.getAbsolutePath());
+        RequestMatchers requestMatchers = realRequestMatchers(configuration);
+
+        new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), requestMatchers);
+
+        assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(java.util.stream.Collectors.toList()), is(java.util.Arrays.asList("good-one", "good-two")));
+    }
+
+    public static class InitializerWithUnbuildableEntry implements ExpectationInitializer {
+        @Override
+        public Expectation[] initializeExpectations() {
+            return new Expectation[]{
+                new Expectation(request("/c1")).withId("c1").thenRespond(response("c1")),
+                new Expectation(org.mockserver.model.OpenAPIDefinition.openAPI("file:/does/not/exist/initializerClassWithUnbuildableEntry.json", "listPets")).withId("unbuildable").thenRespond(response("never")),
+                new Expectation(request("/c2")).withId("c2").thenRespond(response("c2"))
+            };
+        }
+    }
+
+    @Test
+    public void shouldLoadTheOtherExpectationsOfAClassInitializerWhenTheMatcherOfOneCannotBeBuilt() {
+        Configuration configuration = configuration().initializationClass(InitializerWithUnbuildableEntry.class.getName());
+        RequestMatchers requestMatchers = realRequestMatchers(configuration);
+
+        new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), requestMatchers);
+
+        assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(java.util.stream.Collectors.toList()), is(java.util.Arrays.asList("c1", "c2")));
+    }
+
+    @Test
+    public void shouldFailStartupOnAnUnbuildableClassInitializerEntryWhenFailOnInitializationErrorEnabled() {
+        Configuration configuration = configuration()
+            .initializationClass(InitializerWithUnbuildableEntry.class.getName())
+            .failOnInitializationError(true);
+
+        org.junit.Assert.assertThrows(
+            ExpectationInitializerException.class,
+            () -> new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), realRequestMatchers(configuration))
+        );
+    }
+
+    @Test
+    public void shouldFailStartupOnAnUnbuildableEntryWhenFailOnInitializationErrorEnabled() throws Exception {
+        File file = initializerFile(ONE_UNBUILDABLE_OF_THREE);
+        Configuration configuration = configuration()
+            .initializationJsonPath(file.getAbsolutePath())
+            .failOnInitializationError(true);
+
+        ExpectationInitializerException exception = org.junit.Assert.assertThrows(
+            ExpectationInitializerException.class,
+            () -> new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), realRequestMatchers(configuration))
+        );
+        assertThat(exception.getMessage(), is("could not build the request matcher of 1 expectation(s) from file expectation initializer (failOnInitializationError=true), failing startup for:" + file.getAbsolutePath()));
+    }
+
     @Test
     public void shouldFailFastWhenOpenAPIInitializerIsInvalidAndFailOnInitializationErrorEnabled() throws Exception {
         // given - an OpenAPI file that fails to parse
