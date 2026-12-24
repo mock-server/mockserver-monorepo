@@ -1,5 +1,8 @@
 package org.mockserver.openapi.examples;
 
+import org.mockserver.configuration.Configuration;
+import org.mockserver.configuration.ConfigurationProperties;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -35,17 +38,20 @@ public final class GenerationBudget {
     public static final long DEFAULT_MAX_CHARACTERS = 1_000_000L;
 
     /**
-     * Default limit on the values generated for all the examples of one OpenAPI import.
+     * Default limit on the values generated for all the examples of one OpenAPI import
+     * ({@code maxOpenAPIImportExampleValues}).
      */
     public static final long DEFAULT_MAX_IMPORT_NODES = 20 * DEFAULT_MAX_NODES;
 
     /**
-     * Default limit on the characters generated for all the examples of one OpenAPI import.
+     * Default limit on the characters generated for all the examples of one OpenAPI import
+     * ({@code maxOpenAPIImportExampleCharacters}).
      */
     public static final long DEFAULT_MAX_IMPORT_CHARACTERS = 20 * DEFAULT_MAX_CHARACTERS;
 
     /**
-     * Default limit on the serialised characters of every example one OpenAPI import keeps.
+     * Default limit on the serialised characters of every example one OpenAPI import keeps
+     * ({@code maxOpenAPIImportSerializedExampleCharacters}).
      */
     public static final long DEFAULT_MAX_IMPORT_SERIALISED_CHARACTERS = 20 * DEFAULT_MAX_CHARACTERS;
 
@@ -108,11 +114,16 @@ public final class GenerationBudget {
     }
 
     /**
-     * @return a new import total with the default limits, to share between several specs imported by one
-     * request (pass it to {@link GenerationOptions#forImport(GenerationOptions, GenerationBudget)})
+     * @param configuration the server's configuration, whose {@code maxOpenAPIImport*} limits the total takes, or
+     *                      {@code null} for the static configuration properties
+     * @return a new import total, to share between several specs imported by one request (pass it to
+     * {@link GenerationOptions#forImport(GenerationOptions, GenerationBudget, Configuration)})
      */
-    public static GenerationBudget newImportTotal() {
-        return importTotal(DEFAULT_MAX_IMPORT_NODES, DEFAULT_MAX_IMPORT_CHARACTERS, DEFAULT_MAX_IMPORT_SERIALISED_CHARACTERS);
+    public static GenerationBudget newImportTotal(Configuration configuration) {
+        if (configuration != null) {
+            return importTotal(configuration.maxOpenAPIImportExampleValues(), configuration.maxOpenAPIImportExampleCharacters(), configuration.maxOpenAPIImportSerializedExampleCharacters());
+        }
+        return importTotal(ConfigurationProperties.maxOpenAPIImportExampleValues(), ConfigurationProperties.maxOpenAPIImportExampleCharacters(), ConfigurationProperties.maxOpenAPIImportSerializedExampleCharacters());
     }
 
     public long getMaxNodes() {

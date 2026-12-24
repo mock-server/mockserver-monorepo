@@ -44,6 +44,7 @@ public class ExpectationSerializer implements Serializer<Expectation> {
     private JsonArraySerializer jsonArraySerializer = new JsonArraySerializer();
     private JsonSchemaExpectationValidator expectationValidator;
     private OpenAPIExpectationSerializer openAPIExpectationSerializer;
+    private final Configuration configuration;
     private static boolean printedECMA262Warning = false;
 
     public ExpectationSerializer(MockServerLogger mockServerLogger) {
@@ -64,6 +65,7 @@ public class ExpectationSerializer implements Serializer<Expectation> {
 
     public ExpectationSerializer(MockServerLogger mockServerLogger, boolean serialiseDefaultValues, @Nullable Configuration configuration) {
         this.mockServerLogger = mockServerLogger;
+        this.configuration = configuration;
         this.openAPIExpectationSerializer = new OpenAPIExpectationSerializer(mockServerLogger, configuration);
         this.objectWriter = ObjectMapperFactory.createObjectMapper(true, serialiseDefaultValues);
         this.openTargetObjectWriter = objectWriter.without(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
@@ -303,7 +305,7 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                                 continue;
                             }
                             if (sharedImportTotal == null) {
-                                sharedImportTotal = GenerationBudget.newImportTotal();
+                                sharedImportTotal = GenerationBudget.newImportTotal(configuration);
                             }
                             expectations.addAll(expectationModifier.apply(jsonExpectation, openAPIExpectationSerializer.deserializeToExpectations(jsonExpectation, sharedImportTotal)));
                         } else {

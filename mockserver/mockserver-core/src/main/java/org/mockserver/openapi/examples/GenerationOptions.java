@@ -1,5 +1,7 @@
 package org.mockserver.openapi.examples;
 
+import org.mockserver.configuration.Configuration;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -32,8 +34,8 @@ import java.util.Map;
  * values and {@link GenerationBudget#DEFAULT_MAX_CHARACTERS} characters by default).
  * {@link ExampleBuilder} calls {@link #forRun(GenerationOptions)} to get a copy holding a fresh
  * {@link GenerationBudget}, so one options instance can be shared by many runs.
- * {@link #forImport(GenerationOptions)} adds a total shared by every run of one OpenAPI import
- * ({@link GenerationBudget#DEFAULT_MAX_IMPORT_NODES} values,
+ * {@link #forImport(GenerationOptions, GenerationBudget, Configuration)} adds a total shared by every run of one
+ * OpenAPI import (the {@code maxOpenAPIImport*} configuration properties, by default {@link GenerationBudget#DEFAULT_MAX_IMPORT_NODES} values,
  * {@link GenerationBudget#DEFAULT_MAX_IMPORT_CHARACTERS} generated characters and
  * {@link GenerationBudget#DEFAULT_MAX_IMPORT_SERIALISED_CHARACTERS} kept serialised characters).</p>
  */
@@ -105,20 +107,15 @@ public class GenerationOptions {
     }
 
     /**
-     * @return a copy of {@code options} (or of the defaults when {@code null}) whose runs all also charge
-     * one total of {@link GenerationBudget#DEFAULT_MAX_IMPORT_NODES} values and
-     * {@link GenerationBudget#DEFAULT_MAX_IMPORT_CHARACTERS} characters, for the examples of one OpenAPI import
+     * @return a copy of {@code options} (or of the defaults when {@code null}) whose runs all also charge one total
+     * for the examples of one OpenAPI import
+     * @param importTotal   a total from {@link GenerationBudget#newImportTotal(Configuration)} shared with other specs
+     *                      of the same request, or {@code null} for a new one
+     * @param configuration whose {@code maxOpenAPIImport*} limits a new total takes, or {@code null} for the static
+     *                      configuration properties
      */
-    public static GenerationOptions forImport(GenerationOptions options) {
-        return forImport(options, GenerationBudget.newImportTotal());
-    }
-
-    /**
-     * @param importTotal a total from {@link GenerationBudget#newImportTotal()} shared with other specs of
-     *                    the same request, or {@code null} for a new one
-     */
-    public static GenerationOptions forImport(GenerationOptions options, GenerationBudget importTotal) {
-        return new GenerationOptions(options != null ? options : DEFAULTS, null, importTotal != null ? importTotal : GenerationBudget.newImportTotal());
+    public static GenerationOptions forImport(GenerationOptions options, GenerationBudget importTotal, Configuration configuration) {
+        return new GenerationOptions(options != null ? options : DEFAULTS, null, importTotal != null ? importTotal : GenerationBudget.newImportTotal(configuration));
     }
 
     public static GenerationOptions forImport(GenerationOptions options, long maxImportNodes, long maxImportCharacters) {

@@ -3375,7 +3375,7 @@ public class HttpState {
                             throw new IllegalArgumentException("baseline compare request body must contain a \"baseline\" array of expectations");
                         }
                         // the baseline and current arrays of one request share one generated-example total
-                        org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal();
+                        org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal(configuration);
                         List<Expectation> baselineExpectations = java.util.Arrays.asList(
                             getExpectationSerializer().deserializeArray(baselineNode.toString(), true, importTotal));
 
@@ -8636,7 +8636,7 @@ public class HttpState {
             OpenAPIExpectation[] openAPIExpectations = getOpenAPIExpectationSerializer().deserializeArray(requestBody, false);
             // one generated-example total for every spec in this request, not one each; every spec is built
             // before any is added, so a request that fails (for example on that total) adds nothing
-            org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal();
+            org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal(configuration);
             List<PreparedOpenAPIImport> preparedImports = new ArrayList<>();
             for (OpenAPIExpectation openAPIExpectation : openAPIExpectations) {
                 preparedImports.add(prepareOpenAPI(openAPIExpectation, importTotal));

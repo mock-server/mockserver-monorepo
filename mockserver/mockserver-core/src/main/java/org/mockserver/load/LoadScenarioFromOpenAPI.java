@@ -129,7 +129,7 @@ public class LoadScenarioFromOpenAPI {
         Map<String, Schema> componentSchemas =
             openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
         // one total for every request body of this scenario, as for an OpenAPI import
-        GenerationOptions generationOptions = GenerationOptions.forImport(null);
+        GenerationOptions generationOptions = GenerationOptions.forImport(null, null, configuration);
 
         operations.forEach((path, methodOperations) ->
             methodOperations.forEach(methodOperationPair -> {

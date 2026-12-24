@@ -938,6 +938,8 @@
                         <!-- Sets/clears the mockserver.prometheusRemoteWriteProtocolVersion JVM system property and property cache -->
                         <exclude>**/PrometheusRemoteWriteProtocolVersionConfigurationTest.java</exclude>
                         <exclude>**/BinaryMessageFramingConfigurationTest.java</exclude>
+                        <!-- Sets/clears the mockserver.maxOpenAPIImport* JVM system properties and property cache -->
+                        <exclude>**/OpenAPIImportLimitsConfigurationTest.java</exclude>
                         <!-- Mutates mockserver.driftDetectionEnabled/driftSampleRate global ConfigurationProperties -->
                         <exclude>**/DriftDetectionConfigTest.java</exclude>
                         <!-- Mutates the JVM-global java.security.Security provider list (removes/re-adds the BC provider)
@@ -1160,6 +1162,7 @@
                                 <include>**/PrometheusRemoteWriteExporterTest.java</include>
                                 <include>**/PrometheusRemoteWriteProtocolVersionConfigurationTest.java</include>
                                 <include>**/BinaryMessageFramingConfigurationTest.java</include>
+                                <include>**/OpenAPIImportLimitsConfigurationTest.java</include>
                                 <include>**/DriftDetectionConfigTest.java</include>
                                 <include>**/BCKeyAndCertificateFactoryLazyProviderTest.java</include>
                                 <include>**/OpenAiResponsesStateTest.java</include>

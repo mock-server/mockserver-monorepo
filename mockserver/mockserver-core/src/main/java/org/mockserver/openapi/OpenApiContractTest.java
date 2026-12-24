@@ -72,7 +72,7 @@ public class OpenApiContractTest {
         List<ContractTestResult> results = new ArrayList<>();
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
         // every result keeps its example request, so all the examples of one run share one total
-        GenerationOptions generationOptions = GenerationOptions.forImport(null);
+        GenerationOptions generationOptions = GenerationOptions.forImport(null, null, configuration);
 
         // A valid OpenAPI document may have no paths (e.g. a webhooks-only or components-only spec)
         if (openAPI.getPaths() == null) {

@@ -247,7 +247,7 @@ public class GenerationBudgetTest {
         StringSchema schema = new StringSchema();
         schema.setDefault("xyz");
 
-        GeneratedExampleTooLargeException tooLarge = assertThrows(GeneratedExampleTooLargeException.class, () -> ExampleBuilder.fromSchema(schema, null, GenerationOptions.forImport(limits(10, 2))));
+        GeneratedExampleTooLargeException tooLarge = assertThrows(GeneratedExampleTooLargeException.class, () -> ExampleBuilder.fromSchema(schema, null, GenerationOptions.forImport(limits(10, 2), null, null)));
         assertThat(tooLarge.isImportTotalExceeded(), is(false));
     }
 

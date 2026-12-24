@@ -16,7 +16,6 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.openapi.examples.BoundedExampleWriter;
 import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
-import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.serialization.ObjectMapperFactory;
 
@@ -175,7 +174,9 @@ public class OpenApiResiliencyTest {
                 Schema schema = mediaType.getSchema();
                 Map<String, Schema> definitions = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
                 // every mutated body of this operation shares one total, so N fields x a large body cannot exhaust the heap
-                MutationBudget budget = new MutationBudget(GenerationBudget.DEFAULT_MAX_IMPORT_CHARACTERS);
+                MutationBudget budget = new MutationBudget(configuration != null
+                    ? configuration.maxOpenAPIImportExampleCharacters()
+                    : org.mockserver.configuration.ConfigurationProperties.maxOpenAPIImportExampleCharacters());
 
                 // 3a. Omit required body fields
                 mutations.addAll(omitRequiredBodyFields(validRequest, schema, definitions, budget));

@@ -331,7 +331,7 @@ public class JsonSchemaGenerationBudgetTest {
 
     @Test(timeout = 60_000)
     public void shouldShareOneImportTotalBetweenTheSpecsOfOneRequest() {
-        GenerationBudget importTotal = GenerationBudget.newImportTotal();
+        GenerationBudget importTotal = GenerationBudget.newImportTotal(null);
         OpenAPIConverter converter = new OpenAPIConverter(LOGGER);
 
         // each spec keeps 12 x 900002 characters, within the total alone but not together

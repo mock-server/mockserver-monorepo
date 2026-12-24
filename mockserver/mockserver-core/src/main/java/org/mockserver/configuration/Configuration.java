@@ -310,6 +310,9 @@ public class Configuration {
     private volatile String validateProxyOpenAPISpec;
     private volatile Boolean validateProxyEnforce;
     private volatile Boolean generateRealisticExampleValues;
+    private volatile Long maxOpenAPIImportExampleValues;
+    private volatile Long maxOpenAPIImportExampleCharacters;
+    private volatile Long maxOpenAPIImportSerializedExampleCharacters;
     private volatile Boolean watchInitializationJson;
     private volatile Long watchInitializationJsonPollPeriodMillis;
     private volatile Boolean failOnInitializationError;
@@ -4658,6 +4661,75 @@ public class Configuration {
     public Configuration generateRealisticExampleValues(Boolean generateRealisticExampleValues) {
         this.generateRealisticExampleValues = generateRealisticExampleValues;
         return this;
+    }
+
+    public Long maxOpenAPIImportExampleValues() {
+        if (maxOpenAPIImportExampleValues == null) {
+            return ConfigurationProperties.maxOpenAPIImportExampleValues();
+        }
+        return maxOpenAPIImportExampleValues;
+    }
+
+    /**
+     * <p>The most values (objects, arrays, strings, numbers and so on) all the generated examples of one OpenAPI
+     * import may contain together. Every specification of one control-plane request or initializer file shares this
+     * total, and a request over it is rejected with 400 and adds nothing.</p>
+     *
+     * <p>The default is 2000000</p>
+     *
+     * @param maxOpenAPIImportExampleValues 1 or more
+     */
+    public Configuration maxOpenAPIImportExampleValues(Long maxOpenAPIImportExampleValues) {
+        this.maxOpenAPIImportExampleValues = requireOneOrMore("maxOpenAPIImportExampleValues", maxOpenAPIImportExampleValues);
+        return this;
+    }
+
+    public Long maxOpenAPIImportExampleCharacters() {
+        if (maxOpenAPIImportExampleCharacters == null) {
+            return ConfigurationProperties.maxOpenAPIImportExampleCharacters();
+        }
+        return maxOpenAPIImportExampleCharacters;
+    }
+
+    /**
+     * <p>The most characters of string values and property names all the generated examples of one OpenAPI import
+     * may contain together, shared like {@link #maxOpenAPIImportExampleValues(Long)}.</p>
+     *
+     * <p>The default is 20000000</p>
+     *
+     * @param maxOpenAPIImportExampleCharacters 1 or more
+     */
+    public Configuration maxOpenAPIImportExampleCharacters(Long maxOpenAPIImportExampleCharacters) {
+        this.maxOpenAPIImportExampleCharacters = requireOneOrMore("maxOpenAPIImportExampleCharacters", maxOpenAPIImportExampleCharacters);
+        return this;
+    }
+
+    public Long maxOpenAPIImportSerializedExampleCharacters() {
+        if (maxOpenAPIImportSerializedExampleCharacters == null) {
+            return ConfigurationProperties.maxOpenAPIImportSerializedExampleCharacters();
+        }
+        return maxOpenAPIImportSerializedExampleCharacters;
+    }
+
+    /**
+     * <p>The most serialised characters (JSON or XML, indentation included) of all the examples one OpenAPI import
+     * keeps, the specification's own examples copied into every operation that uses them included, shared like
+     * {@link #maxOpenAPIImportExampleValues(Long)}.</p>
+     *
+     * <p>The default is 20000000</p>
+     *
+     * @param maxOpenAPIImportSerializedExampleCharacters 1 or more
+     */
+    public Configuration maxOpenAPIImportSerializedExampleCharacters(Long maxOpenAPIImportSerializedExampleCharacters) {
+        this.maxOpenAPIImportSerializedExampleCharacters = requireOneOrMore("maxOpenAPIImportSerializedExampleCharacters", maxOpenAPIImportSerializedExampleCharacters);
+        return this;
+    }
+
+    private static Long requireOneOrMore(String name, Long value) {
+        if (value != null && value < 1) {
+            throw new IllegalArgumentException(name + " must be 1 or more, got: " + value);
+        }
+        return value;
     }
 
     public Boolean watchInitializationJson() {

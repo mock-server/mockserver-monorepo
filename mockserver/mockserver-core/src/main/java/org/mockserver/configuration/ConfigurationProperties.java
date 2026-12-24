@@ -353,6 +353,12 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_VALIDATE_PROXY_OPENAPI_SPEC = "mockserver.validateProxyOpenAPISpec";
     private static final String MOCKSERVER_VALIDATE_PROXY_ENFORCE = "mockserver.validateProxyEnforce";
     private static final String MOCKSERVER_GENERATE_REALISTIC_EXAMPLE_VALUES = "mockserver.generateRealisticExampleValues";
+    private static final String MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_VALUES = "mockserver.maxOpenAPIImportExampleValues";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_IMPORT_EXAMPLE_VALUES = new AtomicReference<>();
+    private static final String MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_CHARACTERS = "mockserver.maxOpenAPIImportExampleCharacters";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_IMPORT_EXAMPLE_CHARACTERS = new AtomicReference<>();
+    private static final String MOCKSERVER_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS = "mockserver.maxOpenAPIImportSerializedExampleCharacters";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS = new AtomicReference<>();
     private static final String MOCKSERVER_WATCH_INITIALIZATION_JSON = "mockserver.watchInitializationJson";
     private static final String MOCKSERVER_WATCH_INITIALIZATION_JSON_POLL_PERIOD_MILLIS = "mockserver.watchInitializationJsonPollPeriodMillis";
     private static final String MOCKSERVER_FAIL_ON_INITIALIZATION_ERROR = "mockserver.failOnInitializationError";
@@ -5569,6 +5575,74 @@ public class ConfigurationProperties {
      */
     public static void generateRealisticExampleValues(boolean enable) {
         setProperty(MOCKSERVER_GENERATE_REALISTIC_EXAMPLE_VALUES, "" + enable);
+    }
+
+    /**
+     * <p>The most values (objects, arrays, strings, numbers and so on) all the generated examples of one OpenAPI
+     * import may contain together. Every specification of one control-plane request or initializer file shares this
+     * total, and a request over it is rejected with 400 and adds nothing. A value below 1, or not a whole number, is
+     * read as the default.</p>
+     *
+     * <p>The default is 2000000</p>
+     *
+     * @param maxOpenAPIImportExampleValues 1 or more
+     */
+    public static void maxOpenAPIImportExampleValues(long maxOpenAPIImportExampleValues) {
+        setProperty(MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_VALUES, "" + maxOpenAPIImportExampleValues);
+    }
+
+    public static long maxOpenAPIImportExampleValues() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_VALUES, "MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_VALUES", org.mockserver.openapi.examples.GenerationBudget.DEFAULT_MAX_IMPORT_NODES, REPORTED_INVALID_MAX_OPENAPI_IMPORT_EXAMPLE_VALUES);
+    }
+
+    /**
+     * <p>The most characters of string values and property names all the generated examples of one OpenAPI import
+     * may contain together, shared like {@link #maxOpenAPIImportExampleValues()}. A value below 1, or not a whole
+     * number, is read as the default.</p>
+     *
+     * <p>The default is 20000000</p>
+     *
+     * @param maxOpenAPIImportExampleCharacters 1 or more
+     */
+    public static void maxOpenAPIImportExampleCharacters(long maxOpenAPIImportExampleCharacters) {
+        setProperty(MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_CHARACTERS, "" + maxOpenAPIImportExampleCharacters);
+    }
+
+    public static long maxOpenAPIImportExampleCharacters() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_CHARACTERS, "MOCKSERVER_MAX_OPENAPI_IMPORT_EXAMPLE_CHARACTERS", org.mockserver.openapi.examples.GenerationBudget.DEFAULT_MAX_IMPORT_CHARACTERS, REPORTED_INVALID_MAX_OPENAPI_IMPORT_EXAMPLE_CHARACTERS);
+    }
+
+    /**
+     * <p>The most serialised characters (JSON or XML, indentation included) of all the examples one OpenAPI import
+     * keeps: response bodies, headers, parameter values, and the specification's own examples copied into every
+     * operation that uses them. Shared like {@link #maxOpenAPIImportExampleValues()}. A value below 1, or not a whole
+     * number, is read as the default.</p>
+     *
+     * <p>The default is 20000000</p>
+     *
+     * @param maxOpenAPIImportSerializedExampleCharacters 1 or more
+     */
+    public static void maxOpenAPIImportSerializedExampleCharacters(long maxOpenAPIImportSerializedExampleCharacters) {
+        setProperty(MOCKSERVER_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS, "" + maxOpenAPIImportSerializedExampleCharacters);
+    }
+
+    public static long maxOpenAPIImportSerializedExampleCharacters() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS, "MOCKSERVER_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS", org.mockserver.openapi.examples.GenerationBudget.DEFAULT_MAX_IMPORT_SERIALISED_CHARACTERS, REPORTED_INVALID_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS);
+    }
+
+    private static long readPositiveLongOnceReported(String key, String environmentVariableKey, long defaultValue, AtomicReference<String> reported) {
+        String value = readPropertyHierarchically(PROPERTIES, key, environmentVariableKey, "" + defaultValue);
+        return positiveLong(value, defaultValue, reported, invalid -> reportInvalidValue(key, invalid, "whole numbers of 1 or more", defaultValue));
+    }
+
+    static long positiveLong(String value, long defaultValue, AtomicReference<String> reported, Consumer<String> report) {
+        return readOnceReported(value, text -> {
+            long parsed = Long.parseLong(text.trim());
+            if (parsed < 1) {
+                throw new IllegalArgumentException("below 1");
+            }
+            return parsed;
+        }, defaultValue, reported, report);
     }
 
     public static boolean watchInitializationJson() {

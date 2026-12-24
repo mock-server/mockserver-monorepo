@@ -106,6 +106,12 @@ public class ConfigurationEnforcementClassificationTest {
             "org.mockserver.configuration.ConfigurationInstanceEnforcementTest#shouldEnforceRateLimitMaxNamedQuotasFromConfigurationInstance");
         ENFORCEMENT_VERIFIED.put("maxEventLogSizeInBytes",
             "org.mockserver.log.MockServerEventLogCaptureTest#shouldCapRetainedEntriesByByteBudget");
+        ENFORCEMENT_VERIFIED.put("maxOpenAPIImportExampleValues",
+            "org.mockserver.openapi.OpenAPIImportTotalConfigurationTest#shouldRejectAnOpenAPIImportOverTheInstanceTotalWithBadRequest");
+        ENFORCEMENT_VERIFIED.put("maxOpenAPIImportExampleCharacters",
+            "org.mockserver.openapi.OpenAPIImportTotalConfigurationTest#shouldEnforceTheCharactersTotalSetOnTheInstance");
+        ENFORCEMENT_VERIFIED.put("maxOpenAPIImportSerializedExampleCharacters",
+            "org.mockserver.openapi.OpenAPIImportTotalConfigurationTest#shouldRejectAnExpectationArrayOverTheInstanceTotalWithBadRequest");
         // certificate-hardening SAN cap: the enforcement site addSubjectAlternativeName(..) reads
         // the instance value, so an instance-set cap bounds the SAN set and evicts oldest-dynamic-first —
         // proven behaviourally rather than merely round-tripped through a getter.

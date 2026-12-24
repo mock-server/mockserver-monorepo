@@ -94,7 +94,7 @@ public class OpenAPIConverter {
     public Map<String, org.mockserver.model.HttpRequest> buildExampleRequests(String specUrlOrPayload, Map<String, Object> operationsAndResponses) {
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
         // one total for every example of this call, so many operations cannot add up without limit
-        GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses));
+        GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), null, configuration);
         Map<String, org.mockserver.model.HttpRequest> exampleRequests = new LinkedHashMap<>();
         if (openAPI.getPaths() == null) {
             return exampleRequests;
@@ -162,7 +162,7 @@ public class OpenAPIConverter {
     }
 
     /**
-     * @param importTotal the total shared by every spec of one request (see {@link GenerationBudget#newImportTotal()}),
+     * @param importTotal the total shared by every spec of one request (see {@link GenerationBudget#newImportTotal(Configuration)}),
      *                    or {@code null} for a total of this spec's own
      */
     public List<Expectation> buildExpectations(String specUrlOrPayload, Map<String, Object> operationsAndResponses, String contextPathPrefix, GenerationBudget importTotal) {
@@ -170,7 +170,7 @@ public class OpenAPIConverter {
         String specKey = deriveSpecKey(openAPI, specUrlOrPayload);
         // Optional per-run example-generation options (seed + per-field overrides) embedded under a
         // reserved namespaced key in operationsAndResponses; null when neither is supplied.
-        GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), importTotal);
+        GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), importTotal, configuration);
         // Track how many times each operationId appears so we can disambiguate
         // when the same operationId maps to multiple expectations (e.g. multiple response codes)
         Map<String, Integer> operationIdCounts = new HashMap<>();
