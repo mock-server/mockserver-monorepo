@@ -39,6 +39,11 @@
     },
     "contextPathPrefix": {
       "type": "string"
+    },
+    "specKey": {
+      "description": "names the namespace of the expectations this spec creates, so re-importing a changed spec under the same key replaces the expectations of its previous version; 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
     }
   },
   "required": [

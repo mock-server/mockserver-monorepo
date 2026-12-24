@@ -10,6 +10,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
+import org.mockserver.openapi.OpenApiSyncPlanner;
 import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
 import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.serialization.model.ExpectationDTO;
@@ -20,7 +21,9 @@ import javax.annotation.Nullable;
 import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
@@ -230,7 +233,24 @@ public class ExpectationSerializer implements Serializer<Expectation> {
     }
 
     public Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier) {
-        return deserializeArray(jsonExpectations, allowEmpty, expectationModifier, null, null);
+        return deserializeArray(jsonExpectations, allowEmpty, expectationModifier, null, null, null);
+    }
+
+    /**
+     * The expectations of one array, and the namespace prefixes ({@code openapi:key=<specKey>:}) of its OpenAPI entries
+     * that give a {@code specKey}, which the caller prunes to the new ids.
+     */
+    public record DeserializedExpectations(Expectation[] expectations, Set<String> callerNamespacePrefixes) {
+    }
+
+    /**
+     * As {@link #deserializeArray(String, boolean)}, also returning the namespaces of the OpenAPI entries that give a
+     * {@code specKey}.
+     */
+    public DeserializedExpectations deserializeArrayWithCallerNamespaces(String jsonExpectations, boolean allowEmpty) {
+        Set<String> callerNamespacePrefixes = new LinkedHashSet<>();
+        Expectation[] expectations = deserializeArray(jsonExpectations, allowEmpty, (s, expectation) -> expectation, null, null, callerNamespacePrefixes);
+        return new DeserializedExpectations(expectations, callerNamespacePrefixes);
     }
 
     /**
@@ -238,7 +258,7 @@ public class ExpectationSerializer implements Serializer<Expectation> {
      *                    other arrays of the same request, or {@code null} for a total of this array's own
      */
     public Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, @Nullable GenerationBudget importTotal) {
-        return deserializeArray(jsonExpectations, allowEmpty, (s, expectation) -> expectation, null, importTotal);
+        return deserializeArray(jsonExpectations, allowEmpty, (s, expectation) -> expectation, null, importTotal, null);
     }
 
     /**
@@ -248,7 +268,15 @@ public class ExpectationSerializer implements Serializer<Expectation> {
      * cost the rest; the control-plane API stays strict.
      */
     public Expectation[] deserializeArrayDroppingInvalidEntries(String jsonExpectations, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, BiConsumer<String, String> invalidEntryHandler) {
-        return deserializeArray(jsonExpectations, true, expectationModifier, invalidEntryHandler, null);
+        return deserializeArray(jsonExpectations, true, expectationModifier, invalidEntryHandler, null, null);
+    }
+
+    /**
+     * As {@link #deserializeArrayDroppingInvalidEntries(String, BiFunction, BiConsumer)}, adding to
+     * {@code callerNamespacePrefixes} the namespace of each OpenAPI entry that gives a {@code specKey}.
+     */
+    public Expectation[] deserializeArrayDroppingInvalidEntries(String jsonExpectations, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, BiConsumer<String, String> invalidEntryHandler, Set<String> callerNamespacePrefixes) {
+        return deserializeArray(jsonExpectations, true, expectationModifier, invalidEntryHandler, null, callerNamespacePrefixes);
     }
 
     /**
@@ -269,8 +297,13 @@ public class ExpectationSerializer implements Serializer<Expectation> {
         return description.toString();
     }
 
-    private Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, @Nullable BiConsumer<String, String> invalidEntryHandler, @Nullable GenerationBudget importTotal) {
+    /**
+     * @param callerNamespacePrefixes receives the namespace of each OpenAPI entry that gives a {@code specKey}, or
+     *                                {@code null}; either way a {@code specKey} given to two entries fails that entry
+     */
+    private Expectation[] deserializeArray(String jsonExpectations, boolean allowEmpty, BiFunction<String, List<Expectation>, List<Expectation>> expectationModifier, @Nullable BiConsumer<String, String> invalidEntryHandler, @Nullable GenerationBudget importTotal, @Nullable Set<String> callerNamespacePrefixes) {
         List<Expectation> expectations = new ArrayList<>();
+        Set<String> seenCallerNamespacePrefixes = callerNamespacePrefixes != null ? callerNamespacePrefixes : new LinkedHashSet<>();
         // every OpenAPI entry of the array shares one generated-example total; created only when one is present
         GenerationBudget sharedImportTotal = importTotal;
         boolean importTotalExceeded = false;
@@ -307,7 +340,13 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                             if (sharedImportTotal == null) {
                                 sharedImportTotal = GenerationBudget.newImportTotal(configuration);
                             }
-                            expectations.addAll(expectationModifier.apply(jsonExpectation, openAPIExpectationSerializer.deserializeToExpectations(jsonExpectation, sharedImportTotal)));
+                            List<Expectation> openAPIExpectations = openAPIExpectationSerializer.deserializeToExpectations(jsonExpectation, sharedImportTotal);
+                            JsonNode specKey = jsonExpectationList.get(i).get("specKey");
+                            // validated by deserializeToExpectations, so a textual key here is a valid one
+                            if (specKey != null && specKey.isTextual() && !seenCallerNamespacePrefixes.add(OpenApiSyncPlanner.callerNamespacePrefix(specKey.asText()))) {
+                                throw new IllegalArgumentException(OpenApiSyncPlanner.duplicateCallerSpecKeyMessage(specKey.asText()));
+                            }
+                            expectations.addAll(expectationModifier.apply(jsonExpectation, openAPIExpectations));
                         } else {
                             expectations.addAll(expectationModifier.apply(jsonExpectation, Collections.singletonList(deserialize(jsonExpectation))));
                         }

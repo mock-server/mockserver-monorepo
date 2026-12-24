@@ -33,7 +33,7 @@ import static org.mockserver.stop.Stop.stopQuietly;
 public class OpenApiImportResponseBodyIntegrationTest {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
-    private static final String SPEC = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"Compact Import\",\"version\":\"1.0.0\"},\"paths\":{" +
+    static final String SPEC = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"Compact Import\",\"version\":\"1.0.0\"},\"paths\":{" +
         "\"/pets\":{\"get\":{\"operationId\":\"listPets\",\"responses\":{\"200\":{\"description\":\"ok\"," +
         "\"content\":{\"application/json\":{\"example\":[{\"id\":1,\"name\":\"Fido\"}]}}}}}," +
         "\"post\":{\"operationId\":\"createPet\",\"responses\":{\"201\":{\"description\":\"created\"}}}}," +

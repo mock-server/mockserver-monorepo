@@ -1084,6 +1084,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><code>specUrlOrPayload</code></td><td>string</td><td>Yes</td><td>URL, file path, or inline OpenAPI specification (JSON or YAML)</td></tr>
         <tr><td><code>operationsAndResponses</code></td><td>object</td><td>No</td><td>Map of <code>operationId</code> to control which operations and responses are mocked. Each value is either a status-code string (e.g. <code>"200"</code>) or an object <code>{ "statusCode": "200", "exampleName": "..." }</code> to pick a named example for that operation</td></tr>
         <tr><td><code>contextPathPrefix</code></td><td>string</td><td>No</td><td>Path prefix prepended to every path in the OpenAPI spec (e.g. <code>/api/v1</code>)</td></tr>
+        <tr><td><code>specKey</code></td><td>string</td><td>No</td><td>Names this spec's namespace, so importing an edited spec under the same key replaces the previous version's expectations, even for an inline spec. Give each different spec its own key: 1 to 64 characters, each a letter, digit, <code>.</code>, <code>_</code> or <code>-</code>, starting with a letter or digit. See <a href="/mock_server/using_openapi.html#openapi_spec_key">the spec key</a></td></tr>
     </tbody>
 </table>
 

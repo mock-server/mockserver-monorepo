@@ -3892,6 +3892,11 @@ pub struct OpenApiExpectation {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_path_prefix: Option<String>,
+
+    /// Namespace of the generated expectations: re-importing an edited spec
+    /// under the same key replaces the previous version's expectations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spec_key: Option<String>,
 }
 
 impl OpenApiExpectation {
@@ -3902,6 +3907,7 @@ impl OpenApiExpectation {
             spec_url_or_payload: spec_url_or_payload.into(),
             operations_and_responses: None,
             context_path_prefix: None,
+            spec_key: None,
         }
     }
 
@@ -3929,6 +3935,14 @@ impl OpenApiExpectation {
     /// Set a context-path prefix to prepend to every generated matcher path.
     pub fn context_path_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.context_path_prefix = Some(prefix.into());
+        self
+    }
+
+    /// Set the namespace of the generated expectations: 1 to 64 characters,
+    /// each a letter, digit, `.`, `_` or `-`, starting with a letter or digit.
+    /// Give each different spec its own key.
+    pub fn spec_key(mut self, spec_key: impl Into<String>) -> Self {
+        self.spec_key = Some(spec_key.into());
         self
     }
 }

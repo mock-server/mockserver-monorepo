@@ -13,11 +13,16 @@ import (
 // maps OpenAPI operationId values to the example response name to use for that
 // operation; when nil, MockServer generates a response for every operation.
 //
-// Wire keys (specUrlOrPayload, operationsAndResponses) match the Java, Python,
-// Ruby and Node clients.
+// SpecKey optionally names the namespace of the generated expectations, so
+// re-importing an edited spec under the same key replaces the previous
+// version's expectations.
+//
+// Wire keys (specUrlOrPayload, operationsAndResponses, specKey) match the Java,
+// Python, Ruby and Node clients.
 type OpenAPIExpectation struct {
 	SpecURLOrPayload       string            `json:"specUrlOrPayload,omitempty"`
 	OperationsAndResponses map[string]string `json:"operationsAndResponses,omitempty"`
+	SpecKey                string            `json:"specKey,omitempty"`
 }
 
 // OpenAPIBuilder provides a fluent API for building an OpenAPIExpectation.
@@ -38,6 +43,14 @@ func (b *OpenAPIBuilder) OperationResponse(operationID, response string) *OpenAP
 		b.expectation.OperationsAndResponses = make(map[string]string)
 	}
 	b.expectation.OperationsAndResponses[operationID] = response
+	return b
+}
+
+// SpecKey names the namespace of the generated expectations: 1 to 64
+// characters, each a letter, digit, '.', '_' or '-', starting with a letter or
+// digit. Give each different spec its own key.
+func (b *OpenAPIBuilder) SpecKey(specKey string) *OpenAPIBuilder {
+	b.expectation.SpecKey = specKey
 	return b
 }
 

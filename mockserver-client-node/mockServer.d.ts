@@ -100,6 +100,13 @@ export type OpenAPIExpectations = OpenAPIExpectation | OpenAPIExpectation[];
 export interface OpenAPIExpectation {
   specUrlOrPayload: string | object;
   operationsAndResponses?: Record<string, string>;
+  contextPathPrefix?: string;
+  /**
+   * Names the namespace of the expectations this spec creates, so re-importing an edited spec under the same key
+   * replaces the previous version's expectations. 1 to 64 characters, each a letter, digit, '.', '_' or '-',
+   * starting with a letter or digit; give each different spec its own key.
+   */
+  specKey?: string;
 }
 
 export type RequestDefinition =

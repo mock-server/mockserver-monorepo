@@ -40,6 +40,9 @@ public class OpenAPIExpectationSerializer extends StdSerializer<OpenAPIExpectati
         if (isNotBlank(openAPIDefinition.getContextPathPrefix())) {
             jgen.writeObjectField("contextPathPrefix", openAPIDefinition.getContextPathPrefix());
         }
+        if (openAPIDefinition.getSpecKey() != null) {
+            jgen.writeObjectField("specKey", openAPIDefinition.getSpecKey());
+        }
         jgen.writeEndObject();
     }
 }

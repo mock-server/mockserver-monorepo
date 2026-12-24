@@ -14,6 +14,7 @@ public class OpenAPIExpectation extends ObjectWithJsonToString {
     private String specUrlOrPayload;
     private Map<String, Object> operationsAndResponses;
     private String contextPathPrefix;
+    private String specKey;
 
     public static OpenAPIExpectation openAPIExpectation() {
         return new OpenAPIExpectation();
@@ -177,6 +178,29 @@ public class OpenAPIExpectation extends ObjectWithJsonToString {
         return this;
     }
 
+    public String getSpecKey() {
+        return specKey;
+    }
+
+    /**
+     * Names the namespace of the expectations this spec creates, so importing a changed version of the spec under the
+     * same key replaces the previous version's expectations, wherever the spec comes from. Without a key, an inline
+     * spec is namespaced by its title and a hash of its text, so an edited inline spec gets a new namespace and the
+     * previous version's expectations stay. Give each different spec its own key.
+     *
+     * <p>A key is 1 to 64 characters, each a letter, digit, {@code '.'}, {@code '_'} or {@code '-'}, starting with a
+     * letter or digit; case matters. The expectation ids become {@code openapi:key=<specKey>:<operationId>}, which never
+     * collide with the ids of a spec imported without a key.
+     *
+     * @param specKey the key, or {@code null} for none
+     * @return this OpenAPIExpectation
+     */
+    public OpenAPIExpectation withSpecKey(String specKey) {
+        this.specKey = specKey;
+        this.hashCode = 0;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -191,13 +215,14 @@ public class OpenAPIExpectation extends ObjectWithJsonToString {
         OpenAPIExpectation that = (OpenAPIExpectation) o;
         return Objects.equals(specUrlOrPayload, that.specUrlOrPayload) &&
             Objects.equals(operationsAndResponses, that.operationsAndResponses) &&
-            Objects.equals(contextPathPrefix, that.contextPathPrefix);
+            Objects.equals(contextPathPrefix, that.contextPathPrefix) &&
+            Objects.equals(specKey, that.specKey);
     }
 
     @Override
     public int hashCode() {
         if (hashCode == 0) {
-            hashCode = Objects.hash(specUrlOrPayload, operationsAndResponses, contextPathPrefix);
+            hashCode = Objects.hash(specUrlOrPayload, operationsAndResponses, contextPathPrefix, specKey);
         }
         return hashCode;
     }

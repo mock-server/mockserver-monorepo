@@ -9,6 +9,7 @@ import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.model.OpenAPIExpectationDTO;
 
 import static org.hamcrest.core.Is.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.mock.OpenAPIExpectation.openAPIExpectation;
@@ -163,4 +164,27 @@ public class OpenAPIExpectationDTODeserializerTest {
             )));
     }
 
+    @Test
+    public void shouldParseJsonWithSpecKey() throws JsonProcessingException {
+        assertThat(ObjectMapperFactory.createObjectMapper().readValue("" +
+            "{" + NEW_LINE +
+            "  \"specUrlOrPayload\" : \"org/mockserver/openapi/openapi_simple_example.json\"," + NEW_LINE +
+            "  \"contextPathPrefix\" : \"/api/v1\"," + NEW_LINE +
+            "  \"specKey\" : \"petstore\"" + NEW_LINE +
+            "}", OpenAPIExpectationDTO.class), is(
+            new OpenAPIExpectationDTO(openAPIExpectation()
+                .withSpecUrlOrPayload("org/mockserver/openapi/openapi_simple_example.json")
+                .withContextPathPrefix("/api/v1")
+                .withSpecKey("petstore")
+            )));
+    }
+
+    @Test
+    public void shouldTreatANullSpecKeyAsAbsent() throws JsonProcessingException {
+        assertThat(ObjectMapperFactory.createObjectMapper().readValue("" +
+            "{" + NEW_LINE +
+            "  \"specUrlOrPayload\" : \"org/mockserver/openapi/openapi_simple_example.json\"," + NEW_LINE +
+            "  \"specKey\" : null" + NEW_LINE +
+            "}", OpenAPIExpectationDTO.class).buildObject().getSpecKey(), is(nullValue()));
+    }
 }

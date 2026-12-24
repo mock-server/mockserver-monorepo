@@ -2086,10 +2086,12 @@ The `PUT /mockserver/openapi` endpoint performs **idempotent, incremental synchr
 
 The `specKey` is `OpenApiSyncPlanner.deriveSpecKey(title, specUrlOrPayload)`: the parsed `info.title` (lowercased, non-alphanumeric characters replaced with `_`), then `_`, then the first 16 hex characters of the SHA-256 of the raw `specUrlOrPayload` string; with a blank title, the hash alone. A spec imported by URL or file path therefore keeps its ids when its content other than the title changes, while an inline spec gets new ids (a new namespace, so its old expectations are not pruned) whenever its text changes.
 
+A caller can name the namespace instead with the optional `specKey` (body field, or `?specKey=` for a one-spec request): the ids become `openapi:key=<specKey>:<operationId>`, so an edited inline spec re-imported under the same key replaces its previous version. Without a key the ids are unchanged. The key's rules, the key-space separation and the per-route behaviour are in [domain-model.md → Caller-supplied spec key](domain-model.md#caller-supplied-spec-key).
+
 When the endpoint processes an import:
 
 1. `OpenAPIConverter.buildExpectations()` generates expectations with stable ids
-2. `HttpState.add(OpenAPIExpectation)` identifies the namespace prefixes (e.g. `openapi:swagger_petstore:`) covered by the new expectations
+2. `HttpState.add(OpenAPIExpectation)` identifies the namespace prefixes (e.g. `openapi:swagger_petstore:`) covered by the new expectations, plus the caller key's own prefix when one is given (so a new version with no operations still prunes the old ones)
 3. Existing expectations whose id starts with a covered prefix but is **not** in the new id set are **pruned** (removed)
 4. The new expectations are upserted (added or updated in place by id)
 

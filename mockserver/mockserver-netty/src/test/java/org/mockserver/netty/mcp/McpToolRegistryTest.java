@@ -2536,6 +2536,124 @@ public class McpToolRegistryTest {
         assertThat(result.has("loadProblemsNotShown"), is(false));
     }
 
+    private static String inventorySpec(String version, String... operationIds) {
+        StringBuilder spec = new StringBuilder("openapi: 3.0.0\ninfo:\n  title: Inventory\n  version: \"" + version + "\"\npaths:\n");
+        for (String operationId : operationIds) {
+            spec.append("  /").append(operationId).append(":\n")
+                .append("    get:\n")
+                .append("      operationId: ").append(operationId).append("\n")
+                .append("      responses:\n")
+                .append("        \"200\":\n")
+                .append("          description: ok\n");
+        }
+        return spec.toString();
+    }
+
+    @Test
+    public void shouldReplaceTheOldVersionOfASpecImportedUnderTheSameSpecKey() {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("specUrlOrPayload", inventorySpec("1", "listItems", "getItem"));
+        params.put("specKey", "inventory");
+        toolRegistry.callTool("create_expectation_from_openapi", params);
+
+        params.put("specUrlOrPayload", inventorySpec("2", "listItems", "createItem"));
+        JsonNode result = toolRegistry.callTool("create_expectation_from_openapi", params);
+
+        assertThat(result.toString(), result.path("count").asInt(), is(2));
+        assertThat(result.path("ids").toString(), is("[\"openapi:key=inventory:listItems\",\"openapi:key=inventory:createItem\"]"));
+        assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null).stream().map(org.mockserver.mock.Expectation::getId).collect(java.util.stream.Collectors.toSet()),
+            is(java.util.Set.of("openapi:key=inventory:listItems", "openapi:key=inventory:createItem")));
+    }
+
+    @Test
+    public void shouldRejectAnInvalidSpecKeyAndImportNothing() {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("specUrlOrPayload", inventorySpec("1", "listItems"));
+        params.put("specKey", "in ventory");
+
+        JsonNode result = toolRegistry.callTool("create_expectation_from_openapi", params);
+
+        assertThat(result.path("error").asBoolean(), is(true));
+        assertThat(result.path("message").asText(), is("invalid specKey \"in ventory\", a specKey must be 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit"));
+        assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null).size(), is(0));
+    }
+
+    @Test
+    public void shouldRejectASpecKeyThatIsNotAString() {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("specUrlOrPayload", inventorySpec("1", "listItems"));
+        params.put("specKey", 42);
+
+        JsonNode result = toolRegistry.callTool("create_expectation_from_openapi", params);
+
+        assertThat(result.path("error").asBoolean(), is(true));
+        assertThat(result.path("message").asText(), is("'specKey' must be a string"));
+        assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null).size(), is(0));
+    }
+
+    @Test
+    public void shouldPruneAKeyedNamespaceThroughTheRawExpectationTool() {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.putObject("expectation").put("specUrlOrPayload", inventorySpec("1", "listItems", "getItem")).put("specKey", "inventory");
+        toolRegistry.callTool("raw_expectation", params);
+
+        params.putObject("expectation").put("specUrlOrPayload", inventorySpec("2", "listItems")).put("specKey", "inventory");
+        JsonNode result = toolRegistry.callTool("raw_expectation", params);
+
+        assertThat(result.toString(), result.path("error").asBoolean(), is(false));
+        assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null).stream().map(org.mockserver.mock.Expectation::getId).collect(java.util.stream.Collectors.toSet()),
+            is(java.util.Set.of("openapi:key=inventory:listItems")));
+    }
+
+    private java.util.Set<String> activeIds() {
+        return httpState.getRequestMatchers().retrieveActiveExpectations(null).stream().map(org.mockserver.mock.Expectation::getId).collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Test
+    public void shouldNotPruneThroughTheRawExpectationToolWhenALaterEntryIsRejected() {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.putObject("expectation").put("specUrlOrPayload", inventorySpec("1", "listItems", "getItem")).put("specKey", "inventory");
+        toolRegistry.callTool("raw_expectation", params);
+
+        com.fasterxml.jackson.databind.node.ArrayNode request = params.putArray("expectation");
+        request.addObject().put("specUrlOrPayload", inventorySpec("2", "listItems")).put("specKey", "inventory");
+        ObjectNode invalidSteps = request.addObject();
+        invalidSteps.putObject("httpRequest").put("path", "/manual");
+        invalidSteps.putObject("httpResponse").put("body", "top");
+        invalidSteps.putArray("steps").addObject().putObject("httpResponse").put("body", "step");
+        JsonNode result = toolRegistry.callTool("raw_expectation", params);
+
+        assertThat(result.toString(), result.path("error").asBoolean(), is(true));
+        assertThat(activeIds(), is(java.util.Set.of("openapi:key=inventory:listItems", "openapi:key=inventory:getItem")));
+    }
+
+    @Test
+    public void shouldPruneAKeyedNamespaceWhenAFileLoadsNoExpectations() throws Exception {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.putObject("expectation").put("specUrlOrPayload", inventorySpec("1", "listItems", "getItem")).put("specKey", "inventory");
+        toolRegistry.callTool("raw_expectation", params);
+        java.nio.file.Path fixture = java.nio.file.Files.createTempFile("mcp-load-spec-key-", ".json");
+        try {
+            com.fasterxml.jackson.databind.node.ArrayNode file = objectMapper.createArrayNode();
+            file.addObject().put("specUrlOrPayload", "openapi: 3.0.0\ninfo:\n  title: Inventory\n  version: \"2\"\npaths: {}\n").put("specKey", "inventory");
+            java.nio.file.Files.write(fixture, objectMapper.writeValueAsBytes(file));
+
+            JsonNode result = toolRegistry.callTool("load_expectations_from_file", objectMapper.createObjectNode().put("path", fixture.toString()));
+
+            assertThat(result.toString(), result.path("status").asText(), is("empty"));
+            assertThat(activeIds(), is(java.util.Set.of()));
+        } finally {
+            java.nio.file.Files.deleteIfExists(fixture);
+        }
+    }
+
+    @Test
+    public void shouldDescribeTheSpecKeyInTheOpenApiToolSchema() {
+        JsonNode schema = toolRegistry.getTools().get("create_expectation_from_openapi").getInputSchema();
+
+        assertThat(schema.path("properties").path("specKey").path("type").asText(), is("string"));
+    }
+
     // ---- per-tool read/mutate classification (control-plane authorization) ----
 
     @Test

@@ -44,6 +44,7 @@ import org.mockserver.model.*;
 import org.mockserver.openapi.OpenAPILoadProblems;
 import org.mockserver.openapi.OpenApiContractTest;
 import org.mockserver.openapi.OpenApiResiliencyTest;
+import org.mockserver.openapi.OpenApiSyncPlanner;
 import org.mockserver.openapi.OpenApiTrafficValidator;
 import org.mockserver.proxyconfiguration.InetAddressValidator;
 import org.mockserver.scheduler.Scheduler;
@@ -1980,6 +1981,8 @@ public class McpToolRegistry {
         properties.putObject("specUrlOrPayload").put("type", "string").put("description", "OpenAPI spec URL or JSON/YAML payload");
         properties.putObject("operationsAndResponses").put("type", "object").put("description", "Map of operationId to response status code (string) or object with statusCode and optional exampleName");
         properties.putObject("contextPathPrefix").put("type", "string").put("description", "Optional path prefix to prepend to all OpenAPI spec paths");
+        properties.putObject("specKey").put("type", "string").put("description", "Optional key naming this spec's namespace: re-importing a changed spec under the same key replaces the previous version's expectations, "
+            + "even for an inline spec; give each different spec its own key. 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit");
         schema.putArray("required").add("specUrlOrPayload");
 
         tools.put("create_expectation_from_openapi", new ToolDefinition(
@@ -2024,6 +2027,17 @@ public class McpToolRegistry {
             JsonNode contextPathNode = params.path("contextPathPrefix");
             if (contextPathNode.isTextual()) {
                 openAPIExpectation.withContextPathPrefix(contextPathNode.asText());
+            }
+
+            JsonNode specKeyNode = params.path("specKey");
+            if (specKeyNode.isTextual()) {
+                try {
+                    openAPIExpectation.withSpecKey(OpenApiSyncPlanner.validateCallerSpecKey(specKeyNode.asText()));
+                } catch (IllegalArgumentException iae) {
+                    return errorResult(iae.getMessage());
+                }
+            } else if (!specKeyNode.isMissingNode() && !specKeyNode.isNull()) {
+                return errorResult("'specKey' must be a string");
             }
 
             HttpState.OpenAPIImport result = httpState.addOpenAPI(openAPIExpectation);
@@ -2216,11 +2230,14 @@ public class McpToolRegistry {
             }
             String expectationJson = objectMapper.writeValueAsString(expectationNode);
 
-            Expectation[] expectations = getExpectationSerializer().deserializeArray(expectationJson, false);
+            ExpectationSerializer.DeserializedExpectations deserialized = getExpectationSerializer().deserializeArrayWithCallerNamespaces(expectationJson, false);
+            Expectation[] expectations = deserialized.expectations();
             List<Expectation> allResults = new ArrayList<>();
             for (Expectation exp : expectations) {
                 allResults.addAll(httpState.add(exp));
             }
+            // after the adds, so an entry that add() rejects leaves the key's previous version in place
+            httpState.pruneCallerNamespaces(deserialized);
 
             ObjectNode resultNode = objectMapper.createObjectNode();
             resultNode.put("status", "created");
@@ -3379,9 +3396,12 @@ public class McpToolRegistry {
                 return errorResult("File is empty: " + inputPath);
             }
 
-            Expectation[] expectations = getExpectationSerializer().deserializeArray(json, false);
+            ExpectationSerializer.DeserializedExpectations deserialized = getExpectationSerializer().deserializeArrayWithCallerNamespaces(json, false);
+            Expectation[] expectations = deserialized.expectations();
 
             if (expectations.length == 0) {
+                // a keyed spec that now has no operations still empties its namespace
+                httpState.pruneCallerNamespaces(deserialized);
                 ObjectNode resultNode = objectMapper.createObjectNode();
                 resultNode.put("status", "empty");
                 resultNode.put("message", "File contained no expectations.");
@@ -3411,6 +3431,7 @@ public class McpToolRegistry {
             for (Expectation exp : expectations) {
                 addedExpectations.addAll(httpState.add(exp));
             }
+            httpState.pruneCallerNamespaces(deserialized);
 
             // Strict VCR mode: register a low-priority catch-all per distinct path so a
             // request matching no recorded entry fails loudly rather than falling through.

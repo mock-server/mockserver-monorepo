@@ -3606,11 +3606,15 @@ class OpenAPIDefinition:
 class OpenAPIExpectation:
     spec_url_or_payload: str | None = None
     operations_and_responses: dict | None = None
+    # names the namespace of the expectations this spec creates, so re-importing an edited spec under the same key
+    # replaces the previous version's expectations; 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit
+    spec_key: str | None = None
 
     def to_dict(self) -> dict:
         return _strip_none({
             "specUrlOrPayload": self.spec_url_or_payload,
             "operationsAndResponses": self.operations_and_responses,
+            "specKey": self.spec_key,
         })
 
     @classmethod
@@ -3620,6 +3624,7 @@ class OpenAPIExpectation:
         return cls(
             spec_url_or_payload=data.get("specUrlOrPayload"),
             operations_and_responses=data.get("operationsAndResponses"),
+            spec_key=data.get("specKey"),
         )
 
 

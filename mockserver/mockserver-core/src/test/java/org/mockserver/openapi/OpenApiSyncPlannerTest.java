@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.util.*;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.Assert.assertThrows;
 import static org.hamcrest.Matchers.*;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.openapi.OpenApiSyncPlanner.*;
@@ -284,5 +285,90 @@ public class OpenApiSyncPlannerTest {
         // spec A's expectation must survive
         assertThat(pruned, not(hasItem(specAOp)));
         assertThat(pruned, is(empty()));
+    }
+
+    // ---- caller-supplied spec keys ----
+
+    @Test
+    public void shouldAcceptCallerSpecKeysWithinTheCharacterSetAndLength() {
+        for (String specKey : List.of("a", "Z", "7", "petstore", "Pet-Store_v2.1", "a" + "b".repeat(MAX_CALLER_SPEC_KEY_LENGTH - 1))) {
+            assertThat(validateCallerSpecKey(specKey), is(specKey));
+        }
+        assertThat(validateCallerSpecKey(null), is(nullValue()));
+    }
+
+    @Test
+    public void shouldRejectCallerSpecKeysOutsideTheCharacterSetOrLength() {
+        for (String specKey : List.of("", " ", "pet store", "pet:store", "pet=store", "pet/store", "-petstore", ".petstore", "_petstore", "petstore\n", "p\u00e9tstore", "a".repeat(MAX_CALLER_SPEC_KEY_LENGTH + 1))) {
+            IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> validateCallerSpecKey(specKey));
+            assertThat(specKey, thrown.getMessage(), containsString("a specKey must be 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit"));
+        }
+    }
+
+    @Test
+    public void shouldShortenAVeryLongInvalidKeyInTheMessage() {
+        String message = invalidCallerSpecKeyMessage("x".repeat(10_000));
+
+        assertThat(message, startsWith("invalid specKey \"" + "x".repeat(MAX_CALLER_SPEC_KEY_LENGTH + 16) + "...\""));
+        assertThat(message.length(), lessThan(300));
+    }
+
+    @Test
+    public void shouldReplaceControlCharactersInTheEchoedKey() {
+        assertThat(invalidCallerSpecKeyMessage("pet\nstore\u001b[31m\t"), startsWith("invalid specKey \"pet?store?[31m?\", "));
+    }
+
+    @Test
+    public void shouldUseTheDerivedKeyUnchangedWhenNoCallerKeyIsGiven() {
+        assertThat(namespaceToken(null, "Swagger Petstore", "some-payload"), is(deriveSpecKey("Swagger Petstore", "some-payload")));
+        assertThat(namespaceToken(null, null, "some-payload"), is(deriveSpecKey(null, "some-payload")));
+    }
+
+    @Test
+    public void shouldUseTheCallerKeyWhateverTheTitleAndText() {
+        assertThat(namespaceToken("petstore", "Swagger Petstore", "payload-v1"), is("key=petstore"));
+        assertThat(namespaceToken("petstore", "Renamed", "payload-v2"), is("key=petstore"));
+        assertThat(callerNamespacePrefix("petstore"), is("openapi:key=petstore:"));
+    }
+
+    @Test
+    public void shouldRejectAnInvalidCallerKeyWhenBuildingTheNamespace() {
+        assertThrows(IllegalArgumentException.class, () -> namespaceToken("pet:store", "Title", "payload"));
+        assertThrows(IllegalArgumentException.class, () -> callerNamespacePrefix("pet store"));
+    }
+
+    @Test
+    public void shouldKeepCallerAndDerivedKeySpacesApart() {
+        // a derived key holds only [a-z0-9_], so it never holds the '=' that marks a caller key
+        assertThat(deriveSpecKey("key=petstore", "payload"), not(containsString("=")));
+        assertThat(deriveSpecKey("key", "payload"), not(startsWith(CALLER_SPEC_KEY_MARKER)));
+        String derivedId = namespacePrefix(deriveSpecKey("petstore", "payload")) + "listPets";
+        String otherKeyId = callerNamespacePrefix("petstore2") + "listPets";
+        String manualId = "petstore-manual";
+        Set<String> existing = Set.of(derivedId, otherKeyId, manualId, callerNamespacePrefix("petstore") + "old");
+
+        Set<String> pruned = idsToPrune(existing, Set.of(), Set.of(callerNamespacePrefix("petstore")));
+
+        assertThat(pruned, is(Set.of(callerNamespacePrefix("petstore") + "old")));
+    }
+
+    @Test
+    public void shouldPruneACallerKeyNamespaceWhenTheNewVersionHasNoMatchingOperation() {
+        String prefix = callerNamespacePrefix("petstore");
+        Set<String> existing = Set.of(prefix + "listPets", prefix + "deletePet");
+
+        Set<String> pruned = idsToPrune(existing, Set.of(prefix + "listPets", prefix + "createPet"), Set.of(prefix));
+
+        assertThat(pruned, is(Set.of(prefix + "deletePet")));
+    }
+
+    @Test
+    public void shouldNotPruneADifferentCallerKeyThatSharesAPrefixOfCharacters() {
+        // the trailing ':' stops "petstore" from matching "petstore.v2"
+        Set<String> existing = Set.of(callerNamespacePrefix("petstore.v2") + "listPets", callerNamespacePrefix("petstore") + "listPets");
+
+        Set<String> pruned = idsToPrune(existing, Set.of(), Set.of(callerNamespacePrefix("petstore")));
+
+        assertThat(pruned, is(Set.of(callerNamespacePrefix("petstore") + "listPets")));
     }
 }

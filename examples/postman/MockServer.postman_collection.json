@@ -70,6 +70,11 @@
                   "key": "responseBody",
                   "value": "expectations",
                   "disabled": true
+                },
+                {
+                  "key": "specKey",
+                  "value": "petstore",
+                  "disabled": true
                 }
               ]
             },

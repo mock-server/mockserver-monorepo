@@ -232,6 +232,7 @@ public class ExpectationInitializerLoader {
             .stream()
             .flatMap(initializationJsonPath -> {
                 Expectation[] expectations = new Expectation[0];
+                Set<String> callerNamespacePrefixes = new HashSet<>();
                 if (isNotBlank(initializationJsonPath)) {
                     if (isNotBlank(initialLogMessage) && mockServerLogger.isEnabledForInstance(INFO)) {
                         mockServerLogger.logEvent(
@@ -273,12 +274,14 @@ public class ExpectationInitializerLoader {
                                             .setArguments(initializationJsonPath, entry, errors)
                                     );
                                 }
-                            });
+                            }, callerNamespacePrefixes);
                         }
                         if (!skippedEntries.isEmpty() && configuration.failOnInitializationError()) {
                             throw new IllegalArgumentException("skipped " + skippedEntries.size() + " invalid expectation(s): " + String.join(", ", skippedEntries));
                         }
                     } catch (Throwable throwable) {
+                        // a file that did not load prunes no other route's keyed expectations
+                        callerNamespacePrefixes.clear();
                         if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
                             mockServerLogger.logEvent(
                                 new LogEntry()
@@ -302,6 +305,10 @@ public class ExpectationInitializerLoader {
                     );
                 }
                 update(expectations, new Cause(initializationJsonPath, causeType), fileWatcherReload);
+                if (!callerNamespacePrefixes.isEmpty()) {
+                    // an OpenAPI entry with a specKey owns its namespace, whichever route added its old expectations
+                    requestMatchers.pruneOpenAPINamespaces(Arrays.stream(expectations).map(Expectation::getId).collect(Collectors.toSet()), callerNamespacePrefixes);
+                }
                 return Arrays.stream(expectations);
             })
             .collect(Collectors.toList());

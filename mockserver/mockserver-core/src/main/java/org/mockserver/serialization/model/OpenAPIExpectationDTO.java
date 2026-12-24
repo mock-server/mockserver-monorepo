@@ -9,12 +9,14 @@ public class OpenAPIExpectationDTO extends ObjectWithJsonToString {
     private String specUrlOrPayload;
     private Map<String, Object> operationsAndResponses;
     private String contextPathPrefix;
+    private String specKey;
 
     public OpenAPIExpectationDTO(OpenAPIExpectation openAPIExpectation) {
         if (openAPIExpectation != null) {
             specUrlOrPayload = openAPIExpectation.getSpecUrlOrPayload();
             operationsAndResponses = openAPIExpectation.getOperationsAndResponses();
             contextPathPrefix = openAPIExpectation.getContextPathPrefix();
+            specKey = openAPIExpectation.getSpecKey();
         }
     }
 
@@ -25,7 +27,8 @@ public class OpenAPIExpectationDTO extends ObjectWithJsonToString {
         return new OpenAPIExpectation()
             .withSpecUrlOrPayload(specUrlOrPayload)
             .withOperationsAndResponses(operationsAndResponses)
-            .withContextPathPrefix(contextPathPrefix);
+            .withContextPathPrefix(contextPathPrefix)
+            .withSpecKey(specKey);
     }
 
     public String getSpecUrlOrPayload() {
@@ -52,6 +55,15 @@ public class OpenAPIExpectationDTO extends ObjectWithJsonToString {
 
     public OpenAPIExpectationDTO setContextPathPrefix(String contextPathPrefix) {
         this.contextPathPrefix = contextPathPrefix;
+        return this;
+    }
+
+    public String getSpecKey() {
+        return specKey;
+    }
+
+    public OpenAPIExpectationDTO setSpecKey(String specKey) {
+        this.specKey = specKey;
         return this;
     }
 

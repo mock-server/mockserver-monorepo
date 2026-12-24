@@ -1833,6 +1833,15 @@ fn test_openapi_expectation_minimal() {
 }
 
 #[test]
+fn test_openapi_expectation_spec_key() {
+    let json =
+        serde_json::to_value(OpenApiExpectation::new("spec.yaml").spec_key("petstore")).unwrap();
+    assert_eq!(json["specKey"], "petstore");
+    let unkeyed = serde_json::to_value(OpenApiExpectation::new("spec.yaml")).unwrap();
+    assert!(unkeyed.get("specKey").is_none());
+}
+
+#[test]
 fn test_openapi_expectation_inline_payload() {
     let payload = r#"{"openapi":"3.0.0","info":{"title":"x","version":"1"}}"#;
     let exp = OpenApiExpectation::new(payload);

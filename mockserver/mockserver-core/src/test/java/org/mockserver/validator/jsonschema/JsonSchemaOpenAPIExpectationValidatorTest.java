@@ -147,4 +147,44 @@ public class JsonSchemaOpenAPIExpectationValidatorTest {
         assertThat(result, containsString("JsonParseException"));
     }
 
+    @Test
+    public void shouldValidateValidOpenAPIExpectationWithSpecKey() {
+        assertThat(jsonSchemaValidator.isValid("{" + NEW_LINE +
+            "    \"specUrlOrPayload\" : \"https://example.com/spec.json\"," + NEW_LINE +
+            "    \"specKey\" : \"Pet-Store_v2.1\"" + NEW_LINE +
+            "  }"), is(""));
+    }
+
+    @Test
+    public void shouldValidateInvalidOpenAPIExpectationWithSpecKeyOutsideTheCharacterSet() {
+        String result = jsonSchemaValidator.isValid("{" + NEW_LINE +
+            "    \"specUrlOrPayload\" : \"https://example.com/spec.json\"," + NEW_LINE +
+            "    \"specKey\" : \"pet:store\"" + NEW_LINE +
+            "  }");
+
+        assertThat(result, startsWith("1 error:"));
+        assertThat(result, containsString("$.specKey: invalid specKey, a specKey must be 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit"));
+    }
+
+    @Test
+    public void shouldValidateInvalidOpenAPIExpectationWithSpecKeyTooLong() {
+        String result = jsonSchemaValidator.isValid("{" + NEW_LINE +
+            "    \"specUrlOrPayload\" : \"https://example.com/spec.json\"," + NEW_LINE +
+            "    \"specKey\" : \"" + "a".repeat(65) + "\"" + NEW_LINE +
+            "  }");
+
+        assertThat(result, startsWith("1 error:"));
+        assertThat(result, containsString("$.specKey: invalid specKey"));
+    }
+
+    @Test
+    public void shouldValidateInvalidOpenAPIExpectationWithWrongSpecKeyType() {
+        String result = jsonSchemaValidator.isValid("{" + NEW_LINE +
+            "    \"specUrlOrPayload\" : \"https://example.com/spec.json\"," + NEW_LINE +
+            "    \"specKey\" : 123" + NEW_LINE +
+            "  }");
+
+        assertThat(result, startsWith("1 error:"));
+        assertThat(result, containsString("$.specKey: integer found, string expected"));
+    }
 }

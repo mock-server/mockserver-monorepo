@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -20,6 +21,21 @@ public final class OpenApiSyncPlanner {
 
     /** Prefix used for all OpenAPI-generated expectation ids. */
     public static final String OPENAPI_ID_PREFIX = "openapi:";
+
+    /**
+     * Starts the namespace token of a caller-supplied spec key ({@code openapi:key=<specKey>:}). A derived key holds
+     * only {@code [a-z0-9_]}, so it can never contain {@code '='}: the two key spaces cannot collide or prune each other.
+     */
+    public static final String CALLER_SPEC_KEY_MARKER = "key=";
+
+    /** The longest caller-supplied spec key accepted. */
+    public static final int MAX_CALLER_SPEC_KEY_LENGTH = 64;
+
+    /** The rule a caller-supplied spec key must follow, for error messages. */
+    public static final String CALLER_SPEC_KEY_RULE = "a specKey must be 1 to " + MAX_CALLER_SPEC_KEY_LENGTH
+        + " characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit";
+
+    private static final Pattern CALLER_SPEC_KEY = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0," + (MAX_CALLER_SPEC_KEY_LENGTH - 1) + "}");
 
     private OpenApiSyncPlanner() {
         // utility class
@@ -78,7 +94,8 @@ public final class OpenApiSyncPlanner {
      *       pruned on edit — they simply become orphaned under the old namespace.
      *       This trade-off is deliberate: collision-resistance (no cross-spec
      *       deletion) outranks pruning-on-inline-edit. Callers that need clean
-     *       incremental sync of an evolving spec should reference it by URL/file.</li>
+     *       incremental sync of an evolving spec should reference it by URL/file, or
+     *       give a caller-supplied key (see {@link #namespaceToken(String, String, String)}).</li>
      * </ul>
      *
      * @param title            the parsed {@code openAPI.getInfo().getTitle()}, may be null/blank
@@ -137,6 +154,62 @@ public final class OpenApiSyncPlanner {
             // SHA-256 is mandated by the JLS to be present on every JVM; fall back defensively.
             return String.format("%016x", (long) specUrlOrPayload.hashCode());
         }
+    }
+
+    /**
+     * Checks a caller-supplied spec key: 1 to {@value #MAX_CALLER_SPEC_KEY_LENGTH} characters, each a letter, digit,
+     * {@code '.'}, {@code '_'} or {@code '-'}, the first a letter or digit. Case matters.
+     *
+     * @param specKey the key the caller gave, or {@code null} when none was given
+     * @return {@code specKey}, unchanged
+     * @throws IllegalArgumentException when a key was given and breaks those rules
+     */
+    public static String validateCallerSpecKey(String specKey) {
+        if (specKey != null && !CALLER_SPEC_KEY.matcher(specKey).matches()) {
+            throw new IllegalArgumentException(invalidCallerSpecKeyMessage(specKey));
+        }
+        return specKey;
+    }
+
+    /**
+     * The message for a caller-supplied spec key that breaks the rules of {@link #validateCallerSpecKey(String)}.
+     */
+    public static String invalidCallerSpecKeyMessage(String specKey) {
+        String shown = specKey.length() > MAX_CALLER_SPEC_KEY_LENGTH + 16 ? specKey.substring(0, MAX_CALLER_SPEC_KEY_LENGTH + 16) + "..." : specKey;
+        shown = shown.replaceAll("\\p{Cntrl}", "?");
+        return "invalid specKey \"" + shown + "\", " + CALLER_SPEC_KEY_RULE;
+    }
+
+    /**
+     * The message for a request in which two specs share a caller-supplied spec key, as the second would prune the first.
+     */
+    public static String duplicateCallerSpecKeyMessage(String specKey) {
+        return "\"specKey\" \"" + specKey + "\" is given to more than one spec in the request, give each spec its own \"specKey\"";
+    }
+
+    /**
+     * The namespace token of an import: {@code key=<specKey>} when the caller gave a key, otherwise the key derived by
+     * {@link #deriveSpecKey(String, String)}, unchanged.
+     *
+     * @param callerSpecKey    the key the caller gave, or {@code null}
+     * @param title            the parsed {@code openAPI.getInfo().getTitle()}, may be null/blank
+     * @param specUrlOrPayload the raw spec URL/file reference or inline payload
+     * @throws IllegalArgumentException when {@code callerSpecKey} is invalid
+     */
+    public static String namespaceToken(String callerSpecKey, String title, String specUrlOrPayload) {
+        if (callerSpecKey != null) {
+            return CALLER_SPEC_KEY_MARKER + validateCallerSpecKey(callerSpecKey);
+        }
+        return deriveSpecKey(title, specUrlOrPayload);
+    }
+
+    /**
+     * The namespace prefix of a caller-supplied spec key, i.e. {@code "openapi:key=<specKey>:"}.
+     *
+     * @throws IllegalArgumentException when {@code callerSpecKey} is invalid
+     */
+    public static String callerNamespacePrefix(String callerSpecKey) {
+        return namespacePrefix(CALLER_SPEC_KEY_MARKER + validateCallerSpecKey(Objects.requireNonNull(callerSpecKey, "callerSpecKey")));
     }
 
     /**

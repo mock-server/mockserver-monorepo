@@ -3476,17 +3476,21 @@ module MockServer
   end
 
   class OpenAPIExpectation
-    attr_accessor :spec_url_or_payload, :operations_and_responses
+    # spec_key names the namespace of the expectations this spec creates, so re-importing an edited spec under the
+    # same key replaces the previous version's expectations
+    attr_accessor :spec_url_or_payload, :operations_and_responses, :spec_key
 
-    def initialize(spec_url_or_payload: nil, operations_and_responses: nil)
+    def initialize(spec_url_or_payload: nil, operations_and_responses: nil, spec_key: nil)
       @spec_url_or_payload = spec_url_or_payload
       @operations_and_responses = operations_and_responses
+      @spec_key = spec_key
     end
 
     def to_h
       MockServer.strip_none({
         'specUrlOrPayload'      => @spec_url_or_payload,
-        'operationsAndResponses' => @operations_and_responses
+        'operationsAndResponses' => @operations_and_responses,
+        'specKey'               => @spec_key
       })
     end
 
@@ -3495,7 +3499,8 @@ module MockServer
 
       new(
         spec_url_or_payload:      data['specUrlOrPayload'],
-        operations_and_responses: data['operationsAndResponses']
+        operations_and_responses: data['operationsAndResponses'],
+        spec_key:                 data['specKey']
       )
     end
   end

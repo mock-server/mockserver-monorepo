@@ -2052,6 +2052,13 @@ class TestOpenAPIExpectation:
         e = OpenAPIExpectation()
         assert e.spec_url_or_payload is None
         assert e.operations_and_responses is None
+        assert e.spec_key is None
+
+    def test_spec_key_round_trip(self):
+        e = OpenAPIExpectation(spec_url_or_payload="spec.yaml", spec_key="petstore")
+        assert e.to_dict() == {"specUrlOrPayload": "spec.yaml", "specKey": "petstore"}
+        assert OpenAPIExpectation.from_dict(e.to_dict()) == e
+        assert "specKey" not in OpenAPIExpectation(spec_url_or_payload="spec.yaml").to_dict()
 
     def test_construction(self):
         e = OpenAPIExpectation(

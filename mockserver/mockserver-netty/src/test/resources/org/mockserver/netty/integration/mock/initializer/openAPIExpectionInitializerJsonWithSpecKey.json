@@ -1,0 +1,10 @@
+[
+  {
+    "specUrlOrPayload": "org/mockserver/openapi/openapi_petstore_example.json",
+    "operationsAndResponses": {
+      "listPets": "500",
+      "showPetById": "200"
+    },
+    "specKey": "petstore"
+  }
+]

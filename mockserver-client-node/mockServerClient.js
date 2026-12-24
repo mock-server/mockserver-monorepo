@@ -1115,9 +1115,13 @@ var mockServerClient;
          *           "operationsAndResponses": {
          *               "showPetById": "200",
          *               "createPets": "500"
-         *           }
+         *           },
+         *           "specKey": "petstore"
          *       }
          *   );
+         *
+         * The optional specKey names the namespace of the expectations, so importing an edited spec under the same key
+         * replaces the previous version's expectations.
          *
          * @param expectation the OpenAPI expectation to setup on the MockServer
          */

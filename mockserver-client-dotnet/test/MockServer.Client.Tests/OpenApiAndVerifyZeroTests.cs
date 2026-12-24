@@ -47,6 +47,16 @@ public class OpenApiAndVerifyZeroTests
     }
 
     [Fact]
+    public void OpenApiExpectation_WithSpecKey_SerializesSpecKey()
+    {
+        var keyed = JsonDocument.Parse(JsonSerializer.Serialize(OpenApiExpectation.Of("spec.yaml").WithSpecKey("petstore"), JsonOptions));
+        var unkeyed = JsonDocument.Parse(JsonSerializer.Serialize(OpenApiExpectation.Of("spec.yaml"), JsonOptions));
+
+        keyed.RootElement.GetProperty("specKey").GetString().Should().Be("petstore");
+        unkeyed.RootElement.TryGetProperty("specKey", out _).Should().BeFalse();
+    }
+
+    [Fact]
     public void OpenApiExpectation_InlinePayload_SerializesAsString()
     {
         const string payload = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"}}";

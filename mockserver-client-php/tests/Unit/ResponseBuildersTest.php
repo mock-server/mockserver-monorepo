@@ -231,6 +231,11 @@ class ResponseBuildersTest extends TestCase
             ],
             OpenAPIExpectation::openAPI('spec.yaml', ['op' => '200'])->toArray()
         );
+
+        $this->assertSame(
+            ['specUrlOrPayload' => 'spec.yaml', 'specKey' => 'petstore'],
+            OpenAPIExpectation::openAPI('spec.yaml')->specKey('petstore')->toArray()
+        );
     }
 
     public function testHttpWebSocketResponseGraphqlSubscriptionFilter(): void

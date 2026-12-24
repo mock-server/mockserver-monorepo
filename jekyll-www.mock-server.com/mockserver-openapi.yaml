@@ -281,6 +281,14 @@ paths:
             default: expectations
           required: false
           description: "what the 201 body holds: expectations (the default) lists the upserted expectations in full, which repeats an inline spec once per operation; ids is {\"ids\": [...]}, the ids of the upserted expectations, each usable as {\"id\": \"...\"} in a later clear or retrieve; count is {\"count\": n}, how many expectations were upserted. The value must be given once and written exactly as shown; any other value, an empty value or a repeated parameter is rejected with a 400 before anything is imported. With includeLoadProblems=true the object also holds loadProblems"
+        - in: query
+          name: specKey
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          required: false
+          example: petstore
+          description: "the same as the specKey field of the spec, for a request that imports one spec: names the namespace of the expectations it creates, so re-importing a changed spec under the same key replaces the expectations of its previous version. 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit. An invalid or repeated value, a request with more than one spec, or a spec whose specKey field differs, is rejected with a 400 before anything is imported"
       responses:
         '201':
           description: expectations created; a spec that loads but breaks the OpenAPI rules still creates expectations, and its load problems are counted in the x-mockserver-openapi-load-problems header
@@ -345,7 +353,7 @@ paths:
                               description: "what to change, for common causes"
                               type: string
         '400':
-          description: incorrect request format, a spec that cannot be loaded, or an invalid responseBody value
+          description: incorrect request format, a spec that cannot be loaded, an invalid responseBody value, an invalid specKey, or two specs in one request with the same specKey
         '406':
           description: invalid expectation
       requestBody:
@@ -5623,6 +5631,10 @@ components:
               - statusCode
         contextPathPrefix:
           type: string
+        specKey:
+          description: "names the namespace of the expectations this spec creates, so re-importing a changed spec under the same key replaces the expectations of its previous version, even for an inline spec; without it the namespace is the spec title plus a hash of the spec URL or text. Expectation ids become openapi:key=<specKey>:<operationId>. 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit; give each different spec its own key"
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
       required:
       - specUrlOrPayload
     RequestDefinition:

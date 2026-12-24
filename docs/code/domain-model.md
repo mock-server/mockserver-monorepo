@@ -1061,9 +1061,30 @@ The key is computed by `OpenApiSyncPlanner.deriveSpecKey(String title, String sp
 | Source kind | Source identity | Incremental-sync behaviour |
 |-------------|-----------------|---------------------------|
 | URL or file reference | The reference string | Re-importing the same URL reuses the same namespace, so pruning correctly removes operations deleted from the spec |
-| Inline payload | The payload content | Editing the payload changes the hash and therefore the key; expectations from the old namespace are **orphaned** (not pruned). Use a URL or file reference for specs that evolve and need clean incremental sync |
+| Inline payload | The payload content | Editing the payload changes the hash and therefore the key; expectations from the old namespace are **orphaned** (not pruned). Use a URL or file reference, or a caller-supplied key (below), for specs that evolve and need clean incremental sync |
 
 Manually-registered expectations are never pruned because their IDs do not carry any `openapi:` prefix.
+
+#### Caller-supplied spec key
+
+`OpenAPIExpectation.specKey` (JSON field `specKey`; Java `withSpecKey(...)`) lets the caller name the namespace, so an edited inline spec re-imported under the same key replaces its previous version. `OpenApiSyncPlanner.namespaceToken(callerSpecKey, title, source)` returns `key=<specKey>` when a key is given and `deriveSpecKey(title, source)` unchanged when it is not, so imports without a key produce byte-identical ids and responses.
+
+| Property | Rule |
+|----------|------|
+| Character set and length | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`: 1 to 64 characters, case-sensitive (`OpenApiSyncPlanner.validateCallerSpecKey`, and the `pattern` in `openAPIExpectation.json`) |
+| Id form | `openapi:key=<specKey>:<operationId>[:<n>]` |
+| Key-space separation | A derived key holds only `[a-z0-9_]`, so it never contains the `=` of `key=`, and a caller key never contains `:`. The two spaces cannot collide, and `idsToPrune`'s `startsWith("openapi:key=<specKey>:")` matches neither a derived namespace nor a longer key such as `<specKey>.v2` |
+| Validation | Before the spec is loaded, so an invalid key imports nothing: the JSON schema rejects it on every deserialised route (`JsonSchemaValidator` rewrites the `pattern` error to the rule), and `OpenAPIConverter.buildExpectations` and `HttpState.prepareOpenAPI` re-check it for in-JVM callers |
+
+`HttpState.applyOpenAPI` always adds the caller key's namespace prefix to the prune set (`PreparedOpenAPIImport.callerNamespacePrefix`), so a new version with no operations still prunes the old ones; with a derived key the prefixes still come only from the new ids. `PUT /mockserver/openapi` also takes `?specKey=` for a one-spec request (`specKeyFromQueryParameters`); `applySpecKeys` rejects with `400` a query key on a multi-spec request, a query key that differs from the body field, and two specs in one request with the same key, as the second would prune the first. Routes and pruning:
+
+| Route | With a key |
+|-------|------------|
+| `PUT /mockserver/openapi`, MCP `create_expectation_from_openapi` | Full sync via `HttpState.applyOpenAPI`: same-id upsert plus prune of the key's other ids |
+| `PUT /mockserver/expectation`, MCP `raw_expectation` and `load_expectations_from_file` (an entry with `specUrlOrPayload`) | Full sync: `ExpectationSerializer.deserializeArrayWithCallerNamespaces` reports each keyed entry's prefix (and rejects a key given twice), the entries are upserted, then `HttpState.pruneCallerNamespaces` prunes those prefixes' ids not in the request |
+| Initializer JSON (`initializationJsonPath`) | `RequestMatchers.update` replaces what the file loaded last time, then the keyed prefixes collected while loading the file are pruned the same way (`RequestMatchers.pruneOpenAPINamespaces`); a file that fails to load prunes nothing |
+
+All three paths share `RequestMatchers.pruneOpenAPINamespaces(newIds, prefixes)`, so a key owns its namespace whichever route added the old expectations. On `PUT /mockserver/expectation` and the MCP `raw_expectation` / `load_expectations_from_file` tools the prune runs after every entry has been added, so a request that `add()` rejects part-way (for example invalid `steps`) leaves the key's previous version answering; on a WAR deployment an entry skipped as unsupported keeps only its own key's previous version (logged at `WARN`), and every other key is still pruned; `load_expectations_from_file` still prunes when the file's keyed spec has no operations left. Two initializer files that share a key prune each other's expectations on every load, so give each spec its own key. Entries without a key keep their route's behaviour unchanged: upsert by id on `PUT /mockserver/expectation`, no OpenAPI prune.
 
 ### Request Validation
 

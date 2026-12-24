@@ -156,6 +156,28 @@ public class ExpectationInitializerIntegrationTest {
     }
 
     @Test
+    public void shouldLoadOpenAPIExpectationsFromJsonUnderACallerSuppliedSpecKey() {
+        // given
+        String initializationJsonPath = ConfigurationProperties.initializationJsonPath();
+        ClientAndServer mockServer = null;
+
+        try {
+            // when
+            ConfigurationProperties.initializationJsonPath("org/mockserver/netty/integration/mock/initializer/openAPIExpectionInitializerJsonWithSpecKey.json");
+            mockServer = new ClientAndServer();
+
+            // then
+            Expectation[] activeExpectations = mockServer.retrieveActiveExpectations(null);
+            assertThat(activeExpectations.length, equalTo(2));
+            assertThat(activeExpectations[0].getId(), is("openapi:key=petstore:listPets"));
+            assertThat(activeExpectations[1].getId(), is("openapi:key=petstore:showPetById"));
+        } finally {
+            ConfigurationProperties.initializationJsonPath(initializationJsonPath);
+            stopQuietly(mockServer);
+        }
+    }
+
+    @Test
     public void shouldLoadExpectationsFromOpenAPIPath() throws Exception {
         // given
         String initializationOpenAPIPath = ConfigurationProperties.initializationOpenAPIPath();

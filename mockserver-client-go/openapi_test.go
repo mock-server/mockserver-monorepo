@@ -35,6 +35,23 @@ func TestOpenAPIBuilder_JSON(t *testing.T) {
 	}
 }
 
+func TestOpenAPIBuilder_SpecKey(t *testing.T) {
+	data, err := json.Marshal(OpenAPI("spec.yaml").SpecKey("petstore").Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `{"specUrlOrPayload":"spec.yaml","specKey":"petstore"}` {
+		t.Errorf("unexpected json: %s", data)
+	}
+	data, err = json.Marshal(OpenAPI("spec.yaml").Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `{"specUrlOrPayload":"spec.yaml"}` {
+		t.Errorf("expected no specKey, got %s", data)
+	}
+}
+
 func TestOpenAPIBuilder_OmitsEmptyOperations(t *testing.T) {
 	exp := OpenAPI(`{"openapi":"3.0.0"}`).Build()
 	data, err := json.Marshal(exp)

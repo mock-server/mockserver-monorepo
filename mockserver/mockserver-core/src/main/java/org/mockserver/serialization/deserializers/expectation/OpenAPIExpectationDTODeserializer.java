@@ -25,6 +25,7 @@ public class OpenAPIExpectationDTODeserializer extends StdDeserializer<OpenAPIEx
             String specUrlOrPayload = null;
             Map<String, Object> operationsAndResponses = null;
             String contextPathPrefix = null;
+            String specKey = null;
             while (jsonParser.nextToken() != JsonToken.END_OBJECT) {
                 String fieldName = jsonParser.currentName();
                 switch (fieldName) {
@@ -54,12 +55,17 @@ public class OpenAPIExpectationDTODeserializer extends StdDeserializer<OpenAPIEx
                         jsonParser.nextToken();
                         contextPathPrefix = jsonParser.getValueAsString();
                         break;
+                    case "specKey":
+                        jsonParser.nextToken();
+                        specKey = jsonParser.getValueAsString();
+                        break;
                 }
             }
             return new OpenAPIExpectationDTO()
                 .setSpecUrlOrPayload(specUrlOrPayload)
                 .setOperationsAndResponses(operationsAndResponses)
-                .setContextPathPrefix(contextPathPrefix);
+                .setContextPathPrefix(contextPathPrefix)
+                .setSpecKey(specKey);
         }
         return null;
     }

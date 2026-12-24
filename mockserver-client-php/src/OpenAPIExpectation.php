@@ -8,7 +8,7 @@ namespace MockServer;
  * Definition for importing expectations from an OpenAPI / Swagger specification.
  *
  * Produces the JSON body for {@code PUT /mockserver/openapi}. Wire keys:
- * specUrlOrPayload, operationsAndResponses.
+ * specUrlOrPayload, operationsAndResponses, specKey.
  *
  * The {@code specUrlOrPayload} may be a URL, a classpath/file path, or the
  * inline spec itself (JSON or YAML). {@code operationsAndResponses} optionally
@@ -28,6 +28,7 @@ class OpenAPIExpectation implements \JsonSerializable
     private ?string $specUrlOrPayload = null;
     /** @var array<string, string>|null */
     private ?array $operationsAndResponses = null;
+    private ?string $specKey = null;
 
     /**
      * @param string $specUrlOrPayload URL, file path, or inline OpenAPI spec (JSON/YAML)
@@ -57,6 +58,17 @@ class OpenAPIExpectation implements \JsonSerializable
     }
 
     /**
+     * Names the namespace of the generated expectations, so re-importing an edited spec under the same
+     * key replaces the previous version's expectations. 1 to 64 characters, each a letter, digit, '.',
+     * '_' or '-', starting with a letter or digit; give each different spec its own key.
+     */
+    public function specKey(string $specKey): self
+    {
+        $this->specKey = $specKey;
+        return $this;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function jsonSerialize(): array
@@ -75,6 +87,9 @@ class OpenAPIExpectation implements \JsonSerializable
         }
         if ($this->operationsAndResponses !== null) {
             $data['operationsAndResponses'] = $this->operationsAndResponses;
+        }
+        if ($this->specKey !== null) {
+            $data['specKey'] = $this->specKey;
         }
         return $data;
     }

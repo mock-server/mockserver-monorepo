@@ -20,6 +20,7 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.ObjectWithReflectiveEqualsHashCodeToString;
 import org.mockserver.model.RequestDefinition;
+import org.mockserver.openapi.OpenApiSyncPlanner;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.validator.Validator;
 import org.mockserver.version.Version;
@@ -375,6 +376,9 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
                         return StringUtils.substringBefore(validationMessageText, ":") + ": should match one of its valid types: " + FileReader.readFileFromClassPathOrPath("org/mockserver/model/schema/body.json")
                             .replaceAll("#/definitions/draft-07", "http://json-schema.org/draft-07/schema")
                             .replaceAll(NEW_LINE, NEW_LINE + "   ");
+                    }
+                    if (validationMessageText.startsWith("$.specKey: ") && "pattern".equals(validationMessage.getKeyword())) {
+                        return "$.specKey: invalid specKey, " + OpenApiSyncPlanner.CALLER_SPEC_KEY_RULE;
                     }
                     if (validationMessageText.contains(".specUrlOrPayload: is missing but it is required")) {
                         return StringUtils.substringBefore(validationMessageText, ":") + ": is missing, but is required, if specifying OpenAPI request matcher";

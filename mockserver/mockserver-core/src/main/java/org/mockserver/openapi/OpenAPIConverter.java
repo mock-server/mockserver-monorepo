@@ -166,8 +166,20 @@ public class OpenAPIConverter {
      *                    or {@code null} for a total of this spec's own
      */
     public List<Expectation> buildExpectations(String specUrlOrPayload, Map<String, Object> operationsAndResponses, String contextPathPrefix, GenerationBudget importTotal) {
+        return buildExpectations(specUrlOrPayload, operationsAndResponses, contextPathPrefix, null, importTotal);
+    }
+
+    /**
+     * @param specKey     the caller-supplied key that names this spec's namespace, or {@code null} to derive one from
+     *                    the title and source (see {@link OpenApiSyncPlanner#namespaceToken(String, String, String)})
+     * @param importTotal the total shared by every spec of one request (see {@link GenerationBudget#newImportTotal(Configuration)}),
+     *                    or {@code null} for a total of this spec's own
+     * @throws IllegalArgumentException when {@code specKey} is invalid, before the spec is loaded
+     */
+    public List<Expectation> buildExpectations(String specUrlOrPayload, Map<String, Object> operationsAndResponses, String contextPathPrefix, String specKey, GenerationBudget importTotal) {
+        OpenApiSyncPlanner.validateCallerSpecKey(specKey);
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
-        String specKey = deriveSpecKey(openAPI, specUrlOrPayload);
+        String namespaceToken = OpenApiSyncPlanner.namespaceToken(specKey, openAPI.getInfo() != null ? openAPI.getInfo().getTitle() : null, specUrlOrPayload);
         // Optional per-run example-generation options (seed + per-field overrides) embedded under a
         // reserved namespaced key in operationsAndResponses; null when neither is supplied.
         GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), importTotal, configuration);
@@ -218,10 +230,10 @@ public class OpenAPIConverter {
                 if (!afterActions.isEmpty()) {
                     expectation.withAfterActions(afterActions);
                 }
-                // Assign stable deterministic id: openapi:<specKey>:<operationId>[:<n>]
+                // Assign stable deterministic id: openapi:<namespaceToken>:<operationId>[:<n>]
                 String operationId = operation.getOperationId();
                 int count = operationIdCounts.merge(operationId, 1, Integer::sum);
-                String stableId = OpenApiSyncPlanner.OPENAPI_ID_PREFIX + specKey + ":" + operationId;
+                String stableId = OpenApiSyncPlanner.OPENAPI_ID_PREFIX + namespaceToken + ":" + operationId;
                 if (count > 1) {
                     stableId += ":" + count;
                 }
@@ -229,25 +241,6 @@ public class OpenAPIConverter {
                 return expectation;
             })
             .collect(Collectors.toList());
-    }
-
-    /**
-     * Derives a stable, collision-resistant spec key from the parsed OpenAPI object
-     * and its source. The key combines the sanitized title (for human readability)
-     * with a short hash of the spec <em>source identity</em> (URL/file reference or
-     * inline payload), so two distinct specs that share the same {@code info.title}
-     * still get distinct namespaces and never prune/overwrite each other.
-     *
-     * <p>See {@link OpenApiSyncPlanner#deriveSpecKey(String, String)} for the exact
-     * identity semantics (URL vs inline payload) and the deliberate trade-off for
-     * edited inline payloads.
-     */
-    static String deriveSpecKey(OpenAPI openAPI, String specUrlOrPayload) {
-        String title = null;
-        if (openAPI.getInfo() != null) {
-            title = openAPI.getInfo().getTitle();
-        }
-        return OpenApiSyncPlanner.deriveSpecKey(title, specUrlOrPayload);
     }
 
     private List<AfterAction> buildAfterActions(OpenAPI openAPI, io.swagger.v3.oas.models.Operation operation, GenerationOptions generationOptions) {

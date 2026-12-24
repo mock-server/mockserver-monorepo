@@ -68,7 +68,9 @@ import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1148,12 +1150,18 @@ public class HttpState {
         return applyOpenAPI(prepareOpenAPI(openAPIExpectation, null));
     }
 
-    private record PreparedOpenAPIImport(List<Expectation> newExpectations, List<OpenAPILoadProblems.Problem> loadProblems) {
+    /**
+     * @param callerNamespacePrefix the namespace of a caller-supplied spec key, pruned even when the spec now has no
+     *                              operations; {@code null} when the key is derived
+     */
+    private record PreparedOpenAPIImport(List<Expectation> newExpectations, List<OpenAPILoadProblems.Problem> loadProblems, String callerNamespacePrefix) {
     }
 
     // builds a spec's expectations without adding any (it only refreshes the parse cache), so a request
     // can build every spec before adding any; importTotal is shared by every spec of the request, or null
     private PreparedOpenAPIImport prepareOpenAPI(OpenAPIExpectation openAPIExpectation, org.mockserver.openapi.examples.GenerationBudget importTotal) {
+        // checked before the spec is loaded, so an invalid key imports nothing
+        String callerSpecKey = OpenApiSyncPlanner.validateCallerSpecKey(openAPIExpectation.getSpecKey());
         // A spec referenced by URL/file may have changed since it was last parsed and cached (the parse is
         // LRU-cached for up to 30 minutes keyed by the reference string). Re-importing is an explicit signal
         // to pick up the current content, so evict the cache entry first. Inline payloads are keyed by their
@@ -1167,9 +1175,10 @@ public class HttpState {
             openAPIExpectation.getSpecUrlOrPayload(),
             openAPIExpectation.getOperationsAndResponses(),
             openAPIExpectation.getContextPathPrefix(),
+            callerSpecKey,
             importTotal
         );
-        return new PreparedOpenAPIImport(newExpectations, loadProblems);
+        return new PreparedOpenAPIImport(newExpectations, loadProblems, callerSpecKey != null ? OpenApiSyncPlanner.callerNamespacePrefix(callerSpecKey) : null);
     }
 
     private OpenAPIImport applyOpenAPI(PreparedOpenAPIImport prepared) {
@@ -1187,17 +1196,11 @@ public class HttpState {
                 int secondColon = id.indexOf(':', OpenApiSyncPlanner.OPENAPI_ID_PREFIX.length());
                 return secondColon >= 0 ? id.substring(0, secondColon + 1) : id + ":";
             })
-            .collect(Collectors.toSet());
-        if (!namespacePrefixes.isEmpty()) {
-            List<String> existingIds = requestMatchers.retrieveActiveExpectations(null).stream()
-                .map(Expectation::getId)
-                .collect(Collectors.toList());
-            Set<String> toPrune = OpenApiSyncPlanner.idsToPrune(existingIds, newIds, namespacePrefixes);
-            String logCorrelationId = UUIDService.getNonSecureUUID();
-            for (String pruneId : toPrune) {
-                requestMatchers.clear(ExpectationId.expectationId(pruneId), logCorrelationId);
-            }
+            .collect(Collectors.toCollection(java.util.HashSet::new));
+        if (prepared.callerNamespacePrefix() != null) {
+            namespacePrefixes.add(prepared.callerNamespacePrefix());
         }
+        requestMatchers.pruneOpenAPINamespaces(newIds, namespacePrefixes);
 
         // Upsert the new expectations (add() does upsert-by-id)
         return new OpenAPIImport(
@@ -1206,6 +1209,41 @@ public class HttpState {
                 .flatMap(List::stream)
                 .collect(Collectors.toList()),
             loadProblems
+        );
+    }
+
+    /**
+     * For expectations deserialised from one request, about to be added: an OpenAPI entry that gave a {@code specKey}
+     * owns that namespace, so its active expectations missing from the request are removed. Entries without a key are
+     * left to upsert only.
+     */
+    public void pruneCallerNamespaces(ExpectationSerializer.DeserializedExpectations deserialized) {
+        pruneCallerNamespaces(deserialized, Set.of());
+    }
+
+    /**
+     * As {@link #pruneCallerNamespaces(ExpectationSerializer.DeserializedExpectations)}, but a key with an entry among
+     * {@code skippedIds} (not added) keeps its previous version, as its new version is incomplete; it is logged.
+     */
+    public void pruneCallerNamespaces(ExpectationSerializer.DeserializedExpectations deserialized, Set<String> skippedIds) {
+        Set<String> prefixes = new LinkedHashSet<>(deserialized.callerNamespacePrefixes());
+        Set<String> unpruned = new LinkedHashSet<>();
+        prefixes.removeIf(prefix -> {
+            boolean skipped = skippedIds.stream().anyMatch(id -> id != null && id.startsWith(prefix));
+            if (skipped) {
+                unpruned.add(prefix);
+            }
+            return skipped;
+        });
+        if (!unpruned.isEmpty() && mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(new LogEntry()
+                .setType(LogEntry.LogMessageType.SERVER_CONFIGURATION).setLogLevel(Level.WARN)
+                .setMessageFormat("not removing the previous expectations of OpenAPI namespaces{}because an entry of the new version was not added")
+                .setArguments(unpruned));
+        }
+        requestMatchers.pruneOpenAPINamespaces(
+            Arrays.stream(deserialized.expectations()).map(Expectation::getId).collect(Collectors.toSet()),
+            prefixes
         );
     }
 
@@ -3018,11 +3056,17 @@ public class HttpState {
 
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     List<Expectation> upsertedExpectations = new ArrayList<>();
-                    for (Expectation expectation : getExpectationSerializer().deserializeArray(request.getBodyAsJsonOrXmlString(), false)) {
+                    ExpectationSerializer.DeserializedExpectations deserialized = getExpectationSerializer().deserializeArrayWithCallerNamespaces(request.getBodyAsJsonOrXmlString(), false);
+                    Set<String> skippedIds = new HashSet<>();
+                    for (Expectation expectation : deserialized.expectations()) {
                         if (!warDeployment || validateSupportedFeatures(expectation, request, responseWriter)) {
                             upsertedExpectations.addAll(add(expectation));
+                        } else {
+                            skippedIds.add(expectation.getId());
                         }
                     }
+                    // pruned only after the adds, so an add() that throws leaves the key's previous version answering
+                    pruneCallerNamespaces(deserialized, skippedIds);
 
                     responseWriter.writeResponse(request, ExpectationLinter.adviseOnUpsert(mockServerLogger, upsertedExpectations, response()
                         .withStatusCode(CREATED.code())
@@ -8655,20 +8699,54 @@ public class HttpState {
         }
     }
 
+    /**
+     * The {@code specKey} query parameter of {@code PUT /mockserver/openapi}, or {@code null} when absent; when present
+     * it must have exactly one valid value, otherwise the message for a 400 is thrown.
+     */
+    private static String specKeyFromQueryParameters(Parameters queryStringParameters) {
+        if (queryStringParameters == null || !queryStringParameters.containsEntry("specKey")) {
+            return null;
+        }
+        List<String> values = queryStringParameters.getValues("specKey");
+        if (values.size() != 1) {
+            throw new IllegalArgumentException("\"specKey\" parameter must be given once, got " + values.size() + " values");
+        }
+        return OpenApiSyncPlanner.validateCallerSpecKey(values.get(0));
+    }
+
+    /**
+     * Applies the {@code specKey} query parameter to the one spec of the request, and rejects a request in which two
+     * specs share a key, as the second would prune the first; throws the message for a 400.
+     */
+    private static void applySpecKeys(OpenAPIExpectation[] openAPIExpectations, String querySpecKey) {
+        if (querySpecKey != null) {
+            if (openAPIExpectations.length != 1) {
+                throw new IllegalArgumentException("\"specKey\" parameter names the namespace of one spec, but the request has " + openAPIExpectations.length + " specs, give each spec its own \"specKey\" field instead");
+            }
+            String bodySpecKey = openAPIExpectations[0].getSpecKey();
+            if (bodySpecKey != null && !bodySpecKey.equals(querySpecKey)) {
+                throw new IllegalArgumentException("\"specKey\" parameter \"" + querySpecKey + "\" does not match the \"specKey\" field \"" + bodySpecKey + "\" of the spec");
+            }
+            openAPIExpectations[0].withSpecKey(querySpecKey);
+        }
+        Set<String> specKeys = new java.util.HashSet<>();
+        for (OpenAPIExpectation openAPIExpectation : openAPIExpectations) {
+            String specKey = OpenApiSyncPlanner.validateCallerSpecKey(openAPIExpectation.getSpecKey());
+            if (specKey != null && !specKeys.add(specKey)) {
+                throw new IllegalArgumentException(OpenApiSyncPlanner.duplicateCallerSpecKeyMessage(specKey));
+            }
+        }
+    }
+
     private void importOpenAPI(HttpRequest request, ResponseWriter responseWriter) {
         OpenAPIImportResponseBody responseBodyType;
+        String querySpecKey;
         try {
             responseBodyType = OpenAPIImportResponseBody.fromQueryParameters(request.getQueryStringParameters());
+            querySpecKey = specKeyFromQueryParameters(request.getQueryStringParameters());
         } catch (IllegalArgumentException iae) {
             // checked before any spec is parsed, so a bad value imports nothing
-            mockServerLogger.logEvent(
-                new LogEntry()
-                    .setLogLevel(Level.ERROR)
-                    .setMessageFormat("exception handling request for open api expectation:{}error:{}")
-                    .setArguments(request, iae.getMessage())
-                    .setThrowable(iae)
-            );
-            responseWriter.writeResponse(request, BAD_REQUEST, iae.getMessage(), MediaType.create("text", "plain").toString());
+            writeOpenAPIImportBadRequest(request, responseWriter, iae);
             return;
         }
         try {
@@ -8683,6 +8761,13 @@ public class HttpState {
             }
             com.fasterxml.jackson.databind.node.ArrayNode loadProblems = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
             OpenAPIExpectation[] openAPIExpectations = getOpenAPIExpectationSerializer().deserializeArray(requestBody, false);
+            try {
+                applySpecKeys(openAPIExpectations, querySpecKey);
+            } catch (IllegalArgumentException iae) {
+                // checked before any spec is parsed, so a bad key imports nothing
+                writeOpenAPIImportBadRequest(request, responseWriter, iae);
+                return;
+            }
             // one generated-example total for every spec in this request, not one each; every spec is built
             // before any is added, so a request that fails (for example on that total) adds nothing
             org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal(configuration);
@@ -8744,6 +8829,17 @@ public class HttpState {
         } catch (Throwable throwable) {
             org.mockserver.responsewriter.ControlPlaneFailureResponse.write(mockServerLogger, responseWriter, request, throwable);
         }
+    }
+
+    private void writeOpenAPIImportBadRequest(HttpRequest request, ResponseWriter responseWriter, IllegalArgumentException iae) {
+        mockServerLogger.logEvent(
+            new LogEntry()
+                .setLogLevel(Level.ERROR)
+                .setMessageFormat("exception handling request for open api expectation:{}error:{}")
+                .setArguments(request, iae.getMessage())
+                .setThrowable(iae)
+        );
+        responseWriter.writeResponse(request, BAD_REQUEST, iae.getMessage(), MediaType.create("text", "plain").toString());
     }
 
     /**

@@ -34,6 +34,16 @@ public sealed class OpenApiExpectation
     public Dictionary<string, string>? OperationsAndResponses { get; set; }
 
     /// <summary>
+    /// Optional namespace for the generated expectations: re-importing an edited
+    /// spec under the same key replaces the previous version's expectations.
+    /// 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a
+    /// letter or digit; give each different spec its own key.
+    /// </summary>
+    [JsonPropertyName("specKey")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SpecKey { get; set; }
+
+    /// <summary>
     /// Creates a new OpenAPI expectation builder for the given spec URL or
     /// inline payload.
     /// </summary>
@@ -46,6 +56,15 @@ public sealed class OpenApiExpectation
     {
         OperationsAndResponses ??= new Dictionary<string, string>();
         OperationsAndResponses[operationId] = response;
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the namespace of the generated expectations, see <see cref="SpecKey"/>.
+    /// </summary>
+    public OpenApiExpectation WithSpecKey(string specKey)
+    {
+        SpecKey = specKey;
         return this;
     }
 }

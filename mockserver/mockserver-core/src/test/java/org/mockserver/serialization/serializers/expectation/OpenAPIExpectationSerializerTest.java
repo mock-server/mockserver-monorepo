@@ -119,4 +119,19 @@ public class OpenAPIExpectationSerializerTest {
         ));
     }
 
+    @Test
+    public void shouldReturnJsonWithSpecKey() throws JsonProcessingException {
+        assertThat(objectMapper.writeValueAsString(
+            openAPIExpectation()
+                .withSpecUrlOrPayload("org/mockserver/openapi/openapi_simple_example.json")
+                .withContextPathPrefix("/api/v1")
+                .withSpecKey("petstore")
+        ), is("" +
+            "{" + NEW_LINE +
+            "  \"specUrlOrPayload\" : \"org/mockserver/openapi/openapi_simple_example.json\"," + NEW_LINE +
+            "  \"contextPathPrefix\" : \"/api/v1\"," + NEW_LINE +
+            "  \"specKey\" : \"petstore\"" + NEW_LINE +
+            "}"
+        ));
+    }
 }

@@ -1849,6 +1849,13 @@ RSpec.describe 'MockServer models' do
       expect(MockServer::OpenAPIExpectation.from_hash(nil)).to be_nil
     end
 
+    it 'serializes and deserializes the spec key' do
+      oae = MockServer::OpenAPIExpectation.new(spec_url_or_payload: 'spec.yaml', spec_key: 'petstore')
+      expect(oae.to_h).to eq({ 'specUrlOrPayload' => 'spec.yaml', 'specKey' => 'petstore' })
+      expect(MockServer::OpenAPIExpectation.from_hash(oae.to_h).spec_key).to eq('petstore')
+      expect(MockServer::OpenAPIExpectation.new(spec_url_or_payload: 'spec.yaml').to_h).not_to have_key('specKey')
+    end
+
     it 'round-trips correctly' do
       original = MockServer::OpenAPIExpectation.new(
         spec_url_or_payload: 'test.yaml',

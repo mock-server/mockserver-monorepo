@@ -1247,6 +1247,39 @@ public class OpenAPIConverterTest {
     }
 
     @Test
+    public void shouldNamespaceIdsByACallerSuppliedSpecKey() {
+        // given
+        String specUrlOrPayload = "org/mockserver/openapi/openapi_petstore_example.json";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(specUrlOrPayload, null, null, "petstore", null);
+
+        // then - the key replaces the derived title and hash, whatever the source
+        assertThat(expectations.get(0).getId(), is("openapi:key=petstore:listPets"));
+        assertThat(expectations.get(1).getId(), is("openapi:key=petstore:createPets"));
+        assertThat(expectations.get(2).getId(), is("openapi:key=petstore:showPetById"));
+        assertThat(expectations.get(3).getId(), is("openapi:key=petstore:somePath"));
+    }
+
+    @Test
+    public void shouldBuildTheSameExpectationsWithANullSpecKeyAsWithout() {
+        String specUrlOrPayload = "org/mockserver/openapi/openapi_petstore_example.json";
+        OpenAPIConverter converter = new OpenAPIConverter(mockServerLogger);
+
+        assertThat(converter.buildExpectations(specUrlOrPayload, null, null, null, null), is(converter.buildExpectations(specUrlOrPayload, null)));
+    }
+
+    @Test
+    public void shouldRejectAnInvalidSpecKeyBeforeLoadingTheSpec() {
+        try {
+            new OpenAPIConverter(mockServerLogger).buildExpectations("org/mockserver/openapi/does_not_exist.json", null, null, "pet store", null);
+            fail("expected IllegalArgumentException");
+        } catch (IllegalArgumentException iae) {
+            assertThat(iae.getMessage(), is("invalid specKey \"pet store\", " + OpenApiSyncPlanner.CALLER_SPEC_KEY_RULE));
+        }
+    }
+
+    @Test
     public void shouldGenerateIdempotentIdsOnReImport() {
         // given
         String specUrlOrPayload = "org/mockserver/openapi/openapi_petstore_example.json";

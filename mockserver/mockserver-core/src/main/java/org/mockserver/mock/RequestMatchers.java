@@ -1908,6 +1908,24 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         return cleared.get();
     }
 
+    /**
+     * Incremental OpenAPI sync: removes the active expectations whose id starts with one of {@code namespacePrefixes}
+     * (each {@code openapi:<namespace>:}) but is not in {@code newIds}.
+     */
+    public void pruneOpenAPINamespaces(Collection<String> newIds, Collection<String> namespacePrefixes) {
+        if (namespacePrefixes == null || namespacePrefixes.isEmpty()) {
+            return;
+        }
+        List<String> existingIds = retrieveActiveExpectations(null).stream()
+            .map(Expectation::getId)
+            .collect(Collectors.toList());
+        Set<String> toPrune = org.mockserver.openapi.OpenApiSyncPlanner.idsToPrune(existingIds, newIds, namespacePrefixes);
+        String logCorrelationId = UUIDService.getNonSecureUUID();
+        for (String pruneId : toPrune) {
+            clear(ExpectationId.expectationId(pruneId), logCorrelationId);
+        }
+    }
+
     public void clear(ExpectationId expectationId, String logCorrelationId) {
         if (expectationId != null) {
             httpRequestMatchers

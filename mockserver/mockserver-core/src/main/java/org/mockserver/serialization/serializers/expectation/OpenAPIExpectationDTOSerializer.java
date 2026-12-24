@@ -40,6 +40,9 @@ public class OpenAPIExpectationDTOSerializer extends StdSerializer<OpenAPIExpect
         if (isNotBlank(openAPIDefinition.getContextPathPrefix())) {
             jgen.writeObjectField("contextPathPrefix", openAPIDefinition.getContextPathPrefix());
         }
+        if (openAPIDefinition.getSpecKey() != null) {
+            jgen.writeObjectField("specKey", openAPIDefinition.getSpecKey());
+        }
         jgen.writeEndObject();
     }
 }
