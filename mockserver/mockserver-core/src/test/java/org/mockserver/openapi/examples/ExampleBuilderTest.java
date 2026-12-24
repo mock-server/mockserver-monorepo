@@ -22,9 +22,13 @@ import org.mockserver.openapi.examples.models.*;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
@@ -487,5 +491,101 @@ public class ExampleBuilderTest {
         schema.setExclusiveMinimumValue(new BigDecimal("3000000000"));
         Example result = build(schema);
         assertThat(((LongExample) result).getValue(), is(greaterThan(3000000000L)));
+    }
+
+    // --- enum declared without a type (a plain Schema) ---
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static Schema untypedEnum(String inferredType, Object... members) {
+        Schema schema = new Schema<>().type(inferredType);
+        schema.setEnum(Arrays.asList(members));
+        return schema;
+    }
+
+    @Test
+    public void shouldGenerateFirstMemberOfUntypedStringEnum() {
+        assertThat(((StringExample) build(untypedEnum("string", "HTTP_1_1", "HTTP_2", "HTTP_3"))).getValue(), is("HTTP_1_1"));
+    }
+
+    @Test
+    public void shouldGenerateFirstMemberOfUntypedIntegerEnumNotASampleNumber() {
+        // the parser may type an untyped enum from its members, e.g. "number" for [1, 2]
+        assertThat(((IntegerExample) build(untypedEnum("number", 1, 2))).getValue(), is(1));
+        assertThat(((IntegerExample) build(untypedEnum(null, 7))).getValue(), is(7));
+    }
+
+    @Test
+    public void shouldGenerateFirstMemberOfUntypedBooleanEnum() {
+        assertThat(((BooleanExample) build(untypedEnum("boolean", false))).getValue(), is(false));
+    }
+
+    @Test
+    public void shouldSkipNullMembersOfUntypedNullableEnum() {
+        Schema<?> schema = untypedEnum(null, null, "ACTIVE", "INACTIVE");
+        schema.setNullable(true);
+        assertThat(((StringExample) build(schema)).getValue(), is("ACTIVE"));
+    }
+
+    @Test
+    public void shouldGenerateNoExampleForUntypedEnumOfOnlyNull() {
+        assertThat(build(untypedEnum(null, (Object) null)), is(nullValue()));
+    }
+
+    @Test
+    public void shouldGenerateFirstMemberOfUntypedObjectEnumAsAnObject() {
+        Example example = build(untypedEnum(null, Map.of("k", 1)));
+        assertThat(((IntegerExample) ((ObjectExample) example).get("k")).getValue(), is(1));
+    }
+
+    @Test
+    public void shouldSkipNullMembersOfTypedNullableEnums() throws Exception {
+        StringSchema string = new StringSchema();
+        string.setEnum(Arrays.asList(null, "z"));
+        assertThat(((StringExample) build(string)).getValue(), is("z"));
+
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd");
+        format.setTimeZone(TimeZone.getTimeZone("UTC"));
+        DateSchema date = new DateSchema();
+        date.setEnum(Arrays.asList(null, format.parse("2020-01-02")));
+        assertThat(((StringExample) build(date)).getValue(), is("2020-01-02"));
+
+        IntegerSchema integer = new IntegerSchema();
+        integer.setEnum(Arrays.asList(null, 5));
+        assertThat(build(integer).asString(), is("5"));
+    }
+
+    @Test
+    public void shouldGenerateFirstMemberOfBinaryEnumAsText() {
+        // the parser holds a format: binary enum member as the bytes of the value as written
+        BinarySchema binary = new BinarySchema();
+        binary.setEnum(List.of("abc".getBytes(StandardCharsets.UTF_8)));
+        assertThat(((StringExample) build(binary)).getValue(), is("abc"));
+    }
+
+    @Test
+    public void shouldLeaveUntypedSchemaWithoutEnumUnchanged() {
+        // only an enum gives a plain Schema an example; a bare type string or an items-less array does not
+        assertThat(build(new Schema<>().type("string")), is(nullValue()));
+        assertThat(build(new Schema<>().type("array")), is(nullValue()));
+    }
+
+    // --- $ref to a model that yields no example ---
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    public void shouldTolerateReferencedModelThatYieldsNoExample() {
+        // a model with no type, properties or composition has no example; recording that must not throw
+        Map<String, Schema> definitions = new HashMap<>();
+        definitions.put("Untyped", new Schema<>().description("no type, no properties"));
+        ObjectSchema parent = new ObjectSchema();
+        parent.addProperty("first", new Schema<>().$ref("#/components/schemas/Untyped"));
+        parent.addProperty("second", new Schema<>().$ref("#/components/schemas/Untyped"));
+        parent.addProperty("name", new StringSchema());
+
+        ObjectExample example = (ObjectExample) fromSchema(parent, definitions);
+
+        assertThat(example.get("name"), is(notNullValue()));
+        assertThat(example.get("first"), is(nullValue()));
+        assertThat(example.get("second"), is(nullValue()));
     }
 }

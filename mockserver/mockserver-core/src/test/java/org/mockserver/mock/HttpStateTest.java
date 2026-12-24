@@ -32,6 +32,7 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.model.MediaType;
 import org.mockserver.model.Not;
 import org.mockserver.model.RetrieveType;
+import org.mockserver.openapi.MockServerOwnSpec;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.*;
@@ -1400,6 +1401,22 @@ public class HttpStateTest {
         assertThat(mixedBody.path("expectations").size(), is(5));
         assertThat(mixedBody.path("loadProblems").size(), is(1));
         assertThat(mixedBody.path("loadProblems").get(0).path("specIndex").asInt(), is(1));
+    }
+
+    @Test
+    public void shouldImportMockServersOwnOpenAPISpec() throws Exception {
+        // given
+        String spec = MockServerOwnSpec.hermeticSpec();
+
+        // when
+        HttpResponse response = putOpenAPI(false, spec);
+
+        // then
+        Expectation[] expectations = expectationSerializer.deserializeArray(response.getBodyAsString(), true);
+        assertThat(expectations.length, is(MockServerOwnSpec.operationCount(spec)));
+        // Protocol is an enum declared without a type, reached via the loadScenario responses
+        JsonNode body = ObjectMapperFactory.createObjectMapper().readTree(response.getBodyAsString());
+        assertThat(body.findValuesAsText("protocol"), hasItem("HTTP_1_1"));
     }
 
     @Test

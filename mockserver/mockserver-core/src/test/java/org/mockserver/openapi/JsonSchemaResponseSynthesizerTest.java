@@ -104,6 +104,21 @@ public class JsonSchemaResponseSynthesizerTest {
     }
 
     @Test
+    public void shouldGenerateAMemberOfEachEnumDeclaredWithoutAType() throws Exception {
+        String schema = "{\"type\":\"object\",\"properties\":{"
+            + "\"nullFirst\":{\"enum\":[null,\"z\"]},"
+            + "\"onlyNull\":{\"enum\":[null]},"
+            + "\"integer\":{\"enum\":[7,8]},"
+            + "\"bool\":{\"enum\":[false]},"
+            + "\"object\":{\"enum\":[{\"k\":1}]}"
+            + "}}";
+
+        JsonNode body = MAPPER.readTree(synthesizer.synthesizeResponse(schema));
+
+        assertThat(body.toString(), is("{\"nullFirst\":\"z\",\"integer\":7,\"bool\":false,\"object\":{\"k\":1}}"));
+    }
+
+    @Test
     public void shouldReturnNullForBlankSchema() {
         assertThat(synthesizer.synthesizeResponse("   "), is(nullValue()));
         assertThat(synthesizer.synthesizeResponse(null), is(nullValue()));

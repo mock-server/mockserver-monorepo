@@ -16,6 +16,8 @@
 
 package org.mockserver.openapi.examples;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BinaryNode;
 import io.swagger.util.Json;
 import io.swagger.v3.oas.models.media.*;
 import org.apache.commons.lang3.StringUtils;
@@ -29,12 +31,11 @@ import org.slf4j.event.Level;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.time.OffsetDateTime;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentSkipListSet;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
@@ -117,8 +118,10 @@ public class ExampleBuilder {
                 ? new SampleDataGenerator(generationOptions.getSeed())
                 : new SampleDataGenerator();
         }
-        // a fresh budget per run bounds the generated example's size; see GenerationBudget
-        return fromProperty(null, property, definitions, new ConcurrentHashMap<>(), new ConcurrentSkipListSet<>(), new StringBuilder(), generator, GenerationOptions.forRun(generationOptions), direction);
+        // a fresh budget per run bounds the generated example's size; see GenerationBudget. The run is
+        // single-threaded and processedModels must accept null: a $ref whose model yields no example is
+        // recorded as processed-with-no-example, which alreadyProcessedRefExample and the cycle guard rely on
+        return fromProperty(null, property, definitions, new HashMap<>(), new HashSet<>(), new StringBuilder(), generator, GenerationOptions.forRun(generationOptions), direction);
     }
 
     public static Example fromProperty(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location) {
@@ -230,10 +233,7 @@ public class ExampleBuilder {
                 String defaultValue = emailSchema.getDefault();
 
                 if (defaultValue == null) {
-                    List<String> enums = emailSchema.getEnum();
-                    if (enums != null && !enums.isEmpty()) {
-                        defaultValue = enums.get(0);
-                    }
+                    defaultValue = firstNonNull(emailSchema.getEnum());
                 }
 
                 output = new StringExample(defaultValue == null ? (generator != null ? generator.email() : SAMPLE_EMAIL_PROPERTY_VALUE) : defaultValue);
@@ -245,10 +245,7 @@ public class ExampleBuilder {
                 UUID defaultValue = uuidSchema.getDefault();
 
                 if (defaultValue == null) {
-                    List<UUID> enums = uuidSchema.getEnum();
-                    if (enums != null && !enums.isEmpty()) {
-                        defaultValue = enums.get(0);
-                    }
+                    defaultValue = firstNonNull(uuidSchema.getEnum());
                 }
 
                 output = new StringExample(defaultValue == null ? (generator != null ? generator.uuid() : SAMPLE_UUID_PROPERTY_VALUE) : defaultValue.toString());
@@ -266,10 +263,7 @@ public class ExampleBuilder {
                 String defaultValue = stringSchema.getDefault();
 
                 if (defaultValue == null) {
-                    List<String> enums = stringSchema.getEnum();
-                    if (enums != null && !enums.isEmpty()) {
-                        defaultValue = enums.get(0);
-                    }
+                    defaultValue = firstNonNull(stringSchema.getEnum());
                 }
 
                 if (defaultValue == null) {
@@ -305,10 +299,7 @@ public class ExampleBuilder {
                 String defaultValue = passwordSchema.getDefault();
 
                 if (defaultValue == null) {
-                    List<String> enums = passwordSchema.getEnum();
-                    if (enums != null && !enums.isEmpty()) {
-                        defaultValue = enums.get(0);
-                    }
+                    defaultValue = firstNonNull(passwordSchema.getEnum());
                 }
 
                 output = new StringExample(defaultValue == null ? (generator != null ? generator.password() : SAMPLE_STRING_PROPERTY_VALUE) : defaultValue);
@@ -344,10 +335,7 @@ public class ExampleBuilder {
                 Number defaultValue = integerSchema.getDefault();
 
                 if (defaultValue == null) {
-                    List<Number> enums = integerSchema.getEnum();
-                    if (enums != null && !enums.isEmpty()) {
-                        defaultValue = enums.get(0);
-                    }
+                    defaultValue = firstNonNull(integerSchema.getEnum());
                 }
                 BigDecimal intMin = effectiveMinimum(property, INTEGER_STEP);
                 BigDecimal intMax = effectiveMaximum(property, INTEGER_STEP);
@@ -384,10 +372,7 @@ public class ExampleBuilder {
                 BigDecimal defaultValue = numberSchema.getDefault();
 
                 if (defaultValue == null) {
-                    List<BigDecimal> enums = numberSchema.getEnum();
-                    if (enums != null && !enums.isEmpty()) {
-                        defaultValue = enums.get(0);
-                    }
+                    defaultValue = firstNonNull(numberSchema.getEnum());
                 }
                 BigDecimal numMin = effectiveMinimum(property, DECIMAL_STEP);
                 BigDecimal numMax = effectiveMaximum(property, DECIMAL_STEP);
@@ -420,9 +405,9 @@ public class ExampleBuilder {
                 output = new StringExample(exampleAsString);
             } else {
 
-                List<Date> enums = dateSchema.getEnum();
-                if (enums != null && !enums.isEmpty()) {
-                    output = new StringExample(format.format(enums.get(0)));
+                Date firstEnum = firstNonNull(dateSchema.getEnum());
+                if (firstEnum != null) {
+                    output = new StringExample(format.format(firstEnum));
                 } else {
                     output = new StringExample(generator != null ? generator.dateString() : SAMPLE_DATE_PROPERTY_VALUE);
                 }
@@ -432,9 +417,9 @@ public class ExampleBuilder {
                 String exampleAsString = example.toString();
                 output = new StringExample(exampleAsString);
             } else {
-                List<OffsetDateTime> enums = dateTimeSchema.getEnum();
-                if (enums != null && !enums.isEmpty()) {
-                    output = new StringExample(enums.get(0).toString());
+                OffsetDateTime firstEnum = firstNonNull(dateTimeSchema.getEnum());
+                if (firstEnum != null) {
+                    output = new StringExample(firstEnum.toString());
                 } else {
                     output = new StringExample(generator != null ? generator.dateTimeString() : SAMPLE_DATETIME_PROPERTY_VALUE);
                 }
@@ -589,6 +574,11 @@ public class ExampleBuilder {
             if (primaryType != null) {
                 output = generateExampleForType(primaryType, property, example, chargeAuthorExample, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
             }
+        } else if (property.getClass() == Schema.class && property.getProperties() == null && firstNonNull(property.getEnum()) != null) {
+            // an enum declared without a type is a plain Schema (any type the parser infers from the
+            // values is not reliable), so the example is an enum member keeping that member's JSON type
+            Object value = example != null ? example : property.getDefault() != null ? property.getDefault() : firstNonNull(property.getEnum());
+            output = enumMemberExample(value, example == null || chargeAuthorExample ? budget : null);
         } else if (property.getProperties() != null) {
             if (example != null) {
                 try {
@@ -1060,6 +1050,48 @@ public class ExampleBuilder {
         return new StringExample(value.toString());
     }
 
+    private static <T> T firstNonNull(List<T> values) {
+        if (values != null) {
+            for (T value : values) {
+                if (value != null) {
+                    return value;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param budget charged for the JSON of an object or array member when not {@code null}
+     * @return an example with the member's own JSON type, or {@code null} for a JSON {@code null}
+     */
+    private static Example enumMemberExample(Object member, GenerationBudget budget) {
+        JsonNode node = member instanceof JsonNode jsonNode ? jsonNode : Json.mapper().valueToTree(member);
+        if (node.isObject() || node.isArray()) {
+            try {
+                String json = authorExampleJson(node, budget);
+                return node.isObject() ? Json.mapper().readValue(json, ObjectExample.class) : Json.mapper().readValue(json, ArrayExample.class);
+            } catch (IOException e) {
+                return null;
+            }
+        } else if (node.isBoolean()) {
+            return new BooleanExample(node.booleanValue());
+        } else if (node.isIntegralNumber()) {
+            if (node.canConvertToInt()) {
+                return new IntegerExample(node.intValue());
+            }
+            return node.canConvertToLong() ? new LongExample(node.longValue()) : new BigIntegerExample(node.bigIntegerValue());
+        } else if (node.isNumber()) {
+            return new DecimalExample(node.decimalValue());
+        } else if (node.isTextual()) {
+            return new StringExample(node.textValue());
+        } else if (node.isBinary()) {
+            // a format: binary member is parsed to the bytes of the value as written
+            return new StringExample(new String(((BinaryNode) node).binaryValue(), StandardCharsets.UTF_8));
+        }
+        return null;
+    }
+
     /**
      * Generates an example value for a schema based on its type string.
      * Used when the schema does not match any typed subclass (e.g. OpenAPI 3.1
@@ -1080,6 +1112,12 @@ public class ExampleBuilder {
         Direction direction
     ) {
         GenerationBudget budget = generationOptions.getBudget();
+        if (example == null && property.getEnum() != null && !property.getEnum().isEmpty()) {
+            // the default or an enum member, never a generated value outside the enum (OpenAPI 3.1 also
+            // infers a type for an enum declared without one); an enum of only null gives no example
+            Object member = property.getDefault() != null ? property.getDefault() : firstNonNull(property.getEnum());
+            return member != null ? enumMemberExample(member, budget) : null;
+        }
         return switch (type) {
             case "string" -> {
                 if (example != null) {
@@ -1088,10 +1126,6 @@ public class ExampleBuilder {
                 Object stringDefault = property.getDefault();
                 if (stringDefault != null) {
                     yield new StringExample(stringDefault.toString());
-                }
-                List<?> stringEnums = property.getEnum();
-                if (stringEnums != null && !stringEnums.isEmpty()) {
-                    yield new StringExample(stringEnums.get(0).toString());
                 }
                 // pattern (and the time format) take priority over a recognised format — but after an
                 // explicit default/enum — matching the typed StringSchema branch's priority order

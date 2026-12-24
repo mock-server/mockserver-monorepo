@@ -1,5 +1,6 @@
 package org.mockserver.openapi;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import org.junit.Test;
 import org.mockserver.file.FilePath;
@@ -1619,6 +1620,85 @@ public class OpenAPIConverterTest {
 
         // then
         shouldBuildPetStoreExpectations(specUrlOrPayload, actualExpectations);
+    }
+
+    @Test
+    public void shouldImportEnumsDeclaredWithoutATypeAndReferencesToModelsWithNoExample() throws Exception {
+        // given - Chain refers only to itself, so the parser keeps its $ref and it yields no example; it is
+        // referenced twice, so its null result is cached and then reused
+        String spec = "openapi: 3.0.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /a:\n"
+            + "    get:\n"
+            + "      operationId: a\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                $ref: '#/components/schemas/A'\n"
+            + "components:\n"
+            + "  schemas:\n"
+            + "    A:\n"
+            + "      type: object\n"
+            + "      properties:\n"
+            + "        status: {nullable: true, enum: [null, ACTIVE, INACTIVE]}\n"
+            + "        code: {enum: [1, 2]}\n"
+            + "        flag: {enum: [false]}\n"
+            + "        shape: {enum: [{k: 1}]}\n"
+            + "        bin: {type: string, format: binary, enum: [abc]}\n"
+            + "        first: {$ref: '#/components/schemas/Chain'}\n"
+            + "        second: {$ref: '#/components/schemas/Chain'}\n"
+            + "    Chain:\n"
+            + "      oneOf:\n"
+            + "        - $ref: '#/components/schemas/Chain'\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        // then
+        assertThat(expectations.size(), is(1));
+        assertThat(
+            new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"status\":\"ACTIVE\",\"code\":1,\"flag\":false,\"shape\":{\"k\":1},\"bin\":\"abc\"}")
+        );
+    }
+
+    @Test
+    public void shouldImportEnumsDeclaredWithoutATypeInOpenAPI31() throws Exception {
+        // given - OpenAPI 3.1 infers a type from the enum members, so these take a different route than in 3.0
+        String spec = "openapi: 3.1.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /a:\n"
+            + "    get:\n"
+            + "      operationId: a\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  seven: {enum: [7]}\n"
+            + "                  flag: {enum: [false]}\n"
+            + "                  nullFirst: {enum: [null, z]}\n"
+            + "                  onlyNull: {enum: [null]}\n"
+            + "                  shape: {enum: [{k: 1}]}\n"
+            + "                  withDefault: {enum: [1, 2], default: 2}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        // then
+        assertThat(expectations.size(), is(1));
+        assertThat(
+            new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"seven\":7,\"flag\":false,\"nullFirst\":\"z\",\"shape\":{\"k\":1},\"withDefault\":2}")
+        );
     }
 
 }

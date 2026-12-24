@@ -1111,6 +1111,7 @@ Independently of the `generateRealisticExampleValues` flag, `ExampleBuilder` hon
 | `exclusiveMinimum` / `exclusiveMaximum` (numbers) | The generated number sits strictly inside the open bound. Both the OpenAPI 3.0 boolean-flag form (paired with `minimum`/`maximum`) and the 3.1 numeric form (`exclusiveMinimumValue`/`exclusiveMaximumValue`) are supported. |
 | `time` format (strings) | Produces a valid `HH:mm:ss` example. |
 | `minProperties` (free-form / `additionalProperties` objects) | Emits at least that many entries (clamped to a cap of 10). |
+| `enum` declared without a `type` | Gives the author `example`, else the `default`, else the first non-null member, with that member's own JSON type (`ExampleBuilder.enumMemberExample`), so `[1, 2]` gives `1` and `[null, "z"]` gives `"z"`. An all-null enum gives no example, so the property is left out. In OpenAPI 3.0 this is a plain `Schema` (no typed subclass). In 3.1 the parser infers a type from the members, and `generateExampleForType` gives the default or a member before any type-based value. The typed 3.0 branches also skip `null` members. |
 
 Unconstrained schemas are unaffected — there is no behaviour change when none of these constraints are present.
 
