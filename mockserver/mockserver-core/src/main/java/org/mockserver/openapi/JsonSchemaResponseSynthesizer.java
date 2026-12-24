@@ -60,7 +60,8 @@ public class JsonSchemaResponseSynthesizer {
     }
 
     /**
-     * @param configuration whose forwardProxyBlockPrivateNetworks applies to a schema's remote $refs; null for the global properties
+     * @param configuration whose forwardProxyBlockPrivateNetworks applies to a schema's remote $refs, and whose
+     *                      generateRealisticExampleValues applies unless the generation options choose; null for the global properties
      */
     public JsonSchemaResponseSynthesizer(MockServerLogger mockServerLogger, Configuration configuration) {
         this.mockServerLogger = mockServerLogger;
@@ -80,7 +81,8 @@ public class JsonSchemaResponseSynthesizer {
 
     /**
      * As {@link #synthesizeResponse(String)}, with {@code generationOptions} (seed, realistic values)
-     * passed to the example engine; {@code null} keeps the historic behaviour.
+     * passed to the example engine; {@code null} uses the fixed seed and the configuration's
+     * {@code generateRealisticExampleValues}.
      */
     public String synthesizeResponse(String jsonSchema, GenerationOptions generationOptions) {
         return synthesizeResponse(jsonSchema, generationOptions, Integer.MAX_VALUE);
@@ -102,9 +104,7 @@ public class JsonSchemaResponseSynthesizer {
                 return null;
             }
             Schema<?> rootSchema = schemas.get(ROOT_SCHEMA_NAME);
-            Example example = generationOptions == null
-                ? ExampleBuilder.fromSchema(rootSchema, schemas, null, ExampleBuilder.Direction.RESPONSE)
-                : ExampleBuilder.fromSchema(rootSchema, schemas, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
+            Example example = ExampleBuilder.fromSchema(rootSchema, schemas, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
             if (example == null) {
                 return null;
             }

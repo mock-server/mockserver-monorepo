@@ -1,11 +1,14 @@
 package org.mockserver.openapi.examples;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.models.media.EmailSchema;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.logging.MockServerLogger;
+import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
 import org.mockserver.openapi.OpenApiParameterExamples;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
@@ -76,6 +79,21 @@ public class ExampleBuilderConfigurationInstanceTest {
         Example result = fromSchema(new EmailSchema(), new HashMap<>(), generationOptions, ExampleBuilder.Direction.UNSPECIFIED, configuration);
 
         assertThat(((StringExample) result).getValue(), is(SAMPLE_EMAIL_PROPERTY_VALUE));
+    }
+
+    @Test
+    public void shouldHonourRealisticValuesDisabledOnConfigurationInstanceForGenerateFromSchema() throws Exception {
+        ConfigurationProperties.generateRealisticExampleValues(true);
+        try {
+            JsonSchemaResponseSynthesizer synthesizer = new JsonSchemaResponseSynthesizer(new MockServerLogger(ExampleBuilderConfigurationInstanceTest.class), configuration().generateRealisticExampleValues(false));
+
+            String email = new ObjectMapper().readTree(synthesizer.synthesizeResponse("{\"type\":\"string\",\"format\":\"email\"}")).asText();
+
+            // the static store is true, so a static read would have produced a realistic value
+            assertThat(email, is(SAMPLE_EMAIL_PROPERTY_VALUE));
+        } finally {
+            ConfigurationProperties.generateRealisticExampleValues(false);
+        }
     }
 
     @Test

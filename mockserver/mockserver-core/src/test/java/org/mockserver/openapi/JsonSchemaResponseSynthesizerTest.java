@@ -19,6 +19,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.core.Is.is;
 import static org.junit.Assert.assertThrows;
@@ -28,6 +29,8 @@ import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockserver.configuration.Configuration.configuration;
+import static org.mockserver.openapi.examples.ExampleBuilder.SAMPLE_EMAIL_PROPERTY_VALUE;
 
 /**
  * Verifies that {@link JsonSchemaResponseSynthesizer} generates schema-valid bodies from a plain inline
@@ -104,6 +107,47 @@ public class JsonSchemaResponseSynthesizerTest {
     public void shouldReturnNullForBlankSchema() {
         assertThat(synthesizer.synthesizeResponse("   "), is(nullValue()));
         assertThat(synthesizer.synthesizeResponse(null), is(nullValue()));
+    }
+
+    private static JsonSchemaResponseSynthesizer synthesizerWithRealisticValues(boolean realisticValues) {
+        return new JsonSchemaResponseSynthesizer(new MockServerLogger(JsonSchemaResponseSynthesizerTest.class), configuration().generateRealisticExampleValues(realisticValues));
+    }
+
+    @Test
+    public void shouldHonourRealisticValuesSetOnConfigurationInstance() throws Exception {
+        // given - only the instance enables realistic values; the static store keeps its default
+        String email = MAPPER.readTree(synthesizerWithRealisticValues(true).synthesizeResponse("{\"type\":\"string\",\"format\":\"email\"}")).asText();
+
+        // then
+        assertThat(email, not(SAMPLE_EMAIL_PROPERTY_VALUE));
+        assertThat(email, containsString("@"));
+    }
+
+    @Test
+    public void shouldHonourRealisticValuesDisabledOnConfigurationInstance() throws Exception {
+        String email = MAPPER.readTree(synthesizerWithRealisticValues(false).synthesizeResponse("{\"type\":\"string\",\"format\":\"email\"}")).asText();
+
+        assertThat(email, is(SAMPLE_EMAIL_PROPERTY_VALUE));
+    }
+
+    @Test
+    public void shouldLetExplicitGenerationOptionsBeatConfigurationInstance() throws Exception {
+        String email = MAPPER.readTree(synthesizerWithRealisticValues(true).synthesizeResponse("{\"type\":\"string\",\"format\":\"email\"}", new GenerationOptions(null, null, false))).asText();
+
+        assertThat(email, is(SAMPLE_EMAIL_PROPERTY_VALUE));
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldKeepGenerationBudgetWhenRealisticValuesComeFromConfigurationInstance() {
+        // arrays nested ten deep, five items each, would need about ten million values
+        StringBuilder schema = new StringBuilder("{\"type\":\"integer\"}");
+        for (int i = 0; i < 10; i++) {
+            schema.insert(0, "{\"type\":\"array\",\"minItems\":5,\"items\":").append("}");
+        }
+
+        JsonSchemaResponseSynthesisException exception = assertThrows(JsonSchemaResponseSynthesisException.class,
+            () -> synthesizerWithRealisticValues(true).synthesizeResponse(schema.toString()));
+        assertThat(exception.getCause() instanceof GeneratedExampleTooLargeException, is(true));
     }
 
     @Test(expected = JsonSchemaResponseSynthesisException.class)

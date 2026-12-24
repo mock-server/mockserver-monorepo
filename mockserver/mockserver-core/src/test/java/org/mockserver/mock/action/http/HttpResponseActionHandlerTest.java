@@ -19,6 +19,7 @@ import org.slf4j.event.Level;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.instanceOf;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.core.Is.is;
 import static org.junit.Assert.assertArrayEquals;
@@ -27,6 +28,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.*;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
+import static org.mockserver.openapi.examples.ExampleBuilder.SAMPLE_EMAIL_PROPERTY_VALUE;
 
 /**
  * @author jamesdbloom
@@ -226,6 +228,35 @@ public class HttpResponseActionHandlerTest {
         assertTrue("tags items are strings", body.get("tags").get(0).isTextual());
         assertTrue("address is a nested object", body.get("address").isObject());
         assertTrue("nested city is a string", body.get("address").get("city").isTextual());
+    }
+
+    private static final String EMAIL_OBJECT_SCHEMA =
+        "{\"type\":\"object\",\"required\":[\"email\"],\"properties\":{\"email\":{\"type\":\"string\",\"format\":\"email\"}}}";
+
+    @Test
+    public void shouldGenerateRealisticValuesFromInlineSchemaWhenEnabledOnConfiguration() throws Exception {
+        // given - realistic values enabled on the Configuration instance only, as PUT /mockserver/configuration does
+        HttpResponseActionHandler handler = new HttpResponseActionHandler(new MockServerLogger(), new Configuration().generateRealisticExampleValues(true));
+
+        // when
+        HttpResponse actual = handler.handle(response().withGenerateFromSchema(EMAIL_OBJECT_SCHEMA));
+
+        // then - a realistic email, not the fixed placeholder
+        String email = MAPPER.readTree(actual.getBodyAsString()).get("email").asText();
+        assertThat(email, not(SAMPLE_EMAIL_PROPERTY_VALUE));
+        assertThat(email, containsString("@"));
+    }
+
+    @Test
+    public void shouldGeneratePlaceholderValuesFromInlineSchemaWhenDisabledOnConfiguration() throws Exception {
+        // given
+        HttpResponseActionHandler handler = new HttpResponseActionHandler(new MockServerLogger(), new Configuration().generateRealisticExampleValues(false));
+
+        // when
+        HttpResponse actual = handler.handle(response().withGenerateFromSchema(EMAIL_OBJECT_SCHEMA));
+
+        // then
+        assertThat(MAPPER.readTree(actual.getBodyAsString()).get("email").asText(), is(SAMPLE_EMAIL_PROPERTY_VALUE));
     }
 
     @Test
