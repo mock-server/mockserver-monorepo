@@ -18,6 +18,8 @@ public class GrpcProtoDescriptorStore {
     private final MockServerLogger mockServerLogger;
     private final ConcurrentHashMap<String, Descriptors.ServiceDescriptor> services = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Descriptors.FileDescriptor> fileDescriptors = new ConcurrentHashMap<>();
+    // guarded by this: the length of each loaded file's longest import chain
+    private final Map<String, Integer> importDepths = new HashMap<>();
     private final GrpcExampleSynthesizer exampleSynthesizer = new GrpcExampleSynthesizer();
     private volatile GrpcJsonMessageConverter converter;
 
@@ -31,6 +33,8 @@ public class GrpcProtoDescriptorStore {
             DescriptorProtos.FileDescriptorSet fileDescriptorSet =
                 DescriptorProtos.FileDescriptorSet.parseFrom(descriptorSetBytes);
             loadFileDescriptorSet(fileDescriptorSet);
+        } catch (GrpcDescriptorValidationException e) {
+            throw e;
         } catch (Exception e) {
             throw new GrpcException("Failed to load proto descriptor set", e);
         }
@@ -41,6 +45,8 @@ public class GrpcProtoDescriptorStore {
             DescriptorProtos.FileDescriptorSet fileDescriptorSet =
                 DescriptorProtos.FileDescriptorSet.parseFrom(is);
             loadFileDescriptorSet(fileDescriptorSet);
+        } catch (GrpcDescriptorValidationException e) {
+            throw e;
         } catch (Exception e) {
             throw new GrpcException("Failed to load proto descriptor set from " + path, e);
         }
@@ -75,34 +81,118 @@ public class GrpcProtoDescriptorStore {
         }
     }
 
+    /**
+     * Resolves every file of the set, validates the new ones with {@link GrpcDescriptorValidator}, and only then
+     * registers them, so a set that fails to resolve or validate loads nothing.
+     */
     private synchronized void loadFileDescriptorSet(DescriptorProtos.FileDescriptorSet fileDescriptorSet) {
         Map<String, DescriptorProtos.FileDescriptorProto> protoByName = new LinkedHashMap<>();
         for (DescriptorProtos.FileDescriptorProto proto : fileDescriptorSet.getFileList()) {
             protoByName.put(proto.getName(), proto);
         }
 
-        for (DescriptorProtos.FileDescriptorProto proto : fileDescriptorSet.getFileList()) {
-            resolveAndRegister(proto, protoByName);
+        Map<String, Integer> depthByName = new HashMap<>();
+        Map<String, Descriptors.FileDescriptor> resolved = new LinkedHashMap<>();
+        for (DescriptorProtos.FileDescriptorProto proto : importOrder(fileDescriptorSet, protoByName, depthByName)) {
+            resolve(proto, protoByName, resolved);
         }
+        GrpcDescriptorValidator.validate(resolved.values());
+
+        for (Map.Entry<String, Descriptors.FileDescriptor> entry : resolved.entrySet()) {
+            fileDescriptors.put(entry.getKey(), entry.getValue());
+            for (Descriptors.ServiceDescriptor service : entry.getValue().getServices()) {
+                services.put(service.getFullName(), service);
+            }
+        }
+        importDepths.putAll(depthByName);
 
         rebuildConverter();
     }
 
-    private Descriptors.FileDescriptor resolveAndRegister(
+    /**
+     * The set's files that are not loaded yet, each after the files it imports, found without recursion. Refuses an
+     * import cycle and an import chain longer than {@link GrpcDescriptorValidator#MAX_IMPORT_DEPTH}.
+     */
+    private List<DescriptorProtos.FileDescriptorProto> importOrder(
+        DescriptorProtos.FileDescriptorSet fileDescriptorSet,
+        Map<String, DescriptorProtos.FileDescriptorProto> protoByName,
+        Map<String, Integer> depthByName
+    ) {
+        List<DescriptorProtos.FileDescriptorProto> order = new ArrayList<>();
+        Set<String> onPath = new HashSet<>();
+        Deque<DescriptorProtos.FileDescriptorProto> path = new ArrayDeque<>();
+        Deque<Integer> nextDependency = new ArrayDeque<>();
+        for (DescriptorProtos.FileDescriptorProto root : fileDescriptorSet.getFileList()) {
+            if (isLoadedOrOrdered(root.getName(), depthByName)) {
+                continue;
+            }
+            path.push(root);
+            nextDependency.push(0);
+            onPath.add(root.getName());
+            while (!path.isEmpty()) {
+                DescriptorProtos.FileDescriptorProto file = path.peek();
+                int index = nextDependency.pop();
+                if (index < file.getDependencyCount()) {
+                    nextDependency.push(index + 1);
+                    DescriptorProtos.FileDescriptorProto dependency = protoByName.get(file.getDependency(index));
+                    if (dependency == null || isLoadedOrOrdered(dependency.getName(), depthByName)) {
+                        continue;
+                    }
+                    if (!onPath.add(dependency.getName())) {
+                        throw new GrpcDescriptorValidationException("invalid gRPC descriptor: file '" + dependency.getName() + "' imports itself through its dependencies");
+                    }
+                    if (path.size() >= GrpcDescriptorValidator.MAX_IMPORT_DEPTH) {
+                        throw importChainTooLong(root.getName());
+                    }
+                    path.push(dependency);
+                    nextDependency.push(0);
+                } else {
+                    path.pop();
+                    onPath.remove(file.getName());
+                    int depth = 1;
+                    for (String dependencyName : file.getDependencyList()) {
+                        depth = Math.max(depth, 1 + dependencyDepth(dependencyName, protoByName, depthByName));
+                    }
+                    if (depth > GrpcDescriptorValidator.MAX_IMPORT_DEPTH) {
+                        throw importChainTooLong(file.getName());
+                    }
+                    depthByName.put(file.getName(), depth);
+                    order.add(file);
+                }
+            }
+        }
+        return order;
+    }
+
+    private int dependencyDepth(String name, Map<String, DescriptorProtos.FileDescriptorProto> protoByName, Map<String, Integer> depthByName) {
+        Integer depth = depthByName.get(name);
+        if (depth != null) {
+            return depth;
+        }
+        return protoByName.containsKey(name) ? importDepths.getOrDefault(name, 1) : 0;
+    }
+
+    private boolean isLoadedOrOrdered(String name, Map<String, Integer> depthByName) {
+        return fileDescriptors.containsKey(name) || depthByName.containsKey(name);
+    }
+
+    private static GrpcDescriptorValidationException importChainTooLong(String name) {
+        return new GrpcDescriptorValidationException("invalid gRPC descriptor: file '" + name + "' has a chain of imports longer than the "
+            + GrpcDescriptorValidator.MAX_IMPORT_DEPTH + " files allowed");
+    }
+
+    private Descriptors.FileDescriptor resolve(
         DescriptorProtos.FileDescriptorProto proto,
-        Map<String, DescriptorProtos.FileDescriptorProto> protoByName
+        Map<String, DescriptorProtos.FileDescriptorProto> protoByName,
+        Map<String, Descriptors.FileDescriptor> resolved
     ) {
         String name = proto.getName();
-        Descriptors.FileDescriptor existing = fileDescriptors.get(name);
-        if (existing != null) {
-            return existing;
-        }
-
         List<Descriptors.FileDescriptor> dependencies = new ArrayList<>();
         for (String depName : proto.getDependencyList()) {
             DescriptorProtos.FileDescriptorProto depProto = protoByName.get(depName);
             if (depProto != null) {
-                dependencies.add(resolveAndRegister(depProto, protoByName));
+                Descriptors.FileDescriptor dependency = fileDescriptors.get(depProto.getName());
+                dependencies.add(dependency != null ? dependency : resolved.get(depProto.getName()));
             }
         }
 
@@ -110,12 +200,7 @@ public class GrpcProtoDescriptorStore {
             Descriptors.FileDescriptor fileDescriptor = Descriptors.FileDescriptor.buildFrom(
                 proto, dependencies.toArray(new Descriptors.FileDescriptor[0])
             );
-            fileDescriptors.put(name, fileDescriptor);
-
-            for (Descriptors.ServiceDescriptor service : fileDescriptor.getServices()) {
-                services.put(service.getFullName(), service);
-            }
-
+            resolved.put(name, fileDescriptor);
             return fileDescriptor;
         } catch (Descriptors.DescriptorValidationException e) {
             throw new GrpcException("Failed to resolve proto file descriptor: " + name, e);
@@ -191,6 +276,7 @@ public class GrpcProtoDescriptorStore {
     public synchronized void reset() {
         services.clear();
         fileDescriptors.clear();
+        importDepths.clear();
         rebuildConverter();
     }
 }

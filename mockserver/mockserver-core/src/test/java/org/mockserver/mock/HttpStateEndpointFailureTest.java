@@ -83,6 +83,12 @@ public class HttpStateEndpointFailureTest {
             "},\"components\":{\"schemas\":{\"Big\":{\"type\":\"string\",\"pattern\":\"^a{900000}$\"}}}}}")
         .collect(java.util.stream.Collectors.joining(",")) + "]";
 
+    private static final byte[] INVALID_DESCRIPTOR_SET = com.google.protobuf.DescriptorProtos.FileDescriptorSet.newBuilder()
+        .addFile(com.google.protobuf.DescriptorProtos.FileDescriptorProto.newBuilder().setName("x.proto").setPackage("p").setSyntax("proto3")
+            .addMessageType(com.google.protobuf.DescriptorProtos.DescriptorProto.newBuilder().setName("Outer")
+                .addOneofDecl(com.google.protobuf.DescriptorProtos.OneofDescriptorProto.newBuilder().setName("empty"))))
+        .build().toByteArray();
+
     @Parameterized.Parameter
     public Case testCase;
 
@@ -115,6 +121,7 @@ public class HttpStateEndpointFailureTest {
             // gRPC
             fault("PUT", "/mockserver/grpc/descriptors"),
             badInput("PUT", "/mockserver/grpc/descriptors", new byte[]{0x0A, 0x05, 0x01}, "failed to load gRPC descriptor: "),
+            badInput("PUT", "/mockserver/grpc/descriptors", INVALID_DESCRIPTOR_SET, "failed to load gRPC descriptor: invalid gRPC descriptor: message type 'p.Outer' declares oneof 'empty' with no fields"),
             storeFault("PUT", "/mockserver/grpc/services", "grpcDescriptorStore", GrpcProtoDescriptorStore.class,
                 store -> when(store.getAllServices()).thenThrow(new IllegalStateException(FAULT_DETAIL))),
             fault("PUT", "/mockserver/grpc/health"),

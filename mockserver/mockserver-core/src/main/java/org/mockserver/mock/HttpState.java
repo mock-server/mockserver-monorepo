@@ -9706,12 +9706,14 @@ public class HttpState {
     }
 
     /**
-     * A descriptor set the caller sent that is not a valid {@code FileDescriptorSet} or does not resolve; the store
-     * wraps both in a {@code GrpcException}.
+     * A descriptor set the caller sent that is not a valid {@code FileDescriptorSet}, does not resolve, or fails the
+     * store's load-time validation; the store wraps the first two in a {@code GrpcException}.
      */
     private static boolean isInvalidDescriptorSet(Throwable throwable) {
         for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
-            if (cause instanceof com.google.protobuf.InvalidProtocolBufferException || cause instanceof com.google.protobuf.Descriptors.DescriptorValidationException) {
+            if (cause instanceof com.google.protobuf.InvalidProtocolBufferException
+                || cause instanceof com.google.protobuf.Descriptors.DescriptorValidationException
+                || cause instanceof org.mockserver.grpc.GrpcDescriptorValidationException) {
                 return true;
             }
         }

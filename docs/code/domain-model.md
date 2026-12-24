@@ -1323,6 +1323,15 @@ When `dnsEnabled` is `true`, MockServer starts a UDP DNS server on the specified
 
 When `grpcEnabled` is `true` (the default) and descriptors are loaded (via directory config or runtime API upload), MockServer inserts `GrpcToHttpRequestHandler` and `GrpcToHttpResponseHandler` into the HTTP/2 pipeline to intercept and convert gRPC requests. The `GrpcProtoDescriptorStore` is initialized in `HttpState` and provides method descriptors for protobuf-to-JSON conversion.
 
+**Load-time descriptor validation.** Every descriptor set reaches the store through `loadFileDescriptorSet` (REST upload, `.dsc`/`.desc` files and directories, and `.proto` files compiled by `GrpcProtoFileCompiler`; descriptors are node-local and are not replicated by the clustered state backend). It resolves all of the set's new files, runs `GrpcDescriptorValidator` over them, and only then registers them, so a set that fails resolution or validation loads nothing. The rules, which protobuf-java does not enforce itself:
+
+- a `map_entry` message type has exactly a singular `key` field (number 1) of an integer, `bool` or `string` type and a singular `value` field (number 2) that is not a group, and no other fields, oneofs, extensions, extension ranges, nested messages or nested enums (this applies to every `map_entry` type, whether or not a field uses it);
+- a `map_entry` type is used only as the element type of the repeated `TYPE_MESSAGE` map field `protoc` generates for it (declared in the same message, named so that `protoc` derives the entry name from it, and not an extension); a method may still name it as its input or output type, as `protoc` allows;
+- every oneof has at least one field; a message type declares at most `MAX_FIELDS_PER_MESSAGE` (4,096) fields, proto3 `optional` fields included, and at most `MAX_ONEOFS_PER_MESSAGE` (1,024) real oneofs (`getRealOneofs()`). The synthetic oneof of each proto3 `optional` field holds exactly one field, so the field limit bounds those. These limits are compatibility bounds, not a memory bound for request conversion;
+- the set's files do not import each other in a cycle, and no file's chain of imports, including files loaded earlier, is longer than `MAX_IMPORT_DEPTH` (512). Import order is computed without recursion, so a long chain is refused with this error rather than a `StackOverflowError`.
+
+A failure is a `GrpcDescriptorValidationException` (a `GrpcException` with `INVALID_ARGUMENT`) naming the type and rule; `PUT /mockserver/grpc/descriptors` answers it `400`, and the directory loaders skip the file with a `WARN`. Validation runs once per load and adds nothing to request handling.
+
 ## Cross-Protocol Session Correlation
 
 Cross-protocol session correlation allows protocol events (DNS queries, WebSocket connects, gRPC requests, HTTP requests) to trigger scenario state transitions, enabling multi-protocol test flows.

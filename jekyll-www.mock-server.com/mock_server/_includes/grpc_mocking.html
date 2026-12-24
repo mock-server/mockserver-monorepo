@@ -60,6 +60,8 @@
 
 <p>The Java client wraps this as <span class="inline_code">mockServerClient.uploadGrpcDescriptor(descriptorSetBytes)</span>, which sends the raw descriptor set bytes as the request body and returns the client for chaining. A successful upload returns <span class="inline_code">201 Created</span> with <span class="inline_code">{"status":"loaded"}</span>; an empty body returns <span class="inline_code">400 Bad Request</span>.</p>
 
+<p>However they are loaded, descriptors are checked once, when they load. Descriptor sets that <span class="inline_code">protoc</span> generates pass the check, as long as no message type declares more than 4,096 fields or 1,024 <span class="inline_code">oneof</span> blocks, and no file has a chain of more than 512 imports. Every field counts toward the 4,096, including proto3 <span class="inline_code">optional</span> fields. Only <span class="inline_code">oneof</span> blocks you write count toward the 1,024: proto3 <span class="inline_code">optional</span> fields do not. If a set fails the check, none of it is loaded. An upload returns <span class="inline_code">400 Bad Request</span> naming the message type and the rule it breaks, and a file in a descriptor directory is skipped with a warning in the log.</p>
+
 <h3>Inspecting and Clearing Loaded Descriptors</h3>
 
 <p>List every service (and its methods) currently loaded from any descriptor source, or clear them all, via the REST API:</p>
