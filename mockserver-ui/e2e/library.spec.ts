@@ -366,6 +366,35 @@ test('imports an inline OpenAPI spec (JSON) and serves an example per operation'
   expect(await pet.json()).toEqual({ id: 7, name: 'tom' });
 });
 
+test('re-importing an edited OpenAPI spec under the same spec key replaces the previous version', async ({ page, request }) => {
+  await openLibraryTab(page, 'Import');
+  await chooseImportFormat(page, 'OpenAPI');
+  const specKey = page.getByLabel('Spec key (optional)');
+  await specKey.fill('-petstore');
+  await expect(page.getByText('A spec key must start with a letter or digit.')).toBeVisible();
+  await page.getByLabel('OpenAPI content').fill(OPENAPI_JSON);
+  await expect(page.getByRole('button', { name: 'Import', exact: true })).toBeDisabled();
+
+  await specKey.fill('lib-petstore');
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(snackbar(page)).toContainText('Imported 2 expectations');
+  expect((await activeExpectations(request)).map((e) => e['id']).sort()).toEqual([
+    'openapi:key=lib-petstore:getPet',
+    'openapi:key=lib-petstore:listPets',
+  ]);
+
+  // Version 2 drops getPet and changes listPets' example; the key stays filled in.
+  const edited = JSON.parse(OPENAPI_JSON) as { paths: Record<string, { get: { responses: Record<string, { content: Record<string, { example: unknown }> }> } }> };
+  delete edited.paths['/lib-oas/pets/{petId}'];
+  edited.paths['/lib-oas/pets']!.get.responses['200']!.content['application/json']!.example = [{ id: 2, name: 'fido' }];
+  await expect(specKey).toHaveValue('lib-petstore');
+  await page.getByLabel('OpenAPI content').fill(JSON.stringify(edited));
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect.poll(async () => (await activeExpectations(request)).map((e) => e['id'])).toEqual(['openapi:key=lib-petstore:listPets']);
+  expect(await (await request.get(`${ORIGIN}/lib-oas/pets`)).json()).toEqual([{ id: 2, name: 'fido' }]);
+  expect((await request.get(`${ORIGIN}/lib-oas/pets/42`)).status()).toBe(404);
+});
+
 test('imports an OpenAPI spec from a YAML file chosen with the file picker', async ({ page, request }) => {
   await openLibraryTab(page, 'Import');
   await importFileViaForm(page, 'OpenAPI', { name: 'spec.yaml', mimeType: 'application/yaml', content: OPENAPI_YAML });

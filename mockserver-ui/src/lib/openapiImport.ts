@@ -185,6 +185,32 @@ function firstResponseWithNamedExamples(
   return null;
 }
 
+/** The longest spec key the server accepts. */
+export const SPEC_KEY_MAX_LENGTH = 64;
+
+// Mirrors the server's OpenApiSyncPlanner.CALLER_SPEC_KEY pattern.
+const SPEC_KEY_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${SPEC_KEY_MAX_LENGTH - 1}}$`);
+
+/**
+ * Checks an optional spec key with the server's rule: 1 to 64 characters, each a
+ * letter, digit, `.`, `_` or `-`, starting with a letter or digit. Returns a
+ * message describing the problem, or `null` when the key is valid or blank (no
+ * key). The key is checked after trimming, as {@link importOpenApi} sends it.
+ */
+export function specKeyError(specKey: string): string | null {
+  const trimmed = specKey.trim();
+  if (trimmed === '' || SPEC_KEY_PATTERN.test(trimmed)) {
+    return null;
+  }
+  if (trimmed.length > SPEC_KEY_MAX_LENGTH) {
+    return `A spec key can be at most ${SPEC_KEY_MAX_LENGTH} characters.`;
+  }
+  if (!/^[A-Za-z0-9]/.test(trimmed)) {
+    return 'A spec key must start with a letter or digit.';
+  }
+  return "A spec key can only contain letters, digits, '.', '_' and '-'.";
+}
+
 /**
  * Import an OpenAPI spec. `specOrUrl` may be a URL or an inline JSON/YAML spec.
  * Returns the created/updated expectations and the spec's load problems: places
@@ -204,14 +230,28 @@ function firstResponseWithNamedExamples(
  * is omitted entirely, leaving the server to import every operation with its
  * defaults (unchanged behaviour).
  *
- * @throws Error with the server's message on a non-2xx response.
+ * `specKey` optionally names the import, so importing again under the same key
+ * replaces that key's expectations from the previous import. It is trimmed and
+ * sent as the `specKey` field only when non-blank.
+ *
+ * @throws Error when `specKey` breaks the rule checked by {@link specKeyError},
+ * or with the server's message on a non-2xx response.
  */
 export async function importOpenApi(
   params: ConnectionParams,
   specOrUrl: string,
   exampleSelections?: ExampleSelections,
+  specKey?: string,
 ): Promise<OpenApiImportResult> {
   const expectation: Record<string, unknown> = { specUrlOrPayload: specOrUrl };
+  const key = specKey?.trim() ?? '';
+  if (key !== '') {
+    const problem = specKeyError(key);
+    if (problem !== null) {
+      throw new Error(problem);
+    }
+    expectation.specKey = key;
+  }
   if (exampleSelections && Object.keys(exampleSelections).length > 0) {
     // Default-preserving entry for non-pinned operations. The converter reads a
     // string value as the response status key; an empty string is blank, so it

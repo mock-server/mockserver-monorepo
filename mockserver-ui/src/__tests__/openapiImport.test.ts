@@ -3,6 +3,7 @@ import {
   importOpenApi,
   discoverNamedExamples,
   discoverAllOperationIds,
+  specKeyError,
 } from '../lib/openapiImport';
 
 const params = { host: '127.0.0.1', port: '1080', secure: false };
@@ -97,6 +98,29 @@ describe('importOpenApi', () => {
     expect(sent[0]).not.toHaveProperty('operationsAndResponses');
   });
 
+  it('sends a set spec key as the specKey field, trimmed', async () => {
+    const calls = stubFetch(201, []);
+    await importOpenApi(params, '{"openapi":"3.0.0"}', undefined, '  petstore-v2.1_beta ');
+    const sent = JSON.parse(String(calls[0]?.init?.body)) as Array<Record<string, unknown>>;
+    expect(sent[0]?.specKey).toBe('petstore-v2.1_beta');
+    expect(calls[0]?.url).toBe('http://127.0.0.1:1080/mockserver/openapi?includeLoadProblems=true');
+  });
+
+  it.each([undefined, '', '   '])('omits specKey when the key is %j', async (specKey) => {
+    const calls = stubFetch(201, []);
+    await importOpenApi(params, '{"openapi":"3.0.0"}', undefined, specKey);
+    const sent = JSON.parse(String(calls[0]?.init?.body)) as Array<Record<string, unknown>>;
+    expect(sent[0]).not.toHaveProperty('specKey');
+  });
+
+  it('rejects an invalid spec key without calling the server', async () => {
+    const calls = stubFetch(201, []);
+    await expect(importOpenApi(params, '{"openapi":"3.0.0"}', undefined, 'pet store')).rejects.toThrow(
+      "A spec key can only contain letters, digits, '.', '_' and '-'.",
+    );
+    expect(calls).toHaveLength(0);
+  });
+
   // Regression: the server treats operationsAndResponses as an operation FILTER
   // (OpenAPIConverter only generates an expectation for operations present as a
   // key). Pinning a named example for ONE operation must NOT drop the others.
@@ -186,6 +210,27 @@ describe('importOpenApi', () => {
     // with a default-preserving blank value — not silently dropped
     expect(opsAndResponses).toHaveProperty('POST /pets/import', '');
     expect(Object.keys(opsAndResponses).sort()).toEqual(['POST /pets/import', 'listPets'].sort());
+  });
+});
+
+describe('specKeyError', () => {
+  it.each(['a', 'petstore', 'Petstore', '9', 'v1.2_beta-3', 'a'.repeat(64), '', '  ', ' petstore '])(
+    'accepts %j',
+    (specKey) => {
+      expect(specKeyError(specKey)).toBeNull();
+    },
+  );
+
+  it('rejects a key longer than 64 characters', () => {
+    expect(specKeyError('a'.repeat(65))).toBe('A spec key can be at most 64 characters.');
+  });
+
+  it.each(['.petstore', '_petstore', '-petstore'])('rejects %j, which does not start with a letter or digit', (specKey) => {
+    expect(specKeyError(specKey)).toBe('A spec key must start with a letter or digit.');
+  });
+
+  it.each(['pet store', 'pet/store', 'pet:store', 'café', 'pet=store'])('rejects %j, which has a character not allowed', (specKey) => {
+    expect(specKeyError(specKey)).toBe("A spec key can only contain letters, digits, '.', '_' and '-'.");
   });
 });
 

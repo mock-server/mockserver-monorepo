@@ -17,12 +17,13 @@ import Snackbar from '@mui/material/Snackbar';
 import CircularProgress from '@mui/material/CircularProgress';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { importExpectationJson, importCollection, importRecording, type RecordingImportResult } from '../lib/importMocks';
-import { importOpenApi, type OpenApiLoadProblem } from '../lib/openapiImport';
+import { importOpenApi, specKeyError, type OpenApiLoadProblem } from '../lib/openapiImport';
 import { importWsdl } from '../lib/wsdlImport';
 import { humanizeError, type HumanError } from '../lib/errorMessage';
 import { monospaceFontFamily } from '../theme';
 import HumanErrorAlert from './HumanErrorAlert';
 import OpenApiLoadProblemsAlert from './OpenApiLoadProblemsAlert';
+import OpenApiSpecKeyField from './OpenApiSpecKeyField';
 import LintWarningsBadge from './LintWarningsBadge';
 
 // ---------------------------------------------------------------------------
@@ -74,6 +75,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
   const [source, setSource] = useState<ImportSource>('paste');
   const [payload, setPayload] = useState('');
   const [urlValue, setUrlValue] = useState('');
+  const [specKey, setSpecKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<HumanError | null>(null);
   const [snackMessage, setSnackMessage] = useState<string | null>(null);
@@ -84,6 +86,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const currentFormatMeta = FORMATS.find((f) => f.value === format)!;
+  const specKeyInvalid = format === 'openapi' && specKeyError(specKey) !== null;
 
   // When switching format, reset source to 'paste' if URL is not supported.
   const handleFormatChange = useCallback((newFormat: ImportFormat) => {
@@ -143,7 +146,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
           break;
         }
         case 'openapi': {
-          const result = await importOpenApi(connectionParams, input);
+          const result = await importOpenApi(connectionParams, input, undefined, specKey);
           created = result.expectations;
           setLoadProblems(result.loadProblems);
           if (created.length === 0 && result.loadProblems.length > 0) {
@@ -181,7 +184,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
     } finally {
       setBusy(false);
     }
-  }, [format, source, payload, urlValue, connectionParams]);
+  }, [format, source, payload, urlValue, specKey, connectionParams]);
 
   // Reload the recording archive the server persisted to disk (source=disk),
   // no request body required.
@@ -325,6 +328,9 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
               />
             </>
           )}
+          {format === 'openapi' && (
+            <OpenApiSpecKeyField value={specKey} onChange={setSpecKey} sx={{ mt: 1.5 }} />
+          )}
         </Box>
       </Paper>
 
@@ -335,7 +341,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
             variant="contained"
             size="small"
             onClick={() => void handleImport()}
-            disabled={busy || (source === 'url' ? !urlValue.trim() : !payload.trim())}
+            disabled={busy || specKeyInvalid || (source === 'url' ? !urlValue.trim() : !payload.trim())}
             startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}
           >
             {busy ? 'Importing...' : format === 'recording' ? 'Reload' : 'Import'}

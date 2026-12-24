@@ -14,12 +14,14 @@ import { useTheme } from '@mui/material/styles';
 import {
   importOpenApi,
   discoverNamedExamples,
+  specKeyError,
   type ExampleSelections,
   type OpenApiLoadProblem,
 } from '../lib/openapiImport';
 import { humanizeError, type HumanError } from '../lib/errorMessage';
 import HumanErrorAlert from './HumanErrorAlert';
 import OpenApiLoadProblemsAlert from './OpenApiLoadProblemsAlert';
+import OpenApiSpecKeyField from './OpenApiSpecKeyField';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { trackFeature } from '../lib/analytics';
 
@@ -47,6 +49,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [spec, setSpec] = useState('');
+  const [specKey, setSpecKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<HumanError | null>(null);
   const [createdCount, setCreatedCount] = useState<number | null>(null);
@@ -55,6 +58,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
   const [chosenExamples, setChosenExamples] = useState<Record<string, string>>({});
 
   const operationExamples = useMemo(() => discoverNamedExamples(spec), [spec]);
+  const specKeyProblem = specKeyError(specKey);
   // The load problems are then the whole result, so no success message is shown.
   const noExpectationsCreated = createdCount === 0 && loadProblems.length > 0;
 
@@ -78,7 +82,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
           selections[op.operationId] = { statusCode: op.statusCode, exampleName: chosen };
         }
       }
-      const result = await importOpenApi(connectionParams, spec.trim(), selections);
+      const result = await importOpenApi(connectionParams, spec.trim(), selections, specKey);
       trackFeature('openapi_imported');
       setCreatedCount(result.expectations.length);
       setLoadProblems(result.loadProblems);
@@ -91,6 +95,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
 
   const handleClose = () => {
     setSpec('');
+    setSpecKey('');
     setError(null);
     setCreatedCount(null);
     setLoadProblems([]);
@@ -104,8 +109,9 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
           Paste an OpenAPI v3 spec (JSON or YAML) or a spec URL. MockServer generates one
-          expectation per operation. Re-importing the same spec updates the expectations in place
-          and prunes operations that have been removed.
+          expectation per operation. Re-importing a spec URL updates its expectations in place and
+          prunes operations that have been removed; to re-import an edited pasted spec the same
+          way, give it the same spec key.
         </Typography>
         <TextField
           value={spec}
@@ -116,6 +122,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
           fullWidth
           spellCheck={false}
         />
+        <OpenApiSpecKeyField value={specKey} onChange={setSpecKey} sx={{ mt: 2 }} />
         {operationExamples.length > 0 && (
           <Box sx={{ mt: 2 }}>
             <Typography variant="subtitle2" sx={{ mb: 1 }}>
@@ -163,7 +170,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
         <Button
           variant="contained"
           onClick={() => void handleImport()}
-          disabled={busy || spec.trim().length === 0}
+          disabled={busy || spec.trim().length === 0 || specKeyProblem !== null}
         >
           {busy ? 'Importing…' : 'Import'}
         </Button>

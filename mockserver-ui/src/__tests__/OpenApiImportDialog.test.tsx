@@ -268,3 +268,55 @@ describe('OpenApiImportDialog load problems', () => {
     expect(within(alert).getByText('3 more not shown; PUT /mockserver/openapi?includeLoadProblems=true returns every problem.')).toBeInTheDocument();
   });
 });
+
+describe('OpenApiImportDialog spec key', () => {
+  it('sends the spec key when one is set', async () => {
+    const user = userEvent.setup();
+    const calls = stubFetch(201, [{ id: 'openapi:key=petstore:listPets' }]);
+    render(<OpenApiImportDialog open onClose={() => {}} connectionParams={connectionParams} />);
+
+    await user.click(screen.getByLabelText('OpenAPI spec or URL'));
+    await user.paste('openapi: 3.0.0');
+    await user.type(screen.getByLabelText('Spec key (optional)'), 'petstore');
+    await user.click(screen.getByRole('button', { name: 'Import' }));
+
+    await waitFor(() => expect(calls.length).toBe(1));
+    const sent = JSON.parse(String(calls[0]?.init?.body)) as Array<Record<string, unknown>>;
+    expect(sent[0]?.specKey).toBe('petstore');
+  });
+
+  it('omits the spec key when it is left empty', async () => {
+    const user = userEvent.setup();
+    const calls = stubFetch(201, [{ id: 'openapi:pets:listPets' }]);
+    render(<OpenApiImportDialog open onClose={() => {}} connectionParams={connectionParams} />);
+
+    expect(screen.getByText("Name this import. Re-importing under the same key replaces the previous version's expectations.")).toBeInTheDocument();
+    await user.click(screen.getByLabelText('OpenAPI spec or URL'));
+    await user.paste('openapi: 3.0.0');
+    await user.click(screen.getByRole('button', { name: 'Import' }));
+
+    await waitFor(() => expect(calls.length).toBe(1));
+    const sent = JSON.parse(String(calls[0]?.init?.body)) as Array<Record<string, unknown>>;
+    expect(sent[0]).not.toHaveProperty('specKey');
+  });
+
+  it('shows the problem with an invalid key and does not import', async () => {
+    const user = userEvent.setup();
+    const calls = stubFetch(201, []);
+    render(<OpenApiImportDialog open onClose={() => {}} connectionParams={connectionParams} />);
+
+    await user.click(screen.getByLabelText('OpenAPI spec or URL'));
+    await user.paste('openapi: 3.0.0');
+    const keyInput = screen.getByLabelText('Spec key (optional)');
+    await user.type(keyInput, 'pet store');
+
+    expect(screen.getByText("A spec key can only contain letters, digits, '.', '_' and '-'.")).toBeInTheDocument();
+    expect(keyInput).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+    expect(calls).toHaveLength(0);
+
+    await user.clear(keyInput);
+    await user.type(keyInput, 'petstore');
+    expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled();
+  });
+});

@@ -222,6 +222,40 @@ describe('Import per-format endpoint calls', () => {
     });
   });
 
+  it('OpenAPI sends the spec key only when one is set', async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByLabelText('Import'));
+    expect(screen.queryByLabelText('Spec key (optional)')).not.toBeInTheDocument();
+    await user.click(getFormatRadio(/OpenAPI/));
+    await pasteInto(user, screen.getByLabelText('OpenAPI content'), 'openapi: 3.0.0');
+    await user.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(fetchCalls.some((c) => c.url.includes('/mockserver/openapi'))).toBe(true));
+    const unkeyed = JSON.parse(String(fetchCalls.find((c) => c.url.includes('/mockserver/openapi'))!.init?.body)) as Array<Record<string, unknown>>;
+    expect(unkeyed[0]).not.toHaveProperty('specKey');
+
+    fetchCalls.length = 0;
+    await user.type(screen.getByLabelText('Spec key (optional)'), 'petstore');
+    await pasteInto(user, screen.getByLabelText('OpenAPI content'), 'openapi: 3.0.0');
+    await user.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(fetchCalls.some((c) => c.url.includes('/mockserver/openapi'))).toBe(true));
+    const keyed = JSON.parse(String(fetchCalls.find((c) => c.url.includes('/mockserver/openapi'))!.init?.body)) as Array<Record<string, unknown>>;
+    expect(keyed[0]?.specKey).toBe('petstore');
+  });
+
+  it('OpenAPI with an invalid spec key shows the problem and cannot be imported', async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByLabelText('Import'));
+    await user.click(getFormatRadio(/OpenAPI/));
+    await pasteInto(user, screen.getByLabelText('OpenAPI content'), 'openapi: 3.0.0');
+    await user.type(screen.getByLabelText('Spec key (optional)'), '-petstore');
+
+    expect(screen.getByText('A spec key must start with a letter or digit.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+    expect(fetchCalls.some((c) => c.url.includes('/mockserver/openapi'))).toBe(false);
+  });
+
   it('OpenAPI lists the load problems of a spec that loaded until the format changes', async () => {
     stubFetch(201, {
       expectations: [{ id: 'openapi:pets:listPets' }],
