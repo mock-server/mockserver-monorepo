@@ -137,6 +137,12 @@ public class JsonNodeExampleSerializer extends JsonSerializer<Example> {
             } else {
                 jsonGenerator.writeString(obj.getValue());
             }
+        } else if (o instanceof NullExample) {
+            if (field != null) {
+                jsonGenerator.writeNullField(field);
+            } else {
+                jsonGenerator.writeNull();
+            }
         }
     }
 

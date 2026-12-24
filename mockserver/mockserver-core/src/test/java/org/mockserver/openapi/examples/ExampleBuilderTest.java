@@ -16,6 +16,8 @@
 
 package org.mockserver.openapi.examples;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import io.swagger.v3.oas.models.media.*;
 import org.junit.Test;
 import org.mockserver.openapi.examples.models.*;
@@ -24,6 +26,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -37,8 +40,9 @@ import static org.mockserver.openapi.examples.ExampleBuilder.*;
 /**
  * Deterministic (flag-off) coverage of {@link ExampleBuilder} default example generation.
  *
- * <p>Every test runs with {@code generateRealisticExampleValues} OFF (the default), so no
- * global configuration state is mutated and this test belongs in the parallel phase.
+ * <p>Every test leaves {@code generateRealisticExampleValues} OFF (the default); the few realistic
+ * cases ask for it per run through {@link GenerationOptions}, so no global configuration state is
+ * mutated and this test belongs in the parallel phase.
  *
  * <p>Locks in the correct default value for each primitive, format, container, composition and
  * OAS-3.1 form so regressions (e.g. a no-format {@code default}/{@code enum} being discarded, or
@@ -567,6 +571,188 @@ public class ExampleBuilderTest {
         // only an enum gives a plain Schema an example; a bare type string or an items-less array does not
         assertThat(build(new Schema<>().type("string")), is(nullValue()));
         assertThat(build(new Schema<>().type("array")), is(nullValue()));
+    }
+
+    // --- a typed enum gives one of its members, in the schema's type ---
+
+    private static final ObjectMapper EXAMPLE_JSON = new ObjectMapper().registerModule(new SimpleModule().addSerializer(new JsonNodeExampleSerializer()));
+
+    private static String json(Example example) throws Exception {
+        return EXAMPLE_JSON.writeValueAsString(example);
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static <T extends Schema> T withEnum(T schema, Object... members) {
+        schema.setEnum(Arrays.asList(members));
+        return schema;
+    }
+
+    private static Example buildRealistic(Schema<?> schema, long seed) {
+        return fromSchema(schema, NO_DEFINITIONS, new GenerationOptions(seed, null, Boolean.TRUE));
+    }
+
+    @Test
+    public void shouldGenerateMemberOfBooleanEnum() {
+        assertThat(((BooleanExample) build(withEnum(new BooleanSchema(), false))).getValue(), is(false));
+        assertThat(((BooleanExample) build(withEnum(new BooleanSchema(), null, false))).getValue(), is(false));
+        for (long seed = 0; seed < 10; seed++) {
+            assertThat(((BooleanExample) buildRealistic(withEnum(new BooleanSchema(), false), seed)).getValue(), is(false));
+        }
+    }
+
+    @Test
+    public void shouldGenerateMemberOfArrayEnum() throws Exception {
+        ArraySchema array = withEnum(new ArraySchema().items(new IntegerSchema()), new ObjectMapper().readTree("[1,2]"));
+        assertThat(json(build(array)), is("[1,2]"));
+        assertThat(json(buildRealistic(array, 42L)), is("[1,2]"));
+    }
+
+    @Test
+    public void shouldGenerateMemberOfObjectEnum() throws Exception {
+        ObjectSchema withProperties = withEnum(new ObjectSchema(), new ObjectMapper().readTree("{\"a\":\"x\",\"b\":2}"));
+        withProperties.addProperty("a", new StringSchema());
+        assertThat(json(build(withProperties)), is("{\"a\":\"x\",\"b\":2}"));
+        assertThat(json(buildRealistic(withProperties, 42L)), is("{\"a\":\"x\",\"b\":2}"));
+
+        assertThat(json(build(withEnum(new ObjectSchema(), new ObjectMapper().readTree("{\"k\":1}")))), is("{\"k\":1}"));
+    }
+
+    @Test
+    public void shouldNotAddAdditionalPropertiesToObjectEnumMember() throws Exception {
+        ObjectSchema map = withEnum(new ObjectSchema(), new ObjectMapper().readTree("{\"k\":1}"));
+        map.setAdditionalProperties(new IntegerSchema());
+        assertThat(json(build(map)), is("{\"k\":1}"));
+        MapSchema mapSchema = withEnum(new MapSchema(), new ObjectMapper().readTree("{\"k\":1}"));
+        mapSchema.setAdditionalProperties(new IntegerSchema());
+        assertThat(json(build(mapSchema)), is("{\"k\":1}"));
+    }
+
+    @Test
+    public void shouldGenerateMemberOfByteEnumAsText() {
+        // the parser holds a format: byte enum member as the bytes its base64 text decodes to
+        ByteArraySchema bytes = withEnum(new ByteArraySchema(), (Object) "hello".getBytes(StandardCharsets.UTF_8));
+        assertThat(((StringExample) build(bytes)).getValue(), is("aGVsbG8="));
+        assertThat(((StringExample) buildRealistic(bytes, 42L)).getValue(), is("aGVsbG8="));
+    }
+
+    @Test
+    public void shouldKeepSecondsOfDateTimeEnumMember() {
+        DateTimeSchema dateTime = withEnum(new DateTimeSchema(), OffsetDateTime.parse("2020-01-01T00:00:00Z"));
+        assertThat(((StringExample) build(dateTime)).getValue(), is("2020-01-01T00:00:00Z"));
+        DateTimeSchema withFraction = withEnum(new DateTimeSchema(), OffsetDateTime.parse("2020-01-01T10:20:30.500+01:00"));
+        assertThat(((StringExample) build(withFraction)).getValue(), is("2020-01-01T10:20:30.500+01:00"));
+    }
+
+    @Test
+    public void shouldGenerateIntegerEnumMemberOutsideIntRange() throws Exception {
+        assertThat(json(build(withEnum(new IntegerSchema(), 3000000000L))), is("3000000000"));
+        assertThat(json(build(withEnum(new IntegerSchema().format("int32"), 3000000000L))), is("3000000000"));
+        assertThat(json(build(withEnum(new IntegerSchema().format("int64"), 3000000000L))), is("3000000000"));
+    }
+
+    @Test
+    public void shouldGenerateFloatEnumMemberThatAFloatCannotHold() throws Exception {
+        assertThat(json(build(withEnum(new NumberSchema().format("float"), new BigDecimal("16777217")))), is("16777217"));
+    }
+
+    @Test
+    public void shouldGenerateEnumMemberForFormatWithNoGenerator() throws Exception {
+        assertThat(json(build(withEnum(new IntegerSchema().format("int16"), 5))), is("5"));
+        assertThat(json(build(withEnum(new NumberSchema().format("decimal"), new BigDecimal("2.5")))), is("2.5"));
+    }
+
+    @Test
+    public void shouldGenerateNoExampleForTypedEnumOfOnlyNull() throws Exception {
+        assertThat(build(withEnum(new StringSchema(), (Object) null)), is(nullValue()));
+        assertThat(build(withEnum(new BooleanSchema(), (Object) null)), is(nullValue()));
+        assertThat(buildRealistic(withEnum(new StringSchema(), (Object) null), 42L), is(nullValue()));
+        ObjectSchema parent = new ObjectSchema();
+        parent.addProperty("onlyNull", withEnum(new IntegerSchema(), (Object) null));
+        parent.addProperty("name", new StringSchema());
+        ObjectExample example = (ObjectExample) build(parent);
+        assertThat(example.get("onlyNull"), is(nullValue()));
+        assertThat(json(example), is("{\"name\":\"some_string_value\"}"));
+    }
+
+    @Test
+    public void shouldKeepGeneratedValueThatIsAlreadyAnEnumMember() throws Exception {
+        // unchanged from before: a value already in the enum is not replaced by the first member
+        assertThat(((BooleanExample) build(withEnum(new BooleanSchema(), false, true))).getValue(), is(true));
+        Example doubleExample = build(withEnum(new NumberSchema().format("double"), new BigDecimal("1")));
+        assertThat(doubleExample, is(instanceOf(DoubleExample.class)));
+        assertThat(json(doubleExample), is("1.0"));
+        Example floatExample = build(withEnum(new NumberSchema().format("float"), new BigDecimal("0.1")));
+        assertThat(floatExample, is(instanceOf(FloatExample.class)));
+        assertThat(json(floatExample), is("0.1"));
+        StringSchema withDefault = withEnum(new StringSchema(), "a", "b");
+        withDefault.setDefault("b");
+        assertThat(((StringExample) build(withDefault)).getValue(), is("b"));
+    }
+
+    @Test
+    public void shouldDrawTheSameRealisticValuesAfterAnEnumAsWithoutIt() throws Exception {
+        // the enum property still consumes its random draw, so the values after it do not move
+        ObjectSchema withEnum = new ObjectSchema();
+        withEnum.addProperty("flag", withEnum(new BooleanSchema(), false));
+        withEnum.addProperty("pair", withEnum(new ArraySchema().items(new IntegerSchema()), new ObjectMapper().readTree("[1,2]")));
+        ObjectSchema counts = withEnum(new ObjectSchema(), new ObjectMapper().readTree("{\"k\":\"v\"}"));
+        counts.setAdditionalProperties(new StringSchema());
+        withEnum.addProperty("counts", counts);
+        ObjectSchema never = withEnum(new ObjectSchema(), (Object) null);
+        never.setAdditionalProperties(new StringSchema());
+        withEnum.addProperty("never", never);
+        withEnum.addProperty("fixed", new StringSchema()._const("c"));
+        withEnum.addProperty("name", new StringSchema());
+        ObjectSchema withoutEnum = new ObjectSchema();
+        withoutEnum.addProperty("flag", new BooleanSchema());
+        withoutEnum.addProperty("pair", new ArraySchema().items(new IntegerSchema()));
+        withoutEnum.addProperty("counts", new ObjectSchema().additionalProperties(new StringSchema()));
+        withoutEnum.addProperty("never", new ObjectSchema().additionalProperties(new StringSchema()));
+        withoutEnum.addProperty("fixed", new StringSchema());
+        withoutEnum.addProperty("name", new StringSchema());
+
+        ObjectExample enumExample = (ObjectExample) buildRealistic(withEnum, 7L);
+        ObjectExample plainExample = (ObjectExample) buildRealistic(withoutEnum, 7L);
+
+        assertThat(json(enumExample), startsWith("{\"flag\":false,\"pair\":[1,2],\"counts\":{\"k\":\"v\"},\"fixed\":\"c\","));
+        assertThat(((StringExample) enumExample.get("name")).getValue(), is(((StringExample) plainExample.get("name")).getValue()));
+    }
+
+    @Test
+    public void shouldKeepNestedNullOfEnumMember() throws Exception {
+        ObjectSchema typed = withEnum(new ObjectSchema(), new ObjectMapper().readTree("{\"a\":null,\"b\":[null,1]}"));
+        assertThat(json(build(typed)), is("{\"a\":null,\"b\":[null,1]}"));
+        ArraySchema array = withEnum(new ArraySchema().items(new StringSchema()), new ObjectMapper().readTree("[null,\"x\"]"));
+        assertThat(json(build(array)), is("[null,\"x\"]"));
+        assertThat(json(build(untypedEnum(null, new ObjectMapper().readTree("{\"a\":null}")))), is("{\"a\":null}"));
+    }
+
+    @Test
+    public void shouldKeepNestedNullOfAuthorExample() throws Exception {
+        ObjectSchema schema = new ObjectSchema();
+        schema.addProperty("a", new StringSchema());
+        schema.setExample(new ObjectMapper().readTree("{\"a\":null,\"b\":[null,1]}"));
+        Example example = build(schema);
+        assertThat(json(example), is("{\"a\":null,\"b\":[null,1]}"));
+        // XML has no null, so the element keeps the text it had before
+        assertThat(new XmlExampleSerializer().serialize(example), containsString("<a>null</a>"));
+    }
+
+    @Test
+    public void shouldGenerateConstValue() throws Exception {
+        assertThat(json(build(new StringSchema()._const("fixed"))), is("\"fixed\""));
+        assertThat(json(build(new BooleanSchema()._const(false))), is("false"));
+        assertThat(json(buildRealistic(new BooleanSchema()._const(false), 42L)), is("false"));
+        assertThat(json(build(new IntegerSchema()._const(7))), is("7"));
+        ObjectSchema object = new ObjectSchema();
+        object.addProperty("a", new StringSchema());
+        object.setConst(new ObjectMapper().readTree("{\"a\":\"x\"}"));
+        assertThat(json(build(object)), is("{\"a\":\"x\"}"));
+        // OpenAPI 3.1 parses a const into a JsonSchema with a type set
+        JsonSchema jsonSchema = new JsonSchema();
+        jsonSchema.setTypes(new java.util.LinkedHashSet<>(List.of("integer")));
+        jsonSchema.setConst(5);
+        assertThat(json(build(jsonSchema)), is("5"));
     }
 
     // --- $ref to a model that yields no example ---

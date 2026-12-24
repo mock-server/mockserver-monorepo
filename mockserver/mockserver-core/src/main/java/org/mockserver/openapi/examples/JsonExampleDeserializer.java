@@ -76,6 +76,8 @@ public class JsonExampleDeserializer extends JsonDeserializer<Example> {
             return new LongExample(node.longValue());
         } else if (node instanceof BooleanNode) {
             return new BooleanExample(node.booleanValue());
+        } else if (node.isNull()) {
+            return new NullExample();
         } else {
             return new StringExample(node.asText());
         }

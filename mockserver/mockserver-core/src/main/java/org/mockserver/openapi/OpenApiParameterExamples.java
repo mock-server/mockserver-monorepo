@@ -1,5 +1,6 @@
 package org.mockserver.openapi;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
@@ -18,6 +19,8 @@ import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
 
+import java.util.Objects;
+
 import static org.slf4j.event.Level.WARN;
 
 /**
@@ -28,8 +31,9 @@ import static org.slf4j.event.Level.WARN;
  * <ol>
  *     <li>the parameter's explicit {@code example};</li>
  *     <li>the first entry in the parameter's {@code examples} map;</li>
+ *     <li>the schema's OpenAPI 3.1 {@code const};</li>
  *     <li>the schema's {@code default};</li>
- *     <li>the first {@code enum} value;</li>
+ *     <li>the first non-null {@code enum} value, or no value when every member is {@code null};</li>
  *     <li>a value generated from the schema via {@link ExampleBuilder#fromSchema};</li>
  *     <li>for required parameters only, the literal {@code "example"} so the request is well-formed.</li>
  * </ol>
@@ -82,13 +86,18 @@ public final class OpenApiParameterExamples {
         // 3. generate from schema
         if (param.getSchema() != null) {
             Schema schema = param.getSchema();
+            // OpenAPI 3.1 const: the only value the schema allows
+            if (schema.getConst() != null) {
+                return GenerationOptions.keep(generationOptions, parameterText(schema, schema.getConst()));
+            }
             // schema default
             if (schema.getDefault() != null) {
-                return GenerationOptions.keep(generationOptions, String.valueOf(schema.getDefault()));
+                return GenerationOptions.keep(generationOptions, parameterText(schema, schema.getDefault()));
             }
-            // schema enum
+            // schema enum: its first non-null member; a parameter whose members are all null is left out
             if (schema.getEnum() != null && !schema.getEnum().isEmpty()) {
-                return GenerationOptions.keep(generationOptions, String.valueOf(schema.getEnum().get(0)));
+                Object member = schema.getEnum().stream().filter(Objects::nonNull).findFirst().orElse(null);
+                return member != null ? GenerationOptions.keep(generationOptions, parameterText(schema, member)) : null;
             }
             // generate from type; an example over its own limit is left unset, as elsewhere
             try {
@@ -202,6 +211,18 @@ public final class OpenApiParameterExamples {
             }
         }
         return request;
+    }
+
+    /**
+     * @return a default or enum member as the text it was written as: a date, date-time or byte string
+     * as its text, an object or array as JSON
+     */
+    private static String parameterText(Schema<?> schema, Object value) {
+        if (value instanceof String || value instanceof Number || value instanceof Boolean) {
+            return String.valueOf(value);
+        }
+        JsonNode node = ExampleBuilder.enumMemberNode(schema, value);
+        return node.isTextual() ? node.textValue() : node.toString();
     }
 
     @SuppressWarnings("rawtypes")

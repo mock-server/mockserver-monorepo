@@ -119,6 +119,34 @@ public class JsonSchemaResponseSynthesizerTest {
     }
 
     @Test
+    public void shouldGenerateAMemberOfEachTypedEnum() throws Exception {
+        String schema = "{\"type\":\"object\",\"properties\":{"
+            + "\"flag\":{\"type\":\"boolean\",\"enum\":[false]},"
+            + "\"pair\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"enum\":[[1,2]]},"
+            + "\"shape\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}},\"enum\":[{\"a\":\"x\",\"b\":2}]},"
+            + "\"token\":{\"type\":\"string\",\"format\":\"byte\",\"enum\":[\"aGVsbG8=\"]},"
+            + "\"at\":{\"type\":\"string\",\"format\":\"date-time\",\"enum\":[\"2020-01-01T00:00:00Z\"]},"
+            + "\"big\":{\"type\":\"integer\",\"enum\":[3000000000]},"
+            + "\"onlyNull\":{\"type\":\"string\",\"enum\":[null]}"
+            + "}}";
+
+        assertThat(MAPPER.readTree(synthesizer.synthesizeResponse(schema)).toString(),
+            is("{\"flag\":false,\"pair\":[1,2],\"shape\":{\"a\":\"x\",\"b\":2},\"token\":\"aGVsbG8=\",\"at\":\"2020-01-01T00:00:00Z\",\"big\":3000000000}"));
+        assertThat(MAPPER.readTree(synthesizer.synthesizeResponse(schema, SEEDED)).toString(),
+            is("{\"flag\":false,\"pair\":[1,2],\"shape\":{\"a\":\"x\",\"b\":2},\"token\":\"aGVsbG8=\",\"at\":\"2020-01-01T00:00:00Z\",\"big\":3000000000}"));
+    }
+
+    @Test
+    public void shouldKeepNestedNullOfEnumMember() throws Exception {
+        String schema = "{\"type\":\"object\",\"properties\":{"
+            + "\"typed\":{\"type\":\"object\",\"enum\":[{\"a\":null}]},"
+            + "\"untyped\":{\"enum\":[{\"a\":null,\"b\":[null]}]}"
+            + "}}";
+
+        assertThat(MAPPER.readTree(synthesizer.synthesizeResponse(schema)).toString(), is("{\"typed\":{\"a\":null},\"untyped\":{\"a\":null,\"b\":[null]}}"));
+    }
+
+    @Test
     public void shouldReturnNullForBlankSchema() {
         assertThat(synthesizer.synthesizeResponse("   "), is(nullValue()));
         assertThat(synthesizer.synthesizeResponse(null), is(nullValue()));

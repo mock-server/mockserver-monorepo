@@ -1,5 +1,6 @@
 package org.mockserver.openapi;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import org.junit.Test;
@@ -11,6 +12,7 @@ import org.mockserver.model.AfterAction;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.OpenAPIDefinition;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -1732,6 +1734,140 @@ public class OpenAPIConverterTest {
             new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
             is("{\"seven\":7,\"flag\":false,\"nullFirst\":\"z\",\"shape\":{\"k\":1},\"withDefault\":2}")
         );
+    }
+
+    private static String typedEnumSpec(String version) {
+        return "openapi: " + version + "\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /a/{p}:\n"
+            + "    get:\n"
+            + "      operationId: a\n"
+            + "      parameters:\n"
+            + "        - {name: p, in: path, required: true, schema: {type: string, nullable: true, enum: [null, pv]}}\n"
+            + "        - {name: mode, in: query, schema: {type: string, nullable: true, enum: [null, z]}}\n"
+            + "        - {name: day, in: query, schema: {type: string, format: date, enum: ['2020-01-02']}}\n"
+            + "        - {name: token, in: header, schema: {type: string, format: byte, enum: [aGVsbG8=]}}\n"
+            + "        - {name: never, in: query, schema: {type: string, nullable: true, enum: [null]}}\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          headers:\n"
+            + "            X-Flag: {schema: {type: boolean, enum: [false]}}\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  flag: {type: boolean, enum: [false]}\n"
+            + "                  nullableFlag: {type: boolean, nullable: true, enum: [null, false]}\n"
+            + "                  pair: {type: array, items: {type: integer}, enum: [[1, 2]]}\n"
+            + "                  shape: {type: object, properties: {a: {type: string}}, enum: [{a: x, b: 2}]}\n"
+            + "                  bare: {type: object, enum: [{k: 1}]}\n"
+            + "                  counts: {type: object, additionalProperties: {type: integer}, enum: [{k: 1}]}\n"
+            + "                  token: {type: string, format: byte, enum: [aGVsbG8=]}\n"
+            + "                  at: {type: string, format: date-time, enum: ['2020-01-01T00:00:00Z']}\n"
+            + "                  big: {type: integer, enum: [3000000000]}\n"
+            + "                  big32: {type: integer, format: int32, enum: [3000000000]}\n"
+            + "                  ratio: {type: number, format: float, enum: [16777217]}\n"
+            + "                  small: {type: integer, format: int16, enum: [5]}\n"
+            + "                  onlyNull: {type: string, nullable: true, enum: [null]}\n"
+            + "                  either: {type: boolean, enum: [true, false]}\n"
+            + "                  whole: {type: number, format: double, enum: [1]}\n"
+            + "                  name: {type: string}\n";
+    }
+
+    private static final String TYPED_ENUM_BODY = "{\"flag\":false,\"nullableFlag\":false,\"pair\":[1,2],\"shape\":{\"a\":\"x\",\"b\":2},\"bare\":{\"k\":1},"
+        + "\"counts\":{\"k\":1},\"token\":\"aGVsbG8=\",\"at\":\"2020-01-01T00:00:00Z\",\"big\":3000000000,\"big32\":3000000000,\"ratio\":16777217,"
+        + "\"small\":5,\"either\":true,\"whole\":1.0,\"name\":\"some_string_value\"}";
+
+    @Test
+    public void shouldGenerateAMemberOfEachTypedEnumInOpenAPI30() throws Exception {
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(typedEnumSpec("3.0.0"), null);
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(typedEnumSpec("3.0.0")).get("a");
+
+        // then
+        assertThat(expectations.size(), is(1));
+        assertThat(new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(), is(TYPED_ENUM_BODY));
+        assertThat(expectations.get(0).getHttpResponse().getFirstHeader("X-Flag"), is("false"));
+        assertThat(exampleRequest.getPath().getValue(), is("/a/pv"));
+        assertThat(exampleRequest.getFirstQueryStringParameter("mode"), is("z"));
+        assertThat(exampleRequest.getFirstQueryStringParameter("day"), is("2020-01-02"));
+        assertThat(exampleRequest.getFirstHeader("token"), is("aGVsbG8="));
+        assertThat(exampleRequest.getQueryStringParameterList().stream().noneMatch(parameter -> "never".equals(parameter.getName().getValue())), is(true));
+    }
+
+    @Test
+    public void shouldGenerateAMemberOfEachTypedEnumInOpenAPI31() throws Exception {
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(typedEnumSpec("3.1.0"), null);
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(typedEnumSpec("3.1.0")).get("a");
+
+        // then - 3.1 keeps each member as written, so the numbers are not converted to the declared format
+        assertThat(expectations.size(), is(1));
+        assertThat(expectations.get(0).getHttpResponse().getFirstHeader("X-Flag"), is("false"));
+        assertThat(exampleRequest.getPath().getValue(), is("/a/pv"));
+        assertThat(
+            new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is(TYPED_ENUM_BODY.replace("\"either\":true,\"whole\":1.0", "\"either\":true,\"whole\":1"))
+        );
+        assertThat(exampleRequest.getFirstQueryStringParameter("mode"), is("z"));
+        assertThat(exampleRequest.getQueryStringParameterList().stream().noneMatch(parameter -> "never".equals(parameter.getName().getValue())), is(true));
+    }
+
+    @Test
+    public void shouldGenerateTheConstValueInOpenAPI31() throws Exception {
+        // given
+        String spec = "openapi: 3.1.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /c:\n"
+            + "    get:\n"
+            + "      operationId: c\n"
+            + "      parameters:\n"
+            + "        - {name: kind, in: query, schema: {type: string, const: fixed}}\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  kind: {type: string, const: fixed}\n"
+            + "                  flag: {type: boolean, const: false}\n"
+            + "                  shape: {type: object, properties: {a: {type: string}}, const: {a: x, n: null}}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(spec).get("c");
+
+        // then
+        assertThat(new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"kind\":\"fixed\",\"flag\":false,\"shape\":{\"a\":\"x\",\"n\":null}}"));
+        assertThat(exampleRequest.getFirstQueryStringParameter("kind"), is("fixed"));
+    }
+
+    @Test
+    public void shouldGenerateAMemberOfEachTypedEnumWithRealisticValues() throws Exception {
+        // given
+        Map<String, Object> operations = new HashMap<>();
+        operations.put("a", null);
+        operations.put("__generationOptions__", ImmutableMap.of("realisticValues", true, "seed", 7));
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(typedEnumSpec("3.0.0"), operations);
+
+        // then
+        JsonNode body = new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString());
+        assertThat(body.get("flag").toString(), is("false"));
+        assertThat(body.get("nullableFlag").toString(), is("false"));
+        assertThat(body.get("pair").toString(), is("[1,2]"));
+        assertThat(body.get("shape").toString(), is("{\"a\":\"x\",\"b\":2}"));
+        assertThat(body.get("counts").toString(), is("{\"k\":1}"));
+        assertThat(body.get("token").toString(), is("\"aGVsbG8=\""));
+        assertThat(body.has("onlyNull"), is(false));
     }
 
 }

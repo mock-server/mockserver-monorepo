@@ -17,7 +17,9 @@
 package org.mockserver.openapi.examples;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.BinaryNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.util.Json;
 import io.swagger.v3.oas.models.media.*;
 import org.apache.commons.lang3.StringUtils;
@@ -31,7 +33,7 @@ import org.slf4j.event.Level;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.time.OffsetDateTime;
@@ -419,7 +421,7 @@ public class ExampleBuilder {
             } else {
                 OffsetDateTime firstEnum = firstNonNull(dateTimeSchema.getEnum());
                 if (firstEnum != null) {
-                    output = new StringExample(firstEnum.toString());
+                    output = new StringExample(dateTimeText(firstEnum));
                 } else {
                     output = new StringExample(generator != null ? generator.dateTimeString() : SAMPLE_DATETIME_PROPERTY_VALUE);
                 }
@@ -578,7 +580,7 @@ public class ExampleBuilder {
             // an enum declared without a type is a plain Schema (any type the parser infers from the
             // values is not reliable), so the example is an enum member keeping that member's JSON type
             Object value = example != null ? example : property.getDefault() != null ? property.getDefault() : firstNonNull(property.getEnum());
-            output = enumMemberExample(value, example == null || chargeAuthorExample ? budget : null);
+            output = enumMemberExample(enumMemberNode(property, value), example == null || chargeAuthorExample ? budget : null);
         } else if (property.getProperties() != null) {
             if (example != null) {
                 try {
@@ -650,6 +652,14 @@ public class ExampleBuilder {
             }
         } else if (property.getAdditionalProperties() instanceof Boolean && output == null) {
             output = new ObjectExample();
+        }
+        // after additionalProperties, so the values drawn for them still are; a const is a one-member enum
+        if (example == null && property.get$ref() == null) {
+            if (property.getConst() != null) {
+                output = typedEnumExample(property, Collections.singletonList(property.getConst()), null, output, budget);
+            } else if (property.getEnum() != null && !property.getEnum().isEmpty()) {
+                output = typedEnumExample(property, property.getEnum(), property.getDefault(), output, budget);
+            }
         }
         if (output != null) {
             if (attribute != null) {
@@ -1062,11 +1072,146 @@ public class ExampleBuilder {
     }
 
     /**
+     * Gives the example of a schema with an {@code enum} or {@code const} (and no author example) a
+     * value it allows: {@code generated} when it is a member or {@code defaultValue}, otherwise the
+     * default or the first non-null member. Members that are all {@code null}, with no default, give
+     * no example. {@code generated} is still built first so realistic values drawn after it do not move.
+     */
+    private static Example typedEnumExample(Schema<?> property, List<?> members, Object defaultValue, Example generated, GenerationBudget budget) {
+        Object chosen = defaultValue != null ? defaultValue : firstNonNull(members);
+        if (chosen == null) {
+            return null;
+        }
+        JsonNode generatedNode = generated != null ? exampleNode(generated) : null;
+        if (generatedNode != null) {
+            if (sameJsonValue(generatedNode, enumMemberNode(property, defaultValue))) {
+                return generated;
+            }
+            for (Object member : members) {
+                if (sameJsonValue(generatedNode, enumMemberNode(property, member))) {
+                    return generated;
+                }
+            }
+        }
+        return enumMemberExample(enumMemberNode(property, chosen), budget);
+    }
+
+    /**
+     * @return the JSON value of an enum member or default of {@code schema} as written, from the form
+     * a typed OpenAPI 3.0 schema holds it in: a date as a {@link Date}, a date-time as an
+     * {@link OffsetDateTime}, a {@code format: byte} string as the bytes its base64 decodes to and a
+     * {@code format: binary} string as the bytes of its text; {@code null} for {@code null}
+     */
+    public static JsonNode enumMemberNode(Schema<?> schema, Object member) {
+        if (member == null || member instanceof JsonNode) {
+            return (JsonNode) member;
+        } else if (member instanceof String text) {
+            return JsonNodeFactory.instance.textNode(text);
+        } else if (member instanceof Date date) {
+            DateFormat format = new SimpleDateFormat("yyyy-MM-dd");
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return JsonNodeFactory.instance.textNode(format.format(date));
+        } else if (member instanceof OffsetDateTime dateTime) {
+            return JsonNodeFactory.instance.textNode(dateTimeText(dateTime));
+        } else if (member instanceof byte[] bytes) {
+            // the parser base64-decodes a byte member; a binary member is converted with String.getBytes()
+            return JsonNodeFactory.instance.textNode(schema instanceof ByteArraySchema ? Base64.getEncoder().encodeToString(bytes) : new String(bytes, Charset.defaultCharset()));
+        } else if (member instanceof UUID uuid) {
+            return JsonNodeFactory.instance.textNode(uuid.toString());
+        }
+        return Json.mapper().valueToTree(member);
+    }
+
+    /**
+     * @return {@link OffsetDateTime#toString()} with the seconds always present, as RFC 3339 requires;
+     * {@code toString()} drops them when they and the fraction are zero
+     */
+    private static String dateTimeText(OffsetDateTime dateTime) {
+        String time = dateTime.toLocalTime().toString();
+        return dateTime.toLocalDate() + "T" + (time.length() == 5 ? time + ":00" : time) + dateTime.getOffset().getId();
+    }
+
+    private static JsonNode exampleNode(Example example) {
+        JsonNodeFactory nodes = JsonNodeFactory.instance;
+        if (example instanceof ObjectExample objectExample) {
+            ObjectNode node = nodes.objectNode();
+            for (String key : objectExample.keySet()) {
+                JsonNode valueNode = objectExample.get(key) instanceof Example value ? exampleNode(value) : null;
+                if (valueNode != null) {
+                    node.set(key, valueNode);
+                }
+            }
+            return node;
+        } else if (example instanceof ArrayExample arrayExample) {
+            ArrayNode node = nodes.arrayNode();
+            for (Example item : arrayExample.getItems()) {
+                JsonNode itemNode = exampleNode(item);
+                if (itemNode != null) {
+                    node.add(itemNode);
+                }
+            }
+            return node;
+        } else if (example instanceof StringExample stringExample) {
+            return stringExample.getValue() != null ? nodes.textNode(stringExample.getValue()) : null;
+        } else if (example instanceof BooleanExample booleanExample) {
+            return nodes.booleanNode(booleanExample.getValue());
+        } else if (example instanceof IntegerExample integerExample) {
+            return nodes.numberNode(integerExample.getValue());
+        } else if (example instanceof LongExample longExample) {
+            return nodes.numberNode(longExample.getValue());
+        } else if (example instanceof BigIntegerExample bigIntegerExample) {
+            return nodes.numberNode(bigIntegerExample.getValue());
+        } else if (example instanceof DecimalExample decimalExample) {
+            return nodes.numberNode(decimalExample.getValue());
+        } else if (example instanceof DoubleExample doubleExample) {
+            return nodes.numberNode(doubleExample.getValue());
+        } else if (example instanceof FloatExample floatExample) {
+            return nodes.numberNode(floatExample.getValue());
+        } else if (example instanceof NullExample) {
+            return nodes.nullNode();
+        }
+        return null;
+    }
+
+    /**
+     * Equality as JSON Schema's {@code enum} applies it: numbers are equal by value, so 1.0 equals 1,
+     * and a float or double is compared as it is written, not by its binary value
+     */
+    private static boolean sameJsonValue(JsonNode generated, JsonNode member) {
+        return member != null && generated.equals((left, right) -> {
+            if (left.equals(right)) {
+                return 0;
+            }
+            if (left.isNumber() && right.isNumber()) {
+                BigDecimal leftValue = writtenDecimal(left);
+                BigDecimal rightValue = writtenDecimal(right);
+                return leftValue != null && rightValue != null && leftValue.compareTo(rightValue) == 0 ? 0 : 1;
+            }
+            return 1;
+        }, member);
+    }
+
+    private static BigDecimal writtenDecimal(JsonNode number) {
+        try {
+            if (number.isFloat()) {
+                return new BigDecimal(Float.toString(number.floatValue()));
+            } else if (number.isDouble()) {
+                return new BigDecimal(Double.toString(number.doubleValue()));
+            }
+            return number.decimalValue();
+        } catch (NumberFormatException notFinite) {
+            return null;
+        }
+    }
+
+    /**
      * @param budget charged for the JSON of an object or array member when not {@code null}
      * @return an example with the member's own JSON type, or {@code null} for a JSON {@code null}
      */
-    private static Example enumMemberExample(Object member, GenerationBudget budget) {
-        JsonNode node = member instanceof JsonNode jsonNode ? jsonNode : Json.mapper().valueToTree(member);
+    private static Example enumMemberExample(JsonNode node, GenerationBudget budget) {
+        if (node == null) {
+            return null;
+        }
         if (node.isObject() || node.isArray()) {
             try {
                 String json = authorExampleJson(node, budget);
@@ -1085,9 +1230,6 @@ public class ExampleBuilder {
             return new DecimalExample(node.decimalValue());
         } else if (node.isTextual()) {
             return new StringExample(node.textValue());
-        } else if (node.isBinary()) {
-            // a format: binary member is parsed to the bytes of the value as written
-            return new StringExample(new String(((BinaryNode) node).binaryValue(), StandardCharsets.UTF_8));
         }
         return null;
     }
@@ -1116,7 +1258,7 @@ public class ExampleBuilder {
             // the default or an enum member, never a generated value outside the enum (OpenAPI 3.1 also
             // infers a type for an enum declared without one); an enum of only null gives no example
             Object member = property.getDefault() != null ? property.getDefault() : firstNonNull(property.getEnum());
-            return member != null ? enumMemberExample(member, budget) : null;
+            return member != null ? enumMemberExample(enumMemberNode(property, member), budget) : null;
         }
         return switch (type) {
             case "string" -> {
