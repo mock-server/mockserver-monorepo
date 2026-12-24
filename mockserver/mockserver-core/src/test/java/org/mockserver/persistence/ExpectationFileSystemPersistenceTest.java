@@ -683,7 +683,7 @@ public class ExpectationFileSystemPersistenceTest {
             " { \"id\" : \"unbuildable\", \"httpRequest\" : { \"specUrlOrPayload\" : \"file:/does/not/exist/persistedWithUnbuildableEntry.json\", \"operationId\" : \"listPets\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
             " { \"id\" : \"good-two\", \"httpRequest\" : { \"path\" : \"/two\" }, \"httpResponse\" : { \"statusCode\" : 201 } }" +
             " ]";
-        File persisted = File.createTempFile("persistedWithUnbuildableEntry", ".json");
+        File persisted = Files.createTempFile("persistedWithUnbuildableEntry", ".json").toFile();
         persisted.deleteOnExit();
         Files.write(persisted.toPath(), oneUnbuildableOfThree.getBytes(StandardCharsets.UTF_8));
         Configuration configuration = configuration()
@@ -720,7 +720,7 @@ public class ExpectationFileSystemPersistenceTest {
             " { \"id\" : \"good-one\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
             " { \"id\" : \"unbuildable\", \"httpRequest\" : { \"specUrlOrPayload\" : \"file:/does/not/exist/persistedNotLoaded.json\", \"operationId\" : \"listPets\" }, \"httpResponse\" : { \"statusCode\" : 200 } }" +
             " ]";
-        File persisted = File.createTempFile("persistedNotLoaded", ".json");
+        File persisted = Files.createTempFile("persistedNotLoaded", ".json").toFile();
         persisted.deleteOnExit();
         Files.write(persisted.toPath(), oneUnbuildable.getBytes(StandardCharsets.UTF_8));
         Configuration configuration = configuration()
