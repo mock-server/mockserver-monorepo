@@ -2,6 +2,8 @@ package org.mockserver.load;
 
 import org.mockserver.model.ObjectWithJsonToString;
 
+import java.util.regex.Pattern;
+
 /**
  * Declarative cross-step capture / correlation rule for a {@link LoadStep}. After the step's
  * response returns, each capture extracts a value from that response and binds it to {@link #name}
@@ -42,6 +44,8 @@ public class LoadCapture extends ObjectWithJsonToString {
     private Source source;
     private String expression;
     private String defaultValue;
+    /** The {@code BODY_REGEX} expression, compiled; excluded from JSON, equality and hashing. */
+    private transient volatile Pattern compiledRegex;
 
     public static LoadCapture loadCapture() {
         return new LoadCapture();
@@ -72,6 +76,7 @@ public class LoadCapture extends ObjectWithJsonToString {
 
     public LoadCapture withSource(Source source) {
         this.source = source;
+        this.compiledRegex = null;
         return this;
     }
 
@@ -84,7 +89,26 @@ public class LoadCapture extends ObjectWithJsonToString {
 
     public LoadCapture withExpression(String expression) {
         this.expression = expression;
+        this.compiledRegex = null;
         return this;
+    }
+
+    /**
+     * The {@code BODY_REGEX} expression, compiled on first call and reused; validation calls this so a
+     * malformed regex is rejected when the scenario is loaded. Null for other sources or a blank expression.
+     *
+     * @throws java.util.regex.PatternSyntaxException if {@link #expression} is not a valid regex
+     */
+    public Pattern compiledRegex() {
+        if (source != Source.BODY_REGEX || expression == null || expression.trim().isEmpty()) {
+            return null;
+        }
+        Pattern pattern = compiledRegex;
+        if (pattern == null) {
+            pattern = Pattern.compile(expression);
+            compiledRegex = pattern;
+        }
+        return pattern;
     }
 
     /**

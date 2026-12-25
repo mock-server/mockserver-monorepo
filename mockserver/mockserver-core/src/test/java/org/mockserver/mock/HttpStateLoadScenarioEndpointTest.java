@@ -4,10 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.mockserver.authentication.AuthenticationHandler;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.action.http.LoadScenarioOrchestrator;
 import org.mockserver.model.HttpRequest;
@@ -15,6 +18,7 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.serialization.model.ConfigurationDTO;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -440,6 +444,112 @@ public class HttpStateLoadScenarioEndpointTest {
         JsonNode one = body(getOne("delayed"));
         assertThat(one.get("startDelayMillis").asLong(), is(2000L));
         assertThat(one.get("definition").get("startDelayMillis").asLong(), is(2000L));
+    }
+
+    // --- preloading from loadScenarioInitializationJsonPath ---
+
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    private final java.util.List<LogEntry> preloadLog = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private void rebuildHttpStateWithPreloadFile(String fileContent) throws Exception {
+        java.io.File file = temporaryFolder.newFile();
+        java.nio.file.Files.writeString(file.toPath(), fileContent);
+        Configuration configuration = configuration().loadGenerationEnabled(true).loadScenarioInitializationJsonPath(file.getAbsolutePath());
+        MockServerLogger capturing = new MockServerLogger(configuration, HttpStateLoadScenarioEndpointTest.class) {
+            @Override
+            public boolean isEnabledForInstance(org.slf4j.event.Level level) {
+                return level == org.slf4j.event.Level.WARN || super.isEnabledForInstance(level);
+            }
+
+            @Override
+            public void logEvent(LogEntry logEntry) {
+                preloadLog.add(logEntry);
+            }
+        };
+        if (httpState != null) {
+            httpState.stop();
+        }
+        httpState = new HttpState(configuration, capturing, new Scheduler(configuration, capturing, true));
+    }
+
+    private String stateOf(String name) throws Exception {
+        HttpResponse response = getOne(name);
+        return response.getStatusCode() == 200 ? body(response).get("state").asText() : "HTTP " + response.getStatusCode();
+    }
+
+    @Test
+    public void preloadsEveryScenarioInAnArrayAsLoaded() throws Exception {
+        rebuildHttpStateWithPreloadFile("[" + scenarioJson("preloaded-a") + "," + scenarioJson("preloaded-b") + "]");
+
+        assertThat(stateOf("preloaded-a"), is("LOADED"));
+        assertThat(stateOf("preloaded-b"), is("LOADED"));
+        assertThat(LoadScenarioOrchestrator.getInstance().isActive("preloaded-a"), is(false));
+    }
+
+    @Test
+    public void preloadsASingleScenarioObject() throws Exception {
+        rebuildHttpStateWithPreloadFile(scenarioJson("preloaded-object"));
+
+        assertThat(stateOf("preloaded-object"), is("LOADED"));
+    }
+
+    @Test
+    public void preloadSkipsAnInvalidEntryWithAWarningAndKeepsTheRest() throws Exception {
+        String noSteps = "{ \"name\": \"preloaded-invalid\", " +
+            "\"profile\": { \"stages\": [ { \"type\": \"VU\", \"vus\": 1, \"durationMillis\": 60000 } ] }, \"steps\": [] }";
+        String unparseable = "{ \"name\": \"preloaded-unparseable\", \"profile\": \"not-a-profile\" }";
+        rebuildHttpStateWithPreloadFile("[" + noSteps + "," + unparseable + "," + scenarioJson("preloaded-valid") + "]");
+
+        assertThat(stateOf("preloaded-valid"), is("LOADED"));
+        assertThat(stateOf("preloaded-invalid"), is("HTTP 404"));
+        assertThat(stateOf("preloaded-unparseable"), is("HTTP 404"));
+        java.util.List<String> warnings = preloadLog.stream()
+            .filter(entry -> entry.getLogLevel() == org.slf4j.event.Level.WARN)
+            .map(LogEntry::getMessageFormat)
+            .collect(java.util.stream.Collectors.toList());
+        assertThat(warnings, org.hamcrest.Matchers.hasItem(containsString("skipping invalid preloaded load scenario 'preloaded-invalid'")));
+        assertThat(warnings, org.hamcrest.Matchers.hasItem("exception while preloading a load scenario, skipping it"));
+    }
+
+    // --- caps set through the configuration DTO, as PUT /mockserver/configuration sets them ---
+
+    @Test
+    public void loadCapsSuppliedAsAConfigurationUpdateReachTheOrchestrator() throws Exception {
+        Configuration configuration = configuration().loadGenerationEnabled(true);
+        MockServerLogger logger = new MockServerLogger(configuration, HttpStateLoadScenarioEndpointTest.class);
+        httpState.stop();
+        httpState = new HttpState(configuration, logger, new Scheduler(configuration, logger, true));
+        java.util.concurrent.atomic.AtomicLong sent = new java.util.concurrent.atomic.AtomicLong();
+        LoadScenarioOrchestrator.getInstance().setSender(req -> {
+            sent.incrementAndGet();
+            return CompletableFuture.completedFuture(response().withStatusCode(200));
+        });
+
+        // when - the caps arrive as a PUT /mockserver/configuration body would carry them
+        ConfigurationDTO supplied = objectMapper.readValue(
+            "{ \"loadGenerationMaxRate\": 10, \"loadGenerationMaxRequestsPerSecond\": 5 }", ConfigurationDTO.class);
+        supplied.applyTo(configuration);
+        httpState.applyConfigurationUpdate(supplied);
+
+        // then - a RATE stage above the new rate cap is refused when loaded
+        String tooFast = "{ \"name\": \"too-fast\", " +
+            "\"profile\": { \"stages\": [ { \"type\": \"RATE\", \"rate\": 20, \"durationMillis\": 60000 } ] }, " +
+            "\"steps\": [ { \"request\": { \"path\": \"/x\" } } ] }";
+        HttpResponse refused = put(tooFast);
+        assertThat(refused.getStatusCode(), is(400));
+        assertThat(refused.getBodyAsString(), containsString("exceeding the maximum of 10.0"));
+
+        // and - a run is throttled by the new per-second cap long before the default of 500
+        put(scenarioJson("rps-capped"));
+        assertThat(start("{ \"name\": \"rps-capped\" }").getStatusCode(), is(200));
+        long deadline = System.currentTimeMillis() + 5_000L;
+        while (LoadScenarioOrchestrator.getInstance().statusFor("rps-capped").droppedIterations == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5);
+        }
+        assertThat(LoadScenarioOrchestrator.getInstance().statusFor("rps-capped").droppedIterations, org.hamcrest.Matchers.greaterThan(0L));
+        assertThat(sent.get(), org.hamcrest.Matchers.lessThan(500L));
     }
 
     // --- end-of-run report ---

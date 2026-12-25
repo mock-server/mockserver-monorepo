@@ -618,6 +618,93 @@ public class LoadMetricsTest {
         assertThat("run B series present", runIdPresentOnLoadRequests(runIdB), is(true));
     }
 
+    @Test
+    public void resetEvictsTheSeriesOfEveryRunItForgets() throws Exception {
+        enableMetrics(null);
+        LoadScenario scenario = new LoadScenario()
+            .withName("reset-load")
+            .withMaxRequests(3)
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(new LoadStep().withRequest(request().withPath("/api").withHeader("Host", "target")));
+        LoadScenario stillRunning = new LoadScenario()
+            .withName("reset-running")
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(new LoadStep().withRequest(request().withPath("/api").withHeader("Host", "target")));
+
+        // given - one run has completed and another is still active, and both have recorded series
+        RecordingSender senderA = new RecordingSender();
+        assertThat(orchestrator.start(scenario, senderA), is(nullValue()));
+        assertThat(awaitAtLeast(senderA, 3, 5_000L), is(true));
+        long deadline = System.currentTimeMillis() + 5_000L;
+        while (orchestrator.statusFor("reset-load").state != org.mockserver.load.LoadScenarioState.COMPLETED && System.currentTimeMillis() < deadline) {
+            orchestrator.tickNow();
+            Thread.sleep(5);
+        }
+        String completedRunId = orchestrator.statusFor("reset-load").runId;
+        AnswersOnlyFirstSender senderB = new AnswersOnlyFirstSender();
+        assertThat(orchestrator.start(stillRunning, senderB), is(nullValue()));
+        String activeRunId = orchestrator.statusFor("reset-running").runId;
+        assertThat(senderB.awaitSecondRequest(), is(true));
+        assertThat(runIdPresentOnLoadRequests(completedRunId), is(true));
+        assertThat(runIdPresentOnLoadRequests(activeRunId), is(true));
+
+        // when
+        orchestrator.reset();
+
+        // then - neither run's series survive the reset
+        assertThat("completed run series evicted by reset", runIdPresentOnLoadRequests(completedRunId), is(false));
+        assertThat("active run series evicted by reset", runIdPresentOnLoadRequests(activeRunId), is(false));
+
+        // and - running the same name again leaves only the new run's series
+        RecordingSender senderC = new RecordingSender();
+        assertThat(orchestrator.start(scenario, senderC), is(nullValue()));
+        String rerunId = orchestrator.statusFor("reset-load").runId;
+        assertThat(awaitAtLeast(senderC, 3, 5_000L), is(true));
+        Thread.sleep(100);
+        assertThat(runIdPresentOnLoadRequests(completedRunId), is(false));
+        assertThat(runIdPresentOnLoadRequests(rerunId), is(true));
+    }
+
+    @Test
+    public void aResetDuringRenderingDoesNotRecreateTheEvictedErrorSeries() throws Exception {
+        // the render reads velocityDisallowedText first: it blocks there until released, then rejects the template
+        java.util.concurrent.CountDownLatch rendering = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Configuration config = new Configuration() {
+            @Override
+            public String velocityDisallowedText() {
+                if (Thread.currentThread().getName().equals("test-load-metrics-scheduler") && rendering.getCount() > 0) {
+                    rendering.countDown();
+                    try {
+                        release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return "/blocked";
+            }
+        }.metricsEnabled(true);
+        new Metrics(config);
+        orchestrator.setConfiguration(config);
+        LoadScenario scenario = new LoadScenario()
+            .withName("reset-while-rendering")
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(new LoadStep().withRequest(request().withPath("/blocked/$iteration.index").withHeader("Host", "target")));
+
+        // given - the run's first step is part-way through rendering
+        assertThat(orchestrator.start(scenario, new RecordingSender()), is(nullValue()));
+        String runId = orchestrator.statusFor("reset-while-rendering").runId;
+        assertThat("the step started rendering", rendering.await(5, java.util.concurrent.TimeUnit.SECONDS), is(true));
+
+        // when - a reset evicts the run, then the render fails
+        orchestrator.reset();
+        release.countDown();
+        Thread.sleep(200);
+
+        // then - the late render error does not bring back a series for the evicted run
+        assertThat("no error series for the evicted run", runIdPresentOn("mock_server_load_errors", runId), is(false));
+    }
+
     /** Answers the first request and leaves every later one unanswered, so a run records one result and stays active. */
     private static final class AnswersOnlyFirstSender implements Function<org.mockserver.model.HttpRequest, CompletableFuture<org.mockserver.model.HttpResponse>> {
         final ConcurrentLinkedQueue<CompletableFuture<org.mockserver.model.HttpResponse>> unanswered = new ConcurrentLinkedQueue<>();
@@ -749,9 +836,13 @@ public class LoadMetricsTest {
 
     /** True if any {@code mock_server_load_requests} datapoint carries the given {@code run_id} label. */
     private static boolean runIdPresentOnLoadRequests(String runId) {
+        return runIdPresentOn("mock_server_load_requests", runId);
+    }
+
+    private static boolean runIdPresentOn(String metricName, String runId) {
         MetricSnapshots snapshots = PrometheusRegistry.defaultRegistry.scrape();
         for (MetricSnapshot snapshot : snapshots) {
-            if (snapshot.getMetadata().getName().equals("mock_server_load_requests")
+            if (snapshot.getMetadata().getName().equals(metricName)
                 && snapshot instanceof CounterSnapshot counterSnapshot) {
                 for (CounterSnapshot.CounterDataPointSnapshot dp : counterSnapshot.getDataPoints()) {
                     if (runId.equals(dp.getLabels().get("run_id"))) {

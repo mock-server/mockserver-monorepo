@@ -690,6 +690,73 @@ public class LoadScenarioOrchestratorTest {
     }
 
     @Test
+    public void validateRejectsAStartDelayLongerThanTheMaximumDuration() {
+        orchestrator.setConfiguration(org.mockserver.configuration.Configuration.configuration().loadGenerationMaxDurationMillis(60_000L));
+        LoadScenario scenario = new LoadScenario()
+            .withName("long-wait")
+            .withProfile(LoadProfile.constant(1, 30_000L))
+            .withSteps(new LoadStep().withRequest(request().withPath("/api").withHeader("Host", "target")));
+
+        assertThat(orchestrator.validate(scenario.withStartDelayMillis(60_001L)),
+            is("'startDelayMillis' 60001 ms exceeds the maximum of 60000 ms"));
+        assertThat(orchestrator.validate(scenario.withStartDelayMillis(60_000L)), is(nullValue()));
+    }
+
+    @Test
+    public void maxRequestsPerSecondSetOnTheConfigurationInstanceCapsDispatch() throws Exception {
+        // the property default (500) would let this run send far more than 5 within one window
+        orchestrator.setConfiguration(org.mockserver.configuration.Configuration.configuration().loadGenerationMaxRequestsPerSecond(5));
+        RecordingSender sender = new RecordingSender();
+        LoadScenario scenario = new LoadScenario()
+            .withName("rps-capped")
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(new LoadStep().withRequest(request().withPath("/api").withHeader("Host", "target")));
+
+        // the clock never moves, so every dispatch falls in one RPS window
+        assertThat(orchestrator.start(scenario, sender), is(nullValue()));
+        long deadline = System.currentTimeMillis() + 5_000L;
+        while (orchestrator.statusFor("rps-capped").droppedIterations == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5);
+        }
+
+        assertThat(orchestrator.statusFor("rps-capped").droppedIterations, greaterThan(0L));
+        assertThat(sender.sent.size(), is(5));
+    }
+
+    @Test
+    public void maxRateSetOnTheConfigurationInstanceRejectsAFasterRateStage() {
+        orchestrator.setConfiguration(org.mockserver.configuration.Configuration.configuration().loadGenerationMaxRate(10.0));
+        LoadScenario scenario = new LoadScenario()
+            .withName("rate-capped")
+            .withProfile(LoadProfile.constantRate(20.0, 1_000L))
+            .withSteps(new LoadStep().withRequest(request().withPath("/api")));
+
+        assertThat(orchestrator.validate(scenario), is("stage[0] requests 20.0 iterations/sec, exceeding the maximum of 10.0"));
+        assertThat(orchestrator.validate(scenario.withProfile(LoadProfile.constantRate(10.0, 1_000L))), is(nullValue()));
+    }
+
+    @Test
+    public void suppressEventLogSetOnTheConfigurationInstanceDecidesWhetherRequestsAreMarked() throws Exception {
+        LoadScenario scenario = new LoadScenario()
+            .withName("marked")
+            .withMaxRequests(2)
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(new LoadStep().withRequest(request().withPath("/api").withHeader("Host", "target")));
+
+        orchestrator.setConfiguration(org.mockserver.configuration.Configuration.configuration().loadGenerationSuppressEventLog(false));
+        RecordingSender unmarked = new RecordingSender();
+        assertThat(orchestrator.start(scenario, unmarked), is(nullValue()));
+        assertThat(awaitAtLeast(unmarked, 2, 5_000L), is(true));
+        assertThat(unmarked.sent.stream().anyMatch(HttpRequest::isLoadGenerated), is(false));
+
+        orchestrator.setConfiguration(org.mockserver.configuration.Configuration.configuration().loadGenerationSuppressEventLog(true));
+        RecordingSender marked = new RecordingSender();
+        assertThat(orchestrator.start(scenario, marked), is(nullValue()));
+        assertThat(awaitAtLeast(marked, 2, 5_000L), is(true));
+        assertThat(marked.sent.stream().allMatch(HttpRequest::isLoadGenerated), is(true));
+    }
+
+    @Test
     public void triggeringMultipleScenariosRunsThemConcurrently() throws Exception {
         // Two scenarios triggered at once both run; each records its own metrics under its own run_id.
         org.mockserver.configuration.Configuration config =
@@ -1697,6 +1764,64 @@ public class LoadScenarioOrchestratorTest {
         HttpRequest secondStep = awaitSecondStep(sender, "/submit", 5_000L);
         assertThat(secondStep, is(notNullValue()));
         assertThat(secondStep.getFirstHeader("X-CSRF"), is("XYZ-9"));
+    }
+
+    @Test
+    public void validateRejectsAMalformedCaptureRegex() {
+        LoadScenario scenario = new LoadScenario()
+            .withName("bad-capture-regex")
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(new LoadStep()
+                .withRequest(request().withPath("/form").withHeader("Host", "target"))
+                .withCapture(new org.mockserver.load.LoadCapture()
+                    .withName("csrf")
+                    .withSource(org.mockserver.load.LoadCapture.Source.BODY_REGEX)
+                    .withExpression("(")));
+
+        assertThat(orchestrator.validate(scenario), startsWith("step[0].captures[0].expression is not a valid regular expression"));
+    }
+
+    @Test
+    public void validateRejectsAMalformedMatchesCheckRegex() {
+        LoadScenario scenario = new LoadScenario()
+            .withName("bad-check-regex")
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(new LoadStep()
+                .withRequest(request().withPath("/form").withHeader("Host", "target"))
+                .withCheck(org.mockserver.load.LoadCheck.loadCheck()
+                    .withSource(org.mockserver.load.LoadCheck.Source.STATUS)
+                    .withComparator(org.mockserver.load.LoadCheck.Comparator.MATCHES)
+                    .withValue("2[0-9")));
+
+        assertThat(orchestrator.validate(scenario), startsWith("step[0].checks[0].value is not a valid regular expression"));
+    }
+
+    @Test
+    public void aRunUsesTheRegexCompiledWhenTheScenarioWasValidated() throws Exception {
+        org.mockserver.load.LoadCapture capture = new org.mockserver.load.LoadCapture()
+            .withName("csrf")
+            .withSource(org.mockserver.load.LoadCapture.Source.BODY_REGEX)
+            .withExpression("value=\"([^\"]+)\"");
+        CannedSender sender = new CannedSender("/form",
+            response().withStatusCode(200).withBody("<input name=csrf value=\"XYZ-9\"/>"));
+        LoadScenario scenario = new LoadScenario()
+            .withName("compiled-once")
+            .withTemplateType(HttpTemplate.TemplateType.MUSTACHE)
+            .withMaxRequests(6)
+            .withProfile(LoadProfile.constant(1, 60_000L))
+            .withSteps(
+                new LoadStep().withRequest(request().withPath("/form").withHeader("Host", "target")).withCapture(capture),
+                new LoadStep().withRequest(request().withPath("/submit").withHeader("Host", "target")
+                    .withHeader("X-CSRF", "{{iteration.captured.csrf}}")));
+
+        assertThat(orchestrator.validate(scenario), is(nullValue()));
+        java.util.regex.Pattern compiledAtValidation = capture.compiledRegex();
+
+        assertThat(orchestrator.start(scenario, sender), is(nullValue()));
+        HttpRequest secondStep = awaitSecondStep(sender, "/submit", 5_000L);
+        assertThat(secondStep, is(notNullValue()));
+        assertThat(secondStep.getFirstHeader("X-CSRF"), is("XYZ-9"));
+        assertThat(capture.compiledRegex(), is(sameInstance(compiledAtValidation)));
     }
 
     @Test

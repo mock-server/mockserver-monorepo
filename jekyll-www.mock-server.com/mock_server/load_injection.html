@@ -651,7 +651,7 @@ curl -s -X PUT http://localhost:1080/mockserver/loadScenario/stop \
             <td><code class="inline code">startDelayMillis</code></td>
             <td>integer</td>
             <td>No</td>
-            <td>Delay in milliseconds, applied after the scenario is <strong>triggered</strong>, before its iterations begin (default <code class="inline code">0</code>). A positive value means the scenario is <code class="inline code">PENDING</code> until the delay elapses, then <code class="inline code">RUNNING</code>. Lets several triggered scenarios begin at staggered offsets.</td>
+            <td>Delay in milliseconds, applied after the scenario is <strong>triggered</strong>, before its iterations begin (default <code class="inline code">0</code>). A positive value means the scenario is <code class="inline code">PENDING</code> until the delay elapses, then <code class="inline code">RUNNING</code>. Lets several triggered scenarios begin at staggered offsets. A waiting scenario still counts towards <code class="inline code">loadGenerationMaxConcurrentScenarios</code>, so the delay may be no longer than <code class="inline code">loadGenerationMaxDurationMillis</code>; a longer one is rejected with <code class="inline code">400</code>.</td>
         </tr>
         <tr>
             <td><code class="inline code">steps</code></td>
@@ -2054,6 +2054,8 @@ curl -s -X PUT http://localhost:1080/mockserver/loadScenario \
 
 <p>Capture is <strong>best-effort and never fails the run</strong>: on no match (or any extraction error) the variable falls back to <code class="inline code">defaultValue</code> when set, otherwise it is left unset.</p>
 
+<p>A <code class="inline code">BODY_REGEX</code> expression is checked when you load the scenario: an invalid regex is rejected with <code class="inline code">400</code> instead of quietly capturing nothing. Each match is bounded by <code class="inline code">regexMatchingTimeoutMillis</code>: a match that runs past it is abandoned and treated as no match.</p>
+
 <button class="accordion">cross-step capture — login, capture a token, reuse it</button>
 <div class="panel">
     <p>Two Mustache-templated steps run in order each iteration: <strong>login</strong> posts credentials and <strong>captures</strong> the response body's <code class="inline code">$.accessToken</code> into a variable named <code class="inline code">token</code>; <strong>fetch-account</strong> — in the same iteration — replays it as an <code class="inline code">Authorization: Bearer</code> header. Each step targets an upstream via <code class="inline code">socketAddress</code>. With 5 virtual users held for a minute, every VU captures and reuses its own token independently.</p>
@@ -2347,7 +2349,7 @@ curl -s -X PUT http://localhost:1080/mockserver/loadScenario \
     </tbody>
 </table>
 
-<p><strong>Checks never fail an individual request</strong> — they are observational. Each evaluated check is counted as a pass or a fail: the counts feed the <code class="inline code">mock_server_load_checks</code> metric (labelled <code class="inline code">outcome="pass"|"fail"</code>), the per-check <code class="inline code">checkResults</code> in the <a href="#summary_report">summary report</a> and live status, and the <a href="#thresholds"><code class="inline code">CHECK_FAILURE_RATE</code> threshold</a> — so you can <strong>fail a CI run</strong> when too many checks break (and, with <code class="inline code">abortOnFail</code>, stop it early). A check that can't be evaluated (a bad JSONPath, or no response at all on a connection error) simply counts as a fail. Omitting <code class="inline code">checks</code> changes nothing — it is off by default.</p>
+<p><strong>Checks never fail an individual request</strong> — they are observational. Each evaluated check is counted as a pass or a fail: the counts feed the <code class="inline code">mock_server_load_checks</code> metric (labelled <code class="inline code">outcome="pass"|"fail"</code>), the per-check <code class="inline code">checkResults</code> in the <a href="#summary_report">summary report</a> and live status, and the <a href="#thresholds"><code class="inline code">CHECK_FAILURE_RATE</code> threshold</a> — so you can <strong>fail a CI run</strong> when too many checks break (and, with <code class="inline code">abortOnFail</code>, stop it early). A check that can't be evaluated (a bad JSONPath, or no response at all on a connection error) simply counts as a fail. A <code class="inline code">MATCHES</code> regex is checked when you load the scenario, so an invalid one is rejected with <code class="inline code">400</code>; each match is bounded by <code class="inline code">regexMatchingTimeoutMillis</code>, and a match that runs past it counts as a fail. Omitting <code class="inline code">checks</code> changes nothing — it is off by default.</p>
 
 <button id="button_load_step_checks" class="accordion">attach per-step checks and a CHECK_FAILURE_RATE threshold</button>
 <div class="panel">
@@ -3862,7 +3864,7 @@ curl -s -X PUT http://localhost:1080/mockserver/loadScenario/start \
 
 <h2>Safety Caps</h2>
 
-<p>Load generation is bounded by configurable caps to prevent the feature from self-DoS-ing the server. Requests that exceed a cap are rejected with <code class="inline code">400 Bad Request</code> and a JSON error message. All caps can be raised via the corresponding configuration property.</p>
+<p>Load generation is bounded by configurable caps to prevent the feature from self-DoS-ing the server. Requests that exceed a cap are rejected with <code class="inline code">400 Bad Request</code> and a JSON error message. All caps can be raised via the corresponding configuration property, at startup or at runtime with <code class="inline code">PUT /mockserver/configuration</code>; a run uses the in-flight and requests-per-second caps in force when it is triggered.</p>
 
 <table class="table-standard">
     <thead>
@@ -3920,7 +3922,7 @@ curl -s -X PUT http://localhost:1080/mockserver/loadScenario/start \
             <td>Maximum total duration</td>
             <td><code class="inline code">mockserver.loadGenerationMaxDurationMillis</code></td>
             <td>3 600 000 ms (1 hour)</td>
-            <td>Scenario validation — the sum of all stage durations (rejected at PUT)</td>
+            <td>Scenario validation — the sum of all stage durations, and separately the <code class="inline code">startDelayMillis</code> (rejected at PUT)</td>
         </tr>
         <tr>
             <td>Maximum steps per scenario</td>
@@ -4656,7 +4658,7 @@ rate(mock_server_load_throttled_total[1m])</code></pre>
             <td><code class="inline code">mockserver.loadScenarioInitializationJsonPath</code></td>
             <td><code class="inline code">MOCKSERVER_LOAD_SCENARIO_INITIALIZATION_JSON_PATH</code></td>
             <td><code class="inline code">""</code></td>
-            <td>Path to a JSON file containing an array of <code class="inline code">LoadScenario</code> definitions to preload into the registry in the <code class="inline code">LOADED</code> state at startup (mirroring <code class="inline code">initializationJsonPath</code> for expectations). Invalid definitions log a warning and are skipped.</td>
+            <td>Path to a JSON file containing an array of <code class="inline code">LoadScenario</code> definitions, or a single definition, to preload into the registry in the <code class="inline code">LOADED</code> state at startup (mirroring <code class="inline code">initializationJsonPath</code> for expectations). Invalid definitions log a warning and are skipped.</td>
         </tr>
     </tbody>
 </table>

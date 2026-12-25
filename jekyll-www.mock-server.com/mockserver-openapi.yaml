@@ -3668,7 +3668,8 @@ paths:
         arrival rate in iterations/second (RATE, open model), or pauses; an optional startDelayMillis
         defers the start after a trigger. Loading is allowed even when loadGenerationEnabled is false
         (no traffic is generated). Hard caps validated at load time: max 50 virtual users, max 5000
-        iterations/second, max 20 stages, max 50 steps, max 1h total duration.
+        iterations/second, max 20 stages, max 50 steps, max 1h total duration, and a startDelayMillis
+        of at most loadGenerationMaxDurationMillis.
       responses:
         '200':
           description: load scenario loaded (registered)
@@ -7424,7 +7425,7 @@ components:
         comparator:
           type: string
           enum: [EQUALS, NOT_EQUALS, CONTAINS, MATCHES, GT, LT, GTE, LTE]
-          description: "how the observed value is compared to value: string comparators (EQUALS/NOT_EQUALS/CONTAINS/MATCHES — MATCHES is a full-match regex) operate on the raw string; numeric comparators (GT/LT/GTE/LTE) parse both sides as numbers and fail the check when either side is not a number"
+          description: "how the observed value is compared to value: string comparators (EQUALS/NOT_EQUALS/CONTAINS/MATCHES — MATCHES is a full-match regex) operate on the raw string; numeric comparators (GT/LT/GTE/LTE) parse both sides as numbers and fail the check when either side is not a number. A MATCHES value that is not a valid regex is rejected with 400 when the scenario is loaded"
         value:
           type: string
           description: "the expected value / comparand the observed value is compared against"
@@ -7446,7 +7447,7 @@ components:
           description: "where to extract from: a JSONPath over the response body, a response header value, or a regex over the response body string"
         expression:
           type: string
-          description: "the JSONPath (BODY_JSONPATH), header name (HEADER), or regex (BODY_REGEX, capture group 1) driving the extraction"
+          description: "the JSONPath (BODY_JSONPATH), header name (HEADER), or regex (BODY_REGEX, capture group 1) driving the extraction; a BODY_REGEX expression that is not a valid regex is rejected with 400 when the scenario is loaded"
         defaultValue:
           type: string
           description: "optional fallback value bound to the variable when extraction yields nothing; when omitted the variable is left unset on no match"
@@ -7534,7 +7535,7 @@ components:
           type: integer
           format: int64
           default: 0
-          description: "delay in milliseconds, applied after this scenario is triggered to start, before its iterations begin. A positive value means the scenario is PENDING until the delay elapses, then RUNNING; 0 (default) starts immediately on trigger. Lets several triggered scenarios begin at staggered offsets."
+          description: "delay in milliseconds, applied after this scenario is triggered to start, before its iterations begin. A positive value means the scenario is PENDING until the delay elapses, then RUNNING; 0 (default) starts immediately on trigger. Lets several triggered scenarios begin at staggered offsets. Must be at most loadGenerationMaxDurationMillis (a PENDING scenario holds a concurrent-scenario slot); a longer delay is rejected with 400."
         labels:
           type: object
           additionalProperties:

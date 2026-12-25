@@ -87,6 +87,48 @@ public class LoadCheckTest {
     }
 
     @Test
+    public void matchesCompilesItsRegexOnceAndRecompilesWhenTheValueChanges() {
+        LoadCheck check = LoadCheck.loadCheck().withSource(LoadCheck.Source.STATUS)
+            .withComparator(LoadCheck.Comparator.MATCHES).withValue("2[0-9]{2}");
+        java.util.regex.Pattern compiled = check.compiledRegex();
+
+        assertThat(check.evaluate(response().withStatusCode(204), 1_000L), is(true));
+        assertThat(check.compiledRegex(), org.hamcrest.Matchers.sameInstance(compiled));
+
+        check.withValue("5[0-9]{2}");
+        assertThat(check.evaluate(response().withStatusCode(204), 1_000L), is(false));
+        assertThat(check.evaluate(response().withStatusCode(503), 1_000L), is(true));
+    }
+
+    @Test
+    public void aMalformedMatchesRegexFailsTheCheckRatherThanThrowing() {
+        LoadCheck check = LoadCheck.loadCheck().withSource(LoadCheck.Source.STATUS)
+            .withComparator(LoadCheck.Comparator.MATCHES).withValue("2[0-9");
+
+        assertThat(check.evaluate(response().withStatusCode(204), 1_000L), is(false));
+        assertThat(check.evaluate(response().withStatusCode(204)), is(false));
+    }
+
+    @Test
+    public void compiledRegexIsLeftOutOfJsonAndEquality() {
+        LoadCheck compiled = LoadCheck.loadCheck().withSource(LoadCheck.Source.STATUS)
+            .withComparator(LoadCheck.Comparator.MATCHES).withValue("2..");
+        compiled.compiledRegex();
+        LoadCheck uncompiled = LoadCheck.loadCheck().withSource(LoadCheck.Source.STATUS)
+            .withComparator(LoadCheck.Comparator.MATCHES).withValue("2..");
+
+        assertThat(compiled, is(uncompiled));
+        assertThat(compiled.hashCode(), is(uncompiled.hashCode()));
+        assertThat(compiled.toString(), is(uncompiled.toString()));
+    }
+
+    @Test
+    public void onlyMatchesHasACompiledRegex() {
+        assertThat(LoadCheck.loadCheck().withComparator(LoadCheck.Comparator.CONTAINS).withValue("(").compiledRegex(),
+            is(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
     public void bodyJsonPathEqualsAndNumericComparators() {
         HttpResponse res = response().withStatusCode(200).withBody("{\"status\":\"ok\",\"count\":42}");
         assertThat(LoadCheck.loadCheck().withSource(LoadCheck.Source.BODY_JSONPATH).withJsonPath("$.status")

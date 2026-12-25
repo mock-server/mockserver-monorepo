@@ -20,6 +20,40 @@ public class LoadShapesTest {
     }
 
     @Test
+    public void stageCountEqualsTheExpandedSizeForEveryShapeAndDurationCombination() {
+        Long[] durations = {null, -1L, 0L, 1_000L};
+        Integer[] stepCounts = {null, -1, 0, 3};
+        int combinations = 0;
+        for (LoadShape.Metric metric : LoadShape.Metric.values()) {
+            for (Long rampUp : durations) {
+                for (Long hold : durations) {
+                    for (Long rampDown : durations) {
+                        for (Long recovery : durations) {
+                            assertStageCountMatchesExpansion(new LoadShape().withType(LoadShape.Type.SPIKE).withMetric(metric)
+                                .withBaseline(1.0).withPeak(5.0).withRampUpMillis(rampUp).withHoldMillis(hold)
+                                .withRampDownMillis(rampDown).withRecoveryHoldMillis(recovery));
+                            combinations++;
+                        }
+                    }
+                    assertStageCountMatchesExpansion(new LoadShape().withType(LoadShape.Type.RAMP_HOLD).withMetric(metric)
+                        .withTarget(5.0).withRampMillis(rampUp).withHoldMillis(hold));
+                    combinations++;
+                }
+                for (Integer steps : stepCounts) {
+                    assertStageCountMatchesExpansion(new LoadShape().withType(LoadShape.Type.STAIRS).withMetric(metric)
+                        .withStart(1.0).withStep(2.0).withSteps(steps).withStepDurationMillis(rampUp));
+                    combinations++;
+                }
+            }
+        }
+        assertThat(combinations, is(LoadShape.Metric.values().length * (256 + 16 + 16)));
+    }
+
+    private static void assertStageCountMatchesExpansion(LoadShape shape) {
+        assertThat(shape.toString(), LoadShapes.stageCount(shape), is((long) LoadShapes.expand(shape).size()));
+    }
+
+    @Test
     public void expandsVuSpikeWithRecoveryHold() {
         LoadShape shape = LoadShape.spike(LoadShape.Metric.VU, 2, 40, 10_000L, 30_000L, 5_000L)
             .withRecoveryHoldMillis(8_000L)

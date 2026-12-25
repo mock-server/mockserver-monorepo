@@ -60,6 +60,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * Orchestrates an in-process API-driven load scenario. A scenario drives an ordered list of templated
@@ -321,10 +322,15 @@ public class LoadScenarioOrchestrator {
         }
     }
 
-    /** Reset: stop all active runs and clear all terminal status. Called on server reset. */
+    /**
+     * Reset: stop all active runs, clear all terminal status and evict those runs' metric series, so a
+     * reset leaves no per-run series behind. Called on server reset.
+     */
     public void reset() {
         stopAll();
-        terminalStatuses.clear();
+        for (String name : terminalStatuses.keySet()) {
+            evictTerminalSeries(name);
+        }
         lastRunName = null;
         lastRun.set(null);
     }
@@ -654,8 +660,10 @@ public class LoadScenarioOrchestrator {
                     run.rateDeficit = 0;
                 }
                 run.droppedIterations.addAndGet(shortfall);
-                for (int i = 0; i < shortfall; i++) {
-                    Metrics.incrementLoadThrottled(run.scenario.getName(), run.runId, "rate_limit");
+                if (isCurrent(run)) {
+                    for (int i = 0; i < shortfall; i++) {
+                        Metrics.incrementLoadThrottled(run.scenario.getName(), run.runId, "rate_limit");
+                    }
                 }
             }
         }
@@ -822,7 +830,9 @@ public class LoadScenarioOrchestrator {
         List<LoadStep> steps = iterationSteps;
         if (steps == null || stepIndex >= steps.size()) {
             // Iteration finished: account it.
-            Metrics.incrementLoadIteration(run.scenario.getName(), run.runId);
+            if (isCurrent(run)) {
+                Metrics.incrementLoadIteration(run.scenario.getName(), run.runId);
+            }
             if (!looping) {
                 // One-shot (arrival-rate) iteration: end the VU and release its slot.
                 endVu(run);
@@ -857,7 +867,9 @@ public class LoadScenarioOrchestrator {
                 run.scenario.getName(), stepIndex, vuId, vuIteration, e.getMessage());
             run.failed.incrementAndGet();
             run.requestsSent.incrementAndGet();
-            Metrics.incrementLoadError(run.scenario.getName(), run.runId, "render");
+            if (isCurrent(run)) {
+                Metrics.incrementLoadError(run.scenario.getName(), run.runId, "render");
+            }
             scheduleNextStep(run, vuId, vuIteration, stepIndex, step, looping, captured, data, iterationStartNanos, iterationSteps);
             return;
         }
@@ -879,14 +891,18 @@ public class LoadScenarioOrchestrator {
         // and is counted as a dropped iteration (a due iteration the cap prevented from dispatching).
         if (!run.inFlight.tryAcquire()) {
             run.droppedIterations.incrementAndGet();
-            Metrics.incrementLoadThrottled(run.scenario.getName(), run.runId, "inflight_cap");
+            if (isCurrent(run)) {
+                Metrics.incrementLoadThrottled(run.scenario.getName(), run.runId, "inflight_cap");
+            }
             scheduleNextStep(run, vuId, vuIteration, stepIndex, step, looping, captured, data, iterationStartNanos, iterationSteps);
             return;
         }
         if (!run.tryAcquireRpsToken(clock.getAsLong())) {
             run.inFlight.release();
             run.droppedIterations.incrementAndGet();
-            Metrics.incrementLoadThrottled(run.scenario.getName(), run.runId, "rate_limit");
+            if (isCurrent(run)) {
+                Metrics.incrementLoadThrottled(run.scenario.getName(), run.runId, "rate_limit");
+            }
             scheduleNextStep(run, vuId, vuIteration, stepIndex, step, looping, captured, data, iterationStartNanos, iterationSteps);
             return;
         }
@@ -989,7 +1005,7 @@ public class LoadScenarioOrchestrator {
             case HEADER:
                 return LoadResponseExtractor.header(response, expression);
             case BODY_REGEX:
-                return LoadResponseExtractor.regexGroup1(response, expression, regexMatchingTimeoutMillis);
+                return LoadResponseExtractor.regexGroup1(response, capture.compiledRegex(), regexMatchingTimeoutMillis);
             default:
                 return null;
         }
@@ -1248,6 +1264,10 @@ public class LoadScenarioOrchestrator {
             if (!isFiniteOrNull(steps.get(i).getWeight())) {
                 return "step[" + i + "].weight must be a finite number";
             }
+            String regexError = invalidRegex(steps.get(i), i);
+            if (regexError != null) {
+                return regexError;
+            }
         }
         // WEIGHTED step selection: each iteration runs one step chosen proportional to its weight, so
         // every step's effective weight (absent = 1.0) must be > 0 and the total positive. SEQUENTIAL
@@ -1366,6 +1386,10 @@ public class LoadScenarioOrchestrator {
         if (totalDuration > maxDuration) {
             return "'profile' total duration " + totalDuration + " ms exceeds the maximum of " + maxDuration + " ms";
         }
+        // A PENDING run holds a concurrent-scenario slot, so its wait is bounded like its run time.
+        if (scenario.getStartDelayMillis() > maxDuration) {
+            return "'startDelayMillis' " + scenario.getStartDelayMillis() + " ms exceeds the maximum of " + maxDuration + " ms";
+        }
         if (scenario.getTemplateType() == HttpTemplate.TemplateType.JAVASCRIPT) {
             return "templateType JAVASCRIPT is not supported for load steps; use VELOCITY or MUSTACHE";
         }
@@ -1397,6 +1421,40 @@ public class LoadScenarioOrchestrator {
             }
             if (feederRows == null || feederRows.isEmpty()) {
                 return "'feeder' must resolve to at least one row (set 'feeder.rows' or 'feeder.data'+'feeder.format')";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Compile a step's regexes (BODY_REGEX captures, MATCHES checks) once, here, so a malformed one is
+     * rejected at load and each response reuses the compiled pattern. Returns an error, or null.
+     */
+    private static String invalidRegex(LoadStep step, int stepIndex) {
+        List<LoadCapture> captures = step.getCaptures();
+        if (captures != null) {
+            for (int j = 0; j < captures.size(); j++) {
+                LoadCapture capture = captures.get(j);
+                try {
+                    if (capture != null) {
+                        capture.compiledRegex();
+                    }
+                } catch (PatternSyntaxException e) {
+                    return "step[" + stepIndex + "].captures[" + j + "].expression is not a valid regular expression: " + e.getDescription();
+                }
+            }
+        }
+        List<LoadCheck> checks = step.getChecks();
+        if (checks != null) {
+            for (int j = 0; j < checks.size(); j++) {
+                LoadCheck check = checks.get(j);
+                try {
+                    if (check != null) {
+                        check.compiledRegex();
+                    }
+                } catch (PatternSyntaxException e) {
+                    return "step[" + stepIndex + "].checks[" + j + "].value is not a valid regular expression: " + e.getDescription();
+                }
             }
         }
         return null;

@@ -83,11 +83,14 @@ A triggered scenario with `startDelayMillis > 0` enters `PENDING` and fires no r
 checks the elapsed time against the orchestrator clock (the same injectable clock the engine uses, so
 tests can drive it deterministically), and once the delay elapses it transitions to `RUNNING` and its
 stage clock starts from that moment. `startDelayMillis == 0` runs immediately on trigger.
+A `PENDING` run holds a `loadGenerationMaxConcurrentScenarios` slot, so `validate` rejects a
+`startDelayMillis` above `loadGenerationMaxDurationMillis`, the same bound that applies to the run's
+total stage duration.
 
 ### Preloading at startup
 
 Setting `loadScenarioInitializationJsonPath` to a JSON file containing an array of `LoadScenario`
-definitions loads them into the registry in the `LOADED` state at startup (mirroring the
+definitions, or a single definition object, loads them into the registry in the `LOADED` state at startup (mirroring the
 `initializationJsonPath` expectation mechanism). MockServer boots with scenarios staged and ready to be
 triggered by name. Preloading is fail-soft: an invalid definition logs a WARN and is skipped.
 
@@ -152,6 +155,10 @@ A `LoadCapture` has a `name` (the variable), a `source`, an `expression`, and an
 
 Capture is **best-effort and never fails the run**: on no match (or any extraction error — logged at
 debug) the variable falls back to `defaultValue` when set, otherwise it is left unset.
+
+A `BODY_REGEX` expression is compiled once per run rather than for every response. A malformed regex
+is rejected at load (`400`) rather than silently capturing nothing. Each match is bounded by `regexMatchingTimeoutMillis`; a match that runs past it is
+abandoned and treated as no match.
 
 ### Referencing captured variables
 
@@ -219,7 +226,10 @@ response** after it returns.
   is *counted*: each evaluated check increments `mock_server_load_checks{outcome="pass"|"fail"}` (guarded to
   the current run, like the rest of the family) and the per-run per-check aggregate surfaced in the
   [summary report](#summary-report) (`checkResults`) and the live status.
-- **Best-effort** — a malformed JSONPath/regex is logged at debug and **counts as a fail** (a check that
+- **Regexes are compiled once per run** — a `MATCHES` value is compiled once per run rather than for
+  every response; a malformed regex is rejected at load (`400`). Each match is
+  bounded by `regexMatchingTimeoutMillis`; a match that runs past it is abandoned and counts as a fail.
+- **Best-effort** — a malformed JSONPath is logged at debug and **counts as a fail** (a check that
   cannot be evaluated has not been satisfied), never throwing out of the dispatch path. Checks are skipped
   entirely when there is no response (a connection error, already surfaced by the error metrics), so they
   only ever assert against a real response.
@@ -736,7 +746,7 @@ deterministic synchronous fake sender directly to `start(scenario, sender)`, or 
 
 ## Self-load guard
 
-All caps are configurable via `ConfigurationProperties` (system properties / env vars). The defaults below are starting points; raise them for larger load runs.
+All caps are configurable via `ConfigurationProperties` (system properties / env vars), on a `Configuration` instance, or with `PUT /mockserver/configuration`. Validation caps apply when a scenario is loaded or triggered; the in-flight and requests-per-second caps are read when a run is triggered. The defaults below are starting points; raise them for larger load runs.
 
 | Control | Property | Default |
 |---------|----------|---------|
@@ -748,6 +758,7 @@ All caps are configurable via `ConfigurationProperties` (system properties / env
 | Max requests/second | `mockserver.loadGenerationMaxRequestsPerSecond` — live token bucket at dispatch | `500` |
 | Max duration | `mockserver.loadGenerationMaxDurationMillis` — `validate()` on the total of all stage durations | `3600000` (1 h) |
 | Max steps | `mockserver.loadGenerationMaxSteps` — `validate()` | `50` |
+| Max start delay | `startDelayMillis` — `validate()` rejects a delay above `loadGenerationMaxDurationMillis` | as max duration |
 
 ## Relationship to SLO verdicts
 
@@ -896,7 +907,8 @@ active run.
 **Retention / eviction (bounded, per name).** A completed/stopped run's `mock_server_load_*` series stay
 scrapeable until that scenario is **re-triggered** with a new `run_id` (or removed from the registry),
 then the prior run's series are evicted (`Metrics.evictLoadRun(...)`), so at most one prior run per
-scenario name is ever retained. `recordResult` only writes durable series while the run is still the
+scenario name is ever retained. A server `reset` stops every run and evicts the series of every run it
+forgets, so a reset leaves no `mock_server_load_*` series behind. `recordResult` only writes durable series while the run is still the
 registry's active run for its name, so a draining/replaced run cannot resurrect evicted series. The
 OTLP-exported per-run attribute sets are managed by the OTEL SDK's own aggregation/cardinality handling.
 
@@ -948,7 +960,7 @@ histogram_quantile(0.99,
 |----------|---------|-------------|
 | `mockserver.loadGenerationEnabled` | `false` | Gate on **triggering** runs (`PUT /loadScenario/start`). Loading/registering is always allowed. |
 | `mockserver.loadGenerationMaxConcurrentScenarios` | `10` | Hard cap on concurrently active (PENDING+RUNNING) scenarios. A trigger exceeding it is rejected. |
-| `mockserver.loadScenarioInitializationJsonPath` | `""` (empty) | Path to a JSON file (array of `LoadScenario` definitions) preloaded into the registry in the LOADED state at startup. |
+| `mockserver.loadScenarioInitializationJsonPath` | `""` (empty) | Path to a JSON file (an array of `LoadScenario` definitions, or one definition object) preloaded into the registry in the LOADED state at startup. |
 | `mockserver.loadGenerationMaxVirtualUsers` | `50` | Per-scenario hard cap on concurrent virtual users. |
 | `mockserver.loadGenerationMaxRate` | `5000` | Per-scenario hard cap on `RATE`-stage arrival rate (iterations/second). |
 | `mockserver.loadGenerationMaxStages` | `20` | Per-scenario hard cap on profile stages. |

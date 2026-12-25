@@ -109,11 +109,20 @@ public final class LoadResponseExtractor {
         if (response == null || isBlank(pattern)) {
             return null;
         }
+        return regexGroup1(response, Pattern.compile(pattern), regexMatchingTimeoutMillis);
+    }
+
+    /**
+     * As {@link #regexGroup1(HttpResponse, String, long)}, with a pattern compiled once in advance.
+     */
+    public static String regexGroup1(HttpResponse response, Pattern compiled, long regexMatchingTimeoutMillis) {
+        if (response == null || compiled == null) {
+            return null;
+        }
         String body = response.getBodyAsText();
         if (isBlank(body)) {
             return null;
         }
-        Pattern compiled = Pattern.compile(pattern);
         // the body comes from the system under load, so the regex runs under the regex matching timeout
         return MatchingTimeoutExecutor.applyRegexWithTimeout(regexMatchingTimeoutMillis, "load response extractor", compiled, body,
             text -> {

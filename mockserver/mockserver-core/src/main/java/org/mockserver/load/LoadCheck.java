@@ -6,6 +6,7 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.model.ObjectWithJsonToString;
 
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * A per-step response assertion for a {@link LoadStep} (the load-injection equivalent of a k6
@@ -109,6 +110,18 @@ public class LoadCheck extends ObjectWithJsonToString {
             }
         }
 
+        /**
+         * As {@link #matches(String, String, long)}, with {@code MATCHES} using {@code compiledExpected},
+         * the regex compiled in advance from {@code expected}, when it is given.
+         */
+        private boolean matches(String observed, String expected, Pattern compiledExpected, long regexMatchingTimeoutMillis) {
+            if (this == MATCHES && compiledExpected != null) {
+                return observed != null && MatchingTimeoutExecutor.applyRegexWithTimeout(regexMatchingTimeoutMillis, "load check",
+                    compiledExpected, observed, text -> compiledExpected.matcher(text).matches(), Boolean.FALSE);
+            }
+            return matches(observed, expected, regexMatchingTimeoutMillis);
+        }
+
         private boolean compareNumeric(String observed, String expected) {
             Double left = parseDouble(observed);
             Double right = parseDouble(expected);
@@ -147,6 +160,8 @@ public class LoadCheck extends ObjectWithJsonToString {
     private String jsonPath;
     private Comparator comparator;
     private String value;
+    /** The {@code MATCHES} regex compiled from {@link #value}; excluded from JSON, equality and hashing. */
+    private transient volatile Pattern compiledRegex;
 
     public static LoadCheck loadCheck() {
         return new LoadCheck();
@@ -185,6 +200,7 @@ public class LoadCheck extends ObjectWithJsonToString {
 
     public LoadCheck withComparator(Comparator comparator) {
         this.comparator = comparator;
+        this.compiledRegex = null;
         return this;
     }
 
@@ -194,7 +210,26 @@ public class LoadCheck extends ObjectWithJsonToString {
 
     public LoadCheck withValue(String value) {
         this.value = value;
+        this.compiledRegex = null;
         return this;
+    }
+
+    /**
+     * The {@code MATCHES} regex, compiled on first call and reused; validation calls this so a
+     * malformed regex is rejected when the scenario is loaded. Null for other comparators or no value.
+     *
+     * @throws java.util.regex.PatternSyntaxException if {@link #value} is not a valid regex
+     */
+    public Pattern compiledRegex() {
+        if (comparator != Comparator.MATCHES || value == null) {
+            return null;
+        }
+        Pattern pattern = compiledRegex;
+        if (pattern == null) {
+            pattern = Pattern.compile(value);
+            compiledRegex = pattern;
+        }
+        return pattern;
     }
 
     /**
@@ -235,9 +270,9 @@ public class LoadCheck extends ObjectWithJsonToString {
 
     /**
      * Evaluate this check against {@code response}: extract the observed value and compare it to
-     * {@link #value} with the {@link #comparator}. A null comparator (nothing to assert) passes. May
-     * throw for a malformed JSONPath/regex — the orchestrator runs this inside a {@code try/catch} and
-     * treats a throw as a fail.
+     * {@link #value} with the {@link #comparator}. A null comparator (nothing to assert) passes, and a
+     * malformed {@code MATCHES} regex fails. May throw for a malformed JSONPath — the orchestrator runs
+     * this inside a {@code try/catch} and treats a throw as a fail.
      */
     public boolean evaluate(HttpResponse response) {
         return evaluate(response, (Configuration) null);
@@ -254,16 +289,23 @@ public class LoadCheck extends ObjectWithJsonToString {
     /**
      * As {@link #evaluate(HttpResponse)}, with every regex bounded by {@code regexMatchingTimeoutMillis}.
      * A JSONPath whose {@code =~} filter passes the timeout fails the check, whatever the comparator.
+     * {@code MATCHES} reuses the pattern cached by {@link #compiledRegex()}.
      */
     public boolean evaluate(HttpResponse response, long regexMatchingTimeoutMillis) {
         if (comparator == null) {
             return true;
         }
+        Pattern compiledRegex;
+        try {
+            compiledRegex = compiledRegex();
+        } catch (PatternSyntaxException e) {
+            return false;
+        }
         if (source == Source.BODY_JSONPATH) {
             Object observed = LoadResponseExtractor.jsonPathOrUndecided(response, jsonPath, regexMatchingTimeoutMillis);
-            return observed != LoadResponseExtractor.UNDECIDED && comparator.matches((String) observed, value, regexMatchingTimeoutMillis);
+            return observed != LoadResponseExtractor.UNDECIDED && comparator.matches((String) observed, value, compiledRegex, regexMatchingTimeoutMillis);
         }
-        return comparator.matches(extract(response, regexMatchingTimeoutMillis), value, regexMatchingTimeoutMillis);
+        return comparator.matches(extract(response, regexMatchingTimeoutMillis), value, compiledRegex, regexMatchingTimeoutMillis);
     }
 
     /** True when this check is complete enough to evaluate (a source and comparator are set). */
