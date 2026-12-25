@@ -570,6 +570,9 @@ public class ExampleBuilder {
                                 break;
                             }
                         }
+                        if (output == null) {
+                            output = requiredByMemberExample(composedSchema, models, false, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
+                        }
                     }
                 }
             }
@@ -586,6 +589,9 @@ public class ExampleBuilder {
                                 output = innerExample;
                                 break;
                             }
+                        }
+                        if (output == null) {
+                            output = requiredByMemberExample(composedSchema, models, true, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
                         }
                     }
                 }
@@ -830,6 +836,89 @@ public class ExampleBuilder {
             return Boolean.TRUE.equals(propertySchema.getReadOnly());
         }
         return Boolean.TRUE.equals(propertySchema.getWriteOnly());
+    }
+
+    /**
+     * The example of an object whose {@code oneOf}/{@code anyOf} members only name the properties it
+     * requires, such as {@code oneOf: [{required: [a]}, {required: [b]}]}: the own properties that the
+     * object or the first usable member requires and the direction keeps. A member is usable when every
+     * property it requires is an own property the direction keeps, each of those own properties
+     * generates an example and, for a {@code oneOf}, they do not include all the properties another
+     * member requires. A {@code oneOf} with any member that is not required-only is left alone, since that member
+     * could match the example too. Returns {@code null} when no member is usable.
+     */
+    private static Example requiredByMemberExample(ComposedSchema composedSchema, List<Schema> members, boolean exclusive, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location, SampleDataGenerator generator, GenerationOptions generationOptions, Direction direction) {
+        Map<String, Schema> ownProperties = composedSchema.getProperties();
+        if (ownProperties == null || ownProperties.isEmpty()) {
+            return null;
+        }
+        if (exclusive && !members.stream().filter(Objects::nonNull).allMatch(ExampleBuilder::isRequiredOnly)) {
+            return null;
+        }
+        for (Schema<?> member : members) {
+            if (!isRequiredOnly(member)) {
+                continue;
+            }
+            Set<String> names = new LinkedHashSet<>();
+            for (Map.Entry<String, Schema> entry : ownProperties.entrySet()) {
+                boolean required = member.getRequired().contains(entry.getKey()) || (composedSchema.getRequired() != null && composedSchema.getRequired().contains(entry.getKey()));
+                if (required && !excludedByDirection(entry.getValue(), direction)) {
+                    names.add(entry.getKey());
+                }
+            }
+            if (!names.containsAll(member.getRequired()) || (exclusive && satisfiesAnotherMember(names, member, members))) {
+                continue;
+            }
+            ObjectExample example = new ObjectExample();
+            for (String name : names) {
+                generationOptions.getBudget().countCharacters(name.length());
+                Example propertyExample = fromProperty(name, ownProperties.get(name), definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
+                if (propertyExample == null) {
+                    // without a required property the example would match no member, so try the next one
+                    example = null;
+                    break;
+                }
+                example.put(name, propertyExample);
+            }
+            if (example != null) {
+                return example;
+            }
+        }
+        return null;
+    }
+
+    private static boolean satisfiesAnotherMember(Set<String> names, Schema<?> chosen, List<Schema> members) {
+        for (Schema<?> other : members) {
+            if (other != chosen && isRequiredOnly(other) && names.containsAll(other.getRequired())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the member only lists {@code required}, besides annotations such as {@code description}: any
+     * other keyword could reject the example or make it match another member.
+     */
+    private static boolean isRequiredOnly(Schema<?> member) {
+        return member != null
+            && member.getRequired() != null && !member.getRequired().isEmpty()
+            && !(member instanceof ComposedSchema)
+            && member.get$ref() == null && member.getType() == null && (member.getTypes() == null || member.getTypes().isEmpty())
+            && member.getProperties() == null && member.getPatternProperties() == null && member.getAdditionalProperties() == null
+            && member.getPropertyNames() == null && member.getUnevaluatedProperties() == null
+            && member.getMinProperties() == null && member.getMaxProperties() == null
+            && member.getDependentRequired() == null && member.getDependentSchemas() == null
+            && member.getItems() == null && member.getPrefixItems() == null && member.getContains() == null
+            && member.getMinItems() == null && member.getMaxItems() == null && member.getUniqueItems() == null
+            && member.getEnum() == null && member.getConst() == null && member.getNot() == null
+            && member.getAllOf() == null && member.getOneOf() == null && member.getAnyOf() == null
+            && member.getIf() == null && member.getThen() == null && member.getElse() == null
+            && member.getFormat() == null && member.getPattern() == null && member.getMinLength() == null && member.getMaxLength() == null
+            && member.getMinimum() == null && member.getMaximum() == null && member.getMultipleOf() == null
+            && member.getExclusiveMinimum() == null && member.getExclusiveMaximum() == null
+            && member.getExclusiveMinimumValue() == null && member.getExclusiveMaximumValue() == null
+            && member.getNullable() == null && member.getDiscriminator() == null;
     }
 
     /**

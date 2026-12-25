@@ -151,6 +151,12 @@ public class OpenAPIConverter {
                 );
                 if (example != null) {
                     httpRequest.withBody(serialiseGenerated(example, generationOptions));
+                } else {
+                    // a schema with nothing to generate, such as a bare type: object, falls back to the author's example
+                    Object authorExample = findExample(mediaType, openAPI, null, authorExampleBudget(generationOptions));
+                    if (authorExample != null) {
+                        httpRequest.withBody(isJsonContentType(contentEntry.getKey()) ? serialise(authorExample, generationOptions) : authorText(authorExample, generationOptions));
+                    }
                 }
             }
         }

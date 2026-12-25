@@ -148,6 +148,161 @@ public class ComposedSchemaExampleBuilderTest {
         assertThat(bodyForOperation(expectations, "getBaz"), is("\"hello\""));
     }
 
+    @Test
+    public void shouldGenerateTheRequiredPropertiesOfTheFirstOneOfMemberThatOnlyNamesRequiredProperties() {
+        // given - an object whose oneOf members only say which of its own properties are required
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("id", new StringSchema());
+        schema.addProperty("byName", new StringSchema());
+        schema.addProperty("byNumber", new IntegerSchema());
+        schema.setRequired(List.of("id"));
+        schema.addOneOfItem(new Schema<>().required(List.of("byName")));
+        schema.addOneOfItem(new Schema<>().required(List.of("byNumber")));
+
+        // when
+        Example example = ExampleBuilder.fromSchema(schema, new HashMap<>());
+
+        // then - every property would satisfy both members, which a oneOf forbids
+        assertThat(example, is(instanceOf(ObjectExample.class)));
+        assertThat(((ObjectExample) example).keySet(), contains("id", "byName"));
+    }
+
+    @Test
+    public void shouldGenerateTheRequiredPropertiesOfTheFirstAnyOfMemberThatOnlyNamesRequiredProperties() {
+        // given
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("first", new StringSchema());
+        schema.addProperty("second", new StringSchema());
+        schema.addAnyOfItem(new Schema<>().required(List.of("second")));
+
+        // when
+        Example example = ExampleBuilder.fromSchema(schema, new HashMap<>());
+
+        // then
+        assertThat(((ObjectExample) example).keySet(), contains("second"));
+    }
+
+    @Test
+    public void shouldSkipAOneOfMemberWhoseExampleWouldAlsoSatisfyAnotherMember() {
+        // given - with the object's required a, the first member's example {a, b} also satisfies the second member
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("a", new StringSchema());
+        schema.addProperty("b", new StringSchema());
+        schema.setRequired(List.of("a"));
+        schema.addOneOfItem(new Schema<>().required(List.of("b")));
+        schema.addOneOfItem(new Schema<>().required(List.of("a")));
+
+        // when
+        Example example = ExampleBuilder.fromSchema(schema, new HashMap<>());
+
+        // then
+        assertThat(((ObjectExample) example).keySet(), contains("a"));
+    }
+
+    @Test
+    public void shouldSkipAOneOfMemberWhoseRequiredPropertyTheDirectionLeavesOut() {
+        // given - a request example leaves out the readOnly property the first member requires
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("id", new StringSchema().readOnly(true));
+        schema.addProperty("name", new StringSchema());
+        schema.addOneOfItem(new Schema<>().required(List.of("id")));
+        schema.addOneOfItem(new Schema<>().required(List.of("name")));
+
+        // when
+        Example request = ExampleBuilder.fromSchema(schema, new HashMap<>(), null, ExampleBuilder.Direction.REQUEST);
+        Example response = ExampleBuilder.fromSchema(schema, new HashMap<>(), null, ExampleBuilder.Direction.RESPONSE);
+
+        // then
+        assertThat(((ObjectExample) request).keySet(), contains("name"));
+        assertThat(((ObjectExample) response).keySet(), contains("id"));
+    }
+
+    @Test
+    public void shouldLeaveTheExampleUnsetWhenNoOneOfMemberIsUsable() {
+        // given - each member's example would satisfy the other one too
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("a", new StringSchema());
+        schema.addProperty("b", new StringSchema());
+        schema.setRequired(List.of("a", "b"));
+        schema.addOneOfItem(new Schema<>().required(List.of("a")));
+        schema.addOneOfItem(new Schema<>().required(List.of("b")));
+
+        // when
+        Example example = ExampleBuilder.fromSchema(schema, new HashMap<>());
+
+        // then - as before the fallback existed
+        assertThat(example, is(nullValue()));
+    }
+
+    @Test
+    public void shouldLeaveTheExampleUnsetWhenAOneOfMemberIsNotRequiredOnly() {
+        // given - {a} would match both the first member and the free-form object member
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("a", new StringSchema());
+        schema.addProperty("b", new StringSchema());
+        schema.addOneOfItem(new Schema<>().required(List.of("a")));
+        schema.addOneOfItem(new Schema<>().required(List.of("b")));
+        schema.addOneOfItem(new ObjectSchema());
+
+        // when
+        Example example = ExampleBuilder.fromSchema(schema, new HashMap<>());
+
+        // then - as before the fallback existed
+        assertThat(example, is(nullValue()));
+    }
+
+    @Test
+    public void shouldNotCountAMemberWithAnotherKeywordAsRequiredOnly() {
+        // given - the first member also has not, the second minProperties, so neither is only a required list
+        ComposedSchema withNot = new ComposedSchema();
+        withNot.addProperty("a", new StringSchema());
+        withNot.addProperty("b", new StringSchema());
+        withNot.addAnyOfItem(new Schema<>().required(List.of("a")).not(new Schema<>().required(List.of("b"))));
+        withNot.addAnyOfItem(new Schema<>().required(List.of("b")));
+        ComposedSchema withMinProperties = new ComposedSchema();
+        withMinProperties.addProperty("a", new StringSchema());
+        withMinProperties.addOneOfItem(new Schema<>().required(List.of("a")).minProperties(2));
+
+        // when
+        Example notExample = ExampleBuilder.fromSchema(withNot, new HashMap<>());
+        Example minPropertiesExample = ExampleBuilder.fromSchema(withMinProperties, new HashMap<>());
+
+        // then - anyOf skips the member with not; oneOf with a member that is not required-only is left alone
+        assertThat(((ObjectExample) notExample).keySet(), contains("b"));
+        assertThat(minPropertiesExample, is(nullValue()));
+    }
+
+    @Test
+    public void shouldSkipAOneOfMemberWhoseRequiredPropertyGeneratesNothing() {
+        // given - a bare object property generates no example, so {} would match no member
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("a", new ObjectSchema());
+        schema.addProperty("b", new StringSchema());
+        schema.addOneOfItem(new Schema<>().required(List.of("a")));
+        schema.addOneOfItem(new Schema<>().required(List.of("b")));
+
+        // when
+        Example example = ExampleBuilder.fromSchema(schema, new HashMap<>());
+
+        // then
+        assertThat(((ObjectExample) example).keySet(), contains("b"));
+    }
+
+    @Test
+    public void shouldKeepTheFirstOneOfMemberThatGeneratesAnExample() {
+        // given - a oneOf member with its own type still wins over a members-only-name-required fallback
+        ComposedSchema schema = new ComposedSchema();
+        schema.addProperty("byName", new StringSchema());
+        schema.addOneOfItem(new Schema<>().required(List.of("byName")));
+        schema.addOneOfItem(new IntegerSchema());
+
+        // when
+        Example example = ExampleBuilder.fromSchema(schema, new HashMap<>());
+
+        // then
+        assertThat(example, is(instanceOf(IntegerExample.class)));
+    }
+
     /**
      * Selects the response body of the expectation generated for a given operationId. The expectation's
      * request is an {@link OpenAPIDefinition}, so match on its operationId rather than on

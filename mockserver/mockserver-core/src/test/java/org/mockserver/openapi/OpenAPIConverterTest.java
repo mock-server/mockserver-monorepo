@@ -1629,6 +1629,55 @@ public class OpenAPIConverterTest {
     }
 
     @Test
+    public void shouldUseTheAuthorExampleForARequestBodyWhoseSchemaHasNothingToGenerate() throws Exception {
+        // given - a bare type: object generates no example, so the request had no body
+        String spec = "openapi: 3.0.3\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /things:\n"
+            + "    put:\n"
+            + "      operationId: putThing\n"
+            + "      requestBody:\n"
+            + "        required: true\n"
+            + "        content:\n"
+            + "          application/json:\n"
+            + "            schema: {type: object}\n"
+            + "            example: {name: written by the author}\n"
+            + "      responses:\n"
+            + "        '204': {description: ok}\n";
+
+        // when
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(spec).get("putThing");
+
+        // then
+        assertThat(new ObjectMapper().readTree(exampleRequest.getBodyAsString()).toString(), is("{\"name\":\"written by the author\"}"));
+    }
+
+    @Test
+    public void shouldKeepTheGeneratedRequestBodyWhenTheSchemaHasSomethingToGenerate() throws Exception {
+        // given
+        String spec = "openapi: 3.0.3\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /things:\n"
+            + "    put:\n"
+            + "      operationId: putThing\n"
+            + "      requestBody:\n"
+            + "        content:\n"
+            + "          application/json:\n"
+            + "            schema: {type: object, properties: {name: {type: string}}}\n"
+            + "            example: {name: written by the author}\n"
+            + "      responses:\n"
+            + "        '204': {description: ok}\n";
+
+        // when
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(spec).get("putThing");
+
+        // then
+        assertThat(new ObjectMapper().readTree(exampleRequest.getBodyAsString()).toString(), is("{\"name\":\"some_string_value\"}"));
+    }
+
+    @Test
     public void shouldGenerateExampleRequestsWithoutParametersForParameterlessOperation() {
         // given - the simple spec's listPets operation declares no parameters
         String specUrlOrPayload = "org/mockserver/openapi/openapi_simple_example.json";

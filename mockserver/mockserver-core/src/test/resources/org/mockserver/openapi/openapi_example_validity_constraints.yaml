@@ -1,0 +1,379 @@
+---
+# One schema keyword per operation, so each generated example that breaks its own spec names one cause.
+# ExampleValidityCorpusTest generates and validates every operation here.
+openapi: 3.0.3
+info:
+  version: 1.0.0
+  title: Example Validity Constraints
+paths:
+  /string/minLength:
+    get:
+      operationId: stringMinLength
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: string
+                minLength: 40
+  /string/maxLength:
+    get:
+      operationId: stringMaxLength
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: string
+                maxLength: 3
+  /string/pattern:
+    get:
+      operationId: stringPattern
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: string
+                pattern: '^[A-Z]{3}-[0-9]{4}$'
+  /string/emailMaxLength:
+    get:
+      operationId: stringEmailMaxLength
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: string
+                format: email
+                maxLength: 10
+  /string/formats:
+    get:
+      operationId: stringFormats
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ipv4, ipv6, uri, hostname, uuid, date, dateTime, email]
+                properties:
+                  ipv4:
+                    type: string
+                    format: ipv4
+                  ipv6:
+                    type: string
+                    format: ipv6
+                  uri:
+                    type: string
+                    format: uri
+                  hostname:
+                    type: string
+                    format: hostname
+                  uuid:
+                    type: string
+                    format: uuid
+                  date:
+                    type: string
+                    format: date
+                  dateTime:
+                    type: string
+                    format: date-time
+                  email:
+                    type: string
+                    format: email
+  /string/dateTimePattern:
+    get:
+      operationId: stringDateTimePattern
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: string
+                format: date-time
+                pattern: '^2030-'
+  /integer/negativeMaximum:
+    get:
+      operationId: integerNegativeMaximum
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: integer
+                maximum: -5
+  /integer/minimum:
+    get:
+      operationId: integerMinimum
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: integer
+                minimum: 1000
+  /integer/multipleOf:
+    get:
+      operationId: integerMultipleOf
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: integer
+                multipleOf: 7
+  /number/multipleOf:
+    get:
+      operationId: numberMultipleOf
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: number
+                multipleOf: 0.25
+  /array/uniqueItems:
+    get:
+      operationId: arrayUniqueItems
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                minItems: 3
+                uniqueItems: true
+                items:
+                  type: integer
+  /array/minItemsAboveFive:
+    get:
+      operationId: arrayMinItemsAboveFive
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                minItems: 7
+                items:
+                  type: string
+  /array/maxItems:
+    get:
+      operationId: arrayMaxItems
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 1
+                items:
+                  type: string
+  /object/maxProperties:
+    get:
+      operationId: objectMaxProperties
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                maxProperties: 1
+                properties:
+                  a:
+                    type: string
+                  b:
+                    type: string
+                  c:
+                    type: string
+  /object/minProperties:
+    get:
+      operationId: objectMinProperties
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                minProperties: 2
+                additionalProperties:
+                  type: string
+  /object/nullable:
+    get:
+      operationId: objectNullable
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, note]
+                properties:
+                  name:
+                    type: string
+                  note:
+                    type: string
+                    nullable: true
+  /object/readOnly:
+    post:
+      operationId: objectReadOnly
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Account'
+      responses:
+        '201':
+          description: created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+  /object/discriminator:
+    get:
+      operationId: objectDiscriminator
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pet'
+  /parameters/arrayMinItems:
+    get:
+      operationId: parameterArrayMinItems
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          schema:
+            type: array
+            minItems: 2
+            items:
+              type: integer
+      responses:
+        '204':
+          description: no content
+  /parameters/headerMinLength:
+    get:
+      operationId: parameterHeaderMinLength
+      parameters:
+        - name: X-Token
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 20
+      responses:
+        '204':
+          description: no content
+  /parameters/integerRange:
+    get:
+      operationId: parameterIntegerRange
+      parameters:
+        - name: limit
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 10
+            maximum: 20
+      responses:
+        '204':
+          description: no content
+  /oneOf/requiredOnlyMembers:
+    get:
+      operationId: oneOfRequiredOnlyMembers
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id]
+                properties:
+                  id:
+                    type: string
+                  byName:
+                    type: string
+                  byNumber:
+                    type: integer
+                oneOf:
+                  - required: [byName]
+                  - required: [byNumber]
+  /requestBody/freeFormWithExample:
+    put:
+      operationId: requestBodyFreeFormWithExample
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example:
+              name: an example the author wrote
+      responses:
+        '204':
+          description: no content
+components:
+  schemas:
+    Account:
+      type: object
+      required: [id, name, password]
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+        password:
+          type: string
+          writeOnly: true
+    Pet:
+      type: object
+      required: [petType]
+      discriminator:
+        propertyName: petType
+      oneOf:
+        - $ref: '#/components/schemas/Cat'
+        - $ref: '#/components/schemas/Dog'
+    Cat:
+      type: object
+      required: [petType, lives]
+      properties:
+        petType:
+          type: string
+          enum: [Cat]
+        lives:
+          type: integer
+          minimum: 1
+          maximum: 9
+    Dog:
+      type: object
+      required: [petType, bark]
+      properties:
+        petType:
+          type: string
+          enum: [Dog]
+        bark:
+          type: boolean

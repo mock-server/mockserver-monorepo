@@ -104,6 +104,8 @@ keywords: OpenAPI, Swagger, OpenAPI v3, WSDL, SOAP, generate mock expectations, 
 
 <p>In an OpenAPI 3.1 specification, an <span class="inline_code">allOf</span>, <span class="inline_code">oneOf</span> or <span class="inline_code">anyOf</span> whose members are all scalars, such as <span class="inline_code">{"oneOf": [{"type": "string"}, {"type": "integer"}]}</span> or an <span class="inline_code">allOf</span> of one <span class="inline_code">$ref</span> to a string <span class="inline_code">enum</span>, gets a value of its first member, not <span class="inline_code">{}</span>. A <span class="inline_code">{"type": "null"}</span> member is skipped, and one with an <span class="inline_code">object</span> or <span class="inline_code">array</span> member is generated as before.</p>
 
+<p>In an OpenAPI 3.0 specification, or a schema given to <span class="inline_code">generateFromSchema</span>, an object whose <span class="inline_code">oneOf</span> members all only list <span class="inline_code">required</span> properties, or whose <span class="inline_code">anyOf</span> has such a member, such as <span class="inline_code">{"properties": {"a": {"type": "string"}, "b": {"type": "string"}}, "oneOf": [{"required": ["a"]}, {"required": ["b"]}]}</span>, gets the properties that the object and its first such member require, here <span class="inline_code">{"a": "some_string_value"}</span>, not an empty body or <span class="inline_code">{}</span>. In an OpenAPI 3.1 specification such an object still gets every property.</p>
+
 <button id="button_generate_response_from_json_schema" class="accordion">generate a response body from an inline json schema</button>
 <div class="panel">
     <button class="accordion inner">Java</button>
