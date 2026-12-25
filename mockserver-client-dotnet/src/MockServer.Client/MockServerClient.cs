@@ -1220,6 +1220,9 @@ public sealed class MockServerClient : IDisposable
         _breakpointWs?.ClearHandlers();
     }
 
+    /// <summary>Test-only hook: use this callback WebSocket client instead of connecting one.</summary>
+    internal void SetBreakpointWebSocketForTest(BreakpointWebSocketClient ws) => _breakpointWs = ws;
+
     internal async Task EnsureBreakpointWsAsync()
     {
         if (_breakpointWs != null && !_breakpointWs.IsDead) return;
@@ -1252,7 +1255,8 @@ public sealed class MockServerClient : IDisposable
     /// Opens (or reuses) the shared callback WebSocket, registers <paramref name="handler"/>,
     /// then creates an expectation with an <c>httpResponseObjectCallback</c> bound to this
     /// client's WebSocket id. On each match the server sends the request over the WebSocket
-    /// and replies with the closure's response.
+    /// and replies with the closure's response. If the closure throws or returns null, the
+    /// server answers the request with a 404 carrying the error message.
     /// </summary>
     /// <param name="request">The request matcher.</param>
     /// <param name="handler">A closure mapping the matched request to a response.</param>
@@ -1280,8 +1284,8 @@ public sealed class MockServerClient : IDisposable
         _breakpointWs.SetObjectResponseHandler(requestNode =>
         {
             var req = DeserializeNode<HttpRequest>(requestNode) ?? new HttpRequest();
-            var resp = handler(req) ?? new HttpResponse { StatusCode = 200 };
-            return SerializeToNode(resp);
+            var resp = handler(req);
+            return resp == null ? null : SerializeToNode(resp);
         });
 
         var expectation = new Expectation
@@ -1298,6 +1302,7 @@ public sealed class MockServerClient : IDisposable
     /// Register a request matcher whose request-to-forward is produced by a closure
     /// (forward object callback). Mirrors <see cref="MockWithCallback(HttpRequest, Func{HttpRequest, HttpResponse}, Times, TimeToLive)"/>
     /// but the closure returns the (possibly modified) <see cref="HttpRequest"/> to forward.
+    /// If the closure throws or returns null, the server answers with a 404 carrying the error.
     /// </summary>
     public List<Expectation> MockWithForwardCallback(
         HttpRequest request, Func<HttpRequest, HttpRequest> handler, Times? times = null, TimeToLive? timeToLive = null)
@@ -1319,8 +1324,8 @@ public sealed class MockServerClient : IDisposable
         _breakpointWs.SetObjectForwardHandler(requestNode =>
         {
             var req = DeserializeNode<HttpRequest>(requestNode) ?? new HttpRequest();
-            var forward = handler(req) ?? req;
-            return SerializeToNode(forward);
+            var forward = handler(req);
+            return forward == null ? null : SerializeToNode(forward);
         });
 
         var expectation = new Expectation

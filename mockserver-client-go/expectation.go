@@ -1,11 +1,14 @@
 package mockserver
 
+import "encoding/json"
+
 // Expectation represents a MockServer expectation (request matcher + action).
 type Expectation struct {
 	ID       string `json:"id,omitempty"`
 	Priority int    `json:"priority,omitempty"`
-	// Percentage (0-100) makes the expectation match only that fraction of
-	// otherwise-matching requests (probabilistic matching).
+	// Percentage (1-100) makes the expectation match only that fraction of
+	// otherwise-matching requests (probabilistic matching). A zero value is
+	// not sent; use WithPercentage(0) for an expectation that is never served.
 	Percentage int `json:"percentage,omitempty"`
 	// Chaos applies a declarative fault-injection profile to the response.
 	Chaos *HttpChaosProfile `json:"chaos,omitempty"`
@@ -69,6 +72,49 @@ type Expectation struct {
 	// Timestamp is the server-assigned creation time of the expectation (echoed
 	// back when the server returns registered expectations); ISO-8601 string.
 	Timestamp string `json:"timestamp,omitempty"`
+
+	// zeroPercentage records an explicit percentage of 0, which the server
+	// reads as "never serve" but omitempty would drop.
+	zeroPercentage bool
+}
+
+// WithPercentage sets Percentage, and sends it even when it is 0.
+func (e *Expectation) WithPercentage(percentage int) *Expectation {
+	e.Percentage = percentage
+	e.zeroPercentage = percentage == 0
+	return e
+}
+
+// expectationFields has Expectation's fields but not its JSON methods.
+type expectationFields Expectation
+
+// MarshalJSON sends a percentage of 0 set by WithPercentage.
+func (e Expectation) MarshalJSON() ([]byte, error) {
+	out := struct {
+		expectationFields
+		Percentage *int `json:"percentage,omitempty"`
+	}{expectationFields: expectationFields(e)}
+	if e.Percentage != 0 || e.zeroPercentage {
+		percentage := e.Percentage
+		out.Percentage = &percentage
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON keeps a received percentage of 0, so it is sent back as 0.
+func (e *Expectation) UnmarshalJSON(data []byte) error {
+	in := struct {
+		*expectationFields
+		Percentage *int `json:"percentage"`
+	}{expectationFields: (*expectationFields)(e)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	if in.Percentage != nil {
+		e.Percentage = *in.Percentage
+		e.zeroPercentage = *in.Percentage == 0
+	}
+	return nil
 }
 
 // ResponseMode selects how MockServer chooses between multiple HttpResponses

@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// A struct literal has neither flag set, so before the literal rule its bounds
-// were dropped and it marshalled as {}, which the server reads as exactly once.
+// A struct literal has neither flag set; its non-zero bounds are sent and a
+// zero bound is left out, which the server reads as unbounded.
 func TestVerificationTimes_StructLiteralSendsItsBounds(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -19,7 +19,7 @@ func TestVerificationTimes_StructLiteralSendsItsBounds(t *testing.T) {
 		want  map[string]interface{}
 	}{
 		{"at least, no upper bound", VerificationTimes{AtLeast: 3}, map[string]interface{}{"atLeast": float64(3)}},
-		{"at most", VerificationTimes{AtMost: 2}, map[string]interface{}{"atLeast": float64(0), "atMost": float64(2)}},
+		{"at most", VerificationTimes{AtMost: 2}, map[string]interface{}{"atMost": float64(2)}},
 		{"between", VerificationTimes{AtLeast: 1, AtMost: 4}, map[string]interface{}{"atLeast": float64(1), "atMost": float64(4)}},
 	}
 	for _, tc := range cases {
@@ -90,9 +90,8 @@ func TestVerificationTimes_HelpersUnchanged(t *testing.T) {
 	}
 }
 
-// Sent with no times the server verifies exactly once, so nil is sent as
-// atLeast 1 to mean at least once.
-func TestVerify_NilTimesSendsAtLeastOnce(t *testing.T) {
+// With nil times, times is left out so the server's default (at least once) applies.
+func TestVerify_NilTimesLeavesTimesOut(t *testing.T) {
 	var bodies []map[string]interface{}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
@@ -110,10 +109,9 @@ func TestVerify_NilTimesSendsAtLeastOnce(t *testing.T) {
 	if err := client.VerifyResponse(nil, Response().StatusCode(200), nil); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]interface{}{"atLeast": float64(1)}
 	for i, body := range bodies {
-		if !reflect.DeepEqual(body["times"], want) {
-			t.Errorf("call %d: times = %v, want %v", i, body["times"], want)
+		if times, present := body["times"]; present {
+			t.Errorf("call %d: times = %v, want it left out", i, times)
 		}
 	}
 	if len(bodies) != 2 {

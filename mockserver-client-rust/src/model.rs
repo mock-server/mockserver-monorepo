@@ -4320,29 +4320,15 @@ impl TimeToLive {
 
 /// Verification constraints — how many times a request must have been received.
 ///
-/// On the wire both `atLeast` and `atMost` are ALWAYS sent, using `-1` to mean
-/// "unbounded". The MockServer server deserializes these into primitive `int`
-/// fields, so an omitted bound defaults to `0` server-side — which would turn
-/// `at_least(n)` into an impossible `between(n, 0)` constraint. Emitting the
-/// explicit `-1` sentinel (matching the Java client) avoids that.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+/// A `None` bound is left out of the JSON. The server reads a missing bound as
+/// unbounded, and a `times` with no bound at all as its default (at least once).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VerificationTimes {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub at_least: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub at_most: Option<u32>,
-}
-
-impl Serialize for VerificationTimes {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("VerificationTimes", 2)?;
-        state.serialize_field("atLeast", &self.at_least.map_or(-1_i64, i64::from))?;
-        state.serialize_field("atMost", &self.at_most.map_or(-1_i64, i64::from))?;
-        state.end()
-    }
 }
 
 impl VerificationTimes {

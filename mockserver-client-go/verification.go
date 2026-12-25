@@ -29,31 +29,20 @@ type VerificationTimes struct {
 var errAmbiguousVerificationTimes = errors.New("VerificationTimes{} is ambiguous: use Never(), ExactlyTimes(0) or AtMost(0) for never, or nil or AtLeast(1) for at least once")
 
 // MarshalJSON serializes the bounds that were set by a helper or are non-zero.
-// For a struct literal, where neither flag is set, AtLeast is always sent:
-// sending {} would make the server fall back to exactly once. A zero AtMost
-// in a literal is "no upper bound", and the all-zero literal is an error.
+// The server reads a missing bound as unbounded, so a zero bound in a struct
+// literal is left out. The all-zero literal is an error.
 func (v VerificationTimes) MarshalJSON() ([]byte, error) {
-	literal := !v.atLeastSet && !v.atMostSet
-	if literal && v.AtLeast == 0 && v.AtMost == 0 {
+	if !v.atLeastSet && !v.atMostSet && v.AtLeast == 0 && v.AtMost == 0 {
 		return nil, errAmbiguousVerificationTimes
 	}
 	m := make(map[string]int, 2)
-	if v.atLeastSet || v.AtLeast != 0 || literal {
+	if v.atLeastSet || v.AtLeast != 0 {
 		m["atLeast"] = v.AtLeast
 	}
 	if v.atMostSet || v.AtMost != 0 {
 		m["atMost"] = v.AtMost
 	}
 	return json.Marshal(m)
-}
-
-// atLeastOnceIfNil makes a nil times mean at least once. Sent with no times,
-// the server would verify exactly once instead.
-func atLeastOnceIfNil(times *VerificationTimes) *VerificationTimes {
-	if times == nil {
-		return AtLeast(1)
-	}
-	return times
 }
 
 // Never returns a VerificationTimes requiring that no request matched.

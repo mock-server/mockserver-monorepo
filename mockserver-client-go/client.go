@@ -308,6 +308,13 @@ func (f *ForwardChainExpectation) WithPriority(priority int) *ForwardChainExpect
 	return f
 }
 
+// WithPercentage makes the expectation match only that percentage (0-100) of
+// otherwise-matching requests. 0 is sent, and means the expectation is never served.
+func (f *ForwardChainExpectation) WithPercentage(percentage int) *ForwardChainExpectation {
+	f.expectation.WithPercentage(percentage)
+	return f
+}
+
 // WithResponseMode sets how MockServer selects between multiple responses
 // registered via RespondMultiple (SEQUENTIAL, RANDOM, WEIGHTED, or SWITCH).
 func (f *ForwardChainExpectation) WithResponseMode(mode ResponseMode) *ForwardChainExpectation {
@@ -510,12 +517,13 @@ func (e *VerificationError) Error() string {
 }
 
 // Verify asserts that a request matching the given builder was received
-// the specified number of times. Pass nil for times to mean at least once.
+// the specified number of times. With nil times, times is left out and the
+// server checks at least once.
 func (c *Client) Verify(rb *RequestBuilder, times *VerificationTimes) error {
 	req := rb.Build()
 	v := verification{
 		HttpRequest: &req,
-		Times:       atLeastOnceIfNil(times),
+		Times:       times,
 	}
 
 	body, err := json.Marshal(v)
@@ -540,10 +548,11 @@ func (c *Client) Verify(rb *RequestBuilder, times *VerificationTimes) error {
 // VerifyResponse asserts that a request-response pair matching the given
 // builders was recorded. This verifies proxied/forwarded responses rather
 // than simply whether a request was received. Pass nil for request to verify
-// only the response. Pass nil for times to mean at least once.
+// only the response. With nil times, times is left out and the server checks
+// at least once.
 func (c *Client) VerifyResponse(rb *RequestBuilder, respB *ResponseBuilder, times *VerificationTimes) error {
 	v := verification{
-		Times: atLeastOnceIfNil(times),
+		Times: times,
 	}
 	if rb != nil {
 		req := rb.Build()

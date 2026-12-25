@@ -184,6 +184,107 @@ public class CallbackTests
             .Should().Be("corr-fwd-1");
     }
 
+    // --- Object callback failure: the server decides the reply ---
+
+    [Fact]
+    public void ObjectResponseCallback_That_Throws_Sends_WebSocketError()
+    {
+        var (type, reply) = DispatchObjectCallback(ws =>
+            ws.SetObjectResponseHandler(_ => throw new InvalidOperationException("boom")), "corr-err-1");
+
+        AssertWebSocketError(type, reply, "boom", "corr-err-1");
+    }
+
+    [Fact]
+    public void ObjectResponseCallback_That_Returns_Null_Sends_WebSocketError()
+    {
+        var (type, reply) = DispatchObjectCallback(ws =>
+            ws.SetObjectResponseHandler(_ => null), "corr-err-2");
+
+        AssertWebSocketError(type, reply, "object callback returned null", "corr-err-2");
+    }
+
+    [Fact]
+    public void ObjectForwardCallback_That_Throws_Sends_WebSocketError()
+    {
+        var (type, reply) = DispatchObjectCallback(ws =>
+            ws.SetObjectForwardHandler(_ => throw new InvalidOperationException("fwd boom")), "corr-err-3");
+
+        AssertWebSocketError(type, reply, "fwd boom", "corr-err-3");
+    }
+
+    [Fact]
+    public void MockWithCallback_Closure_Returning_Null_Sends_WebSocketError()
+    {
+        var (type, reply) = DispatchThroughClient(
+            (client, request) => client.MockWithCallback(request, _ => null!), "corr-client-1");
+
+        AssertWebSocketError(type, reply, "object callback returned null", "corr-client-1");
+    }
+
+    [Fact]
+    public void MockWithForwardCallback_Closure_Returning_Null_Sends_WebSocketError()
+    {
+        var (type, reply) = DispatchThroughClient(
+            (client, request) => client.MockWithForwardCallback(request, _ => null!), "corr-client-2");
+
+        AssertWebSocketError(type, reply, "object callback returned null", "corr-client-2");
+    }
+
+    private sealed class CreatedHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Created) { Content = new StringContent("[]") });
+    }
+
+    /// <summary>Register a closure through the public client API, then dispatch one callback frame to it.</summary>
+    private static (string? Type, JsonObject? Reply) DispatchThroughClient(
+        Action<MockServerClient, HttpRequest> register, string correlationId)
+    {
+        var client = new MockServerClient("http://localhost:1080", new HttpClient(new CreatedHandler()));
+        var ws = new BreakpointWebSocketClient();
+        ws.SetClientIdForTest("test-client");
+        client.SetBreakpointWebSocketForTest(ws);
+        return DispatchObjectCallback(_ => register(client, HttpRequest.Request().WithPath("/failing").Build()), correlationId, ws);
+    }
+
+    private static (string? Type, JsonObject? Reply) DispatchObjectCallback(
+        Action<BreakpointWebSocketClient> register, string correlationId, BreakpointWebSocketClient? existing = null)
+    {
+        var ws = existing ?? new BreakpointWebSocketClient();
+        string? capturedType = null;
+        JsonObject? capturedReply = null;
+        ws.SetSendInterceptorForTest((type, valueJson) =>
+        {
+            capturedType = type;
+            capturedReply = JsonNode.Parse(valueJson)!.AsObject();
+        });
+        register(ws);
+
+        var request = new JsonObject
+        {
+            ["method"] = "GET",
+            ["path"] = "/failing",
+            ["headers"] = new JsonObject { ["WebSocketCorrelationId"] = new JsonArray(correlationId) }
+        };
+        ws.ProcessMessage(new JsonObject
+        {
+            ["type"] = "org.mockserver.model.HttpRequest",
+            ["value"] = request.ToJsonString()
+        }.ToJsonString());
+        return (capturedType, capturedReply);
+    }
+
+    private static void AssertWebSocketError(string? type, JsonObject? reply, string message, string correlationId)
+    {
+        type.Should().Be("org.mockserver.serialization.model.WebSocketErrorDTO",
+            "a failed callback must not be sent back as a response the server would serve");
+        reply.Should().NotBeNull();
+        reply!["message"]!.GetValue<string>().Should().Be(message);
+        reply["webSocketCorrelationId"]!.GetValue<string>().Should().Be(correlationId);
+        reply.ContainsKey("statusCode").Should().BeFalse();
+    }
+
     [Fact]
     public void BreakpointRequest_Still_Routes_To_BreakpointHandler_NotObjectCallback()
     {

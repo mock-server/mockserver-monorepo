@@ -537,7 +537,7 @@ When `VerificationSequence.httpResponses` is non-empty, sequence verification sw
   // Negative-within-timeout: assert no matching request arrives during the window
   mockServerClient.verifyNever(request, Duration.ofSeconds(2));
   ```
-  These poll the standard `PUT /mockserver/verify` endpoint client-side with a 100 ms backoff (`MockServerClient.verify(Verification, Duration)` / `verifyNever(Verification, Duration)`); there is no server-side wait. The equivalent with an external library is:
+  These poll the standard `PUT /mockserver/verify` endpoint client-side with a 100 ms backoff (`MockServerClient.verify(Verification, Duration)` / `verifyNever(Verification, Duration)`); there is no server-side wait. `verifyNever(RequestDefinition, Duration)` polls with `atLeast(1)`, which reads evicted entries as "no match", so it ends with one `never()` check that hits the eviction guard; this stop-gap goes once the server can hold a verification for a window. The equivalent with an external library is:
   ```java
   // Wait for application under test to send request, not for MockServer to process it
   Awaitility.await()

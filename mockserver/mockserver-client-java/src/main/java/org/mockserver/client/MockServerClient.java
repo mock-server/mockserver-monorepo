@@ -1965,18 +1965,28 @@ public class MockServerClient implements Stoppable {
      * </pre>
      * The supplied request is verified with {@link VerificationTimes#atLeast(int)} {@code (1)} —
      * i.e. the window fails the moment one matching request is observed. Implemented purely
-     * client-side (a poll loop over the standard verify endpoint).
+     * client-side (a poll loop over the standard verify endpoint). When the window ends, the
+     * request is also verified with {@link VerificationTimes#never()}, so the window fails if the
+     * server cannot prove absence, for example because it evicted entries from its event log.
      *
      * @param requestDefinition the http request that must <b>not</b> be matched during the window
      * @param window            the time to keep checking that no matching request arrives
-     * @throws AssertionError if a matching request is observed before the window elapses
+     * @throws AssertionError if a matching request is observed before the window elapses, or the
+     *                        server cannot prove absence (evicted or dropped log entries)
      */
     @SuppressWarnings("UnusedReturnValue")
     public MockServerClient verifyNever(RequestDefinition requestDefinition, Duration window) throws AssertionError {
         if (requestDefinition == null) {
             throw new IllegalArgumentException("verifyNever(RequestDefinition, Duration) requires a non null RequestDefinition object");
         }
-        return verifyNever(verification().withRequest(requestDefinition).withTimes(VerificationTimes.atLeast(1)), window);
+        verifyNever(verification().withRequest(requestDefinition).withTimes(VerificationTimes.atLeast(1)), window);
+        // an evicted request reads as "not matched" to atLeast(1); the server fails never() instead.
+        // Remove once Verification has a server-side hold (holdFor).
+        String neverFailure = attemptVerification(verification().withRequest(requestDefinition).withTimes(VerificationTimes.never()), true);
+        if (neverFailure != null) {
+            throw new AssertionError(neverFailure);
+        }
+        return clientClass.cast(this);
     }
 
     /**

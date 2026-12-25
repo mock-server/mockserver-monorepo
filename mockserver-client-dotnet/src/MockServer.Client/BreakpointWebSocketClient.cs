@@ -32,14 +32,16 @@ public delegate StreamFrameDecision? BreakpointStreamFrameHandler(PausedStreamFr
 /// <summary>
 /// Handler for an object (closure) response callback.
 /// Receives the matched request; returns the response to send back.
+/// A null result or an exception is reported to the server as a callback error.
 /// </summary>
-public delegate JsonObject ObjectResponseCallbackHandler(JsonObject request);
+public delegate JsonObject? ObjectResponseCallbackHandler(JsonObject request);
 
 /// <summary>
 /// Handler for an object (closure) forward callback.
 /// Receives the matched request; returns the (possibly modified) request to forward.
+/// A null result or an exception is reported to the server as a callback error.
 /// </summary>
-public delegate JsonObject ObjectForwardCallbackHandler(JsonObject request);
+public delegate JsonObject? ObjectForwardCallbackHandler(JsonObject request);
 
 /// <summary>
 /// Internal WebSocket client for breakpoint callback resolution.
@@ -244,32 +246,54 @@ internal sealed class BreakpointWebSocketClient : IDisposable
         var responseHandler = _objectResponseHandler;
         if (responseHandler != null)
         {
-            JsonObject? response = null;
-            try { response = responseHandler(request); }
-            catch { response = null; }
-            // On handler failure, fall back to a minimal 200 so the request is not left hanging.
-            response ??= new JsonObject { ["statusCode"] = 200 };
-            SetHeader(response, "WebSocketCorrelationId", correlationId);
-            SendEnvelope("org.mockserver.model.HttpResponse", response.ToJsonString());
+            ReplyToObjectCallback(() => responseHandler(request), "org.mockserver.model.HttpResponse", correlationId);
             return;
         }
 
         var forwardHandler = _objectForwardHandler;
         if (forwardHandler != null)
         {
-            JsonObject? forward = null;
-            try { forward = forwardHandler(request); }
-            catch { forward = null; }
-            // On handler failure, forward the request unchanged.
-            forward ??= request;
-            SetHeader(forward, "WebSocketCorrelationId", correlationId);
-            SendEnvelope("org.mockserver.model.HttpRequest", forward.ToJsonString());
+            ReplyToObjectCallback(() => forwardHandler(request), "org.mockserver.model.HttpRequest", correlationId);
             return;
         }
 
         // No object-callback handler registered: echo the request back unchanged.
         SetHeader(request, "WebSocketCorrelationId", correlationId);
         SendEnvelope("org.mockserver.model.HttpRequest", request.ToJsonString());
+    }
+
+    /// <summary>
+    /// Send the handler's result, or, if it threw or returned null, a WebSocketErrorDTO
+    /// so the server decides the reply (as it does for the Java client).
+    /// </summary>
+    private void ReplyToObjectCallback(Func<JsonObject?> handler, string typeName, string? correlationId)
+    {
+        JsonObject? reply;
+        string error;
+        try
+        {
+            reply = handler();
+            error = "object callback returned null";
+        }
+        catch (Exception ex)
+        {
+            reply = null;
+            error = ex.Message;
+        }
+
+        if (reply == null)
+        {
+            var webSocketError = new JsonObject
+            {
+                ["message"] = error,
+                ["webSocketCorrelationId"] = correlationId
+            };
+            SendEnvelope("org.mockserver.serialization.model.WebSocketErrorDTO", webSocketError.ToJsonString());
+            return;
+        }
+
+        SetHeader(reply, "WebSocketCorrelationId", correlationId);
+        SendEnvelope(typeName, reply.ToJsonString());
     }
 
     private void HandleResponse(string valueJson)
@@ -361,6 +385,9 @@ internal sealed class BreakpointWebSocketClient : IDisposable
 
     internal void SetSendInterceptorForTest(Action<string, string> interceptor)
         => _sendInterceptor = interceptor;
+
+    /// <summary>Test-only hook: give an unconnected client the id the server would assign.</summary>
+    internal void SetClientIdForTest(string clientId) => ClientId = clientId;
 
     private void SendEnvelope(string type, string valueJson)
     {

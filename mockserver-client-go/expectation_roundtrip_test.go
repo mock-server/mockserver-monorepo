@@ -2,6 +2,9 @@ package mockserver
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -210,6 +213,64 @@ func TestNamespacePercentageRoundTrip(t *testing.T) {
       "namespace": "tenant-a",
       "httpResponse": {"statusCode": 200}
     }`)
+}
+
+// A percentage of 0 means "never serve"; dropping it would serve every request.
+func TestZeroPercentageRoundTrip(t *testing.T) {
+	assertRoundTrip(t, `{
+      "percentage": 0,
+      "httpResponse": {"statusCode": 200}
+    }`)
+}
+
+func TestWithPercentageZeroIsSent(t *testing.T) {
+	var literal Expectation
+	literal.WithPercentage(0)
+	ts, bodies := upsertRecorder(t)
+	client := NewFromURL(ts.URL)
+	if _, err := client.Upsert(literal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.When(Request().Path("/p")).WithPercentage(0).Respond(Response().StatusCode(200)); err != nil {
+		t.Fatal(err)
+	}
+	if len(*bodies) != 2 {
+		t.Fatalf("expected 2 upserts, got %d", len(*bodies))
+	}
+	for i, body := range *bodies {
+		got, present := body["percentage"]
+		if !present || got != float64(0) {
+			t.Errorf("upsert %d: percentage = %v (present %v), want 0", i, got, present)
+		}
+	}
+}
+
+func TestUnsetPercentageIsLeftOut(t *testing.T) {
+	out, err := json.Marshal(Expectation{HttpResponse: &HttpResponse{StatusCode: 200}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := decodeJSON(t, out).(map[string]interface{})["percentage"]; present {
+		t.Errorf("percentage should be left out: %s", out)
+	}
+}
+
+// upsertRecorder records the first expectation of each upsert body.
+func upsertRecorder(t *testing.T) (*httptest.Server, *[]map[string]interface{}) {
+	t.Helper()
+	var bodies []map[string]interface{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		var sent []map[string]interface{}
+		if err := json.Unmarshal(data, &sent); err != nil || len(sent) == 0 {
+			t.Errorf("upsert body is not an expectation array: %s", data)
+		} else {
+			bodies = append(bodies, sent[0])
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(ts.Close)
+	return ts, &bodies
 }
 
 func TestDnsRequestMatcherRoundTrip(t *testing.T) {

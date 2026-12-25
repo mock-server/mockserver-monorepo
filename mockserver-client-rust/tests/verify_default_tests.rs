@@ -66,5 +66,5 @@ fn verify_sends_the_given_times() {
         .verify(HttpRequest::new().path("/a"), VerificationTimes::at_least(2))
         .expect("verify");
     let sent = rx.recv().expect("captured body");
-    assert_eq!(sent["times"], serde_json::json!({"atLeast": 2, "atMost": -1}));
+    assert_eq!(sent["times"], serde_json::json!({"atLeast": 2}));
 }

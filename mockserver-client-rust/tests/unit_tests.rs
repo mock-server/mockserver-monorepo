@@ -557,19 +557,26 @@ fn test_ttl_seconds() {
 fn test_verification_times_at_least() {
     let vt = VerificationTimes::at_least(2);
     let json = serde_json::to_value(&vt).unwrap();
-    assert_eq!(json["atLeast"], 2);
-    // atMost is always sent as the -1 "unbounded" sentinel so the server does
-    // not default it to 0 (which would make at_least(2) an impossible between(2,0)).
-    assert_eq!(json["atMost"], -1);
+    assert_eq!(json, serde_json::json!({"atLeast": 2}));
 }
 
 #[test]
 fn test_verification_times_at_most() {
     let vt = VerificationTimes::at_most(3);
     let json = serde_json::to_value(&vt).unwrap();
-    // atLeast is sent as the -1 "unbounded" sentinel; atMost carries the bound.
-    assert_eq!(json["atLeast"], -1);
-    assert_eq!(json["atMost"], 3);
+    assert_eq!(json, serde_json::json!({"atMost": 3}));
+}
+
+#[test]
+fn test_verification_times_with_no_bounds_sends_no_bounds() {
+    // Sending -1 for both bounds would make the server check between(-1, -1),
+    // which every count satisfies, so the verification could never fail.
+    let vt = VerificationTimes {
+        at_least: None,
+        at_most: None,
+    };
+    let json = serde_json::to_value(&vt).unwrap();
+    assert_eq!(json, serde_json::json!({}));
 }
 
 #[test]

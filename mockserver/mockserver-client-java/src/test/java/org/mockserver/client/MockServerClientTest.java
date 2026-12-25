@@ -1726,16 +1726,36 @@ public class MockServerClientTest {
 
     @Test
     public void shouldVerifyNeverPassWhenNoMatchingRequestArrivesInWindow() {
-        // given - every poll fails to match (no matching request), so the window completes cleanly
-        when(mockHttpClient.sendRequest(any(HttpRequest.class), anyLong(), any(TimeUnit.class), anyBoolean()))
-            .thenReturn(response().withBody("Request not found"));
-        when(mockVerificationSerializer.serialize(any(Verification.class))).thenReturn("verification_json");
+        // given - every atLeast(1) poll fails to match, and the final never() check passes
+        stubVerifyNeverPolls("Request not found", "");
 
         // when - negative-within-timeout returns normally because the verification never passed
         mockServerClient.verifyNever(request().withPath("/should_not_be_called"), java.time.Duration.ofMillis(250));
 
-        // then - it polled at least once during the window
-        verify(mockHttpClient, new AtLeast(1)).sendRequest(any(HttpRequest.class), anyLong(), any(TimeUnit.class), anyBoolean());
+        // then - it polled at least once during the window, then sent one never() check
+        verify(mockHttpClient, new AtLeast(2)).sendRequest(any(HttpRequest.class), anyLong(), any(TimeUnit.class), anyBoolean());
+        verify(mockVerificationSerializer).serialize(verification().withRequest(request().withPath("/should_not_be_called")).withTimes(VerificationTimes.never()));
+    }
+
+    @Test
+    public void shouldVerifyNeverFailWhenTheServerEvictedLogEntries() {
+        // given - after eviction atLeast(1) finds no match, but the server cannot prove never()
+        stubVerifyNeverPolls("Request not found at least once", "Request could not be verified never because the event log has evicted entries");
+
+        AssertionError assertionError = assertThrows(AssertionError.class, () -> mockServerClient.verifyNever(request().withPath("/should_not_be_called"), java.time.Duration.ofMillis(250)));
+
+        assertThat(assertionError.getMessage(), containsString("evicted entries"));
+    }
+
+    private void stubVerifyNeverPolls(String atLeastOnceResult, String neverResult) {
+        when(mockVerificationSerializer.serialize(any(Verification.class))).thenAnswer(invocation -> {
+            Verification verification = invocation.getArgument(0);
+            return VerificationTimes.never().equals(verification.getTimes()) ? "never_json" : "at_least_once_json";
+        });
+        when(mockHttpClient.sendRequest(any(HttpRequest.class), anyLong(), any(TimeUnit.class), anyBoolean())).thenAnswer(invocation -> {
+            HttpRequest sent = invocation.getArgument(0);
+            return response().withBody("never_json".equals(sent.getBodyAsString()) ? neverResult : atLeastOnceResult);
+        });
     }
 
     @Test

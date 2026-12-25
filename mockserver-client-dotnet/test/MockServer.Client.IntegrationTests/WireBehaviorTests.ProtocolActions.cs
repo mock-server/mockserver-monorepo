@@ -521,6 +521,24 @@ public partial class WireBehaviorTests
     }
 
     [SkippableFact]
+    public void ObjectCallback_ThatThrows_IsServedAsTheServersErrorReply_OverWire()
+    {
+        SkipIfNoServer();
+        _client!.Reset();
+
+        _client.MockWithCallback(
+            HttpRequest.Request().WithMethod("GET").WithPath("/object-callback-throws"),
+            _ => throw new InvalidOperationException("closure failed"));
+
+        var response = Get($"{_baseUrl}/object-callback-throws");
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound,
+            "a failing closure is reported to the server, which answers with its error reply rather than a 200");
+        response.Content.ReadAsStringAsync().Result.Should().Be("closure failed");
+
+        _client.Reset();
+    }
+
+    [SkippableFact]
     public void ObjectForwardCallback_ForwardsClosureRequest_OverWire()
     {
         SkipIfNoServer();
