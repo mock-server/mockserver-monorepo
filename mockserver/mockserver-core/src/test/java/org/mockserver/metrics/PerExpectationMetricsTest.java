@@ -123,4 +123,41 @@ public class PerExpectationMetricsTest {
 
         assertThat(Metrics.getExpectationMatchedCount(null), is(0L));
     }
+
+    @Test
+    public void expectationIdLabelsAreCappedWithTheOverflowRecordedAsOther() {
+        // a cap below the minimum is raised to the minimum
+        new Metrics(configuration().metricsEnabled(true).perExpectationMetricsEnabled(true).maxExpectations(10));
+
+        int distinctIds = Metrics.MIN_EXPECTATION_ID_LABELS + 50;
+        for (int i = 0; i < distinctIds; i++) {
+            Metrics.incrementExpectationMatched("deleted-expectation-" + i);
+        }
+
+        assertThat(seriesCount(), is(Metrics.MIN_EXPECTATION_ID_LABELS + 1));
+        assertThat(Metrics.getExpectationMatchedCount("deleted-expectation-0"), is(1L));
+        assertThat(Metrics.getExpectationMatchedCount(BoundedLabelValues.OTHER), is(50L));
+    }
+
+    @Test
+    public void expectationIdLabelCapFollowsALargerMaxExpectations() {
+        int maxExpectations = Metrics.MIN_EXPECTATION_ID_LABELS + 200;
+        new Metrics(configuration().metricsEnabled(true).perExpectationMetricsEnabled(true).maxExpectations(maxExpectations));
+
+        for (int i = 0; i < maxExpectations + 5; i++) {
+            Metrics.incrementExpectationMatched("expectation-" + i);
+        }
+
+        assertThat(seriesCount(), is(maxExpectations + 1));
+        assertThat(Metrics.getExpectationMatchedCount(BoundedLabelValues.OTHER), is(5L));
+    }
+
+    private static int seriesCount() {
+        for (io.prometheus.metrics.model.snapshots.MetricSnapshot snapshot : io.prometheus.metrics.model.registry.PrometheusRegistry.defaultRegistry.scrape()) {
+            if (snapshot.getMetadata().getName().equals("mock_server_expectation_matched")) {
+                return snapshot.getDataPoints().size();
+            }
+        }
+        return -1;
+    }
 }

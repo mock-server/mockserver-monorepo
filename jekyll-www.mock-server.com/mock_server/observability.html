@@ -127,8 +127,10 @@ rate(mock_server_requests_received_total[5m])</code></pre>
 </table>
 
 <p>
-    This counter is <strong>off by default</strong>: each active expectation adds one Prometheus label value,
-    so cardinality grows with the number of registered expectations. Enable it only when you need
+    This counter is <strong>off by default</strong>: each expectation adds one Prometheus label value,
+    so cardinality grows with the number of registered expectations. A deleted expectation keeps its series, so
+    at most 1,000 expectation ids (or <span class="inline_code">maxExpectations</span>, if larger) get their own
+    label value; any further ids are grouped under <span class="inline_code">_other</span>. Enable it only when you need
     per-expectation visibility. See <a href="/mock_server/configuration_properties.html#button_configuration_per_expectation_metrics">Per-Expectation Match Counters</a> configuration.
 </p>
 
@@ -366,6 +368,8 @@ rate(mock_server_requests_received_total[5m])</code></pre>
     These counters are incremented on both the mock path (when MockServer serves an
     <span class="inline_code">httpLlmResponse</span>) and the forward/proxy path (when MockServer forwards
     requests to a real LLM provider). Cost estimation uses an internal pricing table and is approximate.
+    At most 200 distinct models get their own <span class="inline_code">model</span> label value; any further
+    models are grouped under <span class="inline_code">_other</span>, so their tokens and cost are still counted.
     A forwarded call whose response is streamed is counted when the stream ends, from the usage the provider
     reports in it; a stream that reports no usage adds nothing to these counters
     (see <a href="/mock_server/llm_response_mocking.html#cost_budget">Cost Budget</a> for what each provider needs).

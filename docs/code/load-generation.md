@@ -881,6 +881,8 @@ Raw request paths would create unbounded cardinality (`/orders/12345`, `/orders/
 
 A step with an explicit `name` field bypasses templatizing entirely — the name is used as both the `step` and `route` label. This is the recommended approach when a scenario hits many different paths that should be grouped together.
 
+Each run keeps at most 500 distinct auto-templatized routes (`LoadScenarioOrchestrator.MAX_ROUTE_LABELS_PER_RUN`) and counts the rest under `_other`; if a step's templated path varies, name the step.
+
 ### `run_id` correlation
 
 Each **trigger** (`PUT /mockserver/loadScenario/start`) generates a fresh UUID `run_id`. It appears in:

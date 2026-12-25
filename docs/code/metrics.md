@@ -43,7 +43,7 @@ The `Metrics.Name` enum defines 24 request/action/websocket gauges (all Promethe
 
 #### Per-Expectation Match Counter (opt-in)
 
-`mock_server_expectation_matched` is a Prometheus `Counter` labelled by `expectation_id` that increments each time an expectation is matched and a response is served. It is registered only when **both** `metricsEnabled` and `perExpectationMetricsEnabled` are `true`; the default scrape is byte-for-byte unchanged when the property is off. Cardinality is bounded by the number of active expectations. Appears in the exposition output as `mock_server_expectation_matched_total{expectation_id="..."}`.
+`mock_server_expectation_matched` is a Prometheus `Counter` labelled by `expectation_id` that increments each time an expectation is matched and a response is served. It is registered only when **both** `metricsEnabled` and `perExpectationMetricsEnabled` are `true`; the default scrape is byte-for-byte unchanged when the property is off. A deleted expectation keeps its series, so at most `max(1000, maxExpectations)` distinct ids get their own label and any further id is counted under `_other` (see [Label cardinality bounds](#label-cardinality-bounds)). Appears in the exposition output as `mock_server_expectation_matched_total{expectation_id="..."}`.
 
 | Property | Default | Description |
 |----------|---------|-------------|
@@ -315,7 +315,7 @@ increase(mock_server_chaos_auto_halt_total[5m]) > 0
 
 ### LLM Token & Cost Counters
 
-Three Prometheus `Counter`s track LLM token usage and estimated cost when `llmMetricsEnabled` is `true` (in addition to `metricsEnabled`). Each is labeled by `provider` (lowercased enum name, e.g. `anthropic`, `openai`) and `model` (the model identifier from the completion). They are incremented on both the mock path (`HttpLlmResponseActionHandler`) and the forward/proxy path (`HttpActionHandler.emitForwardGenAiSpan`) whenever a `Completion` is served or forwarded.
+Three Prometheus `Counter`s track LLM token usage and estimated cost when `llmMetricsEnabled` is `true` (in addition to `metricsEnabled`). Each is labeled by `provider` (lowercased enum name, e.g. `anthropic`, `openai`) and `model` (the model identifier from the completion, or from the request when the completion has none). The model comes from request or response data, so at most 200 distinct models get their own label and further models are counted under `_other`. They are incremented on both the mock path (`HttpLlmResponseActionHandler`) and the forward/proxy path (`HttpActionHandler.emitForwardGenAiSpan`) whenever a `Completion` is served or forwarded.
 
 | Metric Name | Description |
 |-------------|-------------|
@@ -371,7 +371,7 @@ The cost-budget trip shares the same operator-facing observability surface as th
 
 ### Async Message Counters
 
-Two Prometheus `Counter`s track broker message flow for the optional `mockserver-async` (AsyncAPI broker-mocking) module, each labelled by `channel` (the broker topic/channel). Both are registered once when `metricsEnabled` is `true`.
+Two Prometheus `Counter`s track broker message flow for the optional `mockserver-async` (AsyncAPI broker-mocking) module, each labelled by `channel` (the broker topic/channel). Both are registered once when `metricsEnabled` is `true`. A wildcard subscription can deliver topics the spec does not name, so the two counters share a cap of 500 distinct `channel` values; further channels are counted under `_other`.
 
 | Metric Name | Incremented When |
 |-------------|------------------|
@@ -527,7 +527,7 @@ Optional custom labels (appended after fixed labels) are declared via the `mocks
 | `mock_server_load_active_vus` | GaugeWithCallback | `scenario`, `run_id` | Virtual users currently running |
 | `mock_server_load_inflight_requests` | GaugeWithCallback | `scenario`, `run_id` | Dispatches currently in flight |
 
-The `route` label is auto-templatized by `MetricLabels.routeOf()` (numeric and UUID path segments become `{id}`) to keep cardinality bounded. A step with an explicit `name` field uses that name as `route` directly. See [load-generation.md](load-generation.md) for the full model and custom-label details.
+The `route` label is auto-templatized by `MetricLabels.routeOf()` (numeric and UUID path segments become `{id}`) to keep cardinality bounded. A templated path can still render a new value every iteration, so each run keeps at most 500 distinct auto-derived routes (`LoadScenarioOrchestrator.MAX_ROUTE_LABELS_PER_RUN`) and counts further routes under `_other`. A step with an explicit `name` field uses that name as `route` directly. See [load-generation.md](load-generation.md) for the full model and custom-label details.
 
 Example PromQL (p95 latency per scenario):
 ```promql
@@ -572,6 +572,22 @@ on server reset. A sample's error flag is set when the upstream status is `null`
 - `HttpState` increments `REQUESTS_RECEIVED_COUNT` on each request and `EXPECTATIONS_NOT_MATCHED_COUNT` when no expectation matches
 - `WebSocketClientRegistry` calls `metrics.set()` to update WebSocket client and handler counts
 - `Metrics.clear()` resets all gauges to zero (called during server reset)
+
+### Label Cardinality Bounds
+
+Every label whose value comes from a request, a broker, or user input is capped, so no client can grow the number of series without limit. `BoundedLabelValues` implements the cap: the first N distinct values keep their own label, and later values are counted under `_other`. A value longer than 256 characters is always counted under `_other`. Labels with a fixed, server-defined value set (`reason`, `fault_type`, `status_class`, `protocol`, `action_type`, and so on) need no cap.
+
+| Label | Metric(s) | Bound |
+|-------|-----------|-------|
+| `upstream_host` | `mock_server_forward_*` | 500 hosts per JVM (`Metrics.MAX_FORWARD_HOST_LABELS`) |
+| `method` | `mock_server_request_duration_by_method_seconds` | The nine standard methods always, plus 20 others (`Metrics.MAX_EXTRA_METHOD_LABELS`) |
+| `model` | `mock_server_llm_*` | 200 models (`Metrics.MAX_LLM_MODEL_LABELS`); `provider` is the server's own enum |
+| `channel` | `mock_server_async_messages_*` | 500 channels shared by both counters (`Metrics.MAX_ASYNC_CHANNEL_LABELS`) |
+| `expectation_id` | `mock_server_expectation_matched` | `max(1000, maxExpectations)`, read when the counter is registered |
+| `route` | `mock_server_load_*` | 500 auto-derived routes per load run; series of earlier runs are evicted |
+| `tool` | `mock_server_mcp_tool_calls` | No cap needed: only names in the MCP tool registry are counted |
+
+Values seen before a cap is reached keep their own series; the admitted sets are cleared only by `resetAdditionalMetricsForTesting()`, except the load `route` set, which belongs to its run. A metric that is off does not use up its cap: each recording method in `Metrics` returns before choosing a label when its metric is not registered. The per-run load `route` cap is applied on every dispatch, whether metrics are on or not, and is discarded with its run. An admitted value is looked up in a concurrent set without allocating, so the bound adds no allocation to the request path.
 
 ### Scrape Endpoint
 
@@ -737,6 +753,7 @@ The four `heap*` columns come from `MemoryMXBean.getHeapMemoryUsage()` (so `heap
 | `ChaosAutoHaltMonitor` | mockserver-core | `org.mockserver.mock.action.http.ChaosAutoHaltMonitor` |
 | `LlmCostBudgetMonitor` | mockserver-core | `org.mockserver.mock.action.http.LlmCostBudgetMonitor` |
 | `MetricLabels` | mockserver-core | `org.mockserver.metrics.MetricLabels` (route templatizing for load metrics) |
+| `BoundedLabelValues` | mockserver-core | `org.mockserver.metrics.BoundedLabelValues` (caps the distinct values of a request- or user-fed label, folding the rest into `_other`) |
 | `OtelMetricsExporter` | mockserver-core | `org.mockserver.metrics.OtelMetricsExporter` (OTLP mirror of load metrics) |
 | `PrometheusRemoteWriteExporter` | mockserver-core | `org.mockserver.metrics.PrometheusRemoteWriteExporter` (periodic Remote-Write push) |
 | `RemoteWriteV1Encoder` | mockserver-core | `org.mockserver.metrics.remotewrite.RemoteWriteV1Encoder` (MetricSnapshots → Remote-Write v1 protobuf) |

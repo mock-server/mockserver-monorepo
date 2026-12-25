@@ -146,7 +146,7 @@ histogram_quantile(0.95, rate(mock_server_request_duration_by_method_seconds_buc
 # Slow request rate (per second, 5-minute window)
 rate(mock_server_slow_requests_total[5m])</code></pre>
 
-<p>Cardinality is bounded to the set of standard HTTP methods, so enabling route labels does not risk a cardinality explosion.</p>
+<p>The standard methods (GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE and PATCH) always get their own label value; at most 20 other methods do, and any further method is grouped under <code class="inline code">_other</code>. So enabling route labels does not risk a cardinality explosion, even when clients send unusual methods.</p>
 
 <a id="kubernetes_in_path" class="anchor" href="#kubernetes_in_path">&nbsp;</a>
 

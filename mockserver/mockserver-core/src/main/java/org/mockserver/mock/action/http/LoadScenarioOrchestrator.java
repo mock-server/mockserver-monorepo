@@ -19,6 +19,7 @@ import org.mockserver.load.LoadShapes;
 import org.mockserver.load.LoadStageType;
 import org.mockserver.load.LoadStep;
 import org.mockserver.load.LoadThreshold;
+import org.mockserver.metrics.BoundedLabelValues;
 import org.mockserver.metrics.MetricLabels;
 import org.mockserver.metrics.Metrics;
 import org.mockserver.model.Delay;
@@ -107,6 +108,9 @@ public class LoadScenarioOrchestrator {
 
     /** Control tick interval in milliseconds (stage advance + setpoint recomputation). */
     static final long CONTROL_TICK_MILLIS = 100;
+
+    /** Distinct auto-derived {@code route} label values one run may emit before further routes share {@code "_other"}. */
+    static final int MAX_ROUTE_LABELS_PER_RUN = 500;
 
     private static final LoadScenarioOrchestrator INSTANCE = new LoadScenarioOrchestrator(
         TimeService::currentTimeMillis,
@@ -1430,6 +1434,8 @@ public class LoadScenarioOrchestrator {
         long startedAtEpoch = TimeService.currentTimeMillis();
         /** Stable per-run id (UUID) used as the {@code run_id} metric label and exposed in the status DTO. */
         final String runId = UUID.randomUUID().toString();
+        /** Caps this run's distinct {@code route} labels: a templated path can render a new value every iteration. */
+        final BoundedLabelValues routeLabels = new BoundedLabelValues(MAX_ROUTE_LABELS_PER_RUN);
         final Metrics.LoadGaugeKey gaugeKey;
         final AtomicBoolean stopped = new AtomicBoolean(false);
         /** Whether a request refused by forwardProxyBlockPrivateNetworks has been logged for this run. */
@@ -1756,14 +1762,15 @@ public class LoadScenarioOrchestrator {
         /**
          * The low-cardinality {@code route} label. When the step has an explicit name, the name is
          * used (operator override); otherwise the rendered request path is templatised via
-         * {@link MetricLabels#routeOf(String)}.
+         * {@link MetricLabels#routeOf(String)}. At most {@link #MAX_ROUTE_LABELS_PER_RUN} distinct
+         * templatised routes keep their own label in one run; further routes are recorded as {@code "_other"}.
          */
         String routeLabel(LoadStep step, HttpRequest rendered) {
             if (step != null && step.getName() != null && !step.getName().isBlank()) {
                 return step.getName();
             }
             String path = rendered != null && rendered.getPath() != null ? rendered.getPath().getValue() : null;
-            return MetricLabels.routeOf(path);
+            return routeLabels.label(MetricLabels.routeOf(path));
         }
 
         /**

@@ -329,7 +329,7 @@
 
 <button id="button_configuration_metrics_request_duration_route_labels" class="accordion title"><strong>Per-Method Request Duration Histogram Labels</strong></button>
 <div class="panel title">
-    <p>When enabled, MockServer registers an additional Prometheus histogram <code class="inline code">mock_server_request_duration_by_method_seconds</code> with a <code class="inline code">method</code> label for the HTTP method (GET, POST, PUT, etc.). This lets you compute per-method latency percentiles in your monitoring system. Cardinality is bounded to the set of standard HTTP methods.</p>
+    <p>When enabled, MockServer registers an additional Prometheus histogram <code class="inline code">mock_server_request_duration_by_method_seconds</code> with a <code class="inline code">method</code> label for the HTTP method (GET, POST, PUT, etc.). This lets you compute per-method latency percentiles in your monitoring system. The standard methods (GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE and PATCH) always get their own label value; at most 20 other methods do, and any further method is grouped under <code class="inline code">_other</code>.</p>
     <p>Requires <a href="#button_configuration_enabled_metrics">metricsEnabled</a> to be <code class="inline code">true</code>. See <a href="/proxy/network_latency_debugging.html#latency_percentiles">Network Latency Debugging</a> for Prometheus query examples.</p>
     <p>Type: <span class="keyword">boolean</span> Default: <span class="this_value">false</span></p>
     <p>Java Code:</p>

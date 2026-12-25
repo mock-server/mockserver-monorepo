@@ -4302,7 +4302,7 @@ curl -s http://localhost:1080/mockserver/metrics | grep '^mock_server_load_'</co
         </tr>
         <tr>
             <td><code class="inline code">route</code></td>
-            <td>Auto-templatized path (numeric and UUID segments become <code class="inline code">{id}</code>, e.g. <code class="inline code">/api/orders/{id}</code>) or the step <code class="inline code">name</code> when set</td>
+            <td>Auto-templatized path (numeric and UUID segments become <code class="inline code">{id}</code>, e.g. <code class="inline code">/api/orders/{id}</code>) or the step <code class="inline code">name</code> when set. A run keeps at most 500 distinct auto-templatized routes; further routes are grouped under <code class="inline code">_other</code>, so give a step a <code class="inline code">name</code> if its templated path varies a lot</td>
         </tr>
         <tr>
             <td><code class="inline code">method</code></td>

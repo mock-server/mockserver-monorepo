@@ -182,6 +182,65 @@ public class MetricsTest {
     }
 
     @Test
+    public void methodLabelsAreCappedWithTheOverflowRecordedAsOther() {
+        new Metrics(configuration().metricsEnabled(true).metricsRequestDurationRouteLabels(true));
+        for (int i = 0; i < 1000; i++) {
+            Metrics.observeRequestDurationByMethodSeconds(0.01, "M" + i);
+        }
+        // standard methods keep their own label even after the cap is reached
+        Metrics.observeRequestDurationByMethodSeconds(0.01, "GET");
+        Metrics.observeRequestDurationByMethodSeconds(0.01, "patch");
+
+        Map<String, Long> countsByMethod = histogramCountsByLabel("mock_server_request_duration_by_method_seconds", "method");
+        assertThat(countsByMethod.size(), is(Metrics.MAX_EXTRA_METHOD_LABELS + 3));
+        assertThat(countsByMethod.get("M0"), is(1L));
+        assertThat(countsByMethod.get("M" + (Metrics.MAX_EXTRA_METHOD_LABELS - 1)), is(1L));
+        assertThat(countsByMethod.get(BoundedLabelValues.OTHER), is((long) (1000 - Metrics.MAX_EXTRA_METHOD_LABELS)));
+        assertThat(countsByMethod.get("GET"), is(1L));
+        assertThat(countsByMethod.get("PATCH"), is(1L));
+    }
+
+    @Test
+    public void overlongMethodIsRecordedAsOther() {
+        new Metrics(configuration().metricsEnabled(true).metricsRequestDurationRouteLabels(true));
+        Metrics.observeRequestDurationByMethodSeconds(0.01, "X".repeat(BoundedLabelValues.MAX_VALUE_LENGTH + 1));
+
+        assertThat(histogramCountsByLabel("mock_server_request_duration_by_method_seconds", "method"),
+            is(Map.of(BoundedLabelValues.OTHER, 1L)));
+    }
+
+    @Test
+    public void asyncChannelLabelsAreCappedWithTheOverflowRecordedAsOther() {
+        new Metrics(configuration().metricsEnabled(true));
+        for (int i = 0; i < Metrics.MAX_ASYNC_CHANNEL_LABELS + 30; i++) {
+            Metrics.incrementAsyncMessageConsumed("sensors/" + i + "/temp");
+        }
+        Metrics.incrementAsyncMessagePublished("sensors/0/temp");
+        Metrics.incrementAsyncMessagePublished("orders.created");
+
+        List<String> consumedChannels = counterLabelValues("mock_server_async_messages_consumed", "channel");
+        assertThat(consumedChannels.size(), is(Metrics.MAX_ASYNC_CHANNEL_LABELS + 1));
+        assertThat(Metrics.getAsyncMessageConsumedCount(BoundedLabelValues.OTHER), is(30L));
+        assertThat(Metrics.getAsyncMessagePublishedCount("sensors/0/temp"), is(1L));
+        // published and consumed share one cap, which the consumed channels have used up
+        assertThat(Metrics.getAsyncMessagePublishedCount("orders.created"), is(0L));
+        assertThat(Metrics.getAsyncMessagePublishedCount(BoundedLabelValues.OTHER), is(1L));
+    }
+
+    private static Map<String, Long> histogramCountsByLabel(String name, String labelName) {
+        Map<String, Long> counts = new java.util.HashMap<>();
+        for (MetricSnapshot snapshot : PrometheusRegistry.defaultRegistry.scrape()) {
+            if (snapshot.getMetadata().getName().equals(name)
+                && snapshot instanceof io.prometheus.metrics.model.snapshots.HistogramSnapshot histogramSnapshot) {
+                for (io.prometheus.metrics.model.snapshots.HistogramSnapshot.HistogramDataPointSnapshot dataPoint : histogramSnapshot.getDataPoints()) {
+                    counts.put(dataPoint.getLabels().get(labelName), dataPoint.getCount());
+                }
+            }
+        }
+        return counts;
+    }
+
+    @Test
     public void observeRequestDurationByMethodDoesNotThrowWhenDisabled() {
         // safe to call when labeled histogram not registered (no-op)
         Metrics.observeRequestDurationByMethodSeconds(0.01, "POST");

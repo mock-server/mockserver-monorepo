@@ -676,6 +676,77 @@ public class LoadMetricsTest {
         assertThat("the replaced run records nothing more", runIdPresentOnLoadRequests(runIdA), is(false));
     }
 
+    @Test
+    public void routeLabelsAreCappedPerRunWithTheOverflowRecordedAsOther() throws Exception {
+        enableMetrics(null);
+        int distinctPaths = LoadScenarioOrchestrator.MAX_ROUTE_LABELS_PER_RUN + 10;
+        java.util.List<java.util.Map<String, String>> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < distinctPaths; i++) {
+            rows.add(java.util.Map.of("user", "user-" + i));
+        }
+        RecordingSender sender = new RecordingSender();
+        LoadScenario scenario = new LoadScenario()
+            .withName("route-cap")
+            .withTemplateType(org.mockserver.model.HttpTemplate.TemplateType.MUSTACHE)
+            .withMaxRequests(distinctPaths)
+            .withProfile(LoadProfile.constant(4, 600_000L))
+            .withFeeder(new org.mockserver.load.LoadFeeder()
+                .withRows(rows)
+                .withStrategy(org.mockserver.load.LoadFeeder.Strategy.SEQUENTIAL))
+            .withSteps(new LoadStep().withRequest(
+                request().withMethod("GET").withPath("/u/{{iteration.data.user}}").withHeader("Host", "target")));
+
+        assertThat(orchestrator.start(scenario, sender), is(nullValue()));
+        // more requests than the default 500 req/s token cap allows in one window, so move the clock on
+        long deadline = System.currentTimeMillis() + 10_000L;
+        while (sender.sent.size() < distinctPaths && System.currentTimeMillis() < deadline) {
+            clock.addAndGet(1_000L);
+            orchestrator.tickNow();
+            Thread.sleep(10);
+        }
+        assertThat(sender.sent.size(), greaterThanOrEqualTo(distinctPaths));
+        String runId = orchestrator.getStatus().runId;
+        deadline = System.currentTimeMillis() + 5_000L;
+        while (totalLoadRequests(runId) < distinctPaths && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+
+        Set<String> routes = loadRequestLabelValues(runId, "route");
+        assertThat(routes.size(), is(LoadScenarioOrchestrator.MAX_ROUTE_LABELS_PER_RUN + 1));
+        assertThat(routes, hasItem(org.mockserver.metrics.BoundedLabelValues.OTHER));
+        assertThat(Metrics.getLoadRequestCount("route-cap", runId, "0", org.mockserver.metrics.BoundedLabelValues.OTHER, "GET", "2xx"), is(10L));
+    }
+
+    private static Set<String> loadRequestLabelValues(String runId, String labelName) {
+        Set<String> values = new java.util.HashSet<>();
+        for (MetricSnapshot snapshot : PrometheusRegistry.defaultRegistry.scrape()) {
+            if (snapshot.getMetadata().getName().equals("mock_server_load_requests")
+                && snapshot instanceof CounterSnapshot counterSnapshot) {
+                for (CounterSnapshot.CounterDataPointSnapshot dp : counterSnapshot.getDataPoints()) {
+                    if (runId.equals(dp.getLabels().get("run_id"))) {
+                        values.add(dp.getLabels().get(labelName));
+                    }
+                }
+            }
+        }
+        return values;
+    }
+
+    private static long totalLoadRequests(String runId) {
+        long total = 0;
+        for (MetricSnapshot snapshot : PrometheusRegistry.defaultRegistry.scrape()) {
+            if (snapshot.getMetadata().getName().equals("mock_server_load_requests")
+                && snapshot instanceof CounterSnapshot counterSnapshot) {
+                for (CounterSnapshot.CounterDataPointSnapshot dp : counterSnapshot.getDataPoints()) {
+                    if (runId.equals(dp.getLabels().get("run_id"))) {
+                        total += (long) dp.getValue();
+                    }
+                }
+            }
+        }
+        return total;
+    }
+
     /** True if any {@code mock_server_load_requests} datapoint carries the given {@code run_id} label. */
     private static boolean runIdPresentOnLoadRequests(String runId) {
         MetricSnapshots snapshots = PrometheusRegistry.defaultRegistry.scrape();

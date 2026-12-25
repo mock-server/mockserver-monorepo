@@ -23,7 +23,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
@@ -118,9 +117,20 @@ public class Metrics {
     // Distinct upstream_host label values issued so far; once MAX_FORWARD_HOST_LABELS is reached further
     // hosts are recorded as OTHER_FORWARD_HOST so an open proxy cannot grow the series set without bound.
     static final int MAX_FORWARD_HOST_LABELS = 500;
-    static final String OTHER_FORWARD_HOST = "_other";
-    private static final Set<String> forwardHostLabels = ConcurrentHashMap.newKeySet();
-    private static final AtomicInteger forwardHostLabelCount = new AtomicInteger();
+    static final String OTHER_FORWARD_HOST = BoundedLabelValues.OTHER;
+    private static final BoundedLabelValues forwardHostLabels = new BoundedLabelValues(MAX_FORWARD_HOST_LABELS);
+    // The labels below also take request or user data, so each is capped in the same way. The standard
+    // methods always keep their own label; other methods share a small cap.
+    static final int MAX_EXTRA_METHOD_LABELS = 20;
+    private static final BoundedLabelValues methodLabels = new BoundedLabelValues(MAX_EXTRA_METHOD_LABELS,
+        "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH");
+    static final int MAX_LLM_MODEL_LABELS = 200;
+    private static final BoundedLabelValues llmModelLabels = new BoundedLabelValues(MAX_LLM_MODEL_LABELS);
+    static final int MAX_ASYNC_CHANNEL_LABELS = 500;
+    private static final BoundedLabelValues asyncChannelLabels = new BoundedLabelValues(MAX_ASYNC_CHANNEL_LABELS);
+    // At least this many, or maxExpectations if larger: ids of deleted expectations keep their series.
+    static final int MIN_EXPECTATION_ID_LABELS = 1000;
+    private static volatile BoundedLabelValues expectationIdLabels = new BoundedLabelValues(MIN_EXPECTATION_ID_LABELS);
     // Counter for HTTP chaos faults injected (error or latency). Null until metrics are enabled.
     private static volatile Counter httpChaosInjectedTotal;
     /**
@@ -456,6 +466,9 @@ public class Metrics {
                     if (Boolean.TRUE.equals(configuration.perExpectationMetricsEnabled())) {
                         // Opt-in: registered only when perExpectationMetricsEnabled is true so
                         // the default scrape is byte-for-byte identical to today (no new series).
+                        Integer maxExpectations = configuration.maxExpectations();
+                        expectationIdLabels = new BoundedLabelValues(
+                            Math.max(MIN_EXPECTATION_ID_LABELS, maxExpectations != null ? maxExpectations : 0));
                         expectationMatchedTotal = Counter.builder()
                             .name("mock_server_expectation_matched")
                             .help("Total expectation matches (matched and responded) labeled by stable expectation id")
@@ -776,7 +789,10 @@ public class Metrics {
             http1PipeliningWedgedConnectionsTotal = null;
             responseWriteStallsTotal = null;
             forwardHostLabels.clear();
-            forwardHostLabelCount.set(0);
+            methodLabels.clear();
+            llmModelLabels.clear();
+            asyncChannelLabels.clear();
+            expectationIdLabels = new BoundedLabelValues(MIN_EXPECTATION_ID_LABELS);
             forwardRequestDurationSeconds = null;
             forwardRequestsTotal = null;
             forwardUpstreamProtocolTotal = null;
@@ -890,7 +906,8 @@ public class Metrics {
 
     /**
      * Record a request-handling duration (seconds) in the per-method labeled histogram.
-     * No-op unless route labels are enabled.
+     * No-op unless route labels are enabled. The standard methods keep their own label; at most
+     * {@link #MAX_EXTRA_METHOD_LABELS} other methods do, and any further method is recorded as {@code "_other"}.
      *
      * @param seconds  duration in seconds
      * @param method   the HTTP method (e.g. "GET", "POST")
@@ -898,7 +915,7 @@ public class Metrics {
     public static void observeRequestDurationByMethodSeconds(double seconds, String method) {
         Histogram histogram = requestDurationByMethodSeconds;
         if (histogram != null && method != null) {
-            histogram.labelValues(method.toUpperCase()).observe(seconds);
+            histogram.labelValues(methodLabels.label(method.toUpperCase(Locale.ROOT))).observe(seconds);
         }
     }
 
@@ -1390,23 +1407,7 @@ public class Metrics {
     }
 
     static String forwardHostLabel(String upstreamHost) {
-        String host = upstreamHost != null && !upstreamHost.isEmpty() ? upstreamHost : "unknown";
-        if (forwardHostLabels.contains(host)) {
-            return host;
-        }
-        // reserve a slot by CAS so concurrent first-sightings cannot overshoot the cap
-        int admitted;
-        do {
-            admitted = forwardHostLabelCount.get();
-            if (admitted >= MAX_FORWARD_HOST_LABELS) {
-                return forwardHostLabels.contains(host) ? host : OTHER_FORWARD_HOST;
-            }
-        } while (!forwardHostLabelCount.compareAndSet(admitted, admitted + 1));
-        if (!forwardHostLabels.add(host)) {
-            // another thread admitted the same host concurrently; give the slot back
-            forwardHostLabelCount.decrementAndGet();
-        }
-        return host;
+        return forwardHostLabels.label(upstreamHost != null && !upstreamHost.isEmpty() ? upstreamHost : "unknown");
     }
 
     /**
@@ -1530,7 +1531,9 @@ public class Metrics {
 
     /**
      * Increment the async-messages-published counter for the given channel.
-     * No-op when metrics are disabled (counter not registered) or channel is null.
+     * No-op when metrics are disabled (counter not registered) or channel is null. A subscriber can
+     * see broker-chosen topic names (for example through a wildcard), so at most
+     * {@link #MAX_ASYNC_CHANNEL_LABELS} channels keep their own label; further channels are recorded as {@code "_other"}.
      * Called by the mockserver-async publish path (one increment per message published to a broker).
      *
      * @param channel the broker channel/topic the message was published to
@@ -1538,13 +1541,14 @@ public class Metrics {
     public static void incrementAsyncMessagePublished(String channel) {
         Counter counter = asyncMessagesPublishedTotal;
         if (counter != null && channel != null) {
-            counter.labelValues(channel).inc();
+            counter.labelValues(asyncChannelLabels.label(channel)).inc();
         }
     }
 
     /**
      * Increment the async-messages-consumed counter for the given channel.
-     * No-op when metrics are disabled (counter not registered) or channel is null.
+     * No-op when metrics are disabled (counter not registered) or channel is null. Shares the channel
+     * label cap of {@link #incrementAsyncMessagePublished(String)}.
      * Called by the mockserver-async subscriber record path (one increment per message recorded from a broker).
      *
      * @param channel the broker channel/topic the message was consumed from
@@ -1552,7 +1556,7 @@ public class Metrics {
     public static void incrementAsyncMessageConsumed(String channel) {
         Counter counter = asyncMessagesConsumedTotal;
         if (counter != null && channel != null) {
-            counter.labelValues(channel).inc();
+            counter.labelValues(asyncChannelLabels.label(channel)).inc();
         }
     }
 
@@ -1591,7 +1595,9 @@ public class Metrics {
     /**
      * Increment the LLM token and cost counters for a served or forwarded completion.
      * No-op when LLM metrics are not registered (llmMetricsEnabled is false or metrics are disabled).
-     * Fail-soft: a null or unresolvable provider/model is recorded as "unknown".
+     * Fail-soft: a null or unresolvable provider/model is recorded as "unknown". The model comes from
+     * request or response data, so at most {@link #MAX_LLM_MODEL_LABELS} models keep their own label;
+     * further models are recorded as {@code "_other"}.
      *
      * @param provider     the LLM provider name (e.g. "ANTHROPIC", "OPENAI")
      * @param model        the model name (e.g. "claude-opus-4")
@@ -1600,8 +1606,12 @@ public class Metrics {
      * @param costUsd      estimated cost in USD (may be 0.0; null means unknown and is skipped)
      */
     public static void incrementLlmTokens(String provider, String model, long inputTokens, long outputTokens, Double costUsd) {
+        if (llmInputTokensTotal == null && llmOutputTokensTotal == null && llmCostUsdTotal == null) {
+            // LLM metrics off: must not spend the model label cap on unrecorded models
+            return;
+        }
         String providerLabel = provider != null && !provider.isEmpty() ? provider.toLowerCase() : "unknown";
-        String modelLabel = model != null && !model.isEmpty() ? model : "unknown";
+        String modelLabel = llmModelLabels.label(model != null && !model.isEmpty() ? model : "unknown");
         Counter inputCounter = llmInputTokensTotal;
         if (inputCounter != null && inputTokens > 0) {
             inputCounter.labelValues(providerLabel, modelLabel).inc(inputTokens);
@@ -1717,14 +1727,16 @@ public class Metrics {
      * ({@link Configuration#perExpectationMetricsEnabled()}) AND metrics are enabled
      * (the counter is null otherwise), or when
      * {@code expectationId} is null. Labeled by the stable expectation id (not the
-     * request path) so cardinality is bounded by the number of distinct expectations.
+     * request path). Ids of deleted expectations keep their series, so at most
+     * {@code max(}{@link #MIN_EXPECTATION_ID_LABELS}{@code , maxExpectations)} ids keep their own label;
+     * further ids are recorded as {@code "_other"}.
      *
      * @param expectationId the stable id of the matched expectation
      */
     public static void incrementExpectationMatched(String expectationId) {
         Counter counter = expectationMatchedTotal;
         if (counter != null && expectationId != null) {
-            counter.labelValues(expectationId).inc();
+            counter.labelValues(expectationIdLabels.label(expectationId)).inc();
         }
     }
 

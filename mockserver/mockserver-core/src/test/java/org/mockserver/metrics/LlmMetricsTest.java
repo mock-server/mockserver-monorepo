@@ -198,4 +198,48 @@ public class LlmMetricsTest {
         assertThat(Metrics.getLlmInputTokens("unknown", "unknown"), is(100L));
         assertThat(Metrics.getLlmOutputTokens("unknown", "unknown"), is(50L));
     }
+
+    @Test
+    public void modelLabelsAreCappedWithTheOverflowRecordedAsOther() {
+        enableLlmMetrics();
+
+        for (int i = 0; i < 1000; i++) {
+            Metrics.incrementLlmTokens("OPENAI", "model-" + i, 1, 1, 0.5);
+        }
+        // a model seen before the cap keeps its own label
+        Metrics.incrementLlmTokens("OPENAI", "model-0", 1, 1, 0.5);
+
+        int overflow = 1000 - Metrics.MAX_LLM_MODEL_LABELS;
+        assertThat(seriesCount("mock_server_llm_input_tokens"), is(Metrics.MAX_LLM_MODEL_LABELS + 1));
+        assertThat(seriesCount("mock_server_llm_output_tokens"), is(Metrics.MAX_LLM_MODEL_LABELS + 1));
+        assertThat(seriesCount("mock_server_llm_cost_usd"), is(Metrics.MAX_LLM_MODEL_LABELS + 1));
+        assertThat(Metrics.getLlmInputTokens("OPENAI", "model-0"), is(2L));
+        assertThat(Metrics.getLlmInputTokens("OPENAI", "model-" + (Metrics.MAX_LLM_MODEL_LABELS - 1)), is(1L));
+        assertThat(Metrics.getLlmInputTokens("OPENAI", "model-" + Metrics.MAX_LLM_MODEL_LABELS), is(0L));
+        assertThat(Metrics.getLlmInputTokens("OPENAI", BoundedLabelValues.OTHER), is((long) overflow));
+        // the cost total still counts every completion
+        assertThat(Metrics.getLlmCostUsdTotal(), closeTo(1001 * 0.5, 0.0001));
+    }
+
+    @Test
+    public void modelsRecordedWhileLlmMetricsAreOffDoNotUseUpTheModelLabelCap() {
+        for (int i = 0; i < Metrics.MAX_LLM_MODEL_LABELS + 10; i++) {
+            Metrics.incrementLlmTokens("OPENAI", "unrecorded-" + i, 1, 1, null);
+        }
+
+        enableLlmMetrics();
+        Metrics.incrementLlmTokens("OPENAI", "late-model", 7, 0, null);
+
+        assertThat(Metrics.getLlmInputTokens("OPENAI", "late-model"), is(7L));
+        assertThat(Metrics.getLlmInputTokens("OPENAI", BoundedLabelValues.OTHER), is(0L));
+    }
+
+    private static int seriesCount(String name) {
+        for (io.prometheus.metrics.model.snapshots.MetricSnapshot snapshot : io.prometheus.metrics.model.registry.PrometheusRegistry.defaultRegistry.scrape()) {
+            if (snapshot.getMetadata().getName().equals(name)) {
+                return snapshot.getDataPoints().size();
+            }
+        }
+        return -1;
+    }
 }
