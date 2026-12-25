@@ -194,6 +194,27 @@ public class CaptureProcessorTest {
     }
 
     @Test
+    public void shouldBoundJsonPathAndXPathCapturesByTheGivenConfiguration() {
+        String longValue = "a".repeat(1 << 24) + "z";
+        HttpRequest json = request().withMethod("POST").withPath("/items").withBody("{\"items\": [{\"name\": \"" + longValue + "\"}]}");
+        HttpRequest xml = request().withMethod("POST").withPath("/order").withBody("<order><id>" + longValue + "</id></order>");
+        CaptureRule jsonRule = CaptureRule.capture(jsonPath, "$.items[?(@.name =~ /a*z/)].name", "item");
+        CaptureRule xmlRule = CaptureRule.capture(xpath, "/order/id[contains(., 'az')]/text()", "orderId");
+
+        scenarioManager.setState("item", "none");
+        scenarioManager.setState("orderId", "none");
+        CaptureProcessor.process(Collections.singletonList(jsonRule), json, configuration().regexMatchingTimeoutMillis(1L));
+        CaptureProcessor.process(Collections.singletonList(xmlRule), xml, configuration().xpathMatchingTimeoutMillis(1L));
+        assertThat("a capture that passes the configured timeout is skipped", scenarioManager.getState("item"), is("none"));
+        assertThat("a capture that passes the configured timeout is skipped", scenarioManager.getState("orderId"), is("none"));
+
+        CaptureProcessor.process(Collections.singletonList(jsonRule), json, configuration().regexMatchingTimeoutMillis(0L));
+        CaptureProcessor.process(Collections.singletonList(xmlRule), xml, configuration().xpathMatchingTimeoutMillis(0L));
+        assertThat("control: with no timeout the value is captured", scenarioManager.getState("item").contains(longValue), is(true));
+        assertThat("control: with no timeout the value is captured", scenarioManager.getState("orderId"), is(longValue));
+    }
+
+    @Test
     public void shouldApplyMultipleCaptureRulesFromOneRequest() {
         HttpRequest request = request()
             .withMethod("POST")

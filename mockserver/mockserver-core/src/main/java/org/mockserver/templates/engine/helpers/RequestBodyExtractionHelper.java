@@ -1,8 +1,11 @@
 package org.mockserver.templates.engine.helpers;
 
 import com.jayway.jsonpath.JsonPath;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.JsonPathRegexTimeout;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.xml.XPathEvaluator;
 import org.slf4j.event.Level;
@@ -25,10 +28,20 @@ public class RequestBodyExtractionHelper {
 
     private final HttpRequest request;
     private final MockServerLogger mockServerLogger;
+    private final Configuration configuration;
 
     public RequestBodyExtractionHelper(HttpRequest request, MockServerLogger mockServerLogger) {
+        this(request, mockServerLogger, mockServerLogger != null ? mockServerLogger.getConfiguration() : null);
+    }
+
+    /**
+     * @param configuration the engine's configuration, whose live regex matching timeout bounds JSONPath
+     *                      {@code =~} filters and XPath expressions; {@code null} uses the static value
+     */
+    public RequestBodyExtractionHelper(HttpRequest request, MockServerLogger mockServerLogger, Configuration configuration) {
         this.request = request;
         this.mockServerLogger = mockServerLogger;
+        this.configuration = configuration;
     }
 
     /**
@@ -39,7 +52,10 @@ public class RequestBodyExtractionHelper {
      */
     public Object jsonPath(String jsonPath) {
         try {
-            Object jsonPathResult = JsonPath.compile(jsonPath).read(request.getBodyAsJsonOrXmlString());
+            Object jsonPathResult = JsonPathRegexTimeout.mayRunRegex(jsonPath)
+                ? JsonPathRegexTimeout.read(jsonPath, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration),
+                "template jsonPath", () -> JsonPath.compile(jsonPath).read(request.getBodyAsJsonOrXmlString()))
+                : JsonPath.compile(jsonPath).read(request.getBodyAsJsonOrXmlString());
             if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.TRACE)) {
                 mockServerLogger.logEvent(
                     new LogEntry()
@@ -72,7 +88,7 @@ public class RequestBodyExtractionHelper {
      */
     public String xPath(String xPath) {
         try {
-            String xPathResult = String.valueOf(new XPathEvaluator(xPath, null, mockServerLogger != null ? mockServerLogger.getConfiguration() : null).evaluateXPathExpression(request.getBodyAsJsonOrXmlString(), (matched, exception, level) -> {
+            String xPathResult = String.valueOf(new XPathEvaluator(xPath, null, configuration).evaluateXPathExpression(request.getBodyAsJsonOrXmlString(), (matched, exception, level) -> {
                 if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.INFO)) {
                     mockServerLogger.logEvent(
                         new LogEntry()

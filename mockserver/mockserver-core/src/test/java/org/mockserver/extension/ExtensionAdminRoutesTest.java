@@ -594,12 +594,20 @@ public class ExtensionAdminRoutesTest {
 
     @Test
     public void decidesWhichExpectationPathsARouteTakesOver() {
-        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/acme", "acme"), is(true));
-        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/acme/a/b", "acme"), is(true));
-        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/.*", "acme"), is(true));
-        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/acmeplus/x", "acme"), is(false));
-        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/other/x", "acme"), is(false));
-        assertThat(ExtensionAdminRoutes.takesOver("/data[", "acme"), is(false));
+        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/acme", "acme", 5_000L), is(true));
+        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/acme/a/b", "acme", 5_000L), is(true));
+        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/.*", "acme", 5_000L), is(true));
+        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/acmeplus/x", "acme", 5_000L), is(false));
+        assertThat(ExtensionAdminRoutes.takesOver("/mockserver/extensions/other/x", "acme", 5_000L), is(false));
+        assertThat(ExtensionAdminRoutes.takesOver("/data[", "acme", 5_000L), is(false));
+    }
+
+    @Test
+    public void runsAnExpectationPathRegexUnderTheGivenTimeout() {
+        // a plain linear scan over a route this long takes well over a millisecond
+        String name = "a".repeat(1 << 24);
+        assertThat("control: with no timeout the regex path is taken over", ExtensionAdminRoutes.takesOver("/mockserver/extensions/a*", name, 0L), is(true));
+        assertThat("a regex path that exceeds the timeout is not reported", ExtensionAdminRoutes.takesOver("/mockserver/extensions/a*", name, 1L), is(false));
     }
 
     @Test

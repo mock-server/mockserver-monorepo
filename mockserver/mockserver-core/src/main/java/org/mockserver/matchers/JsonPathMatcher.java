@@ -9,6 +9,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.NottableDateTimeString;
 
 import java.util.Collection;
+import java.util.concurrent.Callable;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.slf4j.event.Level.DEBUG;
@@ -19,13 +20,15 @@ import static org.slf4j.event.Level.DEBUG;
  * @author jamesdbloom
  */
 public class JsonPathMatcher extends BodyMatcher<String> {
-    private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "jsonPath", "readsOnly"};
+    private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "jsonPath", "readsOnly", "mayRunRegex"};
     private final MockServerLogger mockServerLogger;
     private final String matcher;
     private JsonPath jsonPath;
     // Jayway's append() writes to the document it reads, so a path that may call it must never read a
     // document shared with other matchers; any mention of the name opts the path out of sharing.
     private final boolean readsOnly;
+    // decided once here, so a path with no =~ filter pays nothing for the regex timeout
+    private final boolean mayRunRegex;
     // null for a plain JSONPath body, which then runs exactly the code it did before date-time comparisons
     private final NottableDateTimeString dateTime;
 
@@ -42,6 +45,7 @@ public class JsonPathMatcher extends BodyMatcher<String> {
         this.matcher = matcher;
         this.dateTime = dateTime;
         this.readsOnly = matcher == null || !matcher.contains("append");
+        this.mayRunRegex = JsonPathRegexTimeout.mayRunRegex(matcher);
         if (isNotBlank(matcher)) {
             try {
                 jsonPath = JsonPath.compile(matcher);
@@ -69,6 +73,7 @@ public class JsonPathMatcher extends BodyMatcher<String> {
     boolean matches(final MatchDifference context, final String matched, final ParsedBodyCache parsedBodyCache) {
         boolean result = false;
         boolean alreadyLoggedMatchFailure = false;
+        long undecidedMark = mayRunRegex ? MatchIndeterminacy.mark() : 0L;
 
         if (jsonPath == null) {
             if (context != null) {
@@ -79,7 +84,7 @@ public class JsonPathMatcher extends BodyMatcher<String> {
             result = true;
         } else if (matched != null) {
             try {
-                Object jsonPathResult = read(matched, parsedBodyCache);
+                Object jsonPathResult = mayRunRegex ? readWithinRegexTimeout(matched, parsedBodyCache) : read(matched, parsedBodyCache);
                 if (dateTime != null) {
                     result = anySelectedValueIsMatchingDateTime(jsonPathResult);
                     if (!result && context != null) {
@@ -99,6 +104,12 @@ public class JsonPathMatcher extends BodyMatcher<String> {
             }
         }
 
+        if (mayRunRegex && MatchIndeterminacy.since(undecidedMark)) {
+            if (context != null) {
+                context.addDifference(mockServerLogger, "json path match failed expected:{}found:{}failed because:{}", matcher, matched, "json path regex filter exceeded the regex matching timeout");
+            }
+            return false;
+        }
         if (!result && !alreadyLoggedMatchFailure && context != null) {
             context.addDifference(mockServerLogger, "json path match failed expected:{}found:{}failed because:{}", matcher, matched, "json path did not evaluate to truthy");
         }
@@ -145,6 +156,29 @@ public class JsonPathMatcher extends BodyMatcher<String> {
         }
         Configuration configuration = Configuration.defaultConfiguration();
         return jsonPath.read(parsedBodyCache.jsonPathDocument(matched, configuration.jsonProvider()), configuration);
+    }
+
+    /**
+     * {@link #read} under the regex matching timeout. A timed-out read is recorded as undecided and
+     * returns {@code null}. The shared document is parsed on this thread, which owns the cache.
+     */
+    private Object readWithinRegexTimeout(String matched, ParsedBodyCache parsedBodyCache) throws Exception {
+        long timeoutMillis = MatchingTimeoutExecutor.regexMatchingTimeoutMillis(mockServerLogger != null ? mockServerLogger.getConfiguration() : null);
+        if (timeoutMillis <= 0) {
+            return read(matched, parsedBodyCache);
+        }
+        Callable<Object> task;
+        if (parsedBodyCache == null || !readsOnly || matched.isEmpty()) {
+            task = () -> jsonPath.read(matched);
+        } else {
+            Configuration configuration = Configuration.defaultConfiguration();
+            Object document = parsedBodyCache.jsonPathDocument(matched, configuration.jsonProvider());
+            task = () -> jsonPath.read(document, configuration);
+        }
+        return MatchingTimeoutExecutor.callWithTimeout(task, timeoutMillis, null, fired -> {
+            String abbreviated = MatchingTimeoutExecutor.abbreviatePattern(matcher);
+            MatchingTimeoutExecutor.logRegexTimeout(mockServerLogger, "json path regex filter", fired, abbreviated, abbreviated);
+        });
     }
 
     public boolean isBlank() {

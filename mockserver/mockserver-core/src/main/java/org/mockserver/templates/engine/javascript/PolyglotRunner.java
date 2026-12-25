@@ -11,6 +11,7 @@ import org.graalvm.polyglot.SourceSection;
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.proxy.ProxyArray;
 import org.graalvm.polyglot.proxy.ProxyObject;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
@@ -311,7 +312,8 @@ final class PolyglotRunner {
         Map<String, Object> onDemandOverrides,
         Map<String, Object> parameters,
         boolean cacheSource,
-        Object extensionHelpers
+        Object extensionHelpers,
+        Configuration configuration
     ) {
         // rawText (streaming payload templating): coerce the handle(request) return value to text — a
         // returned string is emitted verbatim, any other value is JSON.stringify'd — instead of always
@@ -416,7 +418,7 @@ final class PolyglotRunner {
             try {
                 return evaluate(
                     script, fullScript, includeResponse, request, response, iteration,
-                    objectMapper, mockServerLogger, httpTemplateOutputDeserializer, dtoClass, context, rawText, fakerOverride, onDemandOverrides, parameters, cacheSource, extensionHelpers
+                    objectMapper, mockServerLogger, httpTemplateOutputDeserializer, dtoClass, context, rawText, fakerOverride, onDemandOverrides, parameters, cacheSource, extensionHelpers, configuration
                 );
             } catch (PolyglotException polyglotException) {
                 if (watchdogFired.get() && (polyglotException.isCancelled() || polyglotException.isInterrupted())) {
@@ -462,7 +464,8 @@ final class PolyglotRunner {
         Map<String, Object> onDemandOverrides,
         Map<String, Object> parameters,
         boolean cacheSource,
-        Object extensionHelpers
+        Object extensionHelpers,
+        Configuration configuration
     ) {
         {
             // In GraalVM Polyglot, context.getBindings("js") returns the JavaScript global scope
@@ -516,7 +519,7 @@ final class PolyglotRunner {
             // Velocity engines. Registered as java.util.function.Function so GraalJS treats them as
             // callable JS functions. The "jsonPath"/"xPath" names are not used by BUILT_IN_FUNCTIONS or
             // BUILT_IN_HELPERS, so this does not shadow (or get shadowed by) a built-in.
-            RequestBodyExtractionHelper bodyExtractionHelper = new RequestBodyExtractionHelper(request, mockServerLogger);
+            RequestBodyExtractionHelper bodyExtractionHelper = new RequestBodyExtractionHelper(request, mockServerLogger, configuration);
             jsBindings.putMember("jsonPath", (Function<String, Object>) bodyExtractionHelper::jsonPath);
             jsBindings.putMember("xPath", (Function<String, Object>) bodyExtractionHelper::xPath);
 

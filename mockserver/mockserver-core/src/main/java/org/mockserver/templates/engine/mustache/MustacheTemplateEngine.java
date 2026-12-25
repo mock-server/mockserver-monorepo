@@ -349,13 +349,13 @@ public class MustacheTemplateEngine implements TemplateEngine {
         // engines all use the same JSONPath/XPath logic and error handling. The Mustache idiom is to
         // store the extracted value under "jsonPathResult" (so it can be iterated in a following section)
         // and emit nothing inline.
-        Object jsonPathResult = new RequestBodyExtractionHelper(request, mockServerLogger).jsonPath(jsonPath);
+        Object jsonPathResult = new RequestBodyExtractionHelper(request, mockServerLogger, configuration).jsonPath(jsonPath);
         data.put("jsonPathResult", jsonPathResult);
         out.write("");
     }
 
     private void evaluatedXPath(String xPath, HttpRequest request, Writer out) throws IOException {
-        out.write(new RequestBodyExtractionHelper(request, mockServerLogger).xPath(xPath));
+        out.write(new RequestBodyExtractionHelper(request, mockServerLogger, configuration).xPath(xPath));
     }
 
     private Map<String, Object> renderData(HttpRequest request, HttpResponse response, org.mockserver.load.IterationContext iteration, Map<String, Object> parameters) {

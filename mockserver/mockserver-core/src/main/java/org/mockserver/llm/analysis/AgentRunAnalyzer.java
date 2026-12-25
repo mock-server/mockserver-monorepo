@@ -1,6 +1,6 @@
 package org.mockserver.llm.analysis;
 
-import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.llm.ParsedConversation;
 import org.mockserver.llm.ParsedMessage;
 import org.mockserver.llm.ProviderCodec;
@@ -32,6 +32,20 @@ import java.util.regex.PatternSyntaxException;
  * MCP tools.
  */
 public class AgentRunAnalyzer {
+
+    // null reads the timeout from the static store
+    private final Configuration configuration;
+
+    public AgentRunAnalyzer() {
+        this(null);
+    }
+
+    /**
+     * @param configuration the source of the live regex matching timeout for {@code argumentsRegex}
+     */
+    public AgentRunAnalyzer(Configuration configuration) {
+        this.configuration = configuration;
+    }
 
     /** A single tool call the assistant made. */
     public static final class ToolCallMatch {
@@ -134,7 +148,7 @@ public class AgentRunAnalyzer {
                     if (argsPattern != null) {
                         String args = toolCall.getArguments();
                         Pattern toolArgsPattern = argsPattern;
-                        if (args == null || !MatchingTimeoutExecutor.applyRegexWithTimeout(ConfigurationProperties.regexMatchingTimeoutMillis(),
+                        if (args == null || !MatchingTimeoutExecutor.applyRegexWithTimeout(MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration),
                             "agent run tool arguments", toolArgsPattern, args, text -> toolArgsPattern.matcher(text).find(), Boolean.FALSE)) {
                             continue;
                         }

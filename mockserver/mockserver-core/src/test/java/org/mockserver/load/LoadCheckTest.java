@@ -1,10 +1,12 @@
 package org.mockserver.load;
 
 import org.junit.Test;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.model.HttpResponse;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpResponse.response;
 
 /**
@@ -12,6 +14,57 @@ import static org.mockserver.model.HttpResponse.response;
  * semantics (string + numeric), independent of the orchestrator.
  */
 public class LoadCheckTest {
+
+    @Test
+    public void regexChecksAndExtractorsUseTheGivenTimeout() {
+        // a plain linear scan over this many characters takes well over a millisecond
+        String value = "a".repeat(1 << 22) + "z";
+        HttpResponse res = response().withStatusCode(200).withBody("{\"items\": [{\"name\": \"" + value + "\"}]}");
+        LoadCheck matches = LoadCheck.loadCheck().withSource(LoadCheck.Source.BODY_JSONPATH).withJsonPath("$.items[0].name")
+            .withComparator(LoadCheck.Comparator.MATCHES).withValue("a*z");
+        LoadCheck jsonPathRegex = LoadCheck.loadCheck().withSource(LoadCheck.Source.BODY_JSONPATH).withJsonPath("$.items[?(@.name =~ /a*z/)].name")
+            .withComparator(LoadCheck.Comparator.EQUALS).withValue(value);
+
+        assertThat("control: with no timeout the MATCHES check passes", matches.evaluate(res, 0L), is(true));
+        assertThat("a MATCHES check that exceeds the timeout fails", matches.evaluate(res, 1L), is(false));
+        assertThat("control: with no timeout the JSONPath regex filter selects the value", jsonPathRegex.evaluate(res, 0L), is(true));
+        assertThat("a JSONPath regex filter that exceeds the timeout selects nothing", jsonPathRegex.evaluate(res, 1L), is(false));
+        assertThat("control: with no timeout the body regex extracts group 1", LoadResponseExtractor.regexGroup1(res, "(a*z)", 0L), is(value));
+        assertThat("a body regex that exceeds the timeout extracts nothing", LoadResponseExtractor.regexGroup1(res, "(a*z)", 1L), is((String) null));
+    }
+
+    @Test
+    public void regexChecksAndExtractorsUseTheTimeoutSetOnTheConfigurationInstance() {
+        String value = "a".repeat(1 << 22) + "z";
+        HttpResponse res = response().withStatusCode(200).withBody("{\"items\": [{\"name\": \"" + value + "\"}]}");
+        LoadCheck matches = LoadCheck.loadCheck().withSource(LoadCheck.Source.BODY_JSONPATH).withJsonPath("$.items[0].name")
+            .withComparator(LoadCheck.Comparator.MATCHES).withValue("a*z");
+        LoadCheck jsonPathRegex = LoadCheck.loadCheck().withSource(LoadCheck.Source.BODY_JSONPATH).withJsonPath("$.items[?(@.name =~ /a*z/)].name");
+        Configuration noTimeout = configuration().regexMatchingTimeoutMillis(0L);
+        Configuration tinyTimeout = configuration().regexMatchingTimeoutMillis(1L);
+
+        assertThat("control: with no instance timeout the MATCHES check passes", matches.evaluate(res, noTimeout), is(true));
+        assertThat("a MATCHES check that exceeds the instance timeout fails", matches.evaluate(res, tinyTimeout), is(false));
+        assertThat("control: with no instance timeout the comparator matches", LoadCheck.Comparator.MATCHES.matches(value, "a*z", noTimeout), is(true));
+        assertThat("a comparator regex that exceeds the instance timeout does not match", LoadCheck.Comparator.MATCHES.matches(value, "a*z", tinyTimeout), is(false));
+        assertThat("control: with no instance timeout the JSONPath regex filter selects the value", jsonPathRegex.extract(res, noTimeout), is(value));
+        assertThat("a JSONPath regex filter that exceeds the instance timeout extracts nothing", jsonPathRegex.extract(res, tinyTimeout), is((String) null));
+        assertThat("control: with no instance timeout the body regex extracts group 1", LoadResponseExtractor.regexGroup1(res, "(a*z)", noTimeout), is(value));
+        assertThat("a body regex that exceeds the instance timeout extracts nothing", LoadResponseExtractor.regexGroup1(res, "(a*z)", tinyTimeout), is((String) null));
+        assertThat("control: with no instance timeout the JSONPath read selects the value", LoadResponseExtractor.jsonPath(res, "$.items[?(@.name =~ /a*z/)].name", noTimeout), is(value));
+        assertThat("a JSONPath read that exceeds the instance timeout extracts nothing", LoadResponseExtractor.jsonPath(res, "$.items[?(@.name =~ /a*z/)].name", tinyTimeout), is((String) null));
+    }
+
+    @Test
+    public void undecidedJsonPathRegexFilterFailsANotEqualsCheck() {
+        String value = "a".repeat(1 << 24) + "z";
+        HttpResponse res = response().withStatusCode(200).withBody("{\"items\": [{\"name\": \"" + value + "\"}]}");
+        LoadCheck notEquals = LoadCheck.loadCheck().withSource(LoadCheck.Source.BODY_JSONPATH).withJsonPath("$.items[?(@.name =~ /a*z/)].name")
+            .withComparator(LoadCheck.Comparator.NOT_EQUALS).withValue("other");
+
+        assertThat("control: with no timeout the selected value is not equal, so the check passes", notEquals.evaluate(res, 0L), is(true));
+        assertThat("a JSONPath regex filter that exceeds the timeout fails the check", notEquals.evaluate(res, 1L), is(false));
+    }
 
     @Test
     public void statusEqualsPassesAndFails() {

@@ -974,7 +974,7 @@ public class HttpState {
             requestMatchers.clear(
                 requestDefinition,
                 expectationId,
-                expectation -> (isBlank(namespace) || namespace.equals(expectation.getNamespace())) && expectationFilter.matches(expectation),
+                expectation -> (isBlank(namespace) || namespace.equals(expectation.getNamespace())) && expectationFilter.matches(expectation, configuration),
                 expectationFilter,
                 logCorrelationId
             );
@@ -2565,7 +2565,7 @@ public class HttpState {
                         }
                         if (expectationFilter.hasSelection()) {
                             expectations = expectations.stream()
-                                .filter(expectationFilter::matches)
+                                .filter(expectation -> expectationFilter.matches(expectation, configuration))
                                 .collect(Collectors.toList());
                         }
                         expectations = expectationFilter.page(expectations);

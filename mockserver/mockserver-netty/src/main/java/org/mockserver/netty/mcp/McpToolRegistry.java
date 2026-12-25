@@ -4560,7 +4560,7 @@ public class McpToolRegistry {
 
             AgentRunAnalyzer.ToolCallReport report;
             try {
-                report = new AgentRunAnalyzer().inspectToolCalls(requests, provider, toolName, argumentsRegex);
+                report = new AgentRunAnalyzer(httpState.getConfiguration()).inspectToolCalls(requests, provider, toolName, argumentsRegex);
             } catch (IllegalArgumentException e) {
                 return errorResult(e.getMessage());
             }

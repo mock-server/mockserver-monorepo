@@ -953,7 +953,7 @@ public class LoadScenarioOrchestrator {
             }
             String value = null;
             try {
-                value = extractCapture(capture, response);
+                value = extractCapture(capture, response, configuration.regexMatchingTimeoutMillis());
             } catch (Throwable throwable) {
                 if (LOG.isDebugEnabled()) {
                     LOG.debug("load scenario '{}' capture '{}' failed - skipping: {}",
@@ -974,18 +974,18 @@ public class LoadScenarioOrchestrator {
      * Delegates to the shared {@link LoadResponseExtractor} primitives (the same extraction code the
      * per-step {@link LoadCheck}s reuse) so JSONPath / header / body-regex extraction lives in one place.
      */
-    private static String extractCapture(LoadCapture capture, HttpResponse response) {
+    private static String extractCapture(LoadCapture capture, HttpResponse response, long regexMatchingTimeoutMillis) {
         if (response == null) {
             return null;
         }
         String expression = capture.getExpression();
         switch (capture.getSource()) {
             case BODY_JSONPATH:
-                return LoadResponseExtractor.jsonPath(response, expression);
+                return LoadResponseExtractor.jsonPath(response, expression, regexMatchingTimeoutMillis);
             case HEADER:
                 return LoadResponseExtractor.header(response, expression);
             case BODY_REGEX:
-                return LoadResponseExtractor.regexGroup1(response, expression);
+                return LoadResponseExtractor.regexGroup1(response, expression, regexMatchingTimeoutMillis);
             default:
                 return null;
         }
@@ -1011,7 +1011,7 @@ public class LoadScenarioOrchestrator {
             }
             boolean passed;
             try {
-                passed = check.evaluate(response);
+                passed = check.evaluate(response, configuration.regexMatchingTimeoutMillis());
             } catch (Throwable throwable) {
                 passed = false;
                 if (LOG.isDebugEnabled()) {

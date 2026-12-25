@@ -313,4 +313,15 @@ public class ExpectationFilterTest {
         assertThat(expectationFilter().withMetadata("owner", "team-a").getMetadataValue(), is("team-a"));
         assertThat(expectationFilter().withMetadata("tags", Arrays.asList("a", "b")).getMetadataValue(), is("[\"a\",\"b\"]"));
     }
+
+    @Test
+    public void metadataJsonPathRegexFilterUsesTheGivenConfigurationTimeout() {
+        ExpectationFilter filter = parse("metadataJsonPath", "$[?(@.owner =~ /a*z/)]");
+        Expectation expectation = withMetadata(metadata("owner", "a".repeat(1 << 24) + "z"));
+
+        assertThat("control: with no timeout the filter selects the expectation",
+            filter.matches(expectation, org.mockserver.configuration.Configuration.configuration().regexMatchingTimeoutMillis(0L)), is(true));
+        assertThat("a filter that passes the timeout does not select the expectation",
+            filter.matches(expectation, org.mockserver.configuration.Configuration.configuration().regexMatchingTimeoutMillis(1L)), is(false));
+    }
 }

@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.jayway.jsonpath.JsonPath;
+import org.mockserver.configuration.Configuration;
+import org.mockserver.matchers.JsonPathRegexTimeout;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.NottableString;
 import org.mockserver.model.Parameter;
@@ -466,6 +469,15 @@ public class ExpectationFilter extends ObjectWithJsonToString {
      * @return true when the expectation satisfies every selection in this filter (paging is not a selection)
      */
     public boolean matches(Expectation expectation) {
+        return matches(expectation, null);
+    }
+
+    /**
+     * @param configuration whose live regex matching timeout bounds a {@code =~} filter in the metadata
+     *                      JSONPath; {@code null} uses the static value
+     * @return true when the expectation satisfies every selection in this filter (paging is not a selection)
+     */
+    public boolean matches(Expectation expectation, Configuration configuration) {
         if (expectation == null) {
             return false;
         }
@@ -485,7 +497,7 @@ public class ExpectationFilter extends ObjectWithJsonToString {
                     return false;
                 }
             }
-            return isBlank(metadataJsonPath) || jsonPathMatches(metadata);
+            return isBlank(metadataJsonPath) || jsonPathMatches(metadata, configuration);
         }
         return true;
     }
@@ -517,12 +529,15 @@ public class ExpectationFilter extends ObjectWithJsonToString {
         return expectedNode != null && !expectedNode.isMissingNode() && storedNode.equals(NUMERIC_EQUALITY, expectedNode);
     }
 
-    private boolean jsonPathMatches(Map<String, Object> metadata) {
+    private boolean jsonPathMatches(Map<String, Object> metadata, Configuration configuration) {
         if (compiledJsonPath == null) {
             compiledJsonPath = JsonPath.compile(metadataJsonPath);
         }
         try {
-            Object result = compiledJsonPath.read(toJson(metadata));
+            JsonPath path = compiledJsonPath;
+            String json = toJson(metadata);
+            Object result = JsonPathRegexTimeout.read(metadataJsonPath, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration),
+                "expectation metadata jsonPath", () -> path.read(json));
             if (result instanceof Collection) {
                 return !((Collection<?>) result).isEmpty();
             }

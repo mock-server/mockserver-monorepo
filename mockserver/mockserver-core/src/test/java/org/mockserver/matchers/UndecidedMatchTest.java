@@ -72,6 +72,16 @@ public class UndecidedMatchTest {
     }
 
     @Test
+    public void explodedParameterWhoseNameRegexPassesTheTimeoutIsNotAMatch() {
+        HttpRequest expected = request().withQueryStringParameter(org.mockserver.model.Parameter.param(string(PATTERN), string("a"), string("b")).withStyle(org.mockserver.model.ParameterStyle.FORM));
+        // the split rewrites the request's parameters, so each match gets its own request
+        assertThat("control: with no timeout the name regex matches and the values are split",
+            requestMatcher(expected, 0L).matches(null, request().withQueryStringParameter(LONG_LITERAL, "a,b")), is(true));
+        assertThat("a name regex that passes the timeout leaves the values unsplit and the request a non-match",
+            requestMatcher(expected, 1L).matches(null, request().withQueryStringParameter(LONG_LITERAL, "a,b")), is(false));
+    }
+
+    @Test
     public void negatedPathExposesNoPathGroups() {
         HttpRequest expected = request().withPath(org.mockserver.model.NottableString.not("/users/([0-9]+)"));
         HttpRequest actual = request().withPath("/orders/abc");

@@ -333,7 +333,8 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
                 onDemandOverrides,
                 null,
                 cacheParsedSources,
-                extensionHelpers
+                extensionHelpers,
+                configuration
             );
         } catch (JavaScriptTemplateTimeoutException e) {
             throw explainDryRunTimeout(e);
@@ -390,7 +391,8 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
                 onDemandOverrides,
                 parameters,
                 cacheParsedSources,
-                extensionHelpers
+                extensionHelpers,
+                configuration
             );
         } catch (JavaScriptTemplateTimeoutException e) {
             // Surface the timeout as-is (with its clear, already-logged message) rather than wrapping

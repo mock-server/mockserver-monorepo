@@ -1,6 +1,6 @@
 package org.mockserver.load;
 
-import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.ObjectWithJsonToString;
@@ -66,6 +66,21 @@ public class LoadCheck extends ObjectWithJsonToString {
          * treats {@code expected} as a full-match regex (via {@link Pattern#matches}).
          */
         public boolean matches(String observed, String expected) {
+            return matches(observed, expected, (Configuration) null);
+        }
+
+        /**
+         * As {@link #matches(String, String)}, with {@code MATCHES} bounded by {@code configuration}'s regex
+         * matching timeout, or the static default when {@code configuration} is null.
+         */
+        public boolean matches(String observed, String expected, Configuration configuration) {
+            return matches(observed, expected, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+        }
+
+        /**
+         * As {@link #matches(String, String)}, with {@code MATCHES} bounded by {@code regexMatchingTimeoutMillis}.
+         */
+        public boolean matches(String observed, String expected, long regexMatchingTimeoutMillis) {
             switch (this) {
                 case EQUALS:
                     return observed != null && observed.equals(expected);
@@ -79,7 +94,7 @@ public class LoadCheck extends ObjectWithJsonToString {
                     }
                     try {
                         Pattern compiled = Pattern.compile(expected);
-                        return MatchingTimeoutExecutor.applyRegexWithTimeout(ConfigurationProperties.regexMatchingTimeoutMillis(), "load check",
+                        return MatchingTimeoutExecutor.applyRegexWithTimeout(regexMatchingTimeoutMillis, "load check",
                             compiled, observed, text -> compiled.matcher(text).matches(), Boolean.FALSE);
                     } catch (RuntimeException e) {
                         return false;
@@ -188,6 +203,21 @@ public class LoadCheck extends ObjectWithJsonToString {
      * nothing matches. May throw for a malformed JSONPath — callers evaluate best-effort.
      */
     public String extract(HttpResponse response) {
+        return extract(response, (Configuration) null);
+    }
+
+    /**
+     * As {@link #extract(HttpResponse)}, with a JSONPath regex filter bounded by {@code configuration}'s regex
+     * matching timeout, or the static default when {@code configuration} is null.
+     */
+    public String extract(HttpResponse response, Configuration configuration) {
+        return extract(response, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    /**
+     * As {@link #extract(HttpResponse)}, with a JSONPath regex filter bounded by {@code regexMatchingTimeoutMillis}.
+     */
+    public String extract(HttpResponse response, long regexMatchingTimeoutMillis) {
         if (source == null) {
             return null;
         }
@@ -197,7 +227,7 @@ public class LoadCheck extends ObjectWithJsonToString {
             case HEADER:
                 return LoadResponseExtractor.header(response, headerName);
             case BODY_JSONPATH:
-                return LoadResponseExtractor.jsonPath(response, jsonPath);
+                return LoadResponseExtractor.jsonPath(response, jsonPath, regexMatchingTimeoutMillis);
             default:
                 return null;
         }
@@ -210,10 +240,30 @@ public class LoadCheck extends ObjectWithJsonToString {
      * treats a throw as a fail.
      */
     public boolean evaluate(HttpResponse response) {
+        return evaluate(response, (Configuration) null);
+    }
+
+    /**
+     * As {@link #evaluate(HttpResponse)}, with every regex bounded by {@code configuration}'s regex matching
+     * timeout, or the static default when {@code configuration} is null.
+     */
+    public boolean evaluate(HttpResponse response, Configuration configuration) {
+        return evaluate(response, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    /**
+     * As {@link #evaluate(HttpResponse)}, with every regex bounded by {@code regexMatchingTimeoutMillis}.
+     * A JSONPath whose {@code =~} filter passes the timeout fails the check, whatever the comparator.
+     */
+    public boolean evaluate(HttpResponse response, long regexMatchingTimeoutMillis) {
         if (comparator == null) {
             return true;
         }
-        return comparator.matches(extract(response), value);
+        if (source == Source.BODY_JSONPATH) {
+            Object observed = LoadResponseExtractor.jsonPathOrUndecided(response, jsonPath, regexMatchingTimeoutMillis);
+            return observed != LoadResponseExtractor.UNDECIDED && comparator.matches((String) observed, value, regexMatchingTimeoutMillis);
+        }
+        return comparator.matches(extract(response, regexMatchingTimeoutMillis), value, regexMatchingTimeoutMillis);
     }
 
     /** True when this check is complete enough to evaluate (a source and comparator are set). */

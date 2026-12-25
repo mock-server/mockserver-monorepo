@@ -244,6 +244,29 @@ public final class MatchingTimeoutExecutor {
         }
     }
 
+    /**
+     * Run {@code task}, which evaluates user-supplied regexes inside a library that cannot be stopped
+     * part-way (a JSONPath {@code =~} filter outside request matching), under {@code timeoutMillis}.
+     * As for XPath, the caller is released at the timeout but the evaluator thread runs on to the end.
+     * A non-positive timeout runs the task inline. Nothing is recorded with {@link MatchIndeterminacy}.
+     *
+     * @return the task's result, or {@code onTimeout} when the timeout fires or the pool stays
+     * saturated; a {@link RuntimeException} or {@link Error} the task throws is rethrown
+     */
+    public static <T> T callOutsideMatchingWithTimeout(long timeoutMillis, String description, String expression, Callable<T> task, T onTimeout) {
+        try {
+            if (timeoutMillis <= 0) {
+                return task.call();
+            }
+            return callOnPool(EXECUTOR, task, deadlineAfter(timeoutMillis), timeoutMillis, onTimeout,
+                fired -> logRegexTimeout(null, description, fired, expression, abbreviatePattern(expression)), false, false);
+        } catch (RuntimeException runtimeException) {
+            throw runtimeException;
+        } catch (Exception checked) {
+            return onTimeout;
+        }
+    }
+
     private static long deadlineAfter(long timeoutMillis) {
         return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
     }

@@ -4,6 +4,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.cors.CORSHeaders;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.mock.Expectation;
 import org.mockserver.mock.HttpState;
 import org.mockserver.mock.RequestMatchers;
@@ -224,7 +225,7 @@ public final class ExtensionAdminRoutes {
                 continue;
             }
             for (String name : extensionsByName.keySet()) {
-                if (takesOver(path.getValue(), name)) {
+                if (takesOver(path.getValue(), name, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration))) {
                     mockServerLogger.logEvent(new LogEntry()
                         .setType(SERVER_CONFIGURATION)
                         .setLogLevel(Level.WARN)
@@ -235,14 +236,20 @@ public final class ExtensionAdminRoutes {
         }
     }
 
-    static boolean takesOver(String expectationPath, String name) {
+    /**
+     * The expectation's path, read as a regex, runs under the regex matching timeout; a path whose
+     * regex passes it is not reported.
+     */
+    static boolean takesOver(String expectationPath, String name, long regexMatchingTimeoutMillis) {
         String root = PATH + name;
         if (expectationPath.equals(root) || expectationPath.startsWith(root + "/")) {
             return true;
         }
         try {
             Pattern pattern = Pattern.compile(expectationPath);
-            return pattern.matcher(root).matches() || pattern.matcher(root + "/").matches();
+            return MatchingTimeoutExecutor.applyRegexWithTimeout(regexMatchingTimeoutMillis, "extension route shadowing", pattern, root + "/",
+                rootWithSlash -> pattern.matcher(rootWithSlash.subSequence(0, rootWithSlash.length() - 1)).matches() || pattern.matcher(rootWithSlash).matches(),
+                Boolean.FALSE);
         } catch (PatternSyntaxException notARegex) {
             return false;
         }

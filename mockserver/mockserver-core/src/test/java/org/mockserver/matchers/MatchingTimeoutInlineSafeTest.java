@@ -194,4 +194,29 @@ public class MatchingTimeoutInlineSafeTest {
         assertThat("inlineSafe must return the real result", result, is(Boolean.TRUE));
         assertThat("inlineSafe must not touch the pool", submitted, is(0L));
     }
+    // ----- body matchers that can run a regex only through a feature they may not use -----------
+
+    @Test
+    public void jsonPathMatchersHandOffOnlyWhenTheyCanRunARegexAndXmlSchemaMatchersAlwaysHandOff() {
+        MockServerLogger logger = loggerWith(Configuration.configuration().regexMatchingTimeoutMillis(5_000L));
+        String json = "{\"items\": [{\"name\": \"az\"}]}";
+        String schemaWithoutPattern = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"value\">"
+            + "<xs:simpleType><xs:restriction base=\"xs:string\"><xs:maxLength value=\"9\"/></xs:restriction></xs:simpleType></xs:element></xs:schema>";
+
+        long before = MatchingTimeoutExecutor.submittedTaskCount();
+        assertThat(new JsonPathMatcher(logger, "$.items[?(@.name == 'az')]").matches(null, json), is(true));
+        assertThat(new JsonPathMatcher(logger, "$.items[?(@.name == 'az')]").matches(null, json, ParsedBodyCache.forCurrentThread()), is(true));
+        assertThat("a JSONPath with no =~ filter must NOT be submitted to the pool",
+            MatchingTimeoutExecutor.submittedTaskCount() - before, is(0L));
+
+        before = MatchingTimeoutExecutor.submittedTaskCount();
+        assertThat(new JsonPathMatcher(logger, "$.items[?(@.name =~ /a*z/)]").matches(null, json), is(true));
+        assertThat("a JSONPath =~ filter keeps the pool's isolation",
+            MatchingTimeoutExecutor.submittedTaskCount() - before, is(1L));
+
+        before = MatchingTimeoutExecutor.submittedTaskCount();
+        assertThat(new XmlSchemaMatcher(logger, schemaWithoutPattern).matches(null, "<value>az</value>"), is(true));
+        assertThat("every XML Schema validation keeps the pool's isolation, whatever the schema contains",
+            MatchingTimeoutExecutor.submittedTaskCount() - before, is(1L));
+    }
 }

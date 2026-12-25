@@ -20,6 +20,7 @@ import org.apache.velocity.tools.config.ToolboxConfiguration;
 import org.apache.velocity.tools.config.XmlFactoryConfiguration;
 import org.apache.velocity.util.introspection.Info;
 import org.apache.velocity.util.introspection.SecureUberspector;
+import org.apache.velocity.util.introspection.UberspectImpl;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -53,6 +54,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.log.model.LogEntry.LogMessageType.TEMPLATE_GENERATED;
@@ -450,9 +452,10 @@ public class VelocityTemplateEngine implements TemplateEngine {
         velocityProperties.put("resource.loader.string.repository.encoding", "UTF-8");
         velocityProperties.put("resource.loader.string.cache", "true");
         velocityProperties.put("resource.loader.string.modification_check_interval", "0");
-        if (disallowClassLoading) {
-            velocityProperties.put(RuntimeConstants.UBERSPECT_CLASSNAME, SecureUberspector.class.getName());
-        } else if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
+        // the regex methods a template calls on a String run under the regex matching timeout
+        String baseUberspector = disallowClassLoading ? SecureUberspector.class.getName() : UberspectImpl.class.getName();
+        velocityProperties.put(RuntimeConstants.UBERSPECT_CLASSNAME, baseUberspector + "," + RegexTimeoutUberspector.class.getName());
+        if (!disallowClassLoading && mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
             mockServerLogger.logEvent(
                 new LogEntry()
                     .setLogLevel(Level.WARN)
@@ -460,6 +463,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
             );
         }
         velocityEngine = new VelocityEngine();
+        velocityEngine.setApplicationAttribute(RegexTimeoutUberspector.TIMEOUT_ATTRIBUTE, (LongSupplier) configuration::regexMatchingTimeoutMillis);
         velocityEngine.init(velocityProperties);
 
         return velocityEngine;
@@ -551,7 +555,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
             if (iteration != null) {
                 context.put("iteration", iteration);
             }
-            RequestBodyExtractionHelper bodyExtractionHelper = new RequestBodyExtractionHelper(request, mockServerLogger);
+            RequestBodyExtractionHelper bodyExtractionHelper = new RequestBodyExtractionHelper(request, mockServerLogger, configuration);
             context.put("jsonPath", new RequestBodyExtractionHelper.JsonPathTool(bodyExtractionHelper));
             context.put("xPath", new RequestBodyExtractionHelper.XPathTool(bodyExtractionHelper));
             renderTemplate(holder, template, context, writer);
@@ -579,7 +583,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
             if (unresolvedReferences != null) {
                 reportUnresolvedReferences(unresolvedReferences).attachToContext(context);
             }
-            RequestBodyExtractionHelper bodyExtractionHelper = new RequestBodyExtractionHelper(request, mockServerLogger);
+            RequestBodyExtractionHelper bodyExtractionHelper = new RequestBodyExtractionHelper(request, mockServerLogger, configuration);
             context.put("jsonPath", new RequestBodyExtractionHelper.JsonPathTool(bodyExtractionHelper));
             context.put("xPath", new RequestBodyExtractionHelper.XPathTool(bodyExtractionHelper));
             renderTemplate(holder, template, context, writer);

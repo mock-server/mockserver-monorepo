@@ -338,7 +338,7 @@ public class HttpActionHandler {
         final Integer forcedResponseIndex = expectation.forcedResponseIndexFor(request);
         // declarative capture (WS2.2): extract request value(s) into scenario state for early-matched
         // expectations too (header/query/cookie/path sources; body-based sources are typically empty here)
-        org.mockserver.mock.CaptureProcessor.process(expectation.getCapture(), request);
+        org.mockserver.mock.CaptureProcessor.process(expectation.getCapture(), request, configuration);
 
         final Action action = expectation.getAction(forcedResponseIndex);
         switch (action.getType()) {
@@ -714,7 +714,7 @@ public class HttpActionHandler {
         final Integer forcedResponseIndex = expectation.forcedResponseIndexFor(request);
         // declarative capture (WS2.2): extract value(s) from the matched request into scenario
         // state BEFORE the response is built, so a response template can read them via scenario.get(name)
-        org.mockserver.mock.CaptureProcessor.process(expectation.getCapture(), request);
+        org.mockserver.mock.CaptureProcessor.process(expectation.getCapture(), request, configuration);
         // fire cross-protocol scenario transitions when this expectation has them
         fireCrossProtocolEvents(expectation, request);
         final Action action = expectation.getAction(forcedResponseIndex);

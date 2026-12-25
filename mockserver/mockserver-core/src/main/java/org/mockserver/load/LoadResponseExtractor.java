@@ -1,6 +1,7 @@
 package org.mockserver.load;
 
-import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.configuration.Configuration;
+import org.mockserver.matchers.JsonPathRegexTimeout;
 import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpResponse;
 
@@ -31,6 +32,36 @@ public final class LoadResponseExtractor {
      * expression or body is blank.
      */
     public static String jsonPath(HttpResponse response, String expression) {
+        return jsonPath(response, expression, (Configuration) null);
+    }
+
+    /**
+     * As {@link #jsonPath(HttpResponse, String)}, with a {@code =~} regex filter bounded by {@code configuration}'s
+     * regex matching timeout, or the static default when {@code configuration} is null.
+     */
+    public static String jsonPath(HttpResponse response, String expression, Configuration configuration) {
+        return jsonPath(response, expression, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    /**
+     * As {@link #jsonPath(HttpResponse, String)}, with a {@code =~} regex filter bounded by
+     * {@code regexMatchingTimeoutMillis}; a read that passes it extracts nothing.
+     */
+    public static String jsonPath(HttpResponse response, String expression, long regexMatchingTimeoutMillis) {
+        Object result = jsonPathOrUndecided(response, expression, regexMatchingTimeoutMillis);
+        return result == UNDECIDED ? null : (String) result;
+    }
+
+    /**
+     * Returned by {@link #jsonPathOrUndecided} when a {@code =~} filter passed the regex matching timeout.
+     */
+    static final Object UNDECIDED = new Object();
+
+    /**
+     * As {@link #jsonPath(HttpResponse, String, long)}, but {@link #UNDECIDED} rather than {@code null}
+     * when a {@code =~} filter passed the timeout, so a check can fail instead of seeing an absent value.
+     */
+    static Object jsonPathOrUndecided(HttpResponse response, String expression, long regexMatchingTimeoutMillis) {
         if (response == null || isBlank(expression)) {
             return null;
         }
@@ -38,8 +69,9 @@ public final class LoadResponseExtractor {
         if (isBlank(body)) {
             return null;
         }
-        Object result = com.jayway.jsonpath.JsonPath.compile(expression).read(body);
-        return stringifyJsonPath(result);
+        Object result = JsonPathRegexTimeout.read(expression, regexMatchingTimeoutMillis, "load response jsonPath",
+            () -> com.jayway.jsonpath.JsonPath.compile(expression).read(body), UNDECIDED);
+        return result == UNDECIDED ? UNDECIDED : stringifyJsonPath(result);
     }
 
     /**
@@ -59,6 +91,21 @@ public final class LoadResponseExtractor {
      * {@code null} when there is no match (or no group 1).
      */
     public static String regexGroup1(HttpResponse response, String pattern) {
+        return regexGroup1(response, pattern, (Configuration) null);
+    }
+
+    /**
+     * As {@link #regexGroup1(HttpResponse, String)}, bounded by {@code configuration}'s regex matching timeout,
+     * or the static default when {@code configuration} is null.
+     */
+    public static String regexGroup1(HttpResponse response, String pattern, Configuration configuration) {
+        return regexGroup1(response, pattern, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    /**
+     * As {@link #regexGroup1(HttpResponse, String)}, bounded by {@code regexMatchingTimeoutMillis}.
+     */
+    public static String regexGroup1(HttpResponse response, String pattern, long regexMatchingTimeoutMillis) {
         if (response == null || isBlank(pattern)) {
             return null;
         }
@@ -68,7 +115,7 @@ public final class LoadResponseExtractor {
         }
         Pattern compiled = Pattern.compile(pattern);
         // the body comes from the system under load, so the regex runs under the regex matching timeout
-        return MatchingTimeoutExecutor.applyRegexWithTimeout(ConfigurationProperties.regexMatchingTimeoutMillis(), "load response extractor", compiled, body,
+        return MatchingTimeoutExecutor.applyRegexWithTimeout(regexMatchingTimeoutMillis, "load response extractor", compiled, body,
             text -> {
                 Matcher matcher = compiled.matcher(text);
                 return matcher.find() && matcher.groupCount() >= 1 ? matcher.group(1) : null;

@@ -13,6 +13,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
  */
 public class XmlSchemaMatcher extends BodyMatcher<String> {
     private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "xmlSchemaValidator"};
+    private static final String UNDECIDED = "xml schema validation exceeded the regex matching timeout";
     private final MockServerLogger mockServerLogger;
     private String matcher;
     private XmlSchemaValidator xmlSchemaValidator;
@@ -33,10 +34,11 @@ public class XmlSchemaMatcher extends BodyMatcher<String> {
 
     public boolean matches(final MatchDifference context, String matched) {
         boolean result = false;
+        long undecidedMark = MatchIndeterminacy.mark();
 
         if (isNotBlank(matched)) {
             try {
-                String validation = xmlSchemaValidator.isValid(matched);
+                String validation = isValidWithinRegexTimeout(matched);
 
                 result = validation.isEmpty();
 
@@ -54,7 +56,26 @@ public class XmlSchemaMatcher extends BodyMatcher<String> {
             }
         }
 
+        if (MatchIndeterminacy.since(undecidedMark)) {
+            return false;
+        }
         return not != result;
+    }
+
+    /**
+     * Validate under the regex matching timeout, because any schema, including one that does not
+     * write a {@code pattern} facet itself, can apply regular expressions to the request; a
+     * timed-out validation is recorded as undecided.
+     */
+    private String isValidWithinRegexTimeout(String matched) throws Exception {
+        long timeoutMillis = MatchingTimeoutExecutor.regexMatchingTimeoutMillis(mockServerLogger != null ? mockServerLogger.getConfiguration() : null);
+        if (timeoutMillis <= 0) {
+            return xmlSchemaValidator.isValid(matched);
+        }
+        return MatchingTimeoutExecutor.callWithTimeout(() -> xmlSchemaValidator.isValid(matched), timeoutMillis, UNDECIDED, fired -> {
+            String abbreviated = MatchingTimeoutExecutor.abbreviatePattern(this.matcher);
+            MatchingTimeoutExecutor.logRegexTimeout(mockServerLogger, "xml schema validation", fired, abbreviated, abbreviated);
+        });
     }
 
     public boolean isBlank() {

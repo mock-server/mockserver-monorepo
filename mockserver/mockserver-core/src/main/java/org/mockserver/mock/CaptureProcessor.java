@@ -1,6 +1,9 @@
 package org.mockserver.mock;
 
 import com.jayway.jsonpath.JsonPath;
+import org.mockserver.configuration.Configuration;
+import org.mockserver.matchers.JsonPathRegexTimeout;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.CaptureRule;
 import org.mockserver.model.Cookie;
 import org.mockserver.model.HttpRequest;
@@ -47,6 +50,15 @@ public class CaptureProcessor {
      * is available.
      */
     public static void process(List<CaptureRule> captureRules, RequestDefinition requestDefinition) {
+        process(captureRules, requestDefinition, null);
+    }
+
+    /**
+     * As {@link #process(List, RequestDefinition)}, with a JSONPath regex filter bounded by the regex
+     * matching timeout, and an XPath expression by the XPath matching timeout, of {@code configuration},
+     * or of the static store when it is {@code null}.
+     */
+    public static void process(List<CaptureRule> captureRules, RequestDefinition requestDefinition, Configuration configuration) {
         if (captureRules == null || captureRules.isEmpty() || !(requestDefinition instanceof HttpRequest)) {
             return;
         }
@@ -60,7 +72,7 @@ public class CaptureProcessor {
                 if (rule == null || rule.getSource() == null || isBlank(rule.getInto())) {
                     continue;
                 }
-                String value = extract(rule, request);
+                String value = extract(rule, request, configuration);
                 if (value != null) {
                     scenarioManager.setState(rule.getInto(), value);
                 }
@@ -72,13 +84,13 @@ public class CaptureProcessor {
         }
     }
 
-    private static String extract(CaptureRule rule, HttpRequest request) {
+    private static String extract(CaptureRule rule, HttpRequest request, Configuration configuration) {
         String expression = rule.getExpression();
         switch (rule.getSource()) {
             case jsonPath:
-                return extractJsonPath(expression, request);
+                return extractJsonPath(expression, request, configuration);
             case xpath:
-                return extractXPath(expression, request);
+                return extractXPath(expression, request, configuration);
             case header:
                 return blankToNull(request.getFirstHeader(expression));
             case queryStringParameter:
@@ -92,7 +104,7 @@ public class CaptureProcessor {
         }
     }
 
-    private static String extractJsonPath(String expression, HttpRequest request) {
+    private static String extractJsonPath(String expression, HttpRequest request, Configuration configuration) {
         if (isBlank(expression)) {
             return null;
         }
@@ -100,11 +112,13 @@ public class CaptureProcessor {
         if (isBlank(body)) {
             return null;
         }
-        Object result = JsonPath.compile(expression).read(body);
+        Object result = JsonPathRegexTimeout.mayRunRegex(expression)
+            ? JsonPathRegexTimeout.read(expression, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration), "capture jsonPath", () -> JsonPath.compile(expression).read(body))
+            : JsonPath.compile(expression).read(body);
         return stringify(result);
     }
 
-    private static String extractXPath(String expression, HttpRequest request) {
+    private static String extractXPath(String expression, HttpRequest request, Configuration configuration) {
         if (isBlank(expression)) {
             return null;
         }
@@ -112,7 +126,7 @@ public class CaptureProcessor {
         if (isBlank(body)) {
             return null;
         }
-        XPathEvaluator evaluator = new XPathEvaluator(expression, null);
+        XPathEvaluator evaluator = new XPathEvaluator(expression, null, configuration);
         Object result = evaluator.evaluateXPathExpression(body, (matched, throwable, level) -> {
             // best-effort: swallow parse/evaluation diagnostics, handled by the caller's try/catch
         }, XPathConstants.STRING);

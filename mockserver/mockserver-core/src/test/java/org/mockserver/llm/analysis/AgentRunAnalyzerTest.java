@@ -13,6 +13,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.core.Is.is;
+import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpRequest.request;
 
 public class AgentRunAnalyzerTest {
@@ -54,6 +55,20 @@ public class AgentRunAnalyzerTest {
         List<HttpRequest> requests = Collections.singletonList(toolUseConversation());
         assertThat(analyzer.inspectToolCalls(requests, Provider.ANTHROPIC, "get_weather", "Paris").getCount(), is(1));
         assertThat(analyzer.inspectToolCalls(requests, Provider.ANTHROPIC, "get_weather", "London").getCount(), is(0));
+    }
+
+    @Test
+    public void argumentsRegexUsesTheTimeoutOfTheGivenConfiguration() {
+        // a plain linear scan over this many characters takes well over a millisecond
+        String city = "a".repeat(1 << 24) + "z";
+        HttpRequest conversation = request().withBody("{\"messages\": [{\"role\": \"user\", \"content\": \"hi\"}, "
+            + "{\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"get_weather\", \"input\": {\"city\": \"" + city + "\"}}]}]}");
+        List<HttpRequest> requests = Collections.singletonList(conversation);
+
+        assertThat("control: with no timeout the arguments match",
+            new AgentRunAnalyzer(configuration().regexMatchingTimeoutMillis(0L)).inspectToolCalls(requests, Provider.ANTHROPIC, "get_weather", "[z]").getCount(), is(1));
+        assertThat("an arguments regex that exceeds the configured timeout does not match",
+            new AgentRunAnalyzer(configuration().regexMatchingTimeoutMillis(1L)).inspectToolCalls(requests, Provider.ANTHROPIC, "get_weather", "[z]").getCount(), is(0));
     }
 
     @Test
