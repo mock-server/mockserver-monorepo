@@ -619,6 +619,50 @@ mockserver.enableCORSForAllResponses=true</code></pre>
 }</code></pre>
 <p><strong>Note:</strong> <span class="inline_code">enableCORSForAPI</span> and <span class="inline_code">enableCORSForAllResponses</span> both default to <span class="this_value">false</span>. The examples above set them to <span class="inline_code">true</span> to illustrate enabling CORS. They govern mocked and proxied responses. Whatever they are set to, MockServer's own API only answers web pages on <span class="inline_code">localhost</span> or served by MockServer itself, unless <span class="inline_code">controlPlaneCorsAllowOrigin</span> names another origin (see <a href="#browser_origins">which web pages can use MockServer's own API</a>).</p>
 
+<p><strong>Lists and objects in a JSON configuration file.</strong> A property that takes a list can be given as a JSON array, and a property that takes <span class="inline_code">name=value</span> pairs can be given as a JSON object. MockServer joins the items into exactly the text you would write in a <span class="inline_code">.properties</span> file, then reads that text the same way:</p>
+<table class="comparison_table">
+    <thead>
+        <tr>
+            <th>Property</th>
+            <th>JSON array</th>
+            <th>JSON object</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><span class="inline_code">proxyPass</span></td>
+            <td>an array of mappings, for example <span class="inline_code">[{"pathPrefix": "/api/", "targetUri": "https://backend:8443/services/"}]</span></td>
+            <td>&mdash;</td>
+        </tr>
+        <tr>
+            <td><span class="inline_code">logLevelOverrides</span></td>
+            <td>&mdash;</td>
+            <td>logger name to level, for example <span class="inline_code">{"org.mockserver.netty": "DEBUG"}</span></td>
+        </tr>
+        <tr>
+            <td><span class="inline_code">defaultResponseHeaders</span></td>
+            <td><span class="inline_code">["Server=MockServer", "X-Trace-Id=abc123"]</span>, joined with <span class="inline_code">|</span></td>
+            <td><span class="inline_code">{"Server": "MockServer", "X-Trace-Id": "abc123"}</span>, joined with <span class="inline_code">|</span></td>
+        </tr>
+        <tr>
+            <td><span class="inline_code">controlPlaneBasicAuthenticationCredentials</span></td>
+            <td>one user per item, for example <span class="inline_code">["alice:$2y$05$...:read", "bob:$2y$05$..."]</span>, joined with <span class="inline_code">;</span></td>
+            <td>&mdash; (an object gives <span class="inline_code">alice=...</span> items, which are rejected as malformed users, as they would be in a <span class="inline_code">.properties</span> file)</td>
+        </tr>
+        <tr>
+            <td>name=value properties such as <span class="inline_code">controlPlaneJWTAuthenticationMatchingClaims</span>, <span class="inline_code">controlPlaneScopeMapping</span>, <span class="inline_code">prometheusRemoteWriteHeaders</span>, <span class="inline_code">forwardProxyClientCertificatesByHost</span> and <span class="inline_code">forwardCredentialHeadersByHost</span></td>
+            <td>one <span class="inline_code">name=value</span> pair per item, joined with <span class="inline_code">,</span></td>
+            <td><span class="inline_code">{"iss": "https://issuer", "sub": "ci"}</span>, joined with <span class="inline_code">,</span></td>
+        </tr>
+        <tr>
+            <td>every other list property, such as <span class="inline_code">sslSubjectAlternativeNameDomains</span>, <span class="inline_code">forwardProxyAllowedHosts</span>, <span class="inline_code">controlPlaneOidcRequiredScopes</span> or <span class="inline_code">serverPort</span></td>
+            <td><span class="inline_code">["www.example.com", "www.another.com"]</span>, joined with <span class="inline_code">,</span></td>
+            <td>&mdash;</td>
+        </tr>
+    </tbody>
+</table>
+<p>A <span class="inline_code">null</span> item is left out, and an array inside an array is read as part of the same list. Because the items are joined into the <span class="inline_code">.properties</span> text, an item that contains the property's separator is split there: <span class="inline_code">"forwardProxyAllowedHosts": ["api.internal, other.internal"]</span> allows two hosts, just as <span class="inline_code">mockserver.forwardProxyAllowedHosts=api.internal, other.internal</span> would. An item MockServer cannot accept is rejected in the same way as in a <span class="inline_code">.properties</span> file. For example, an invalid entry in <span class="inline_code">forwardProxyAllowedHosts</span> makes MockServer refuse every forward, rather than dropping the list and forwarding anywhere. An empty array, or one whose items are all <span class="inline_code">null</span>, sets the property to an empty value, the same as an empty value in a <span class="inline_code">.properties</span> file. For <span class="inline_code">forwardProxyAllowedHosts</span> or <span class="inline_code">forwardProxyDeniedHosts</span> that means no restriction, and it replaces any value set by an environment variable. A key whose value is <span class="inline_code">null</span> is treated as if it were not in the file.</p>
+
 <p>The JSON property names are the camelCase equivalents of the <span class="inline_code">mockserver.*</span> property names listed below, with the <span class="inline_code">mockserver.</span> prefix removed. For example, <span class="inline_code">mockserver.maxExpectations</span> becomes <span class="inline_code">maxExpectations</span> in JSON. The complete list of supported JSON keys can be obtained by calling <span class="inline_code"><strong>GET /mockserver/configuration</strong></span>, which returns all properties with their current values, except credentials (see below). This output can be saved as a JSON configuration file and reloaded at startup.</p>
 
 <p><strong>Credentials are never read back.</strong> Properties that hold a secret &mdash; passwords, bearer tokens, API keys, private keys, cloud access keys and connection strings, such as <span class="inline_code">proxyAuthenticationPassword</span>, <span class="inline_code">dataPlaneBearerAuthenticationToken</span>, <span class="inline_code">clusterFanInPeerAuthToken</span>, <span class="inline_code">llmApiKey</span> and <span class="inline_code">blobStoreSecretAccessKey</span> &mdash; are write-only: you can set them with <span class="inline_code">PUT /mockserver/configuration</span>, but <span class="inline_code">GET /mockserver/configuration</span> either omits them or returns <span class="inline_code">***REDACTED***</span> in their place, so anyone who can read the configuration cannot lift a credential from it. This means the saved output does not contain the credentials MockServer holds, and that taking the output of a <span class="inline_code">GET</span> and sending it straight back with a <span class="inline_code">PUT</span> leaves the credentials MockServer already holds untouched &mdash; but also that a configuration file produced this way needs its credentials supplied again (by property, environment variable or a later <span class="inline_code">PUT</span>) when used to configure a fresh instance.</p>

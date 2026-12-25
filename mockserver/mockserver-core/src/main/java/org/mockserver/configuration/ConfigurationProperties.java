@@ -676,6 +676,15 @@ public class ConfigurationProperties {
             && WHOLE_VALUE_MASKED_CREDENTIAL_PROPERTIES.contains(normalisePropertyName(propertyName));
     }
 
+    // How a JSON property file's array or object value becomes a property string, keyed by the
+    // lower-cased JSON key and taken from each property's parser. Declared above PROPERTIES for the
+    // same <clinit> ordering reason as the sets above. Any other property's items are joined with ",".
+    private static final Set<String> JSON_TEXT_PROPERTIES = Set.of("proxypass", "logleveloverrides");
+    private static final Map<String, String> JSON_ARRAY_SEPARATORS = Map.of(
+        "defaultresponseheaders", "|",
+        "controlplanebasicauthenticationcredentials", ";"
+    );
+
     public static final Properties PROPERTIES = readPropertyFile();
 
     // --- Unknown-configuration-key detection state (see the section near the end of this class) ---
@@ -8010,7 +8019,6 @@ public class ConfigurationProperties {
         return properties;
     }
 
-    @SuppressWarnings("unchecked")
     private static Properties readJsonPropertyFile() {
         Properties properties = new Properties();
         InputStream inputStream = ConfigurationProperties.class.getClassLoader().getResourceAsStream(propertyFile());
@@ -8023,24 +8031,7 @@ public class ConfigurationProperties {
                     return properties;
                 }
             }
-            com.fasterxml.jackson.databind.ObjectMapper objectMapper = org.mockserver.serialization.ObjectMapperFactory.createObjectMapper();
-            Map<String, Object> jsonMap = objectMapper.readValue(inputStream, Map.class);
-            for (Map.Entry<String, Object> entry : jsonMap.entrySet()) {
-                String key = "mockserver." + entry.getKey();
-                Object value = entry.getValue();
-                if (value != null) {
-                    if (value instanceof Collection) {
-                        properties.setProperty(key, Joiner.on(",").join((Collection<?>) value));
-                    } else if (value instanceof Map) {
-                        Map<?, ?> mapValue = (Map<?, ?>) value;
-                        properties.setProperty(key, mapValue.entrySet().stream()
-                            .map(e -> e.getKey() + "=" + e.getValue())
-                            .collect(Collectors.joining(",")));
-                    } else {
-                        properties.setProperty(key, String.valueOf(value));
-                    }
-                }
-            }
+            properties = readJsonProperties(inputStream);
         } catch (IOException e) {
             if (LoggerHolder.LOGGER != null) {
                 LoggerHolder.LOGGER.logEvent(
@@ -8061,6 +8052,74 @@ public class ConfigurationProperties {
             }
         }
         return properties;
+    }
+
+    /**
+     * Converts a JSON property document to the {@code mockserver.*} properties a properties file would
+     * hold. Package-private so it can be tested without pointing the global property file at a test file.
+     */
+    @SuppressWarnings("unchecked")
+    static Properties readJsonProperties(InputStream inputStream) throws IOException {
+        Properties properties = new Properties();
+        com.fasterxml.jackson.databind.ObjectMapper objectMapper = org.mockserver.serialization.ObjectMapperFactory.createObjectMapper();
+        Map<String, Object> jsonMap = objectMapper.readValue(inputStream, Map.class);
+        for (Map.Entry<String, Object> entry : jsonMap.entrySet()) {
+            Object value = entry.getValue();
+            if (value != null) {
+                properties.setProperty("mockserver." + entry.getKey(), jsonPropertyValue(objectMapper, entry.getKey(), value));
+            }
+        }
+        return properties;
+    }
+
+    /**
+     * Writes one JSON property file value as the text the {@code .properties} form would hold, leaving the
+     * property's own parser to split, or reject, it exactly as it does that form. Never drops a value: a
+     * dropped key would fall back to the default, which for an allow-list or required-claims property
+     * fails open. Runs inside {@code <clinit>}, so it must not log. The shared ObjectMapper reads a JSON
+     * array as {@code Object[]}, not as a {@code Collection}.
+     */
+    private static String jsonPropertyValue(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String jsonKey, Object value) throws IOException {
+        if (!isJsonStructure(value)) {
+            return String.valueOf(value);
+        }
+        String normalisedKey = jsonKey.toLowerCase(Locale.ROOT);
+        if (JSON_TEXT_PROPERTIES.contains(normalisedKey)) {
+            return objectMapper.writeValueAsString(value);
+        }
+        String separator = JSON_ARRAY_SEPARATORS.getOrDefault(normalisedKey, ",");
+        List<String> items = new ArrayList<>();
+        addJsonPropertyItems(value, items, separator);
+        return String.join(separator, items);
+    }
+
+    // Arrays are flattened, an object becomes name=value items, and nulls are dropped.
+    private static void addJsonPropertyItems(Object value, List<String> items, String separator) {
+        if (value instanceof Object[] array) {
+            for (Object element : array) {
+                addJsonPropertyItems(element, items, separator);
+            }
+        } else if (value instanceof Collection<?> collection) {
+            for (Object element : collection) {
+                addJsonPropertyItems(element, items, separator);
+            }
+        } else if (value instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (isJsonStructure(entry.getValue())) {
+                    List<String> nested = new ArrayList<>();
+                    addJsonPropertyItems(entry.getValue(), nested, separator);
+                    items.add(entry.getKey() + "=" + String.join(separator, nested));
+                } else if (entry.getValue() != null) {
+                    items.add(entry.getKey() + "=" + entry.getValue());
+                }
+            }
+        } else if (value != null) {
+            items.add(String.valueOf(value));
+        }
+    }
+
+    private static boolean isJsonStructure(Object value) {
+        return value instanceof Object[] || value instanceof Collection || value instanceof Map;
     }
 
     private static Map<String, String> propertyCache;

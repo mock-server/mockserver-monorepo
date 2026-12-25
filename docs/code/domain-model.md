@@ -1235,7 +1235,16 @@ Key methods:
 
 ### JSON Configuration File
 
-`ConfigurationProperties.readPropertyFile()` detects `.json` file extension and parses it using Jackson. JSON property names use camelCase without the `mockserver.` prefix (e.g., `logLevel` not `mockserver.logLevel`). The parsed values are converted to a `Properties` object with `mockserver.` prefixed keys, occupying the same precedence slot as `.properties` files.
+`ConfigurationProperties.readPropertyFile()` detects `.json` file extension and parses it using Jackson. JSON property names use camelCase without the `mockserver.` prefix (e.g., `logLevel` not `mockserver.logLevel`). The parsed values are converted to a `Properties` object with `mockserver.` prefixed keys, occupying the same precedence slot as `.properties` files. Arrays and objects are converted by `ConfigurationProperties.readJsonProperties` into exactly the text the `.properties` form would hold, so each property's own parser splits or rejects it as it does that form. The shared ObjectMapper reads a JSON array as `Object[]`, not a `Collection`.
+
+| Property | JSON array | JSON object |
+|---|---|---|
+| `proxyPass`, `logLevelOverrides` (`JSON_TEXT_PROPERTIES`) | JSON text | JSON text |
+| `defaultResponseHeaders` (`JSON_ARRAY_SEPARATORS`) | items joined with `\|` | `name=value` items joined with `\|` |
+| `controlPlaneBasicAuthenticationCredentials` (`JSON_ARRAY_SEPARATORS`) | items joined with `;` | `name=value` items joined with `;` (rejected by the parser) |
+| any other property | items joined with `,` | `name=value` items joined with `,` |
+
+Nested arrays are flattened into the same list, an object nested in an array becomes `name=value` items, and null items are dropped. A non-null value is never skipped, and nothing is logged. A dropped key would fall back to its environment variable or default, which fails open for an allow-list or required-claims property. This code also runs inside `<clinit>`, where logging would read and cache the logging properties while `PROPERTIES` is still null. A bad item is left for the parser to reject; for example, an invalid `forwardProxyAllowedHosts` entry makes `ForwardTargetHostPolicy` refuse every forward. An empty array, or one whose items are all null, gives an empty value, the same as an empty `.properties` value. For an allow-list or deny-list that means no restriction, and it overrides the environment variable. A top-level `null` is treated as if the key were absent. Both tables are declared above `PROPERTIES` for that `<clinit>` ordering reason. A new property whose parser splits on anything other than `,`, or parses JSON, must be added to them. `JsonPropertyFileInitializationTest` checks the real `<clinit>` path in a fresh JVM.
 
 ### Configuration API
 
