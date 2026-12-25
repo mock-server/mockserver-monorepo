@@ -214,6 +214,18 @@ public final class GenerationBudget {
         }
     }
 
+    /**
+     * Takes back values and characters counted for a generated value that was then discarded, as
+     * when an enum member replaces it, here and in the import total.
+     */
+    void release(long count, long characterCount) {
+        nodes -= count;
+        characters -= characterCount;
+        if (importTotal != null) {
+            importTotal.release(count, characterCount);
+        }
+    }
+
     void recordReferenceCost(String reference, long nodesBefore, long charactersBefore) {
         if (referenceCosts == null) {
             referenceCosts = new HashMap<>();

@@ -1870,4 +1870,203 @@ public class OpenAPIConverterTest {
         assertThat(body.has("onlyNull"), is(false));
     }
 
+    @Test
+    public void shouldKeepTheEnumAndDefaultOfAnAllOfInOpenAPI30() throws Exception {
+        // given - swagger-parser merges each allOf into one schema, dropping the allOf's own enum
+        String spec = "openapi: 3.0.3\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /f/{p}:\n"
+            + "    get:\n"
+            + "      operationId: f\n"
+            + "      parameters:\n"
+            + "        - {name: p, in: path, required: true, schema: {allOf: [{type: string}], enum: [pa, pb]}}\n"
+            + "        - {name: q, in: query, schema: {allOf: [{$ref: '#/components/schemas/Colour'}], enum: [blue]}}\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  e: {allOf: [{type: string}], enum: [ea, eb]}\n"
+            + "                  r: {$ref: '#/components/schemas/E'}\n"
+            + "                  narrowed: {allOf: [{$ref: '#/components/schemas/Colour'}], enum: [blue]}\n"
+            + "                  d: {allOf: [{type: string}], default: dd}\n"
+            + "                  name: {type: string}\n"
+            + "components:\n"
+            + "  schemas:\n"
+            + "    E: {allOf: [{type: string}], enum: [x1, x2]}\n"
+            + "    Colour: {type: string, enum: [red, green, blue]}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(spec).get("f");
+
+        // then
+        assertThat(new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"e\":\"ea\",\"r\":\"x1\",\"narrowed\":\"blue\",\"d\":\"dd\",\"name\":\"some_string_value\"}"));
+        assertThat(exampleRequest.getPath().getValue(), is("/f/pa"));
+        assertThat(exampleRequest.getFirstQueryStringParameter("q"), is("blue"));
+    }
+
+    @Test
+    public void shouldNarrowAnIntegerEnumByTheEnumOfAnAllOfInOpenAPI30() throws Exception {
+        // given - the merged schema is a NumberSchema holding Integer members
+        String spec = "openapi: 3.0.3\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /s:\n"
+            + "    get:\n"
+            + "      operationId: s\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  status: {allOf: [{$ref: '#/components/schemas/Status'}], enum: [404]}\n"
+            + "                  name: {type: string}\n"
+            + "components:\n"
+            + "  schemas:\n"
+            + "    Status: {type: integer, enum: [200, 404]}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        // then
+        assertThat(new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"status\":404,\"name\":\"some_string_value\"}"));
+    }
+
+    @Test
+    public void shouldKeepTheScalarExampleOfAMixedOneOfInOpenAPI31() throws Exception {
+        // given - swagger-parser types a oneOf of an object and an integer as an object
+        String spec = "openapi: 3.1.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /m:\n"
+            + "    get:\n"
+            + "      operationId: m\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  mixed: {oneOf: [{type: object, properties: {a: {type: string}}}, {type: integer}], example: 42}\n"
+            + "                  name: {type: string}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        // then
+        assertThat(new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"mixed\":42,\"name\":\"some_string_value\"}"));
+    }
+
+    @Test
+    public void shouldGenerateTheScalarOfAScalarAllOfOneOfOrAnyOfInOpenAPI31() throws Exception {
+        // given - swagger-parser types each of these an object
+        String spec = "openapi: 3.1.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /f/{p}:\n"
+            + "    get:\n"
+            + "      operationId: f\n"
+            + "      parameters:\n"
+            + "        - {name: p, in: path, required: true, schema: {oneOf: [{type: string}, {type: integer}]}}\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  flag: {allOf: [{$ref: '#/components/schemas/Flag'}]}\n"
+            + "                  either: {oneOf: [{$ref: '#/components/schemas/Flag'}, {type: integer, enum: [7]}]}\n"
+            + "                  id: {oneOf: [{type: string}, {type: integer}]}\n"
+            + "                  maybe: {anyOf: [{type: integer}, {type: 'null'}]}\n"
+            + "                  num: {allOf: [{$ref: '#/components/schemas/Num'}]}\n"
+            + "                  d: {allOf: [{type: string}], default: dd}\n"
+            + "                  authored: {oneOf: [{type: integer}, {type: string}], example: 42}\n"
+            + "                  obj: {oneOf: [{type: object, properties: {a: {type: string}}}, {type: string}]}\n"
+            + "components:\n"
+            + "  schemas:\n"
+            + "    Flag: {type: string, enum: [yes-flag, no-flag]}\n"
+            + "    Num: {type: integer, minimum: 5}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(spec).get("f");
+
+        // then - a oneOf with an object member is left as it was
+        assertThat(new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"flag\":\"yes-flag\",\"either\":\"yes-flag\",\"id\":\"some_string_value\",\"maybe\":0,\"num\":5,\"d\":\"dd\",\"authored\":42,\"obj\":{}}"));
+        assertThat(exampleRequest.getPath().getValue(), is("/f/some_string_value"));
+    }
+
+    @Test
+    public void shouldGenerateNullForANullConstThatAllowsNullInOpenAPI31() throws Exception {
+        // given
+        String spec = "openapi: 3.1.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /n:\n"
+            + "    get:\n"
+            + "      operationId: n\n"
+            + "      parameters:\n"
+            + "        - {name: q, in: query, schema: {type: [string, 'null'], const: null}}\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema:\n"
+            + "                type: object\n"
+            + "                properties:\n"
+            + "                  untyped: {const: null}\n"
+            + "                  nullable: {type: [integer, 'null'], const: null}\n"
+            + "                  never: {type: integer, const: null}\n"
+            + "                  name: {type: string}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+        HttpRequest exampleRequest = new OpenAPIConverter(mockServerLogger).buildExampleRequests(spec).get("n");
+
+        // then - a schema whose type excludes null allows no value, so it is left out
+        assertThat(new ObjectMapper().readTree(expectations.get(0).getHttpResponse().getBodyAsString()).toString(),
+            is("{\"untyped\":null,\"nullable\":null,\"name\":\"some_string_value\"}"));
+        assertThat(exampleRequest.getQueryStringParameterList().stream().noneMatch(parameter -> "q".equals(parameter.getName().getValue())), is(true));
+    }
+
+    @Test
+    public void shouldNameANullItemOfAnUnnamedXmlArrayByTheItemType() {
+        // given
+        String spec = "openapi: 3.1.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /x:\n"
+            + "    get:\n"
+            + "      operationId: x\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/xml:\n"
+            + "              schema: {type: array, items: {type: [integer, 'null'], format: int64, const: null}}\n";
+
+        // when
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        // then
+        assertThat(expectations.get(0).getHttpResponse().getBodyAsString(), is("<?xml version=\"1.0\" encoding=\"UTF-8\"?><long>null</long>"));
+    }
+
 }

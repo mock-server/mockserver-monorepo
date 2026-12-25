@@ -147,6 +147,32 @@ public class JsonSchemaResponseSynthesizerTest {
     }
 
     @Test
+    public void shouldGenerateTheConstValueOfEachSchema() throws Exception {
+        String schema = "{\"type\":\"object\",\"properties\":{"
+            + "\"untyped\":{\"const\":\"x\"},"
+            + "\"typed\":{\"type\":\"string\",\"const\":\"y\"},"
+            + "\"empty\":{\"const\":null},"
+            + "\"shape\":{\"const\":{\"k\":[1,null]}},"
+            + "\"big\":{\"type\":\"integer\",\"const\":30000000000},"
+            + "\"merged\":{\"allOf\":[{\"type\":\"string\"}],\"const\":\"z\"},"
+            + "\"list\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\",\"const\":\"fixed\"}}}},"
+            + "\"name\":{\"type\":\"string\"}"
+            + "}}";
+        String withoutConst = schema.replaceAll(",?\\\"const\\\":(\\\"[a-z]+\\\"|null|30000000000|\\{\\\"k\\\":\\[1,null]})", "");
+
+        assertThat(MAPPER.readTree(synthesizer.synthesizeResponse(schema)).toString(),
+            is("{\"untyped\":\"x\",\"typed\":\"y\",\"empty\":null,\"shape\":{\"k\":[1,null]},\"big\":30000000000,\"merged\":\"z\",\"list\":[{\"kind\":\"fixed\"}],\"name\":\"some_string_value\"}"));
+        assertThat(synthesizer.synthesizeResponse("{\"const\":\"top\"}"), is("\"top\""));
+        // the value drawn for a const schema is still drawn, so the realistic values after it do not move
+        assertThat(MAPPER.readTree(synthesizer.synthesizeResponse(schema, SEEDED)).get("name"), is(MAPPER.readTree(synthesizer.synthesizeResponse(withoutConst, SEEDED)).get("name")));
+    }
+
+    @Test
+    public void shouldKeepTheEnumOfAnAllOf() throws Exception {
+        assertThat(synthesizer.synthesizeResponse("{\"allOf\":[{\"type\":\"string\"}],\"enum\":[\"ia\",\"ib\"]}"), is("\"ia\""));
+    }
+
+    @Test
     public void shouldReturnNullForBlankSchema() {
         assertThat(synthesizer.synthesizeResponse("   "), is(nullValue()));
         assertThat(synthesizer.synthesizeResponse(null), is(nullValue()));

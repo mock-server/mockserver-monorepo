@@ -59,6 +59,26 @@ public class GenerationBudgetTest {
     }
 
     @Test(timeout = 10_000)
+    public void shouldCountOnlyTheEnumMemberThatReplacesAGeneratedValue() throws Exception {
+        // each generated {a,b,c} is replaced by the member {"k":1}: 7 values and 27 characters (names 6, member JSON 3 x 7)
+        Map<String, Schema> properties = new LinkedHashMap<>();
+        for (String name : List.of("p1", "p2", "p3")) {
+            Map<String, Schema> generated = new LinkedHashMap<>();
+            generated.put("a", new IntegerSchema());
+            generated.put("b", new IntegerSchema());
+            generated.put("c", new IntegerSchema());
+            ObjectSchema property = objectOf(generated);
+            property.setEnum(List.of(new com.fasterxml.jackson.databind.ObjectMapper().readTree("{\"k\":1}")));
+            properties.put(name, property);
+        }
+        ObjectSchema schema = objectOf(properties);
+
+        assertThat(ExampleBuilder.fromSchema(schema, null, limits(7, 27)), notNullValue());
+        assertThrows(GeneratedExampleTooLargeException.class, () -> ExampleBuilder.fromSchema(schema, null, limits(6, 27)));
+        assertThrows(GeneratedExampleTooLargeException.class, () -> ExampleBuilder.fromSchema(schema, null, limits(7, 26)));
+    }
+
+    @Test(timeout = 10_000)
     public void shouldCountPropertyNamesAndStringValuesAsCharacters() {
         // "ab" (2) + "xyz" (3) = 5 characters
         StringSchema value = new StringSchema();

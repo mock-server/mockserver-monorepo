@@ -3,11 +3,14 @@ package org.mockserver.openapi;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.media.ComposedSchema;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.parser.OpenAPIResolver;
 import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.extensions.SwaggerParserExtension;
-import io.swagger.v3.parser.core.models.AuthorizationValue;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
+import io.swagger.v3.parser.util.ResolverFully;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
@@ -15,6 +18,7 @@ import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.openapi.examples.ExampleBuilder;
 import org.mockserver.proxyconfiguration.ForwardTargetHostPolicy;
 import org.mockserver.proxyconfiguration.InetAddressValidator;
 import org.slf4j.event.Level;
@@ -41,6 +45,7 @@ public class OpenAPIParser {
 
     // An inline spec always holds whitespace or starts with '{' or a YAML key, so it never matches.
     private static final Pattern ABSOLUTE_URL = Pattern.compile("(?i)(https?|file):\\S+");
+    private static final Pattern OPEN_API_31 = Pattern.compile("openapi[\"']?\\s*:\\s*[\"']?3\\.1");
 
     /**
      * A parse made without a check, or with other checks, must never answer a parse for a server whose checks differ:
@@ -113,17 +118,79 @@ public class OpenAPIParser {
         return openAPILRUCache.getOrCompute(cacheKey, key -> SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema()))));
     }
 
-    private static LoadedSpec parseOpenAPI(String specUrlOrPayload, MockServerLogger mockServerLogger, boolean inlineJsonSchema) {
-        OpenAPI openAPI = null;
-        SwaggerParseResult swaggerParseResult = null;
-        List<AuthorizationValue> auths = null;
+    private static ParseOptions parseOptions(boolean resolve) {
         ParseOptions parseOptions = new ParseOptions();
-        parseOptions.setResolve(true);
-        parseOptions.setResolveFully(true);
+        parseOptions.setResolve(resolve);
+        parseOptions.setResolveFully(resolve);
         parseOptions.setResolveCombinators(true);
         parseOptions.setSkipMatches(true);
         parseOptions.setAllowEmptyString(true);
         parseOptions.setCamelCaseFlattenNaming(true);
+        return parseOptions;
+    }
+
+    private static SwaggerParseResult read(SwaggerParserExtension parser, String specUrlOrPayload, boolean url, ParseOptions parseOptions) {
+        return url ? parser.readLocation(specUrlOrPayload, null, parseOptions) : parser.readContents(specUrlOrPayload, null, parseOptions);
+    }
+
+    /**
+     * Reads the spec and resolves it fully. When OpenAPIV3Parser reads an OpenAPI 3.0 spec its full resolution drops
+     * the {@code enum} of a schema whose {@code allOf} it merges, so the spec is read unresolved and then resolved here
+     * as the parser does, with {@link EnumKeepingResolver}, which keeps that enum in {@link ExampleBuilder#ENUM_EXTENSION}
+     * for examples only. An OpenAPI 3.1 spec, which keeps it, is read again by the parser.
+     */
+    private static SwaggerParseResult read(SwaggerParserExtension parser, String specUrlOrPayload, boolean url) {
+        if (!(parser instanceof OpenAPIV3Parser) || (!url && OPEN_API_31.matcher(String.valueOf(specUrlOrPayload)).find())) {
+            return read(parser, specUrlOrPayload, url, parseOptions(true));
+        }
+        SwaggerParseResult result = read(parser, specUrlOrPayload, url, parseOptions(false));
+        OpenAPI openAPI = result.getOpenAPI();
+        if (openAPI == null) {
+            return result;
+        }
+        if (openAPI.getOpenapi() != null && openAPI.getOpenapi().startsWith("3.1")) {
+            return read(parser, specUrlOrPayload, url, parseOptions(true));
+        }
+        ParseOptions parseOptions = parseOptions(true);
+        try {
+            new OpenAPIResolver(openAPI, new ArrayList<>(), url ? specUrlOrPayload : null, null, parseOptions).resolve(result);
+            new EnumKeepingResolver(parseOptions).resolveFully(result.getOpenAPI());
+        } catch (Exception exception) {
+            result.getMessages().add(exception.getMessage());
+        }
+        return result;
+    }
+
+    private static final class EnumKeepingResolver extends ResolverFully {
+        private EnumKeepingResolver(ParseOptions parseOptions) {
+            super(parseOptions);
+        }
+
+        @Override
+        @SuppressWarnings({"rawtypes", "unchecked"})
+        public Schema resolveSchema(Schema schema) {
+            Schema resolved = super.resolveSchema(schema);
+            if (schema instanceof ComposedSchema && schema.getAllOf() != null && schema.getEnum() != null && resolved != null && resolved != schema && !(resolved instanceof ComposedSchema)) {
+                List memberEnum = resolved.getEnum();
+                resolved.setEnum(null);
+                for (Object member : schema.getEnum()) {
+                    resolved.addEnumItemObject(member);
+                }
+                List<?> ownEnum = new ArrayList<>(resolved.getEnum());
+                resolved.setEnum(memberEnum);
+                // the merged allOf members' enum also applies, so keep the values in both, when there are any
+                if (memberEnum != null && ownEnum.stream().anyMatch(memberEnum::contains)) {
+                    ownEnum.removeIf(member -> !memberEnum.contains(member));
+                }
+                resolved.addExtension(ExampleBuilder.ENUM_EXTENSION, ownEnum);
+            }
+            return resolved;
+        }
+    }
+
+    private static LoadedSpec parseOpenAPI(String specUrlOrPayload, MockServerLogger mockServerLogger, boolean inlineJsonSchema) {
+        OpenAPI openAPI = null;
+        SwaggerParseResult swaggerParseResult = null;
 
         List<String> errorMessage = new ArrayList<>();
         try {
@@ -131,7 +198,7 @@ public class OpenAPIParser {
                 specUrlOrPayload = specUrlOrPayload.replaceAll("\\\\", "/");
                 List<SwaggerParserExtension> parserExtensions = getExtensions();
                 for (SwaggerParserExtension extension : parserExtensions) {
-                    swaggerParseResult = extension.readLocation(specUrlOrPayload, auths, parseOptions);
+                    swaggerParseResult = read(extension, specUrlOrPayload, true);
                     openAPI = swaggerParseResult.getOpenAPI();
                     if (openAPI != null) {
                         break;
@@ -140,7 +207,7 @@ public class OpenAPIParser {
                     }
                 }
             } else {
-                swaggerParseResult = new OpenAPIV3Parser().readContents(specUrlOrPayload, auths, parseOptions);
+                swaggerParseResult = read(new OpenAPIV3Parser(), specUrlOrPayload, false);
                 openAPI = swaggerParseResult.getOpenAPI();
                 if (openAPI == null) {
                     errorMessage.addAll(swaggerParseResult.getMessages());

@@ -1056,6 +1056,45 @@ public class HttpRequestsPropertiesMatcherTest {
     }
 
     @Test
+    public void shouldNotConstrainMatchingByTheOwnEnumOfAnAllOfInOpenAPI30() {
+        // given - the enum beside the allOf is kept for generated examples only
+        HttpRequestsPropertiesMatcher httpRequestsPropertiesMatcher = new HttpRequestsPropertiesMatcher(configuration, mockServerLogger);
+
+        // when
+        httpRequestsPropertiesMatcher.update(new Expectation(
+            new OpenAPIDefinition()
+                .withSpecUrlOrPayload("---" + NEW_LINE +
+                    "openapi: 3.0.0" + NEW_LINE +
+                    "paths:" + NEW_LINE +
+                    "  \"/somePath\":" + NEW_LINE +
+                    "    get:" + NEW_LINE +
+                    "      operationId: someOperation" + NEW_LINE +
+                    "      parameters:" + NEW_LINE +
+                    "        - in: query" + NEW_LINE +
+                    "          name: q" + NEW_LINE +
+                    "          required: true" + NEW_LINE +
+                    "          schema:" + NEW_LINE +
+                    "            allOf:" + NEW_LINE +
+                    "              - type: string" + NEW_LINE +
+                    "            enum: [a, b]")
+        ));
+
+        // then
+        assertThat(httpRequestsPropertiesMatcher.matches(
+            request()
+                .withQueryStringParameter("q", "a")
+        ), is(true));
+        assertThat(httpRequestsPropertiesMatcher.matches(
+            request()
+                .withQueryStringParameter("q", "zz")
+        ), is(true));
+        assertThat(httpRequestsPropertiesMatcher.matches(
+            request()
+                .withQueryStringParameter("other", "a")
+        ), is(false));
+    }
+
+    @Test
     public void shouldMatchByQueryStringParameterWithOperationId() {
         // given
         HttpRequestsPropertiesMatcher httpRequestsPropertiesMatcher = new HttpRequestsPropertiesMatcher(configuration, mockServerLogger);

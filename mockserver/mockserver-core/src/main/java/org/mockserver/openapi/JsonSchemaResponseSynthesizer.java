@@ -128,6 +128,7 @@ public class JsonSchemaResponseSynthesizer {
      */
     static String wrapInOpenAPIDocument(String jsonSchema) throws Exception {
         JsonNode schemaNode = OBJECT_MAPPER.readTree(jsonSchema);
+        carryConst(schemaNode);
 
         ObjectNode root = OBJECT_MAPPER.createObjectNode();
         root.put("openapi", "3.0.0");
@@ -141,5 +142,30 @@ public class JsonSchemaResponseSynthesizer {
         componentSchemas.set(ROOT_SCHEMA_NAME, schemaNode);
 
         return OBJECT_MAPPER.writeValueAsString(root);
+    }
+
+    /**
+     * Copies each {@code const} of the schema, in the places the OpenAPI 3.0 parser reads subschemas
+     * from, into {@link ExampleBuilder#CONST_EXTENSION}, because that parser drops {@code const}.
+     */
+    private static void carryConst(JsonNode schema) {
+        if (!(schema instanceof ObjectNode object)) {
+            return;
+        }
+        if (object.has("const")) {
+            object.set(ExampleBuilder.CONST_EXTENSION, object.get("const"));
+        }
+        JsonNode properties = object.get("properties");
+        if (properties != null && properties.isObject()) {
+            properties.forEach(JsonSchemaResponseSynthesizer::carryConst);
+        }
+        for (String keyword : new String[]{"items", "additionalProperties", "not", "allOf", "anyOf", "oneOf"}) {
+            JsonNode subschemas = object.get(keyword);
+            if (subschemas != null && subschemas.isArray()) {
+                subschemas.forEach(JsonSchemaResponseSynthesizer::carryConst);
+            } else {
+                carryConst(subschemas);
+            }
+        }
     }
 }

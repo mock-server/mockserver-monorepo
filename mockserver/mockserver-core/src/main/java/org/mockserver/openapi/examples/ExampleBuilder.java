@@ -64,6 +64,18 @@ public class ExampleBuilder {
     public static final double SAMPLE_DECIMAL_PROPERTY_VALUE = 1.5;
 
     /**
+     * Carries a JSON Schema {@code const} through the OpenAPI 3.0 parser, which drops {@code const}; a
+     * schema with this extension is treated as having that {@code const}, {@code null} included.
+     */
+    public static final String CONST_EXTENSION = "x-mockserver-const";
+
+    /**
+     * Holds the {@code enum} of an OpenAPI 3.0 {@code allOf}, which swagger-parser drops when it merges the
+     * {@code allOf} into one schema; an example uses these members, while matching keeps the merged schema.
+     */
+    public static final String ENUM_EXTENSION = "x-mockserver-enum";
+
+    /**
      * The direction an example is generated for. Controls {@code readOnly}/{@code writeOnly} filtering:
      * {@code readOnly} properties are excluded from {@link #REQUEST} examples and {@code writeOnly}
      * properties are excluded from {@link #RESPONSE} examples, per the OpenAPI specification. When the
@@ -192,6 +204,12 @@ public class ExampleBuilder {
         Object example = normalizeFlattenedExample(property.getExample(), property);
         // the example as written is already in the parsed spec; only a reuse of the schema copies it
         boolean chargeAuthorExample = example != null && budget.isRepeatUse(property);
+        Object constValue = example == null && property.get$ref() == null ? constValue(property) : null;
+        List<?> enumMembers = enumMembers(property);
+        boolean enumValue = example == null && property.get$ref() == null && constValue == null && enumMembers != null && !enumMembers.isEmpty();
+        long generatedNodesBefore = budget.getNodes();
+        long generatedCharactersBefore = budget.getCharacters();
+        Schema<?> scalarMember;
 
         if (property.get$ref() != null) {
             String ref = property.get$ref();
@@ -371,10 +389,12 @@ public class ExampleBuilder {
             }
 
             if (output == null) {
-                BigDecimal defaultValue = numberSchema.getDefault();
+                // a merged allOf can hold Integer members in a NumberSchema, so they are not cast to BigDecimal
+                Schema<?> untyped = numberSchema;
+                BigDecimal defaultValue = toBigDecimal(untyped.getDefault());
 
                 if (defaultValue == null) {
-                    defaultValue = firstNonNull(numberSchema.getEnum());
+                    defaultValue = toBigDecimal(firstNonNull(untyped.getEnum()));
                 }
                 BigDecimal numMin = effectiveMinimum(property, DECIMAL_STEP);
                 BigDecimal numMax = effectiveMaximum(property, DECIMAL_STEP);
@@ -570,6 +590,17 @@ public class ExampleBuilder {
                     }
                 }
             }
+        } else if ((scalarMember = scalarCompositionMember(property, definitions)) != null) {
+            // an OpenAPI 3.1 allOf/oneOf/anyOf of scalar schemas, which swagger-parser types as an object
+            if (example != null) {
+                output = generateExampleForType(primaryType(scalarMember, definitions), property, example, chargeAuthorExample, definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
+            } else if (property.getDefault() != null) {
+                output = enumMemberExample(enumMemberNode(property, property.getDefault()), budget);
+            } else {
+                // its own generator, so the realistic values drawn after this value are those drawn before it had one
+                SampleDataGenerator memberGenerator = generator == null ? null : new SampleDataGenerator(Objects.hash(generationOptions.getSeed(), location.toString()));
+                output = fromProperty(null, scalarMember, definitions, processedModels, modelsStartedProcessing, location, memberGenerator, generationOptions, direction);
+            }
         } else if (output == null && property.getTypes() != null && !property.getTypes().isEmpty()) {
             // OpenAPI 3.1 type arrays (e.g. type: [string, "null"]) — pick the first non-null type
             String primaryType = resolveOas31PrimaryType(property.getTypes());
@@ -581,6 +612,9 @@ public class ExampleBuilder {
             // values is not reliable), so the example is an enum member keeping that member's JSON type
             Object value = example != null ? example : property.getDefault() != null ? property.getDefault() : firstNonNull(property.getEnum());
             output = enumMemberExample(enumMemberNode(property, value), example == null || chargeAuthorExample ? budget : null);
+        } else if (property.getClass() == Schema.class && property.getProperties() == null && isScalar(property.getType()) && example == null && property.getDefault() != null) {
+            // the default of an OpenAPI 3.0 allOf of scalars, which swagger-parser merges into a plain Schema
+            output = enumMemberExample(enumMemberNode(property, property.getDefault()), budget);
         } else if (property.getProperties() != null) {
             if (example != null) {
                 try {
@@ -654,12 +688,17 @@ public class ExampleBuilder {
             output = new ObjectExample();
         }
         // after additionalProperties, so the values drawn for them still are; a const is a one-member enum
-        if (example == null && property.get$ref() == null) {
-            if (property.getConst() != null) {
-                output = typedEnumExample(property, Collections.singletonList(property.getConst()), null, output, budget);
-            } else if (property.getEnum() != null && !property.getEnum().isEmpty()) {
-                output = typedEnumExample(property, property.getEnum(), property.getDefault(), output, budget);
-            }
+        Example generated = output;
+        if (constValue instanceof JsonNode node && node.isNull()) {
+            budget.release(budget.getNodes() - generatedNodesBefore, budget.getCharacters() - generatedCharactersBefore);
+            output = allowsNull(property) ? new NullExample() : null;
+        } else if (constValue != null) {
+            output = typedEnumExample(property, Collections.singletonList(constValue), null, output, budget, generatedNodesBefore, generatedCharactersBefore);
+        } else if (enumValue) {
+            output = typedEnumExample(property, enumMembers, property.getDefault(), output, budget, generatedNodesBefore, generatedCharactersBefore);
+        }
+        if (output instanceof ArrayExample arrayExample && property.getItems() != null) {
+            nameNullItems(arrayExample, property.getItems());
         }
         if (output != null) {
             if (attribute != null) {
@@ -677,7 +716,7 @@ public class ExampleBuilder {
             output.setWrapped(wrapped);
         }
         // a $ref or composed schema passes through a value already charged where it was generated
-        if (property.get$ref() == null && !(property instanceof ComposedSchema) && (example == null || chargeAuthorExample)) {
+        if (property.get$ref() == null && (!(property instanceof ComposedSchema) || output != generated) && (example == null || chargeAuthorExample)) {
             countStringCharacters(output, budget);
         }
         return output;
@@ -1060,6 +1099,17 @@ public class ExampleBuilder {
         return new StringExample(value.toString());
     }
 
+    private static BigDecimal toBigDecimal(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        try {
+            return value != null ? new BigDecimal(value.toString()) : null;
+        } catch (NumberFormatException notANumber) {
+            return null;
+        }
+    }
+
     private static <T> T firstNonNull(List<T> values) {
         if (values != null) {
             for (T value : values) {
@@ -1075,14 +1125,12 @@ public class ExampleBuilder {
      * Gives the example of a schema with an {@code enum} or {@code const} (and no author example) a
      * value it allows: {@code generated} when it is a member or {@code defaultValue}, otherwise the
      * default or the first non-null member. Members that are all {@code null}, with no default, give
-     * no example. {@code generated} is still built first so realistic values drawn after it do not move.
+     * no example. {@code generated} is still built first so realistic values drawn after it do not move,
+     * and what was counted for it since {@code nodesBefore}/{@code charactersBefore} is released when it is discarded.
      */
-    private static Example typedEnumExample(Schema<?> property, List<?> members, Object defaultValue, Example generated, GenerationBudget budget) {
+    private static Example typedEnumExample(Schema<?> property, List<?> members, Object defaultValue, Example generated, GenerationBudget budget, long nodesBefore, long charactersBefore) {
         Object chosen = defaultValue != null ? defaultValue : firstNonNull(members);
-        if (chosen == null) {
-            return null;
-        }
-        JsonNode generatedNode = generated != null ? exampleNode(generated) : null;
+        JsonNode generatedNode = chosen != null && generated != null ? exampleNode(generated) : null;
         if (generatedNode != null) {
             if (sameJsonValue(generatedNode, enumMemberNode(property, defaultValue))) {
                 return generated;
@@ -1093,7 +1141,110 @@ public class ExampleBuilder {
                 }
             }
         }
-        return enumMemberExample(enumMemberNode(property, chosen), budget);
+        budget.release(budget.getNodes() - nodesBefore, budget.getCharacters() - charactersBefore);
+        return chosen != null ? enumMemberExample(enumMemberNode(property, chosen), budget) : null;
+    }
+
+    /**
+     * @return the schema's OpenAPI 3.1 {@code const}, or the {@link #CONST_EXTENSION} value, with a
+     * {@code null} const as a JSON null node; {@code null} when the schema has no const
+     */
+    private static Object constValue(Schema<?> property) {
+        if (property.getConst() != null) {
+            return property.getConst();
+        }
+        Map<String, Object> extensions = property.getExtensions();
+        if (extensions != null && extensions.containsKey(CONST_EXTENSION)) {
+            Object value = extensions.get(CONST_EXTENSION);
+            return value != null ? value : JsonNodeFactory.instance.nullNode();
+        }
+        return null;
+    }
+
+    /**
+     * @return the members an example of the schema must be one of: its {@link #ENUM_EXTENSION} members when
+     * it has them, otherwise its {@code enum}
+     */
+    public static List<?> enumMembers(Schema<?> schema) {
+        Map<String, Object> extensions = schema.getExtensions();
+        return extensions != null && extensions.get(ENUM_EXTENSION) instanceof List<?> members ? members : schema.getEnum();
+    }
+
+    private static boolean allowsNull(Schema<?> schema) {
+        if (Boolean.TRUE.equals(schema.getNullable())) {
+            return true;
+        }
+        Set<String> types = schema.getTypes() != null && !schema.getTypes().isEmpty() ? schema.getTypes() : schema.getType() != null ? Set.of(schema.getType()) : Set.of();
+        // swagger-parser gives a property declared without a type the type object
+        return types.isEmpty() || types.contains("null") || types.equals(Set.of("object"));
+    }
+
+    /**
+     * @return the member to generate an OpenAPI 3.1 schema's value from, when the schema is an
+     * {@code allOf}, {@code oneOf} or {@code anyOf} whose members are all scalar (or {@code null}, or
+     * annotation only) and it declares no type but object and no structure of its own; otherwise {@code null}
+     */
+    private static Schema<?> scalarCompositionMember(Schema<?> property, Map<String, Schema> definitions) {
+        List<Schema> members = property.getAllOf() != null ? property.getAllOf() : property.getOneOf() != null ? property.getOneOf() : property.getAnyOf();
+        if (members == null || members.isEmpty() || property.getProperties() != null || property.getItems() != null
+            || property.getAdditionalProperties() != null || property.getDiscriminator() != null
+            || (property.getTypes() != null && !property.getTypes().isEmpty() && !property.getTypes().equals(Set.of("object")))) {
+            return null;
+        }
+        Schema<?> chosen = null;
+        for (Schema member : members) {
+            Schema<?> resolved = referencedSchema(member, definitions);
+            if (resolved == null) {
+                return null;
+            }
+            String type = primaryType(resolved, definitions);
+            if (isScalar(type)) {
+                chosen = chosen != null ? chosen : member;
+            } else if (type != null || resolved.getProperties() != null || resolved.getItems() != null || resolved.getAllOf() != null || resolved.getOneOf() != null || resolved.getAnyOf() != null) {
+                return null;
+            }
+        }
+        return chosen;
+    }
+
+    private static boolean isScalar(String type) {
+        return "string".equals(type) || "integer".equals(type) || "number".equals(type) || "boolean".equals(type);
+    }
+
+    private static Schema<?> referencedSchema(Schema<?> schema, Map<String, Schema> definitions) {
+        if (schema == null || schema.get$ref() == null) {
+            return schema;
+        }
+        return definitions != null ? definitions.get(refShortName(schema.get$ref())) : null;
+    }
+
+    private static String primaryType(Schema<?> schema, Map<String, Schema> definitions) {
+        Schema<?> resolved = referencedSchema(schema, definitions);
+        if (resolved == null) {
+            return null;
+        }
+        return resolved.getType() != null ? resolved.getType() : resolveOas31PrimaryType(resolved.getTypes());
+    }
+
+    /**
+     * Gives the {@code null} items of an array example, such as those of an items {@code const: null}, the
+     * type name a generated item of the items schema has, which XML uses as the element name of an unnamed item
+     */
+    private static void nameNullItems(ArrayExample arrayExample, Schema<?> items) {
+        String type = items.getType() != null ? items.getType() : resolveOas31PrimaryType(items.getTypes());
+        if (type == null) {
+            return;
+        }
+        String typeName = switch (type) {
+            case "integer" -> "int64".equals(items.getFormat()) ? "long" : "integer";
+            case "number" -> "double".equals(items.getFormat()) ? "double" : "float".equals(items.getFormat()) ? "float" : "decimal";
+            default -> type;
+        };
+        for (Example item : arrayExample.getItems()) {
+            if (item instanceof NullExample nullExample) {
+                nullExample.setTypeName(typeName);
+            }
+        }
     }
 
     /**
@@ -1355,7 +1506,9 @@ public class ExampleBuilder {
             case "object" -> {
                 if (example != null) {
                     try {
-                        yield Json.mapper().readValue(authorExampleJson(example, chargeAuthorExample ? budget : null), ObjectExample.class);
+                        // the 3.1 parser types a mixed oneOf as an object, so its example can be a scalar
+                        Example authored = Json.mapper().readerFor(ObjectExample.class).readValue(authorExampleJson(example, chargeAuthorExample ? budget : null));
+                        yield authored;
                     } catch (IOException e) {
                         if (MOCK_SERVER_LOGGER.isEnabledForInstance(Level.INFO)) {
                             MOCK_SERVER_LOGGER.logEvent(

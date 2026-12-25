@@ -19,6 +19,7 @@ import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
 
+import java.util.List;
 import java.util.Objects;
 
 import static org.slf4j.event.Level.WARN;
@@ -31,7 +32,7 @@ import static org.slf4j.event.Level.WARN;
  * <ol>
  *     <li>the parameter's explicit {@code example};</li>
  *     <li>the first entry in the parameter's {@code examples} map;</li>
- *     <li>the schema's OpenAPI 3.1 {@code const};</li>
+ *     <li>the schema's OpenAPI 3.1 {@code const}, or no value when it is {@code null};</li>
  *     <li>the schema's {@code default};</li>
  *     <li>the first non-null {@code enum} value, or no value when every member is {@code null};</li>
  *     <li>a value generated from the schema via {@link ExampleBuilder#fromSchema};</li>
@@ -86,17 +87,18 @@ public final class OpenApiParameterExamples {
         // 3. generate from schema
         if (param.getSchema() != null) {
             Schema schema = param.getSchema();
-            // OpenAPI 3.1 const: the only value the schema allows
+            // OpenAPI 3.1 const: the only value the schema allows; a null const leaves the parameter out
             if (schema.getConst() != null) {
-                return GenerationOptions.keep(generationOptions, parameterText(schema, schema.getConst()));
+                return schema.getConst() instanceof JsonNode node && node.isNull() ? null : GenerationOptions.keep(generationOptions, parameterText(schema, schema.getConst()));
             }
             // schema default
             if (schema.getDefault() != null) {
                 return GenerationOptions.keep(generationOptions, parameterText(schema, schema.getDefault()));
             }
             // schema enum: its first non-null member; a parameter whose members are all null is left out
-            if (schema.getEnum() != null && !schema.getEnum().isEmpty()) {
-                Object member = schema.getEnum().stream().filter(Objects::nonNull).findFirst().orElse(null);
+            List<?> enumMembers = ExampleBuilder.enumMembers(schema);
+            if (enumMembers != null && !enumMembers.isEmpty()) {
+                Object member = enumMembers.stream().filter(Objects::nonNull).findFirst().orElse(null);
                 return member != null ? GenerationOptions.keep(generationOptions, parameterText(schema, member)) : null;
             }
             // generate from type; an example over its own limit is left unset, as elsewhere
