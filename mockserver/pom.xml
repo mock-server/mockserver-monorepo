@@ -117,6 +117,7 @@
              resolution) so the .so and the classes can never be different versions and there is
              no literal for a human to keep in sync. -->
         <protobuf.version>4.37.1</protobuf.version>
+        <gson.version>2.11.0</gson.version>
         <!-- grpc-java: TEST SCOPE ONLY (mockserver-netty). Used to drive MockServer with a real
              gRPC client so the gRPC wire contract (protobuf framing + grpc-status trailer) is
              verified end-to-end rather than only at handler level. Never bundled in a release. -->
@@ -517,6 +518,13 @@
                 <groupId>com.google.protobuf</groupId>
                 <artifactId>protobuf-java-util</artifactId>
                 <version>${protobuf.version}</version>
+            </dependency>
+            <!-- protobuf-java-util's JSON parser reads with Gson; mockserver-core reads gRPC JSON with the
+                 same reader before handing it over, so the version follows protobuf-java-util's -->
+            <dependency>
+                <groupId>com.google.code.gson</groupId>
+                <artifactId>gson</artifactId>
+                <version>${gson.version}</version>
             </dependency>
 
             <!-- grpc-java (TEST SCOPE ONLY, see the grpc.version property comment).

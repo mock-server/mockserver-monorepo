@@ -154,7 +154,7 @@ public class GrpcBidiRouterHandler extends ChannelInboundHandlerAdapter {
             ChannelPipeline pipeline = ctx.pipeline();
             GrpcServerReflectionHandler reflectionHandler = new GrpcServerReflectionHandler(descriptorStore);
             pipeline.replace(this, "grpcBidiReflection",
-                new GrpcBidiReflectionHandler(reflectionHandler));
+                new GrpcBidiReflectionHandler(reflectionHandler).withMockServerLogger(mockServerLogger));
             ctx.fireChannelRead(msg);
             return;
         }
@@ -208,7 +208,7 @@ public class GrpcBidiRouterHandler extends ChannelInboundHandlerAdapter {
                     configuration, inboundStreamId,
                     httpState != null ? httpState.getWebSocketClientRegistry() : null,
                     inboundBreakpointClientId, inboundBreakpointId
-                );
+                ).withMockServerLogger(mockServerLogger);
 
                 pipeline.replace(this, "grpcBidiStream", bidiHandler);
 

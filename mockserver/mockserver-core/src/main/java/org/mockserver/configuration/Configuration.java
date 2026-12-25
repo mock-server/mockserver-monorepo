@@ -207,6 +207,12 @@ public class Configuration {
     private volatile Integer maxChunkSize;
     private volatile Integer maxRequestBodySize;
     private volatile Integer maxGrpcMessageSize;
+    private volatile Long maxGrpcConversionMemoryFactor;
+    private volatile Long maxGrpcConversionJsonFactor;
+    // Memos of the JVM-wide defaults, read for each gRPC message converted; see ResolvedDefault.
+    private volatile ResolvedDefault<Integer> resolvedMaxGrpcMessageSize;
+    private volatile ResolvedDefault<Long> resolvedMaxGrpcConversionMemoryFactor;
+    private volatile ResolvedDefault<Long> resolvedMaxGrpcConversionJsonFactor;
     private volatile Integer maxResponseBodySize;
     private volatile Integer maxLlmConversationBodySize;
     private volatile Long maxOpenAiResponsesSizeInBytes;
@@ -3011,7 +3017,14 @@ public class Configuration {
 
     public Integer maxGrpcMessageSize() {
         if (maxGrpcMessageSize == null) {
-            return ConfigurationProperties.maxGrpcMessageSize();
+            long generation = ConfigurationProperties.modificationCount();
+            ResolvedDefault<Integer> memo = resolvedMaxGrpcMessageSize;
+            if (memo != null && memo.generation == generation) {
+                return memo.value;
+            }
+            Integer resolved = ConfigurationProperties.maxGrpcMessageSize();
+            resolvedMaxGrpcMessageSize = new ResolvedDefault<>(generation, resolved);
+            return resolved;
         }
         return maxGrpcMessageSize;
     }
@@ -3026,6 +3039,69 @@ public class Configuration {
      */
     public Configuration maxGrpcMessageSize(Integer maxGrpcMessageSize) {
         this.maxGrpcMessageSize = maxGrpcMessageSize;
+        return this;
+    }
+
+    public Long maxGrpcConversionMemoryFactor() {
+        if (maxGrpcConversionMemoryFactor == null) {
+            long generation = ConfigurationProperties.modificationCount();
+            ResolvedDefault<Long> memo = resolvedMaxGrpcConversionMemoryFactor;
+            if (memo != null && memo.generation == generation) {
+                return memo.value;
+            }
+            Long resolved = ConfigurationProperties.maxGrpcConversionMemoryFactor();
+            resolvedMaxGrpcConversionMemoryFactor = new ResolvedDefault<>(generation, resolved);
+            return resolved;
+        }
+        return maxGrpcConversionMemoryFactor;
+    }
+
+    /**
+     * <p>The memory limit for converting one gRPC message between protobuf and JSON, as a multiple of the message's
+     * size (in protobuf bytes, or JSON characters). Before MockServer converts a message it estimates what decoding it
+     * takes, and refuses a message whose estimate is over the limit with {@code grpc-status: 8 RESOURCE_EXHAUSTED}.
+     * The protobuf produced from JSON is limited the same way. A message smaller than 1/64 of
+     * {@link #maxGrpcMessageSize()} is given the limit of a message of that size, and JSON longer than the longest a
+     * message of {@link #maxGrpcMessageSize()} prints as is given the limit of JSON of that length. The limit of one
+     * message is capped at one-eighth of the maximum heap, and the conversions in progress that each reserve 1/128 of
+     * it or more are capped at one-quarter of it together.</p>
+     *
+     * <p>The default is 128</p>
+     *
+     * @param maxGrpcConversionMemoryFactor 1 or more
+     */
+    public Configuration maxGrpcConversionMemoryFactor(Long maxGrpcConversionMemoryFactor) {
+        this.maxGrpcConversionMemoryFactor = requireOneOrMore("maxGrpcConversionMemoryFactor", maxGrpcConversionMemoryFactor);
+        return this;
+    }
+
+    public Long maxGrpcConversionJsonFactor() {
+        if (maxGrpcConversionJsonFactor == null) {
+            long generation = ConfigurationProperties.modificationCount();
+            ResolvedDefault<Long> memo = resolvedMaxGrpcConversionJsonFactor;
+            if (memo != null && memo.generation == generation) {
+                return memo.value;
+            }
+            Long resolved = ConfigurationProperties.maxGrpcConversionJsonFactor();
+            resolvedMaxGrpcConversionJsonFactor = new ResolvedDefault<>(generation, resolved);
+            return resolved;
+        }
+        return maxGrpcConversionJsonFactor;
+    }
+
+    /**
+     * <p>The limit on the JSON of a gRPC message, indentation included, as a multiple of its size in protobuf bytes. A
+     * message whose JSON would be longer is refused with {@code grpc-status: 8 RESOURCE_EXHAUSTED}. A message smaller
+     * than 1/64 of {@link #maxGrpcMessageSize()} is given the limit of a message of that size. The messages of one
+     * request or response body share one limit, from the size of the whole body. The limit, in characters, is capped
+     * at one-sixteenth of the maximum heap.</p>
+     *
+     * <p>The default is 32</p>
+     *
+     * @param maxGrpcConversionJsonFactor 1 or more
+     */
+    public Configuration maxGrpcConversionJsonFactor(Long maxGrpcConversionJsonFactor) {
+        this.maxGrpcConversionJsonFactor = requireOneOrMore("maxGrpcConversionJsonFactor", maxGrpcConversionJsonFactor);
         return this;
     }
 

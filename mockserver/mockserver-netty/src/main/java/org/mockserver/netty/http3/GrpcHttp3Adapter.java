@@ -102,16 +102,9 @@ public final class GrpcHttp3Adapter {
                 .withHeader(GrpcDerivedHeaders.METHOD, methodName)
                 .withHeader(GrpcDerivedHeaders.ORIGINAL_CONTENT_TYPE, request.getFirstHeader("content-type"));
         } else {
-            StringBuilder jsonArray = new StringBuilder("[");
-            for (int i = 0; i < messages.size(); i++) {
-                if (i > 0) {
-                    jsonArray.append(",");
-                }
-                jsonArray.append(converter.toJson(messages.get(i), methodDescriptor.getInputType()));
-            }
-            jsonArray.append("]");
+            String jsonArray = converter.toJson(messages, methodDescriptor.getInputType());
             return GrpcDerivedHeaders.strip(request.clone())
-                .withBody(jsonArray.toString())
+                .withBody(jsonArray)
                 .withHeader(GrpcDerivedHeaders.SERVICE, serviceName)
                 .withHeader(GrpcDerivedHeaders.METHOD, methodName)
                 .withHeader(GrpcDerivedHeaders.ORIGINAL_CONTENT_TYPE, request.getFirstHeader("content-type"))

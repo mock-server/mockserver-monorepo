@@ -3,6 +3,7 @@ package org.mockserver.grpc;
 import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.TypeRegistry;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 
 import java.io.IOException;
@@ -16,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class GrpcProtoDescriptorStore {
 
     private final MockServerLogger mockServerLogger;
+    private final Configuration configuration;
     private final ConcurrentHashMap<String, Descriptors.ServiceDescriptor> services = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Descriptors.FileDescriptor> fileDescriptors = new ConcurrentHashMap<>();
     // guarded by this: the length of each loaded file's longest import chain
@@ -24,7 +26,16 @@ public class GrpcProtoDescriptorStore {
     private volatile GrpcJsonMessageConverter converter;
 
     public GrpcProtoDescriptorStore(MockServerLogger mockServerLogger) {
+        this(mockServerLogger, null);
+    }
+
+    /**
+     * @param configuration the server's configuration, which the converter reads its
+     *                      {@link GrpcConversionBudget} from, or {@code null} for the static properties
+     */
+    public GrpcProtoDescriptorStore(MockServerLogger mockServerLogger, Configuration configuration) {
         this.mockServerLogger = mockServerLogger;
+        this.configuration = configuration;
         rebuildConverter();
     }
 
@@ -209,10 +220,14 @@ public class GrpcProtoDescriptorStore {
 
     private void rebuildConverter() {
         TypeRegistry.Builder registryBuilder = TypeRegistry.newBuilder();
+        List<Descriptors.FileDescriptor> registeredFiles = new ArrayList<>();
         for (Descriptors.FileDescriptor fd : fileDescriptors.values()) {
             registryBuilder.add(fd.getMessageTypes());
+            if (!fd.getMessageTypes().isEmpty()) {
+                registeredFiles.add(fd);
+            }
         }
-        converter = new GrpcJsonMessageConverter(registryBuilder.build());
+        converter = new GrpcJsonMessageConverter(registryBuilder.build(), registeredFiles, configuration, mockServerLogger);
     }
 
     public Descriptors.ServiceDescriptor getService(String fullName) {

@@ -36,6 +36,10 @@ public class IncrementalGrpcFrameDecoder {
     private final org.mockserver.configuration.Configuration configuration;
     private byte[] buffer;
     private int position;
+    /** True: the decompression budget covers one {@link #feed(byte[])}; false: the whole stream. */
+    private final boolean budgetPerFeed;
+    /** Bounds decompressed bytes held together; created on the first compressed frame it covers. */
+    private GrpcDecompressionBudget decompressionBudget;
 
     /**
      * Creates a decoder with the default max buffer size (at least 8 MiB, and always above maxGrpcMessageSize).
@@ -64,7 +68,21 @@ public class IncrementalGrpcFrameDecoder {
     }
 
     public IncrementalGrpcFrameDecoder(int maxBufferSize, org.mockserver.configuration.Configuration configuration) {
+        this(maxBufferSize, configuration, true);
+    }
+
+    /**
+     * A decoder whose decompression budget covers the whole stream rather than one
+     * {@link #feed(byte[])}, for a caller that does not stop reading while it processes a feed's
+     * messages, so the messages of several feeds can be held at once.
+     */
+    public static IncrementalGrpcFrameDecoder wholeStreamBudget(org.mockserver.configuration.Configuration configuration) {
+        return new IncrementalGrpcFrameDecoder(defaultMaxBufferSize(configuration), configuration, false);
+    }
+
+    private IncrementalGrpcFrameDecoder(int maxBufferSize, org.mockserver.configuration.Configuration configuration, boolean budgetPerFeed) {
         this.configuration = configuration;
+        this.budgetPerFeed = budgetPerFeed;
         if (maxBufferSize < HEADER_LENGTH) {
             throw new IllegalArgumentException("maxBufferSize must be at least " + HEADER_LENGTH);
         }
@@ -82,19 +100,25 @@ public class IncrementalGrpcFrameDecoder {
      * @param chunk bytes to append (may be empty or {@code null})
      * @return list of complete message payloads (never {@code null}; may be empty)
      * @throws GrpcException if the total buffered bytes exceed the configured cap,
-     *                       or if a frame header has invalid flag bits or exceeds
-     *                       {@link GrpcFrameCodec#maxMessageSize()}
+     *                       if a frame header has invalid flag bits or exceeds
+     *                       {@link GrpcFrameCodec#maxMessageSize()}, or if the messages
+     *                       decompressed by this feed (or, with {@link #wholeStreamBudget},
+     *                       by the whole stream) together exceed {@code maxRequestBodySize}
      */
     public List<byte[]> feed(byte[] chunk) {
         if (chunk == null || chunk.length == 0) {
             return Collections.emptyList();
+        }
+        if (budgetPerFeed) {
+            decompressionBudget = null;
         }
 
         // use a long to compute the new total so a near-Integer.MAX_VALUE sum cannot overflow
         // negative and slip past the cap check
         long newTotalLong = (long) position + chunk.length;
         if (newTotalLong > maxBufferSize) {
-            throw new GrpcException("gRPC frame decoder buffer exceeded maximum of " + maxBufferSize + " bytes");
+            throw new GrpcException("gRPC frame decoder buffer exceeded maximum of " + maxBufferSize + " bytes",
+                GrpcStatusMapper.GrpcStatusCode.RESOURCE_EXHAUSTED);
         }
         int newTotal = (int) newTotalLong;
 
@@ -131,7 +155,16 @@ public class IncrementalGrpcFrameDecoder {
             System.arraycopy(buffer, offset + HEADER_LENGTH, payload, 0, length);
 
             if (compressedFlag == 1) {
-                payload = decompress(payload, configuration);
+                if (decompressionBudget == null) {
+                    decompressionBudget = budgetPerFeed
+                        ? GrpcDecompressionBudget.forRequestStreamChunk(configuration)
+                        : GrpcDecompressionBudget.forRequestStream(configuration);
+                }
+                try {
+                    payload = decompressionBudget.gunzip(payload, maxMessageSize);
+                } catch (java.io.IOException e) {
+                    throw new GrpcException("Failed to gzip decompress gRPC message", e);
+                }
             }
 
             messages.add(payload);
@@ -165,30 +198,6 @@ public class IncrementalGrpcFrameDecoder {
             byte[] newBuffer = new byte[newSize];
             System.arraycopy(buffer, 0, newBuffer, 0, position);
             buffer = newBuffer;
-        }
-    }
-
-    private static byte[] decompress(byte[] data, org.mockserver.configuration.Configuration configuration) {
-        try {
-            java.io.ByteArrayInputStream bis = new java.io.ByteArrayInputStream(data);
-            try (java.util.zip.GZIPInputStream gis = new java.util.zip.GZIPInputStream(bis)) {
-                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                int len;
-                long total = 0;
-                while ((len = gis.read(buf)) != -1) {
-                    total += len;
-                    if (total > GrpcFrameCodec.maxMessageSize(configuration)) {
-                        throw new GrpcException(
-                            "decompressed gRPC message size exceeds maximum allowed " + GrpcFrameCodec.maxMessageSize(configuration),
-                            GrpcStatusMapper.GrpcStatusCode.RESOURCE_EXHAUSTED);
-                    }
-                    bos.write(buf, 0, len);
-                }
-                return bos.toByteArray();
-            }
-        } catch (java.io.IOException e) {
-            throw new GrpcException("Failed to gzip decompress gRPC message", e);
         }
     }
 }

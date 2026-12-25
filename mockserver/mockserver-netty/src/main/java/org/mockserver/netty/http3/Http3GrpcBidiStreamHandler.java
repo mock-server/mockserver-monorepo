@@ -9,6 +9,8 @@ import io.netty.handler.codec.quic.QuicStreamChannel;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.grpc.GrpcBidiRuleMatcher;
+import org.mockserver.grpc.GrpcConversionBudget;
+import org.mockserver.grpc.GrpcConversionLimitException;
 import org.mockserver.grpc.GrpcException;
 import org.mockserver.grpc.GrpcFrameCodec;
 import org.mockserver.grpc.GrpcJsonMessageConverter;
@@ -32,8 +34,11 @@ import org.mockserver.model.NottableString;
 import org.slf4j.event.Level;
 
 import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Locale;
@@ -90,6 +95,9 @@ import java.util.Locale;
  */
 public class Http3GrpcBidiStreamHandler {
 
+    // what a pending response chain itself takes, counted as characters of JSON so empty messages are limited too
+    private static final int CHARACTERS_PER_CHAIN = 128;
+
     private final ChannelHandlerContext ctx;
     private final Descriptors.MethodDescriptor methodDescriptor;
     private final GrpcJsonMessageConverter converter;
@@ -118,6 +126,13 @@ public class Http3GrpcBidiStreamHandler {
     // message's rule responses). The trailing HEADERS frame is written only once the client
     // has half-closed AND no chain is still draining, so response frames always precede it.
     private int activeChains;
+    // the inbound JSON those chains hold, with a fixed amount for each chain, against heldJsonBudget
+    private long heldJsonCharacters;
+    // set once the stream ends, when what it holds is given back and later chain ends give back nothing
+    private boolean heldJsonReleased;
+    private final GrpcConversionBudget heldJsonBudget;
+    // the delayed steps of chains still waiting to run, cancelled when the stream ends
+    private final Set<ScheduledFuture<?>> pendingChainSteps = new HashSet<>();
     private final AtomicBoolean callbackInvoked = new AtomicBoolean(false);
 
     // --- Inbound breakpoint state (all null/false when inbound breakpoints are disabled) ---
@@ -182,8 +197,11 @@ public class Http3GrpcBidiStreamHandler {
         this.mockServerLogger = mockServerLogger;
         this.configuration = configuration;
         // live configuration reaches the streaming decoder too, so maxGrpcMessageSize set on an
-        // instance / via the DTO / PUT /mockserver/config applies on the bidi path as well
-        this.decoder = new IncrementalGrpcFrameDecoder(configuration);
+        // instance / via the DTO / PUT /mockserver/config applies on the bidi path as well.
+        // The decompression budget covers the whole stream: this handler has no backpressure, and
+        // Http3MockServerHandler already caps the stream's lifetime wire bytes at maxRequestBodySize.
+        this.decoder = IncrementalGrpcFrameDecoder.wholeStreamBudget(configuration);
+        this.heldJsonBudget = GrpcConversionBudget.forLargestMessage(configuration);
         this.templateRenderer = new GrpcStreamMessageTemplateRenderer(mockServerLogger, configuration);
         this.inboundStreamId = inboundStreamId;
         this.inboundBreakpointClientId = inboundBreakpointClientId;
@@ -219,7 +237,7 @@ public class Http3GrpcBidiStreamHandler {
             // A scheduled task's exception is NOT routed to exceptionCaught by Netty, so guard the
             // scheduled eager emit: on failure write an INTERNAL trailer and still run the chain
             // bookkeeping (activeChains--) so the stream terminates instead of hanging.
-            ctx.executor().schedule(() -> {
+            scheduleChainStep(() -> {
                 try {
                     emitEager.run();
                 } catch (Exception e) {
@@ -228,7 +246,7 @@ public class Http3GrpcBidiStreamHandler {
                     activeChains--;
                     maybeFinish();
                 }
-            }, actionDelayMillis, TimeUnit.MILLISECONDS);
+            }, actionDelayMillis);
         } else {
             emitEager.run();
         }
@@ -268,18 +286,21 @@ public class Http3GrpcBidiStreamHandler {
                 String inboundJson = converter.toJson(message, methodDescriptor.getInputType());
                 List<GrpcStreamMessage> responses = firstMatchingResponses(inboundJson);
                 if (responses != null && !responses.isEmpty()) {
+                    // chains run concurrently, so what they hold is limited as one message's JSON is
+                    long held = inboundJson.length() + CHARACTERS_PER_CHAIN;
+                    heldJsonBudget.holdJson(heldJsonCharacters, held);
+                    heldJsonCharacters += held;
                     activeChains++;
                     emitSequential(responses, 0, inboundJson, () -> {
+                        releaseHeldJson(held);
                         activeChains--;
                         maybeFinish();
                     });
                 }
             }
         } catch (GrpcException e) {
-            GrpcStatusMapper.GrpcStatusCode code = (e.getMessage() != null && e.getMessage().contains("exceeded maximum"))
-                ? GrpcStatusMapper.GrpcStatusCode.RESOURCE_EXHAUSTED
-                : GrpcStatusMapper.GrpcStatusCode.INTERNAL;
-            writeErrorTrailer(code, e.getMessage());
+            String detail = e instanceof GrpcConversionLimitException ? ((GrpcConversionLimitException) e).limitDetail() : null;
+            writeErrorTrailer(e.getStatusCode(), e.getMessage(), detail == null ? e.getMessage() : e.getMessage() + " (" + detail + ")");
         } catch (Exception e) {
             writeErrorTrailer(GrpcStatusMapper.GrpcStatusCode.INTERNAL,
                 e.getMessage() != null ? e.getMessage() : "internal error");
@@ -413,11 +434,46 @@ public class Http3GrpcBidiStreamHandler {
         // stream with a very long grpc-timeout would otherwise leave a ScheduledFutureTask in the
         // shared event-loop queue indefinitely
         deadline.cancel();
+        endChains();
         if (inboundStreamId != null) {
             StreamFrameBreakpointRegistry.getInstance().evictStream(inboundStreamId);
         }
         heldInboundFrames.clear();
         invokeCompletionCallback();
+    }
+
+    /**
+     * Cancels the delayed steps of chains still running, and gives back the JSON they hold, once the stream
+     * has ended and nothing more is sent on it.
+     */
+    private void endChains() {
+        for (ScheduledFuture<?> step : pendingChainSteps) {
+            step.cancel(false);
+        }
+        pendingChainSteps.clear();
+        if (!heldJsonReleased) {
+            heldJsonReleased = true;
+            GrpcConversionBudget.releaseHeldJson(heldJsonCharacters);
+            heldJsonCharacters = 0;
+        }
+    }
+
+    private void releaseHeldJson(long held) {
+        if (!heldJsonReleased) {
+            heldJsonCharacters -= held;
+            GrpcConversionBudget.releaseHeldJson(held);
+        }
+    }
+
+    private void scheduleChainStep(Runnable step, long delayMillis) {
+        ScheduledFuture<?>[] scheduled = new ScheduledFuture<?>[1];
+        scheduled[0] = ctx.executor().schedule(() -> {
+            pendingChainSteps.remove(scheduled[0]);
+            step.run();
+        }, delayMillis, TimeUnit.MILLISECONDS);
+        if (!scheduled[0].isDone()) {
+            pendingChainSteps.add(scheduled[0]);
+        }
     }
 
     private List<GrpcStreamMessage> firstMatchingResponses(String inboundJson) {
@@ -450,7 +506,7 @@ public class Http3GrpcBidiStreamHandler {
      * {@code onDone}. Chaining preserves ordering even when delays differ.
      */
     private void emitSequential(List<GrpcStreamMessage> messages, int index, String inboundJson, Runnable onDone) {
-        if (messages == null || index >= messages.size() || !ctx.channel().isActive()) {
+        if (messages == null || index >= messages.size() || finishedGuard.get() || !ctx.channel().isActive()) {
             onDone.run();
             return;
         }
@@ -466,7 +522,7 @@ public class Http3GrpcBidiStreamHandler {
             // stream hanging with no grpc-status trailer (and with activeChains never decremented).
             // Wrap the scheduled body so any failure writes an INTERNAL trailer and still runs the
             // chain bookkeeping (onDone -> activeChains--), terminating the stream cleanly.
-            ctx.executor().schedule(() -> {
+            scheduleChainStep(() -> {
                 try {
                     writeNext.run();
                 } catch (Exception e) {
@@ -474,14 +530,19 @@ public class Http3GrpcBidiStreamHandler {
                         e.getMessage() != null ? e.getMessage() : "internal error");
                     onDone.run();
                 }
-            }, delayMillis, TimeUnit.MILLISECONDS);
+            }, delayMillis);
         } else {
             writeNext.run();
         }
     }
 
     private void writeResponseMessage(String json) {
-        byte[] responseProto = converter.toProtobuf(json, methodDescriptor.getOutputType());
+        byte[] responseProto;
+        try {
+            responseProto = converter.toProtobuf(json, methodDescriptor.getOutputType());
+        } catch (GrpcConversionLimitException e) {
+            throw e.asResponseFailure();
+        }
         byte[] framedResponse = GrpcFrameCodec.encode(responseProto);
         ctx.writeAndFlush(new DefaultHttp3DataFrame(Unpooled.wrappedBuffer(framedResponse)));
     }
@@ -501,6 +562,7 @@ public class Http3GrpcBidiStreamHandler {
             return;
         }
         deadline.cancel();
+        endChains();
 
         String statusCode = "0";
         String statusMessage = null;
@@ -524,16 +586,25 @@ public class Http3GrpcBidiStreamHandler {
     }
 
     private void writeErrorTrailer(GrpcStatusMapper.GrpcStatusCode statusCode, String message) {
+        writeErrorTrailer(statusCode, message, message);
+    }
+
+    /**
+     * Ends the stream with {@code message} as its {@code grpc-message}, logging {@code logged}, which may say
+     * more than the client is told.
+     */
+    private void writeErrorTrailer(GrpcStatusMapper.GrpcStatusCode statusCode, String message, String logged) {
         if (!finishedGuard.compareAndSet(false, true)) {
             return;
         }
         deadline.cancel();
+        endChains();
         if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
             mockServerLogger.logEvent(
                 new LogEntry()
                     .setLogLevel(Level.WARN)
                     .setMessageFormat("gRPC bidi stream error over HTTP/3:{}")
-                    .setArguments(message)
+                    .setArguments(logged)
             );
         }
         DefaultHttp3HeadersFrame trailers = GrpcHttp3Adapter.buildTrailingHeadersFrame(

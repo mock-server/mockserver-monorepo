@@ -293,6 +293,8 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Boolean enforceResponseValidationForMocks;
     private Integer maxRequestBodySize;
     private Integer maxGrpcMessageSize;
+    private Long maxGrpcConversionMemoryFactor;
+    private Long maxGrpcConversionJsonFactor;
     private Integer maxResponseBodySize;
     private Integer maxLlmConversationBodySize;
     private Long maxOpenAiResponsesSizeInBytes;
@@ -714,6 +716,8 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.enforceResponseValidationForMocks = configuration.enforceResponseValidationForMocks();
             this.maxRequestBodySize = configuration.maxRequestBodySize();
             this.maxGrpcMessageSize = configuration.maxGrpcMessageSize();
+            this.maxGrpcConversionMemoryFactor = configuration.maxGrpcConversionMemoryFactor();
+            this.maxGrpcConversionJsonFactor = configuration.maxGrpcConversionJsonFactor();
             this.maxResponseBodySize = configuration.maxResponseBodySize();
             this.maxLlmConversationBodySize = configuration.maxLlmConversationBodySize();
             this.maxOpenAiResponsesSizeInBytes = configuration.maxOpenAiResponsesSizeInBytes();
@@ -904,6 +908,12 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (globalResponseDelayMillis != null && globalResponseDelayMillis < 0) {
             throw new IllegalArgumentException("globalResponseDelayMillis must be >= 0, got: " + globalResponseDelayMillis);
+        }
+        if (maxGrpcConversionMemoryFactor != null && maxGrpcConversionMemoryFactor < 1) {
+            throw new IllegalArgumentException("maxGrpcConversionMemoryFactor must be 1 or more, got: " + maxGrpcConversionMemoryFactor);
+        }
+        if (maxGrpcConversionJsonFactor != null && maxGrpcConversionJsonFactor < 1) {
+            throw new IllegalArgumentException("maxGrpcConversionJsonFactor must be 1 or more, got: " + maxGrpcConversionJsonFactor);
         }
         if (maxOpenAPIImportExampleValues != null && maxOpenAPIImportExampleValues < 1) {
             throw new IllegalArgumentException("maxOpenAPIImportExampleValues must be 1 or more, got: " + maxOpenAPIImportExampleValues);
@@ -1239,6 +1249,8 @@ public class ConfigurationDTO implements DTO<Configuration> {
         configuration.enforceResponseValidationForMocks(enforceResponseValidationForMocks);
         configuration.maxRequestBodySize(maxRequestBodySize);
         configuration.maxGrpcMessageSize(maxGrpcMessageSize);
+        configuration.maxGrpcConversionMemoryFactor(maxGrpcConversionMemoryFactor);
+        configuration.maxGrpcConversionJsonFactor(maxGrpcConversionJsonFactor);
         configuration.maxResponseBodySize(maxResponseBodySize);
         configuration.maxLlmConversationBodySize(maxLlmConversationBodySize);
         configuration.maxOpenAiResponsesSizeInBytes(maxOpenAiResponsesSizeInBytes);
@@ -2225,6 +2237,12 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (maxGrpcMessageSize != null) {
             target.maxGrpcMessageSize(maxGrpcMessageSize);
+        }
+        if (maxGrpcConversionMemoryFactor != null) {
+            target.maxGrpcConversionMemoryFactor(maxGrpcConversionMemoryFactor);
+        }
+        if (maxGrpcConversionJsonFactor != null) {
+            target.maxGrpcConversionJsonFactor(maxGrpcConversionJsonFactor);
         }
         if (maxResponseBodySize != null) {
             target.maxResponseBodySize(maxResponseBodySize);
@@ -4830,6 +4848,24 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setMaxGrpcMessageSize(Integer maxGrpcMessageSize) {
         this.maxGrpcMessageSize = maxGrpcMessageSize;
+        return this;
+    }
+
+    public Long getMaxGrpcConversionMemoryFactor() {
+        return maxGrpcConversionMemoryFactor;
+    }
+
+    public ConfigurationDTO setMaxGrpcConversionMemoryFactor(Long maxGrpcConversionMemoryFactor) {
+        this.maxGrpcConversionMemoryFactor = maxGrpcConversionMemoryFactor;
+        return this;
+    }
+
+    public Long getMaxGrpcConversionJsonFactor() {
+        return maxGrpcConversionJsonFactor;
+    }
+
+    public ConfigurationDTO setMaxGrpcConversionJsonFactor(Long maxGrpcConversionJsonFactor) {
+        this.maxGrpcConversionJsonFactor = maxGrpcConversionJsonFactor;
         return this;
     }
 

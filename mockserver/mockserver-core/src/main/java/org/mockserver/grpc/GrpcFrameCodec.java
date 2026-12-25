@@ -5,9 +5,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
-import java.io.ByteArrayInputStream;
 
 public class GrpcFrameCodec {
 
@@ -55,11 +53,12 @@ public class GrpcFrameCodec {
     }
 
     /**
-     * Hard ceiling on the configured message size. This limit is the only bound on the gzip
+     * Hard ceiling on the configured message size. This limit bounds each message on the gzip
      * decompression path, which accumulates into a heap {@code ByteArrayOutputStream} while
      * comparing against it -- so an unbounded value (say {@code Integer.MAX_VALUE}) would let a few
      * KB of gzip drive a multi-GB allocation. 256 MiB is far above any legitimate gRPC message and
-     * still keeps the decompression bomb capped.
+     * still keeps the decompression bomb capped. Messages held together are bounded together
+     * too, by {@link GrpcDecompressionBudget}.
      */
     public static final int MAX_MESSAGE_SIZE_CEILING = 256 * 1024 * 1024;
 
@@ -115,7 +114,26 @@ public class GrpcFrameCodec {
      * org.mockserver.configuration.Configuration}.
      */
     public static List<byte[]> decode(byte[] data, String grpcEncoding, org.mockserver.configuration.Configuration configuration) {
+        return decode(data, grpcEncoding, configuration, false);
+    }
+
+    /**
+     * Decodes the length-prefixed frames of a gRPC <em>response</em> body, such as one received from
+     * an upstream when forwarding. As {@link #decode(byte[])}, except that the total decompressed
+     * size is bounded by {@code maxResponseBodySize} rather than {@code maxRequestBodySize}.
+     */
+    public static List<byte[]> decodeResponse(byte[] data) {
+        return decodeResponse(data, null);
+    }
+
+    public static List<byte[]> decodeResponse(byte[] data, org.mockserver.configuration.Configuration configuration) {
+        return decode(data, null, configuration, true);
+    }
+
+    private static List<byte[]> decode(byte[] data, String grpcEncoding, org.mockserver.configuration.Configuration configuration, boolean response) {
         List<byte[]> messages = new ArrayList<>();
+        // created on the first compressed frame, so uncompressed traffic pays nothing for it
+        GrpcDecompressionBudget budget = null;
         ByteBuffer buffer = ByteBuffer.wrap(data);
         while (buffer.remaining() >= HEADER_LENGTH) {
             byte compressedFlag = buffer.get();
@@ -143,7 +161,12 @@ public class GrpcFrameCodec {
                         "grpc-encoding \"" + grpcEncoding + "\" is not supported, supported encodings are: " + ACCEPT_ENCODING,
                         GrpcStatusMapper.GrpcStatusCode.UNIMPLEMENTED);
                 }
-                payload = gzipDecompress(payload, configuration);
+                if (budget == null) {
+                    budget = response
+                        ? GrpcDecompressionBudget.forResponseBody(configuration)
+                        : GrpcDecompressionBudget.forRequestBody(configuration);
+                }
+                payload = gzipDecompress(payload, maxMessageSize, budget);
             }
             messages.add(payload);
         }
@@ -174,26 +197,9 @@ public class GrpcFrameCodec {
         }
     }
 
-    private static byte[] gzipDecompress(byte[] data, org.mockserver.configuration.Configuration configuration) {
+    private static byte[] gzipDecompress(byte[] data, int maxMessageSize, GrpcDecompressionBudget budget) {
         try {
-            ByteArrayInputStream bis = new ByteArrayInputStream(data);
-            try (GZIPInputStream gis = new GZIPInputStream(bis)) {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                int len;
-                long total = 0;
-                int maxMessageSize = maxMessageSize(configuration);
-                while ((len = gis.read(buf)) != -1) {
-                    total += len;
-                    if (total > maxMessageSize) {
-                        throw new GrpcException(
-                            "decompressed gRPC message size exceeds maximum allowed " + maxMessageSize,
-                            GrpcStatusMapper.GrpcStatusCode.RESOURCE_EXHAUSTED);
-                    }
-                    bos.write(buf, 0, len);
-                }
-                return bos.toByteArray();
-            }
+            return budget.gunzip(data, maxMessageSize);
         } catch (IOException e) {
             throw new RuntimeException("Failed to gzip decompress gRPC message", e);
         }

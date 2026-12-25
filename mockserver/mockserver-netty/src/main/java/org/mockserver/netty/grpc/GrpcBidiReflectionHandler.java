@@ -8,9 +8,13 @@ import io.netty.handler.codec.http2.DefaultHttp2Headers;
 import io.netty.handler.codec.http2.DefaultHttp2HeadersFrame;
 import io.netty.handler.codec.http2.Http2DataFrame;
 import io.netty.handler.codec.http2.Http2HeadersFrame;
+import org.mockserver.grpc.GrpcException;
 import org.mockserver.grpc.GrpcServerReflectionHandler;
 import org.mockserver.grpc.GrpcStatusMapper;
 import org.mockserver.grpc.IncrementalGrpcFrameDecoder;
+import org.mockserver.log.model.LogEntry;
+import org.mockserver.logging.MockServerLogger;
+import org.slf4j.event.Level;
 
 import java.util.List;
 
@@ -49,6 +53,8 @@ public class GrpcBidiReflectionHandler extends ChannelInboundHandlerAdapter {
     private final GrpcServerReflectionHandler reflectionHandler;
     private final IncrementalGrpcFrameDecoder decoder;
     private volatile boolean finished;
+    // replaced by the server's logger when installed by GrpcBidiRouterHandler, so refusals reach the event log
+    private MockServerLogger mockServerLogger = new MockServerLogger(GrpcBidiReflectionHandler.class);
     // confined to the stream's event loop
     private boolean requestHeadersRead;
 
@@ -72,6 +78,13 @@ public class GrpcBidiReflectionHandler extends ChannelInboundHandlerAdapter {
         this.finished = false;
     }
 
+    GrpcBidiReflectionHandler withMockServerLogger(MockServerLogger mockServerLogger) {
+        if (mockServerLogger != null) {
+            this.mockServerLogger = mockServerLogger;
+        }
+        return this;
+    }
+
     @Override
     public void handlerAdded(ChannelHandlerContext ctx) {
         ctx.channel().config().setAutoRead(false);
@@ -90,6 +103,17 @@ public class GrpcBidiReflectionHandler extends ChannelInboundHandlerAdapter {
             } else {
                 ctx.fireChannelRead(msg);
             }
+        } catch (GrpcException e) {
+            // carries its own status, e.g. RESOURCE_EXHAUSTED for a message over its size limit
+            if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
+                mockServerLogger.logEvent(
+                    new LogEntry()
+                        .setLogLevel(Level.WARN)
+                        .setMessageFormat("gRPC reflection stream error:{}")
+                        .setArguments(e.getMessage())
+                );
+            }
+            writeTrailer(ctx, e.getStatusCode(), e.getMessage());
         } catch (Exception e) {
             writeTrailer(ctx, GrpcStatusMapper.GrpcStatusCode.INTERNAL,
                 e.getMessage() != null ? e.getMessage() : "internal error");

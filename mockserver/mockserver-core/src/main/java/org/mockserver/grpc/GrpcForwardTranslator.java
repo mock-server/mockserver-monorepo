@@ -1,7 +1,5 @@
 package org.mockserver.grpc;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.Descriptors;
 import org.mockserver.model.BinaryBody;
 import org.mockserver.model.Header;
@@ -9,7 +7,6 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.Protocol;
 
-import java.io.ByteArrayOutputStream;
 import java.util.Collections;
 import java.util.List;
 
@@ -53,8 +50,6 @@ public class GrpcForwardTranslator {
     public static final String METHOD_HEADER = GrpcDerivedHeaders.METHOD;
     public static final String ORIGINAL_CONTENT_TYPE_HEADER = GrpcDerivedHeaders.ORIGINAL_CONTENT_TYPE;
     public static final String CLIENT_STREAMING_HEADER = GrpcDerivedHeaders.CLIENT_STREAMING;
-
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private GrpcForwardTranslator() {
     }
@@ -102,13 +97,7 @@ public class GrpcForwardTranslator {
                 framed = GrpcFrameCodec.encode(new byte[0]);
             } else if (isJsonArray(bodyString)) {
                 // client-streaming: one frame per JSON array element
-                ByteArrayOutputStream frames = new ByteArrayOutputStream();
-                JsonNode array = OBJECT_MAPPER.readTree(bodyString);
-                for (JsonNode element : array) {
-                    byte[] protobuf = converter.toProtobuf(element.toString(), methodDescriptor.getInputType());
-                    frames.write(GrpcFrameCodec.encode(protobuf));
-                }
-                framed = frames.toByteArray();
+                framed = GrpcResponseBody.arrayToFrames(bodyString, methodDescriptor.getInputType(), converter);
             } else {
                 byte[] protobuf = converter.toProtobuf(bodyString, methodDescriptor.getInputType());
                 framed = GrpcFrameCodec.encode(protobuf);
@@ -149,7 +138,7 @@ public class GrpcForwardTranslator {
             byte[] body = response.getBodyAsRawBytes();
             List<byte[]> messages = body == null || body.length == 0
                 ? Collections.emptyList()
-                : GrpcFrameCodec.decode(body);
+                : GrpcFrameCodec.decodeResponse(body);
             String json;
             if (messages.isEmpty() && !GrpcResponseStatusResolver.resolve(response).isOk()) {
                 // an error carries no message: its status is the payload

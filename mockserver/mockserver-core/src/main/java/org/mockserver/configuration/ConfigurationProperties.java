@@ -191,6 +191,10 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_MAX_CHUNK_SIZE = "mockserver.maxChunkSize";
     private static final String MOCKSERVER_MAX_REQUEST_BODY_SIZE = "mockserver.maxRequestBodySize";
     private static final String MOCKSERVER_MAX_GRPC_MESSAGE_SIZE = "mockserver.maxGrpcMessageSize";
+    private static final String MOCKSERVER_MAX_GRPC_CONVERSION_MEMORY_FACTOR = "mockserver.maxGrpcConversionMemoryFactor";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_GRPC_CONVERSION_MEMORY_FACTOR = new AtomicReference<>();
+    private static final String MOCKSERVER_MAX_GRPC_CONVERSION_JSON_FACTOR = "mockserver.maxGrpcConversionJsonFactor";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_GRPC_CONVERSION_JSON_FACTOR = new AtomicReference<>();
     private static final String MOCKSERVER_MAX_RESPONSE_BODY_SIZE = "mockserver.maxResponseBodySize";
     private static final String MOCKSERVER_MAX_LLM_CONVERSATION_BODY_SIZE = "mockserver.maxLlmConversationBodySize";
     private static final String MOCKSERVER_MAX_OPEN_AI_RESPONSES_SIZE_IN_BYTES = "mockserver.maxOpenAiResponsesSizeInBytes";
@@ -3715,11 +3719,57 @@ public class ConfigurationProperties {
      * The default is 4,194,304 bytes (4 MiB), matching grpc-java's and grpc-go's default
      * {@code maxReceiveMessageSize}. Raise it only if you intentionally mock large gRPC messages;
      * the limit is what stops a declared frame length from allocating unbounded memory.
+     * <p>
+     * Decompressed messages held together (a request body, one received chunk of an HTTP/2 stream,
+     * or a whole HTTP/3 stream) are also bounded together, by the larger of this and
+     * {@code maxRequestBodySize}.
      *
      * @param size maximum decoded gRPC message size in bytes
      */
     public static void maxGrpcMessageSize(int size) {
         setProperty(MOCKSERVER_MAX_GRPC_MESSAGE_SIZE, "" + size);
+    }
+
+    /**
+     * <p>The memory limit for converting one gRPC message between protobuf and JSON, as a multiple of the message's
+     * size (in protobuf bytes, or JSON characters). Before MockServer converts a message it estimates what decoding it
+     * takes, and refuses a message whose estimate is over the limit with {@code grpc-status: 8 RESOURCE_EXHAUSTED}.
+     * The protobuf produced from JSON is limited the same way. A message smaller than 1/64 of
+     * {@link #maxGrpcMessageSize()} is given the limit of a message of that size, and JSON longer than the longest a
+     * message of {@link #maxGrpcMessageSize()} prints as is given the limit of JSON of that length. The limit of one
+     * message is capped at one-eighth of the maximum heap, and the conversions in progress that each reserve 1/128 of
+     * it or more are capped at one-quarter of it together. A value below 1, or not a whole number, is read as the
+     * default.</p>
+     *
+     * <p>The default is 128</p>
+     *
+     * @param maxGrpcConversionMemoryFactor 1 or more
+     */
+    public static void maxGrpcConversionMemoryFactor(long maxGrpcConversionMemoryFactor) {
+        setProperty(MOCKSERVER_MAX_GRPC_CONVERSION_MEMORY_FACTOR, "" + maxGrpcConversionMemoryFactor);
+    }
+
+    public static long maxGrpcConversionMemoryFactor() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_GRPC_CONVERSION_MEMORY_FACTOR, "MOCKSERVER_MAX_GRPC_CONVERSION_MEMORY_FACTOR", org.mockserver.grpc.GrpcConversionBudget.DEFAULT_MAX_MEMORY_FACTOR, REPORTED_INVALID_MAX_GRPC_CONVERSION_MEMORY_FACTOR);
+    }
+
+    /**
+     * <p>The limit on the JSON of a gRPC message, indentation included, as a multiple of its size in protobuf bytes. A
+     * message whose JSON would be longer is refused with {@code grpc-status: 8 RESOURCE_EXHAUSTED}. A message smaller
+     * than 1/64 of {@link #maxGrpcMessageSize()} is given the limit of a message of that size. The messages of one
+     * request or response body share one limit, from the size of the whole body. The limit, in characters, is capped
+     * at one-sixteenth of the maximum heap. A value below 1, or not a whole number, is read as the default.</p>
+     *
+     * <p>The default is 32</p>
+     *
+     * @param maxGrpcConversionJsonFactor 1 or more
+     */
+    public static void maxGrpcConversionJsonFactor(long maxGrpcConversionJsonFactor) {
+        setProperty(MOCKSERVER_MAX_GRPC_CONVERSION_JSON_FACTOR, "" + maxGrpcConversionJsonFactor);
+    }
+
+    public static long maxGrpcConversionJsonFactor() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_GRPC_CONVERSION_JSON_FACTOR, "MOCKSERVER_MAX_GRPC_CONVERSION_JSON_FACTOR", org.mockserver.grpc.GrpcConversionBudget.DEFAULT_MAX_JSON_FACTOR, REPORTED_INVALID_MAX_GRPC_CONVERSION_JSON_FACTOR);
     }
 
     public static int maxResponseBodySize() {

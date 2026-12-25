@@ -219,6 +219,8 @@ MockServer targets **Java 17** as the minimum supported runtime. Some dependenci
 
 **Datafaker upgrades:** `RegexLengthBound` and `SampleDataGenerator` (`mockserver-core`, the generated-example size budget) use RgxGen through Datafaker's shaded package `net.datafaker.shaded.curiousoddman.rgxgen`. A Datafaker upgrade that moves or drops that package, or changes RgxGen's node classes or `INFINITE_PATTERN_REPETITION`, breaks the compile or silently loosens the bound on `pattern` output, so run `GenerationBudgetTest` and `JsonSchemaGenerationBudgetTest` before merging one.
 
+**Gson:** `com.google.code.gson:gson` is a direct `mockserver-core` dependency, managed in `mockserver/pom.xml` as `${gson.version}`. It was already on the runtime classpath through `protobuf-java-util`, whose JSON parser uses it; `GrpcJsonCostScanner` reads gRPC JSON with the same reader to size it before conversion. Keep `gson.version` at the version `protobuf-java-util` depends on, and bump the two together. Dependabot has no per-library group for them (the Maven entry has one `maven-minor-and-patch` group), so a Gson bump can arrive alone; check `GrpcConversionBudgetTest` and the gRPC JSON tests before merging one.
+
 **When raising the Java floor:** remove the corresponding ceiling here and the matching ignore entries in `.github/dependabot.yml`, then let the dependency upgrade. The Dependabot ignore does not block **manual** version bumps in `pom.xml` — keep this table in mind when hand-editing dependency versions.
 
 ### Native / Platform Dependencies

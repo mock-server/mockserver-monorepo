@@ -235,6 +235,8 @@ mockserver.enableCORSForAllResponses=false</code></pre>
         <tr><td><a href="#button_configuration_max_chunk_size">Maximum HTTP Request Chunk Size</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_max_request_body_size">Maximum Inbound Request Body Size</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_max_grpc_message_size">Maximum gRPC Message Size</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
+        <tr><td><a href="#button_configuration_max_grpc_conversion_memory_factor">Maximum gRPC Conversion Memory Factor</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
+        <tr><td><a href="#button_configuration_max_grpc_conversion_json_factor">Maximum gRPC Conversion JSON Factor</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_max_response_body_size">Maximum Upstream Response Body Size</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_regex_matching_timeout_millis">Regex Matching Timeout</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_xpath_matching_timeout_millis">XPath Matching Timeout</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
@@ -1305,6 +1307,7 @@ mockserver.enableCORSForAllResponses=true</code></pre>
     <p>Type: <span class="keyword">int</span> Default: <span class="this_value">4194304 (4 MiB)</span></p>
     <p>The default matches gRPC-Java and gRPC-Go, so a message MockServer accepts is one a real gRPC server would accept too. The limit is also applied while decompressing, so a small compressed message cannot expand past it.</p>
     <p>This is separate from <span class="inline_code">maxRequestBodySize</span>, which bounds the whole HTTP body: one HTTP body can carry several gRPC messages (client streaming), and this limit applies to each message. Raise it only if you intentionally mock large gRPC messages &mdash; it is what stops a declared message length from allocating unbounded memory.</p>
+    <p>Compressed messages are also limited in how much they decompress to together: no more than <span class="inline_code">maxRequestBodySize</span> bytes (or <span class="inline_code">maxGrpcMessageSize</span>, if that is larger, so one message up to this limit is always accepted). The limit applies to a whole request body, to each chunk of data an HTTP/2 streaming call receives, and to the whole of an HTTP/3 streaming call, which already may not receive more than <span class="inline_code">maxRequestBodySize</span> bytes. Going over it returns <span class="inline_code">grpc-status: 8</span> (<span class="inline_code">RESOURCE_EXHAUSTED</span>) and logs a warning naming <span class="inline_code">maxRequestBodySize</span>; raise <span class="inline_code">maxRequestBodySize</span> if your client legitimately sends more.</p>
     <p>Java Code:</p>
     <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.maxGrpcMessageSize(int size)</code></pre>
     <p>System Property:</p>
@@ -1315,6 +1318,42 @@ mockserver.enableCORSForAllResponses=true</code></pre>
     <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxGrpcMessageSize=...</code></pre>
     <p>Example:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxGrpcMessageSize="16777216"</code></pre>
+</div>
+
+<button id="button_configuration_max_grpc_conversion_memory_factor" class="accordion title"><strong>Maximum gRPC Conversion Memory Factor</strong></button>
+<div class="panel title">
+    <p>MockServer converts each gRPC message between protobuf and JSON, so it can match, record and show it. Before converting a message it estimates the memory the conversion needs, and this sets the limit on that estimate, as a multiple of the message's size: with the default of 128, the limit for a 1 MB message is 128 MB. A message smaller than 1/64 of <a href="#button_configuration_max_grpc_message_size"><span class="inline_code">maxGrpcMessageSize</span></a> is given the limit of a message of that size, and JSON longer than the longest a message of <span class="inline_code">maxGrpcMessageSize</span> converts to is given the limit of JSON of that length. The limit of one message is capped at one-eighth of the JVM's maximum heap, and the conversions in progress that each reserve 1/128 of the heap or more are capped at one-quarter of it together, so on a small heap a very large message can be refused even below the limit; to convert it, raise the JVM maximum heap (<span class="inline_code">-Xmx</span>). A request message whose estimate is over the limit is refused with <span class="inline_code">grpc-status: 8</span> (<span class="inline_code">RESOURCE_EXHAUSTED</span>) and a warning is logged. Messages are also limited to 100 levels of nesting in total, counting the content of every <span class="inline_code">google.protobuf.Any</span>.</p>
+    <p>The estimate allows for the most memory each part of a message can take, so ordinary messages are well within the default. Lower it to protect a server with little memory; raise it only if a message you need to mock is refused.</p>
+    <p>The value must be 1 or more. A value below 1 set on a <span class="inline_code">Configuration</span> instance (<span class="inline_code">new Configuration().maxGrpcConversionMemoryFactor(...)</span>) or with <span class="inline_code">PUT /mockserver/configuration</span> is refused with an error. A value below 1, or one that is not a whole number, set with <span class="inline_code">ConfigurationProperties.maxGrpcConversionMemoryFactor(...)</span>, a system property, an environment variable or a property file entry is logged as an error and the default is used.</p>
+    <p>Type: <span class="keyword">long</span> Default: <span class="this_value">128</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.maxGrpcConversionMemoryFactor(long maxGrpcConversionMemoryFactor)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxGrpcConversionMemoryFactor=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MAX_GRPC_CONVERSION_MEMORY_FACTOR=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxGrpcConversionMemoryFactor=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxGrpcConversionMemoryFactor="64"</code></pre>
+</div>
+
+<button id="button_configuration_max_grpc_conversion_json_factor" class="accordion title"><strong>Maximum gRPC Conversion JSON Factor</strong></button>
+<div class="panel title">
+    <p>The limit on the characters of JSON one gRPC message is converted to, indentation included, as a multiple of the message's size, counted the same way as <a href="#button_configuration_max_grpc_conversion_memory_factor"><span class="inline_code">maxGrpcConversionMemoryFactor</span></a>. The messages of one request or response stream share one limit, from the size of the whole stream, and the limit is capped at one-sixteenth of the JVM's maximum heap, in characters. A request message over the limit is refused with <span class="inline_code">grpc-status: 8</span> (<span class="inline_code">RESOURCE_EXHAUSTED</span>) and a warning is logged.</p>
+    <p>Most messages are well under the default. A large message made mostly of short values with long field names can come close to it; raise it if such a message is refused. Long enum value names are allowed for automatically.</p>
+    <p>The value must be 1 or more, and an invalid value is handled the same way as for <span class="inline_code">maxGrpcConversionMemoryFactor</span>.</p>
+    <p>Type: <span class="keyword">long</span> Default: <span class="this_value">32</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.maxGrpcConversionJsonFactor(long maxGrpcConversionJsonFactor)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxGrpcConversionJsonFactor=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MAX_GRPC_CONVERSION_JSON_FACTOR=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxGrpcConversionJsonFactor=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxGrpcConversionJsonFactor="64"</code></pre>
 </div>
 
 <button id="button_configuration_max_response_body_size" class="accordion title"><strong>Maximum Upstream Response Body Size</strong></button>

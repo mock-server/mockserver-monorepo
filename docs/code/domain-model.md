@@ -1320,6 +1320,8 @@ When `dnsEnabled` is `true`, MockServer starts a UDP DNS server on the specified
 | `grpcDescriptorDirectory` | `String` | `null` | Directory of pre-compiled `.dsc`/`.desc` proto descriptor files |
 | `grpcProtoDirectory` | `String` | `null` | Directory of `.proto` files to compile at startup |
 | `grpcProtocPath` | `String` | `"protoc"` | Path to the `protoc` compiler binary |
+| `maxGrpcConversionMemoryFactor` | `Long` | `128` | Decoded-memory limit per message, as a multiple of its size (see below) |
+| `maxGrpcConversionJsonFactor` | `Long` | `32` | Printed-JSON limit per message or body, as a multiple of its size (see below) |
 
 When `grpcEnabled` is `true` (the default) and descriptors are loaded (via directory config or runtime API upload), MockServer inserts `GrpcToHttpRequestHandler` and `GrpcToHttpResponseHandler` into the HTTP/2 pipeline to intercept and convert gRPC requests. The `GrpcProtoDescriptorStore` is initialized in `HttpState` and provides method descriptors for protobuf-to-JSON conversion.
 
@@ -1331,6 +1333,40 @@ When `grpcEnabled` is `true` (the default) and descriptors are loaded (via direc
 - the set's files do not import each other in a cycle, and no file's chain of imports, including files loaded earlier, is longer than `MAX_IMPORT_DEPTH` (512). Import order is computed without recursion, so a long chain is refused with this error rather than a `StackOverflowError`.
 
 A failure is a `GrpcDescriptorValidationException` (a `GrpcException` with `INVALID_ARGUMENT`) naming the type and rule; `PUT /mockserver/grpc/descriptors` answers it `400`, and the directory loaders skip the file with a `WARN`. Validation runs once per load and adds nothing to request handling.
+
+#### gRPC conversion budget
+
+Every protobuf-to-JSON and JSON-to-protobuf conversion goes through `GrpcJsonMessageConverter.toJson` / `toProtobuf`, so every caller (HTTP/2 and HTTP/3 requests, bidi streams, forwarded messages, response bodies) shares one budget. It keeps the memory and output of one conversion linear in the message's size, whatever the shape of its descriptor, and never above a fixed share of the heap. A body of several messages (a client stream, or a server stream's recorded response) is converted by `toJson(List<byte[]>, Descriptor)`, which prints every message into one bounded builder, so the messages share one JSON limit sized from the whole body.
+
+```mermaid
+flowchart LR
+    A["message bytes or JSON"] --> B{"cannot exceed?
+(per-type bound)"}
+    B -- yes --> D["JsonFormat parse"]
+    B -- no --> C["cost scan
+(no decoding)"]
+    C -- over a limit --> R["GrpcConversionLimitException
+RESOURCE_EXHAUSTED + WARN"]
+    C -- within --> D
+    D --> P["print into BoundedJson
+(protobuf to JSON)"]
+    P -- over the JSON limit --> R
+```
+
+| Limit | Scales as | Enforced by |
+|-------|-----------|-------------|
+| Decoded memory | `min(maxGrpcConversionMemoryFactor × max(size, maxGrpcMessageSize / 64), heap / 8)` bytes per message; JSON counts as no more than `maxGrpcMessageSize × maxGrpcConversionJsonFactor` characters | `GrpcProtobufCostScanner` / `GrpcJsonCostScanner` before parsing; serialized size after a JSON parse |
+| Printed JSON | `min(maxGrpcConversionJsonFactor × max(size, maxGrpcMessageSize / 64), heap / 16)` characters, per message and per body | the indentation lower bound in the protobuf scan, then `BoundedJson` while printing |
+| Conversions in progress | `heap / 4` bytes reserved in total: each message's decoded estimate (or its per-type bound, when that is below `heap / 32`) while it is decoded, and three bytes for each JSON character while it is built, six once the JSON may hold a character above one byte | `GrpcConversionReservation`; amounts below `heap / 128` are not reserved |
+| Nesting | 100 levels in total, `Any` contents included | both scanners (`GrpcConversionCharge.checkDepth`) |
+| Stack / heap exhaustion | any `StackOverflowError` or `OutOfMemoryError` during a conversion | mapped to `GrpcConversionLimitException` in the converter |
+
+- **Cost model** (`GrpcConversionCostModel`): the bytes protobuf-java retains for each decoded part, as an upper bound. Each message is charged its instance (by what its descriptor declares) and, once it holds a field, its field map; each field occurrence its map entry, and each repeated field its list once per message; each value its box, or only its reference for a value protobuf shares (a one-byte varint, a bool, a declared enum value); each string or bytes its object and content, a string with any non-Latin-1 byte at two bytes per character. Only the largest copy the printer or reader makes of one value is also charged, as each is released before the next is made: from protobuf, the type URL of an `Any` and the joined paths of a `FieldMask`, the only strings the printer escapes with Gson, each escaped (up to six characters for each character) into a writer with spare capacity and then copied, and a bytes value with its base64 builder and string; from JSON, the string or name Gson reads, built with spare capacity and then copied, at two bytes for each character if any is above Latin-1. Arrays of at least half a G1 region are charged whole regions (`GrpcConversionBudget.heapTaken`). An unknown field is charged its own sorted-map entry and list. An enum number an open enum does not declare is charged once per distinct number per enum type, by the length of that enum's name and full name, as protobuf-java creates a value descriptor named after them; a closed enum keeps such numbers in one unknown field per message, charged once. JSON parsing is charged the Gson tree it builds first and the message, as both are held at the parse's peak. In the per-character bound, an element or entry is charged as the first of its array or object, with no comma, and the first element of a `ListValue` or entry of a `Struct` shares its charge with nothing but its own characters, as their brackets are charged with the value that holds them. `GrpcConversionCostCalibrationTest` pins every weight: it fails if the heap any common element shape retains, from protobuf or from JSON, is above its estimate.
+- **Fast path**: per descriptor closure the model derives the most a message can cost per byte (or per JSON character) and how deep it can nest, charging each unit of input only what no other unit is charged. A message that cannot reach its limits by that bound, and whose bound is below 1/32 of the heap ceiling, is parsed without a scan and reserves the bound; a type that nests messages has a bound above the default memory factor, so its messages above `maxGrpcMessageSize / 64` are scanned. For JSON of a type that reaches a `google.protobuf.Any`, when the converter knows the files its type registry was built from (`GrpcProtoDescriptorStore` passes them), the bound counts the `@` and escape characters, which bound the number of `Any` objects and how deep they nest, and charges each the most any registered type can cost; JSON above that bound is scanned. From protobuf, a message small enough that its JSON, at the most a byte of its type can print as, cannot reach the JSON limit or the reserve threshold is printed straight into a `StringBuilder`; any other is printed into `BoundedJson`.
+- **`Any`**: the printer decodes each `Any`'s content again. The protobuf scan follows the content on the wire, at the cumulative depth; if a singular field on the way to an `Any` appears twice in one message (protobuf would merge them), or an `Any` descriptor is not the standard two-field shape, it falls back to charging the content from the decoded message. The JSON scan follows content streamed after a leading `@type`, otherwise it reads that `Any` whole as protobuf's parser does.
+- **Format**: every converted JSON is user-visible (request matching, the recorded log, the dashboard, verification output, bidi rules), so the printer keeps its pretty format; the budget only bounds it. Messages within the limits convert byte-for-byte as before.
+- **HTTP/3 bidi streams**: `Http3GrpcBidiStreamHandler` starts a response chain for each inbound message without waiting for the last one, so the JSON of the inbound messages whose responses are delayed, plus 128 characters for each chain, has the JSON limit of one message of `maxGrpcMessageSize`, for each stream and for all streams together (`GrpcConversionBudget.forLargestMessage(...).holdJson`, given back by `releaseHeldJson` as each chain finishes); past it the stream ends with `RESOURCE_EXHAUSTED`. The handler keeps each delayed chain step's `ScheduledFuture` and cancels them, giving back what the stream held, when the stream ends, finishes or fails. The HTTP/2 handler reads the next frame only once a frame's responses are written, so it needs no such limit.
+- **Errors**: a malformed message is still reported by protobuf's own parser with the same error as before; the scans stop quietly on input protobuf would reject. A refusal names the property or heap share that set the limit. A limit set by a heap share is reported to the client with its remedy, raising the JVM maximum heap (`-Xmx`), and without its size, which only the server's warning includes (`GrpcConversionLimitException.limitDetail()`). The bidi handlers report a refused inbound message as `RESOURCE_EXHAUSTED` and a refused response message as `INTERNAL` (`GrpcConversionLimitException.asResponseFailure()`); they map status by `GrpcException.getStatusCode()`, not by message text.
 
 ## Cross-Protocol Session Correlation
 

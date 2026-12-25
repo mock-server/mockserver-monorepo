@@ -106,6 +106,10 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+        </dependency>
 
         <!-- gzip HTTP deflater & inflater -->
         <dependency>
@@ -943,6 +947,10 @@
                         <exclude>**/BinaryMessageFramingConfigurationTest.java</exclude>
                         <!-- Sets/clears the mockserver.maxOpenAPIImport* JVM system properties and property cache -->
                         <exclude>**/OpenAPIImportLimitsConfigurationTest.java</exclude>
+                        <!-- Sets/clears the mockserver.maxGrpcConversion* JVM system properties and property cache -->
+                        <exclude>**/GrpcConversionLimitsConfigurationTest.java</exclude>
+                        <!-- Measures the heap decoded gRPC messages retain, which concurrent tests would disturb -->
+                        <exclude>**/GrpcConversionCostCalibrationTest.java</exclude>
                         <!-- Mutates mockserver.driftDetectionEnabled/driftSampleRate global ConfigurationProperties -->
                         <exclude>**/DriftDetectionConfigTest.java</exclude>
                         <!-- Mutates the JVM-global java.security.Security provider list (removes/re-adds the BC provider)
@@ -1168,6 +1176,8 @@
                                 <include>**/PrometheusRemoteWriteProtocolVersionConfigurationTest.java</include>
                                 <include>**/BinaryMessageFramingConfigurationTest.java</include>
                                 <include>**/OpenAPIImportLimitsConfigurationTest.java</include>
+                                <include>**/GrpcConversionLimitsConfigurationTest.java</include>
+                                <include>**/GrpcConversionCostCalibrationTest.java</include>
                                 <include>**/DriftDetectionConfigTest.java</include>
                                 <include>**/BCKeyAndCertificateFactoryLazyProviderTest.java</include>
                                 <include>**/OpenAiResponsesStateTest.java</include>

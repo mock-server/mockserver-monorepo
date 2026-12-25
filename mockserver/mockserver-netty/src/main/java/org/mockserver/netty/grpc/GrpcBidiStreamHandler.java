@@ -11,6 +11,7 @@ import io.netty.handler.codec.http2.Http2DataFrame;
 import io.netty.handler.codec.http2.Http2HeadersFrame;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.grpc.GrpcConversionLimitException;
 import org.mockserver.grpc.GrpcException;
 import org.mockserver.grpc.GrpcBidiRuleMatcher;
 import org.mockserver.grpc.GrpcFrameCodec;
@@ -20,6 +21,8 @@ import org.mockserver.grpc.GrpcStreamDeadline;
 import org.mockserver.grpc.GrpcTimeout;
 import org.mockserver.grpc.GrpcStreamMessageTemplateRenderer;
 import org.mockserver.grpc.IncrementalGrpcFrameDecoder;
+import org.mockserver.log.model.LogEntry;
+import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.breakpoint.PausedStreamFrame;
 import org.mockserver.mock.breakpoint.StreamFrameBreakpointRegistry;
 import org.mockserver.mock.breakpoint.StreamFrameDecision;
@@ -32,6 +35,7 @@ import org.mockserver.model.Headers;
 import org.mockserver.model.NottableString;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -138,6 +142,8 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
     // Inbound breakpoint fields — null when inbound breakpoints are disabled
     private final Configuration configuration;
     private final String inboundStreamId;
+    // replaced by the server's logger when installed by GrpcBidiRouterHandler, so refusals reach the event log
+    private MockServerLogger mockServerLogger = new MockServerLogger(GrpcBidiStreamHandler.class);
     // Pre-computed inbound breakpoint WS dispatch fields (CPX-01)
     private final boolean inboundUseWsDispatch;
     private final String inboundBreakpointClientId;
@@ -303,11 +309,7 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
                 ctx.fireChannelRead(msg);
             }
         } catch (GrpcException e) {
-            if (e.getMessage() != null && e.getMessage().contains("exceeded maximum")) {
-                writeTrailer(ctx, GrpcStatusMapper.GrpcStatusCode.RESOURCE_EXHAUSTED, e.getMessage());
-            } else {
-                writeTrailer(ctx, GrpcStatusMapper.GrpcStatusCode.INTERNAL, e.getMessage());
-            }
+            writeRefusal(ctx, e);
         } catch (Exception e) {
             writeTrailer(ctx, GrpcStatusMapper.GrpcStatusCode.INTERNAL,
                 e.getMessage() != null ? e.getMessage() : "internal error");
@@ -464,6 +466,8 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
                                     writeTrailer(ctx, GrpcStatusMapper.GrpcStatusCode.CANCELLED, "stream closed by breakpoint");
                                 }
                             }
+                        } catch (GrpcException e) {
+                            writeRefusal(ctx, e);
                         } catch (Exception e) {
                             LOG.warn("error processing inbound breakpoint decision for gRPC stream {}",
                                 inboundStreamId, e);
@@ -635,7 +639,12 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
             // a per-message delay or breakpoint resume can still land here afterwards
             return;
         }
-        byte[] responseProto = converter.toProtobuf(json, methodDescriptor.getOutputType());
+        byte[] responseProto;
+        try {
+            responseProto = converter.toProtobuf(json, methodDescriptor.getOutputType());
+        } catch (GrpcConversionLimitException e) {
+            throw e.asResponseFailure();
+        }
         byte[] framedResponse = GrpcFrameCodec.encode(responseProto);
         ctx.writeAndFlush(new DefaultHttp2DataFrame(
             Unpooled.wrappedBuffer(framedResponse), false));
@@ -674,6 +683,29 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
         if (config != null && Boolean.TRUE.equals(config.getCloseConnection())) {
             ctx.close();
         }
+    }
+
+    /**
+     * Ends the stream with the status the {@link GrpcException} carries, for example
+     * RESOURCE_EXHAUSTED when a message or the stream's decompressed total is over its limit.
+     */
+    private void writeRefusal(ChannelHandlerContext ctx, GrpcException e) {
+        if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("gRPC bidi stream error:{}")
+                    .setArguments(e.getMessage())
+            );
+        }
+        writeTrailer(ctx, e.getStatusCode(), e.getMessage());
+    }
+
+    GrpcBidiStreamHandler withMockServerLogger(MockServerLogger mockServerLogger) {
+        if (mockServerLogger != null) {
+            this.mockServerLogger = mockServerLogger;
+        }
+        return this;
     }
 
     private void writeTrailer(ChannelHandlerContext ctx, GrpcStatusMapper.GrpcStatusCode statusCode, String message) {

@@ -98,6 +98,10 @@ public class ConfigurationEnforcementClassificationTest {
         // instance-set limit actually rejects an oversized frame.
         ENFORCEMENT_VERIFIED.put("maxGrpcMessageSize",
             "org.mockserver.grpc.GrpcMessageSizeConfigurationTest#shouldEnforceTheLimitFromAConfigurationInstance");
+        ENFORCEMENT_VERIFIED.put("maxGrpcConversionMemoryFactor",
+            "org.mockserver.grpc.GrpcConversionBudgetTest#shouldEnforceTheMemoryFactorSetOnTheConfiguration");
+        ENFORCEMENT_VERIFIED.put("maxGrpcConversionJsonFactor",
+            "org.mockserver.grpc.GrpcConversionBudgetTest#shouldEnforceTheJsonFactorSetOnTheConfiguration");
         ENFORCEMENT_VERIFIED.put("llmCostBudgetUsd",
             "org.mockserver.configuration.ConfigurationInstanceEnforcementTest#shouldEnforceLlmCostBudgetFromConfigurationInstance");
         ENFORCEMENT_VERIFIED.put("maxLlmConversationBodySize",

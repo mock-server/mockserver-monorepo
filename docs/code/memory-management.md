@@ -558,6 +558,18 @@ Up to the limit the chunks and the bytes on the wire are unchanged (`ChunkedResp
 body length up to 300 bytes at chunk sizes 1–40 with the old copying cut). A response without `chunkSize`
 does not reach this code.
 
+### gRPC Conversion Budget
+
+Converting a gRPC message between protobuf and JSON is limited per message to a multiple of its size (`maxGrpcConversionMemoryFactor`, `maxGrpcConversionJsonFactor`), and, whatever the multiples, to fixed shares of the same heap ceiling the defaults above derive from (`ConfigurationProperties.heapAvailableInKB()`):
+
+| Bound | Share of the heap ceiling |
+|-------|---------------------------|
+| Estimated decoded memory of one message | one-eighth |
+| JSON of one message, or of all the messages of one body, in characters | one-sixteenth |
+| All conversions in progress together (decoded estimates, or per-type bounds below 1/32 of the ceiling, plus three bytes for each JSON character being built, six once it may hold a character above one byte) | one-quarter |
+
+Amounts below 1/128 of the ceiling are not reserved, so ordinary messages cost no shared counter update; the one-quarter bound therefore covers the reserved conversions, and each thread can also hold a conversion below the threshold. The bounds apply to the estimate, which is an upper bound on the heap the decoded message retains (see the cost model in [domain-model.md](domain-model.md#grpc-conversion-budget)). A message whose estimate is above its heap share is refused with `RESOURCE_EXHAUSTED`, so on a small heap a large message can be refused that a larger heap would convert. See [domain-model.md → gRPC conversion budget](domain-model.md#grpc-conversion-budget).
+
 ### Timing Sensitivity
 
 `heapAvailableInKB()` derives its budget from the heap **ceiling** (`-Xmx`), which is fixed for the JVM's lifetime, so the computed default does **not** depend on when the property is first read or on allocation history.

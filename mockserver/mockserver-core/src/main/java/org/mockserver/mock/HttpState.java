@@ -801,7 +801,7 @@ public class HttpState {
     }
 
     private void initGrpcDescriptorStore() {
-        this.grpcDescriptorStore = new GrpcProtoDescriptorStore(mockServerLogger);
+        this.grpcDescriptorStore = new GrpcProtoDescriptorStore(mockServerLogger, configuration);
         if (configuration.grpcEnabled()) {
             String descriptorDir = configuration.grpcDescriptorDirectory();
             if (isNotBlank(descriptorDir)) {
