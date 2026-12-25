@@ -1589,6 +1589,60 @@ public class HttpStateTest {
     }
 
     @Test
+    public void shouldVerifyAtLeastOnceWhenTimesAreOmitted() {
+        // given
+        receivedRequests("two", 2);
+
+        // then
+        assertThat(verifyStatus("{\"httpRequest\":{\"path\":\"two\"}}"), is(202));
+        assertThat(verifyStatus("{\"httpRequest\":{\"path\":\"two\"},\"times\":{}}"), is(202));
+    }
+
+    @Test
+    public void shouldFailVerifyWithOmittedTimesWhenRequestNeverReceived() {
+        // given
+        receivedRequests("one", 1);
+
+        // when
+        FakeResponseWriter responseWriter = putVerify("{\"httpRequest\":{\"path\":\"two\"}}");
+
+        // then
+        assertThat(responseWriter.response.getStatusCode(), is(406));
+        assertThat(responseWriter.response.getBodyAsString(), startsWith("Request not found at least once"));
+    }
+
+    @Test
+    public void shouldKeepExplicitVerifyTimes() {
+        // given
+        receivedRequests("two", 2);
+
+        // then
+        assertThat(verifyStatus("{\"httpRequest\":{\"path\":\"two\"},\"times\":{\"atLeast\":1,\"atMost\":1}}"), is(406));
+        assertThat(verifyStatus("{\"httpRequest\":{\"path\":\"two\"},\"times\":{\"atLeast\":2,\"atMost\":2}}"), is(202));
+        assertThat(verifyStatus("{\"httpRequest\":{\"path\":\"two\"},\"times\":{\"atLeast\":3}}"), is(406));
+    }
+
+    private void receivedRequests(String path, int count) {
+        for (int i = 0; i < count; i++) {
+            httpState.getMockServerLog().add(
+                new LogEntry()
+                    .setHttpRequest(request(path))
+                    .setType(RECEIVED_REQUEST)
+            );
+        }
+    }
+
+    private FakeResponseWriter putVerify(String verificationJson) {
+        FakeResponseWriter responseWriter = new FakeResponseWriter();
+        assertThat(httpState.handle(request("/mockserver/verify").withMethod("PUT").withBody(verificationJson), responseWriter, false), is(true));
+        return responseWriter;
+    }
+
+    private int verifyStatus(String verificationJson) {
+        return putVerify(verificationJson).response.getStatusCode();
+    }
+
+    @Test
     public void shouldHandleVerifySequenceRequest() {
         // given
         MockServerEventLog mockServerEventLog = httpState.getMockServerLog();

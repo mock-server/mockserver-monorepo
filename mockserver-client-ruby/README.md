@@ -32,7 +32,7 @@ client.when(
   MockServer::HttpResponse.response(body: 'world', status_code: 200)
 )
 
-# Verify a request was received
+# Verify a request was received (with no times, the server checks at least once)
 client.verify(
   MockServer::HttpRequest.request(path: '/hello'),
   times: MockServer::VerificationTimes.at_least(1)

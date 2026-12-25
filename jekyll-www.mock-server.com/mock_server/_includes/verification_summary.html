@@ -31,6 +31,8 @@
 
 <p><strong>For request matcher count verification:</strong> MockServer filters the event log to find all <code>RECEIVED_REQUEST</code> entries matching your request matcher, counts them, and compares the count against your constraint (<code>atLeast(n)</code>, <code>exactly(n)</code>, etc.). Returns HTTP 202 if the count matches, or HTTP 406 with an error message if it does not.</p>
 
+<p><strong>With no count:</strong> a verification that gives no <code>times</code> checks that the request (or response) was received <strong>at least once</strong>. This is the server's default, so it is the same from every client and for a <code>PUT /mockserver/verify</code> sent directly. To check for exactly one, pass an exactly-once count such as <code>VerificationTimes.once()</code> or <code>"times": {"atLeast": 1, "atMost": 1}</code>.</p>
+
 <p><strong>Reading a failed verification:</strong> the 406 message starts as it always has (for example <code>Request not found exactly 2 times, expected:&lt;...&gt; but was:&lt;...&gt;</code>), followed by a <code>closest match diff:</code> for the nearest recorded request. When <a href="/mock_server/configuration_properties.html#button_configuration_detailed_verification_failures">detailedVerificationFailures</a> is on (the default) a <code>verification summary:</code> block comes last, for example:</p>
 <pre class="code" style="padding: 2px;"><code class="code">verification summary:
   expected exactly 2 times but matched 1 time among 5 recorded requests
@@ -803,6 +805,10 @@ mockServerClient("localhost", 1080)
 requests.put("http://localhost:1080/mockserver/verify", json={
     "expectationId": {
         "id": "31e4ca35-66c6-4645-afeb-6e66c4ca0559"
+    },
+    "times": {
+        "atLeast": 1,
+        "atMost": 1
     }
 })</code></pre>
     </div>
@@ -818,6 +824,10 @@ req = Net::HTTP::Put.new(uri, 'Content-Type' =&gt; 'application/json')
 req.body = JSON.generate({
     "expectationId" =&gt; {
         "id" =&gt; "31e4ca35-66c6-4645-afeb-6e66c4ca0559"
+    },
+    "times" =&gt; {
+        "atLeast" =&gt; 1,
+        "atMost" =&gt; 1
     }
 })
 Net::HTTP.start(uri.host, uri.port) { |http| http.request(req) }</code></pre>
@@ -834,7 +844,7 @@ import (
 func main() {
     // verify by expectation ID is not supported in the Go client;
     // use the REST API directly
-    body := []byte(`{"expectationId": {"id": "31e4ca35-66c6-4645-afeb-6e66c4ca0559"}}`)
+    body := []byte(`{"expectationId": {"id": "31e4ca35-66c6-4645-afeb-6e66c4ca0559"}, "times": {"atLeast": 1, "atMost": 1}}`)
     req, _ := http.NewRequest("PUT",
         "http://localhost:1080/mockserver/verify",
         bytes.NewReader(body))
@@ -850,7 +860,7 @@ using System.Text;
 // verify by expectation ID is not supported in the .NET client;
 // use the REST API directly
 using var httpClient = new HttpClient();
-var json = @"{""expectationId"": {""id"": ""31e4ca35-66c6-4645-afeb-6e66c4ca0559""}}";
+var json = @"{""expectationId"": {""id"": ""31e4ca35-66c6-4645-afeb-6e66c4ca0559""}, ""times"": {""atLeast"": 1, ""atMost"": 1}}";
 await httpClient.PutAsync(
     "http://localhost:1080/mockserver/verify",
     new StringContent(json, Encoding.UTF8, "application/json")
@@ -865,7 +875,7 @@ await httpClient.PutAsync(
 let client = Client::new();
 client.put("http://localhost:1080/mockserver/verify")
     .header("Content-Type", "application/json")
-    .body(r#"{"expectationId": {"id": "31e4ca35-66c6-4645-afeb-6e66c4ca0559"}}"#.to_string())
+    .body(r#"{"expectationId": {"id": "31e4ca35-66c6-4645-afeb-6e66c4ca0559"}, "times": {"atLeast": 1, "atMost": 1}}"#.to_string())
     .send()
     .unwrap();</code></pre>
     </div>
@@ -876,7 +886,7 @@ client.put("http://localhost:1080/mockserver/verify")
 $ch = curl_init('http://localhost:1080/mockserver/verify');
 curl_setopt_array($ch, [
     CURLOPT_CUSTOMREQUEST =&gt; 'PUT',
-    CURLOPT_POSTFIELDS =&gt; json_encode(['expectationId' =&gt; ['id' =&gt; '31e4ca35-66c6-4645-afeb-6e66c4ca0559']]),
+    CURLOPT_POSTFIELDS =&gt; json_encode(['expectationId' =&gt; ['id' =&gt; '31e4ca35-66c6-4645-afeb-6e66c4ca0559'], 'times' =&gt; ['atLeast' =&gt; 1, 'atMost' =&gt; 1]]),
     CURLOPT_RETURNTRANSFER =&gt; true,
     CURLOPT_HTTPHEADER =&gt; ['Content-Type: application/json; charset=utf-8'],
 ]);
@@ -888,6 +898,10 @@ curl_close($ch);</code></pre>{% endraw %}
         <pre class="prettyprint code"><code class="code">curl -v -X PUT "http://localhost:1080/mockserver/verify" -d '{
     "expectationId": {
         "id": "31e4ca35-66c6-4645-afeb-6e66c4ca0559"
+    },
+    "times": {
+        "atLeast": 1,
+        "atMost": 1
     }
 }'</code></pre>
         <p>See <a  href="https://app.swaggerhub.com/apis/jamesdbloom/mock-server-openapi/{{ site.mockserver_api_version }}#/verify/put_verify" target="_blank" rel="noopener noreferrer">REST API</a> for full JSON specification</p>

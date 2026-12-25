@@ -164,6 +164,9 @@ client.verify(
     VerificationTimes.at_least(1)
 )
 
+# With no times, the server checks at least once
+client.verify(HttpRequest.request("/api/users"))
+
 # Verify exact count
 client.verify(
     HttpRequest.request("/api/users"),

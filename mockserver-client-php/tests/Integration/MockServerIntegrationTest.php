@@ -100,6 +100,28 @@ class MockServerIntegrationTest extends TestCase
         );
     }
 
+    public function testVerifyWithoutTimesMeansAtLeastOnce(): void
+    {
+        $this->client->when(
+            HttpRequest::request()->method('GET')->path('/verify-default')
+        )->respond(
+            HttpResponse::response()->statusCode(200)
+        );
+
+        $guzzle = new \GuzzleHttp\Client(['http_errors' => false]);
+        $guzzle->get($this->client->getBaseUri() . '/verify-default');
+        $guzzle->get($this->client->getBaseUri() . '/verify-default');
+
+        $this->client->verify(HttpRequest::request()->method('GET')->path('/verify-default'));
+        $this->addToAssertionCount(1);
+    }
+
+    public function testVerifyWithoutTimesFailsWhenNeverReceived(): void
+    {
+        $this->expectException(\MockServer\Exception\VerificationException::class);
+        $this->client->verify(HttpRequest::request()->method('GET')->path('/verify-default-never'));
+    }
+
     public function testCreateTimeLimitedExpectation(): void
     {
         $this->client->when(

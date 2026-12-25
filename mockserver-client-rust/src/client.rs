@@ -539,6 +539,7 @@ impl MockServerClient {
     ///
     /// This is the most flexible form — callers can set every field,
     /// including `maximum_number_of_request_to_return_in_verification_failure`.
+    /// With `times: None`, `times` is left out and the server checks at least once.
     pub fn verify_raw(&self, verification: &Verification) -> Result<()> {
         self.do_verify(verification)
     }

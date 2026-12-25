@@ -244,6 +244,24 @@ class TestVerification:
                 times=VerificationTimes.exactly(1),
             )
 
+    def test_verify_without_times_means_at_least_once(
+        self, mockserver_client, mockserver_host, mockserver_port
+    ):
+        mockserver_client.when(
+            HttpRequest(method="GET", path="/verify-default")
+        ).respond(
+            HttpResponse(status_code=200)
+        )
+
+        for _ in range(2):
+            self._make_request(mockserver_host, mockserver_port, "GET", "/verify-default")
+
+        mockserver_client.verify(HttpRequest(method="GET", path="/verify-default"))
+
+    def test_verify_without_times_fails_when_never_received(self, mockserver_client):
+        with pytest.raises(MockServerVerificationError):
+            mockserver_client.verify(HttpRequest(method="GET", path="/verify-default-never"))
+
     def test_verify_zero_interactions(self, mockserver_client):
         mockserver_client.verify_zero_interactions()
 

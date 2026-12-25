@@ -145,6 +145,48 @@ class MockServerClientTest extends TestCase
         $this->assertArrayNotHasKey('httpResponse', $body);
     }
 
+    public function testVerifyWithoutTimesLeavesTimesToTheServer(): void
+    {
+        $history = [];
+        $client = $this->createClientWithMock([
+            new Response(202, []),
+        ], $history);
+
+        $client->verify(HttpRequest::request()->path('/hello'));
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertArrayNotHasKey('times', $body);
+    }
+
+    public function testVerifyRequestAndResponseWithoutTimesLeavesTimesToTheServer(): void
+    {
+        $history = [];
+        $client = $this->createClientWithMock([
+            new Response(202, []),
+        ], $history);
+
+        $client->verifyRequestAndResponse(
+            HttpRequest::request()->path('/hello'),
+            HttpResponse::response()->statusCode(200),
+        );
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertArrayNotHasKey('times', $body);
+    }
+
+    public function testVerifyWithExplicitOnceIsUnchanged(): void
+    {
+        $history = [];
+        $client = $this->createClientWithMock([
+            new Response(202, []),
+        ], $history);
+
+        $client->verify(HttpRequest::request()->path('/hello'), VerificationTimes::once());
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertSame(['atLeast' => 1, 'atMost' => 1], $body['times']);
+    }
+
     public function testVerifyThrowsOnFailure(): void
     {
         $client = $this->createClientWithMock([

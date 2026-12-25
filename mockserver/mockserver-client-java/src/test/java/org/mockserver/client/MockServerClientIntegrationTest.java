@@ -2055,6 +2055,32 @@ public class MockServerClientIntegrationTest {
     }
 
     @Test
+    public void shouldVerifyResponseWithNoVerificationTimesLeavingTimesToTheServer() {
+        // given
+        echoServerOne.withNextResponse(response().withStatusCode(201));
+
+        // when
+        mockServerClientOne.verify(response().withStatusCode(200));
+
+        // then
+        assertThat(retrieveRequests(request()).size(), is(1));
+        String result = verify(verification().withRequest(
+            request()
+                .withMethod("PUT")
+                .withPath("/mockserver/verify")
+                .withBody(new StringBody("" +
+                    "{" + NEW_LINE +
+                    "  \"httpResponse\" : {" + NEW_LINE +
+                    "    \"statusCode\" : 200" + NEW_LINE +
+                    "  }" + NEW_LINE +
+                    "}"))
+        ));
+        if (result != null && !result.isEmpty()) {
+            throw new AssertionError(result);
+        }
+    }
+
+    @Test
     public void shouldVerifySingleRequestOnce() {
         // given
         echoServerOne.withNextResponse(response().withStatusCode(201));

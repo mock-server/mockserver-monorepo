@@ -1267,6 +1267,10 @@ class AsyncMockServerClient:
         *,
         response: HttpResponse | None = None,
     ) -> None:
+        """Verify a request and/or response was received ``times`` times.
+
+        With no ``times``, ``times`` is left out and the server checks at least once.
+        """
         verification = Verification(http_request=request, http_response=response, times=times)
         body = json.dumps(verification.to_dict())
         status, response_body = await self._request("PUT", "/mockserver/verify", body)

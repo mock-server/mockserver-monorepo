@@ -162,6 +162,12 @@ class TestSyncVerify:
             client.verify(HttpRequest(path="/test"))
             assert "/mockserver/verify" in SyncMockHandler.last_path
 
+    def test_verify_without_times_leaves_times_to_the_server(self, sync_mock_server):
+        with MockServerClient("127.0.0.1", sync_mock_server) as client:
+            client.verify(HttpRequest(path="/test"))
+            sent = json.loads(SyncMockHandler.last_request_body)
+            assert "times" not in sent
+
     def test_verify_failure(self, sync_mock_server):
         SyncMockHandler.response_status = 406
         SyncMockHandler.response_body = "Verification failed"

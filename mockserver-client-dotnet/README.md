@@ -43,7 +43,7 @@ client.When(
         .WithBody("{\"message\":\"hello world\"}")
 );
 
-// Verify the request was received
+// Verify the request was received (with no times, the server checks at least once)
 client.Verify(
     HttpRequest.Request().WithPath("/hello"),
     VerificationTimes.AtLeastTimes(1)

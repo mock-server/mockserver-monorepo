@@ -161,6 +161,42 @@ public class MockServerClientTests
     }
 
     [Fact]
+    public void Verify_WithoutTimes_LeavesTimesToTheServer()
+    {
+        var (client, handler) = CreateClient();
+        handler.ResponseStatusCode = HttpStatusCode.Accepted;
+
+        client.Verify(HttpRequest.Request().WithPath("/hello"));
+
+        using var doc = JsonDocument.Parse(handler.LastRequestBody!);
+        doc.RootElement.TryGetProperty("times", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task VerifyAsync_ResponseOnly_WithoutTimes_LeavesTimesToTheServer()
+    {
+        var (client, handler) = CreateClient();
+        handler.ResponseStatusCode = HttpStatusCode.Accepted;
+
+        await client.VerifyAsync(null, HttpResponse.Response().WithStatusCode(200).Build());
+
+        using var doc = JsonDocument.Parse(handler.LastRequestBody!);
+        doc.RootElement.TryGetProperty("times", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Verify_WithExplicitOnce_IsUnchanged()
+    {
+        var (client, handler) = CreateClient();
+        handler.ResponseStatusCode = HttpStatusCode.Accepted;
+
+        client.Verify(HttpRequest.Request().WithPath("/hello"), VerificationTimes.Once());
+
+        using var doc = JsonDocument.Parse(handler.LastRequestBody!);
+        doc.RootElement.GetProperty("times").GetRawText().Should().Be("{\"atLeast\":1,\"atMost\":1}");
+    }
+
+    [Fact]
     public void Verify_ThrowsVerificationException_On406()
     {
         var (client, handler) = CreateClient();

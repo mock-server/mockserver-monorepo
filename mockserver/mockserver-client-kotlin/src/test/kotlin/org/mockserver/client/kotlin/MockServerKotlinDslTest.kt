@@ -190,6 +190,7 @@ class MockServerKotlinDslTest {
         send("GET", "/v")
 
         mockServer.verify { path = "/v" }
+        assertThrows<AssertionError> { mockServer.verify { path = "/never" } }
         mockServer.verify(VerificationTimes.exactly(2)) { method = "GET"; path = "/v" }
         mockServer.verify(VerificationTimes.never()) { path = "/never" }
 

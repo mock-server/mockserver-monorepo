@@ -120,6 +120,8 @@ constructor always targets `localhost` with an empty context path). The `Builder
 | `verify(ExpectationId...)` | Verify sequence by expectation IDs |
 | `verifyZeroInteractions()` | Verify no requests received |
 
+**Default count.** The server owns the verify default: a `PUT /mockserver/verify` with no `times` (or an empty `"times": {}`) checks at least once. `VerificationDTO.buildObject` leaves `times` unset and `Verification.getTimes()` returns `atLeast(1)` when none were given, while `hasTimes()` lets the serializer omit them. Clients therefore send no `times` when the caller gives no count (Java `verify(HttpResponse)` and `verify(Verification)` without `withTimes`, the Kotlin `verify { }` DSL, Node, Python, Ruby, PHP, .NET, Rust `verify_raw`, Go `Verify`/`VerifyResponse` with nil times, and the MCP `raw_verify` tool when its JSON has no `times`) and send an explicit count unchanged. A client must not fill in its own default.
+
 #### Retrieval
 
 | Method | Return Type | Description |

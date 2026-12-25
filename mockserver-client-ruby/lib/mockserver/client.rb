@@ -1150,7 +1150,8 @@ module MockServer
 
     # Verify that a request (and optionally a response) was received.
     # @param request [HttpRequest, nil]
-    # @param times [VerificationTimes, nil]
+    # @param times [VerificationTimes, nil] when nil, times is left out and the server
+    #   checks at least once
     # @param response [HttpResponse, nil]
     # @return [nil]
     # @raise [VerificationError] if verification fails (HTTP 406)

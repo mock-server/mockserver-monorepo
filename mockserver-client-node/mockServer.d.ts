@@ -1807,7 +1807,7 @@ export type Verification = {
 };
 
 /**
- * number of request to verify
+ * number of requests to verify; a verification with no times checks at least once. An omitted atMost means no upper bound
  */
 export interface VerificationTimes {
   atLeast?: number;

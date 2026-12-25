@@ -277,6 +277,8 @@ public sealed class MockServerClient : IDisposable
     /// <summary>
     /// Verify that a request has been received a specific number of times.
     /// </summary>
+    /// <param name="request">Request matcher.</param>
+    /// <param name="times">Expected count; when null, times is left out and the server checks at least once.</param>
     /// <exception cref="VerificationException">If the verification fails (HTTP 406).</exception>
     public void Verify(HttpRequest request, VerificationTimes? times = null)
         => VerifyAsync(request, times).GetAwaiter().GetResult();
@@ -303,7 +305,7 @@ public sealed class MockServerClient : IDisposable
     /// </summary>
     /// <param name="request">Optional request matcher. Null to verify response only.</param>
     /// <param name="response">Response matcher to verify against recorded responses.</param>
-    /// <param name="times">Optional number of times the response should have been recorded.</param>
+    /// <param name="times">Optional number of times the response should have been recorded; when null the server checks at least once.</param>
     /// <exception cref="VerificationException">If the verification fails (HTTP 406).</exception>
     public void Verify(HttpRequest? request, HttpResponse response, VerificationTimes? times = null)
         => VerifyAsync(request, response, times).GetAwaiter().GetResult();

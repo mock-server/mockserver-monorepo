@@ -132,11 +132,7 @@ public class VerificationSerializerSchemaValidationTest {
 
         // then
         assertThat( jsonExpectation, is("{" + NEW_LINE +
-            "  \"httpRequest\" : { }," + NEW_LINE +
-            "  \"times\" : {" + NEW_LINE +
-            "    \"atLeast\" : 1," + NEW_LINE +
-            "    \"atMost\" : 1" + NEW_LINE +
-            "  }" + NEW_LINE +
+            "  \"httpRequest\" : { }" + NEW_LINE +
             "}"));
     }
 

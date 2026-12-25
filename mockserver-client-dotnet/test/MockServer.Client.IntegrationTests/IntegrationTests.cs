@@ -112,6 +112,40 @@ public class IntegrationTests : IDisposable
     }
 
     [SkippableFact]
+    public void Verify_WithoutTimes_MeansAtLeastOnce()
+    {
+        SkipIfNoServer();
+
+        _client!.Reset();
+        _client.When(
+            HttpRequest.Request().WithMethod("GET").WithPath("/verify-default")
+        ).Respond(
+            HttpResponse.Response().WithStatusCode(200)
+        );
+
+        using var httpClient = new HttpClient();
+        var url = Environment.GetEnvironmentVariable("MOCKSERVER_URL")!.TrimEnd('/');
+        httpClient.GetAsync($"{url}/verify-default").Result.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+        httpClient.GetAsync($"{url}/verify-default").Result.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+
+        _client.Verify(HttpRequest.Request().WithMethod("GET").WithPath("/verify-default"));
+
+        _client.Reset();
+    }
+
+    [SkippableFact]
+    public void Verify_WithoutTimes_Fails_WhenRequestNotReceived()
+    {
+        SkipIfNoServer();
+
+        _client!.Reset();
+
+        var act = () => _client.Verify(HttpRequest.Request().WithPath("/verify-default-never"));
+
+        act.Should().Throw<VerificationException>();
+    }
+
+    [SkippableFact]
     public void Verify_Fails_WhenRequestNotReceived()
     {
         SkipIfNoServer();

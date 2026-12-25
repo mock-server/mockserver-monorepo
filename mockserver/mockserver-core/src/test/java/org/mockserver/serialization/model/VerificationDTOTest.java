@@ -85,7 +85,27 @@ public class VerificationDTOTest {
         // then
         assertThat(verificationDTO.getHttpRequest(), nullValue());
         assertThat(verificationDTO.getHttpResponse(), nullValue());
-        assertThat(verificationDTO.getTimes(), is(new VerificationTimesDTO(VerificationTimes.atLeast(1))));
+        assertThat(verificationDTO.getTimes(), nullValue());
+    }
+
+    @Test
+    public void shouldBuildAtLeastOnceWhenNoTimesGiven() {
+        // when
+        Verification verification = new VerificationDTO().setHttpRequest(new HttpRequestDTO(request())).buildObject();
+
+        // then
+        assertThat(verification.hasTimes(), is(false));
+        assertThat(verification.getTimes(), is(VerificationTimes.atLeast(1)));
+    }
+
+    @Test
+    public void shouldKeepExplicitTimes() {
+        // when
+        VerificationDTO verificationDTO = new VerificationDTO(new Verification().withTimes(VerificationTimes.once()));
+
+        // then
+        assertThat(verificationDTO.getTimes(), is(new VerificationTimesDTO(VerificationTimes.once())));
+        assertThat(verificationDTO.buildObject().getTimes(), is(VerificationTimes.once()));
     }
 
     @Test

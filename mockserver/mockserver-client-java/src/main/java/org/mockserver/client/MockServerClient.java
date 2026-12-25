@@ -84,7 +84,6 @@ import static org.mockserver.socket.tls.PEMToFile.privateKeyFromPEMFile;
 import static org.mockserver.socket.tls.PEMToFile.x509ChainFromPEMFile;
 import static org.mockserver.verify.Verification.verification;
 import static org.mockserver.verify.VerificationSequence.verificationSequence;
-import static org.mockserver.verify.VerificationTimes.atLeast;
 import static org.mockserver.verify.VerificationTimes.exactly;
 import static org.slf4j.event.Level.*;
 
@@ -2151,7 +2150,11 @@ public class MockServerClient implements Stoppable {
      * @throws AssertionError if the response has not been found
      */
     public MockServerClient verify(org.mockserver.model.HttpResponse httpResponse) throws AssertionError {
-        return verify((RequestDefinition) null, httpResponse, atLeast(1));
+        if (httpResponse == null) {
+            throw new IllegalArgumentException("verify(HttpResponse) requires a non null HttpResponse object");
+        }
+        // no times are sent: the server checks at least once
+        return verify(verification().withResponse(httpResponse));
     }
 
     /**

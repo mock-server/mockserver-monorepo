@@ -283,6 +283,9 @@ $client->verify(
     VerificationTimes::atLeast(1)
 );
 
+// With no times, the server checks at least once
+$client->verify(HttpRequest::request()->path('/hello'));
+
 // Verify exactly 3 times
 $client->verify(
     HttpRequest::request()->method('POST')->path('/api'),

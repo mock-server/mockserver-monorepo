@@ -3,6 +3,7 @@ package org.mockserver.client.kotlin
 import org.mockserver.client.MockServerClient
 import org.mockserver.mock.Expectation
 import org.mockserver.model.HttpRequest
+import org.mockserver.verify.Verification.verification
 import org.mockserver.verify.VerificationTimes
 
 /**
@@ -18,14 +19,16 @@ public fun MockServerClient.expect(block: ExpectationSpec.() -> Unit): Array<Exp
     upsert(expectation(block))
 
 /**
- * Verifies that requests matching [block] were received [times] times, at least once by default.
+ * Verifies that requests matching [block] were received [times] times. With no [times] the
+ * server checks at least once.
  *
  * @throws AssertionError if the verification fails
  */
 public fun MockServerClient.verify(
-    times: VerificationTimes = VerificationTimes.atLeast(1),
+    times: VerificationTimes? = null,
     block: RequestSpec.() -> Unit,
-): MockServerClient = verify(request(block), times)
+): MockServerClient =
+    if (times == null) verify(verification().withRequest(request(block))) else verify(request(block), times)
 
 /**
  * Verifies that requests matching each `request { }` were received in that order.

@@ -1655,6 +1655,16 @@ var mockServerClient;
             }
             return message;
         };
+        // With no count, times is left out and the server checks at least once.
+        var verificationTimes = function (atLeast, atMost) {
+            if (atLeast === undefined && atMost === undefined) {
+                return undefined;
+            }
+            return {
+                "atLeast": atLeast,
+                "atMost": atMost
+            };
+        };
         /**
          * Issue a verification request and adapt the result to the callback /
          * promise contract shared by every verify* method.
@@ -1712,18 +1722,12 @@ var mockServerClient;
          * @param atMost  the maximum number of times this request must be matched
          */
         var verify = function (request, atLeast, atMost) {
-            if (atLeast === undefined && atMost === undefined) {
-                atLeast = 1;
-            }
             return {
                 then: function (sucess, error) {
                     request.headers = headersUniqueConcatenate(request.headers, defaultRequestHeaders);
                     return verificationRequest("/mockserver/verify", {
                         "httpRequest": request,
-                        "times": {
-                            "atLeast": atLeast,
-                            "atMost": atMost
-                        }
+                        "times": verificationTimes(atLeast, atMost)
                     }, sucess, error);
                 }
             };
@@ -1740,17 +1744,11 @@ var mockServerClient;
          * @param atMost  the maximum number of times this request must be matched
          */
         var verifyById = function (expectationId, atLeast, atMost) {
-            if (atLeast === undefined && atMost === undefined) {
-                atLeast = 1;
-            }
             return {
                 then: function (sucess, error) {
                     return verificationRequest("/mockserver/verify", {
                         "expectationId": expectationId,
-                        "times": {
-                            "atLeast": atLeast,
-                            "atMost": atMost
-                        }
+                        "times": verificationTimes(atLeast, atMost)
                     }, sucess, error);
                 }
             };
@@ -1830,17 +1828,11 @@ var mockServerClient;
          * @param atMost  the maximum number of times this response must be matched
          */
         var verifyResponse = function (responseMatcher, atLeast, atMost) {
-            if (atLeast === undefined && atMost === undefined) {
-                atLeast = 1;
-            }
             return {
                 then: function (sucess, error) {
                     return verificationRequest("/mockserver/verify", {
                         "httpResponse": responseMatcher,
-                        "times": {
-                            "atLeast": atLeast,
-                            "atMost": atMost
-                        }
+                        "times": verificationTimes(atLeast, atMost)
                     }, sucess, error);
                 }
             };
@@ -1860,19 +1852,13 @@ var mockServerClient;
          * @param atMost  the maximum number of times this request/response pair must be matched
          */
         var verifyRequestAndResponse = function (requestMatcher, responseMatcher, atLeast, atMost) {
-            if (atLeast === undefined && atMost === undefined) {
-                atLeast = 1;
-            }
             return {
                 then: function (sucess, error) {
                     requestMatcher.headers = headersUniqueConcatenate(requestMatcher.headers, defaultRequestHeaders);
                     return verificationRequest("/mockserver/verify", {
                         "httpRequest": requestMatcher,
                         "httpResponse": responseMatcher,
-                        "times": {
-                            "atLeast": atLeast,
-                            "atMost": atMost
-                        }
+                        "times": verificationTimes(atLeast, atMost)
                     }, sucess, error);
                 }
             };

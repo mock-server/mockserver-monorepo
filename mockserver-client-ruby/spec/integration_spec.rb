@@ -298,6 +298,26 @@ RSpec.describe 'Integration', :integration do
       }.to raise_error(MockServer::VerificationError)
     end
 
+    it 'treats verify with no times as at least once' do
+      client.when(
+        MockServer::HttpRequest.new(method: 'GET', path: '/verify-default')
+      ).respond(
+        MockServer::HttpResponse.response(status_code: 200)
+      )
+
+      2.times { make_request(host, port, 'GET', '/verify-default') }
+
+      expect {
+        client.verify(MockServer::HttpRequest.new(method: 'GET', path: '/verify-default'))
+      }.not_to raise_error
+    end
+
+    it 'fails verify with no times when the request never arrived' do
+      expect {
+        client.verify(MockServer::HttpRequest.new(method: 'GET', path: '/verify-default-never'))
+      }.to raise_error(MockServer::VerificationError)
+    end
+
     it 'verifies zero interactions' do
       expect { client.verify_zero_interactions }.not_to raise_error
     end

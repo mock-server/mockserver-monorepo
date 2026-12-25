@@ -282,6 +282,36 @@ RSpec.describe MockServer::Client do
       expect(result).to be_nil
     end
 
+    it 'leaves times out when no times are given' do
+      stub_request(:put, "#{base_url}/mockserver/verify")
+        .to_return(status: 202, body: '')
+
+      client.verify(MockServer::HttpRequest.new(path: '/test'))
+
+      expect(WebMock).to have_requested(:put, "#{base_url}/mockserver/verify")
+        .with { |r| !JSON.parse(r.body).key?('times') }
+    end
+
+    it 'leaves times out of a response-only verify with no times' do
+      stub_request(:put, "#{base_url}/mockserver/verify")
+        .to_return(status: 202, body: '')
+
+      client.verify(response: MockServer::HttpResponse.new(status_code: 200))
+
+      expect(WebMock).to have_requested(:put, "#{base_url}/mockserver/verify")
+        .with { |r| !JSON.parse(r.body).key?('times') }
+    end
+
+    it 'keeps explicit exactly-once times unchanged' do
+      stub_request(:put, "#{base_url}/mockserver/verify")
+        .to_return(status: 202, body: '')
+
+      client.verify(MockServer::HttpRequest.new(path: '/test'), times: MockServer::VerificationTimes.once)
+
+      expect(WebMock).to have_requested(:put, "#{base_url}/mockserver/verify")
+        .with { |r| JSON.parse(r.body)['times'] == { 'atLeast' => 1, 'atMost' => 1 } }
+    end
+
     it 'sends verification times' do
       stub_request(:put, "#{base_url}/mockserver/verify")
         .to_return(status: 202, body: '')

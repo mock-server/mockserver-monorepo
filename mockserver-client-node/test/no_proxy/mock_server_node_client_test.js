@@ -741,6 +741,22 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         await client.verify({ 'method': 'POST', 'path': '/somePath', 'body': 'someBody' }, 1, 1);
     });
 
+    it('should treat verify with no count as at least once', async function () {
+        for (var i = 0; i < 2; i++) {
+            await client.mockSimpleResponse('/verifyDefault', {name: 'value'}, 203);
+            var r = await sendRequest("POST", mockServerHost, mockServerPort, "/verifyDefault", "someBody");
+            assert.equal(r.statusCode, 203);
+        }
+
+        await client.verify({ 'path': '/verifyDefault' });
+        try {
+            await client.verify({ 'path': '/verifyDefaultNever' });
+            assert.fail("should have thrown");
+        } catch (message) {
+            assert.equal(message, "Request not found at least once");
+        }
+    });
+
     it('should verify at least a number of requests have been sent', async function () {
         await client.mockSimpleResponse('/somePath', {name: 'value'}, 203);
         await client.mockSimpleResponse('/somePath', {name: 'value'}, 203);

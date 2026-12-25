@@ -266,6 +266,50 @@ fn test_key_match_style_survives_retrieve_and_re_send() {
 
 #[test]
 #[ignore]
+fn test_verify_raw_without_times_means_at_least_once() {
+    let client = get_client();
+    client.reset().expect("reset failed");
+    client
+        .when(HttpRequest::new().method("GET").path("/verify-default"))
+        .respond(HttpResponse::new().status_code(200))
+        .expect("creating expectation failed");
+
+    for _ in 0..2 {
+        let (status, _) = http_get("/verify-default", &[]);
+        assert_eq!(status, 200);
+    }
+
+    client
+        .verify_raw(&Verification {
+            http_request: Some(HttpRequest::new().method("GET").path("/verify-default")),
+            http_response: None,
+            times: None,
+            maximum_number_of_request_to_return_in_verification_failure: None,
+        })
+        .expect("verify with no times should mean at least once");
+}
+
+#[test]
+#[ignore]
+fn test_verify_raw_without_times_fails_when_never_received() {
+    let client = get_client();
+    client.reset().expect("reset failed");
+
+    let result = client.verify_raw(&Verification {
+        http_request: Some(HttpRequest::new().method("GET").path("/verify-default-never")),
+        http_response: None,
+        times: None,
+        maximum_number_of_request_to_return_in_verification_failure: None,
+    });
+
+    match result {
+        Err(Error::VerificationFailure(_)) => {}
+        other => panic!("Expected VerificationFailure, got: {other:?}"),
+    }
+}
+
+#[test]
+#[ignore]
 fn test_forward_expectation() {
     let client = get_client();
     client.reset().expect("reset failed");

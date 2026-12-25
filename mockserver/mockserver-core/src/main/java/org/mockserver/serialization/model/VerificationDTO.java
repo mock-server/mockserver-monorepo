@@ -8,7 +8,6 @@ import org.mockserver.verify.Disposition;
 import org.mockserver.verify.Verification;
 
 import static org.mockserver.verify.Verification.verification;
-import static org.mockserver.verify.VerificationTimes.once;
 
 /**
  * @author jamesdbloom
@@ -27,7 +26,7 @@ public class VerificationDTO extends ObjectWithJsonToString implements DTO<Verif
             httpRequest = RequestDefinitionDTO.of(verification.getHttpRequest());
             httpResponse = verification.getHttpResponse() != null ? new HttpResponseDTO(verification.getHttpResponse()) : null;
             expectationId = verification.getExpectationId();
-            times = new VerificationTimesDTO(verification.getTimes());
+            times = verification.hasTimes() ? new VerificationTimesDTO(verification.getTimes()) : null;
             maximumNumberOfRequestToReturnInVerificationFailure = verification.getMaximumNumberOfRequestToReturnInVerificationFailure();
             disposition = verification.getDisposition();
             timeout = verification.getTimeout();
@@ -42,7 +41,7 @@ public class VerificationDTO extends ObjectWithJsonToString implements DTO<Verif
             .withRequest((httpRequest != null ? httpRequest.buildObject() : null))
             .withResponse(httpResponse != null ? httpResponse.buildObject() : null)
             .withExpectationId(expectationId)
-            .withTimes((times != null ? times.buildObject() : once()))
+            .withTimes(times != null ? times.buildObject() : null)
             .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure)
             .withDisposition(disposition)
             .withTimeout(timeout);

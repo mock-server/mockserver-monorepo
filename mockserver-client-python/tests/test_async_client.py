@@ -254,6 +254,27 @@ class TestVerify:
         assert "/mockserver/verify" in MockHandler.last_path
 
     @pytest.mark.asyncio
+    async def test_verify_without_times_leaves_times_to_the_server(self, mock_server):
+        client = AsyncMockServerClient("127.0.0.1", mock_server)
+        await client.verify(HttpRequest(path="/test"))
+        sent = json.loads(MockHandler.last_request_body)
+        assert "times" not in sent
+
+    @pytest.mark.asyncio
+    async def test_verify_response_only_without_times_leaves_times_to_the_server(self, mock_server):
+        client = AsyncMockServerClient("127.0.0.1", mock_server)
+        await client.verify(response=HttpResponse(status_code=200))
+        sent = json.loads(MockHandler.last_request_body)
+        assert "times" not in sent
+
+    @pytest.mark.asyncio
+    async def test_verify_with_exactly_once_is_unchanged(self, mock_server):
+        client = AsyncMockServerClient("127.0.0.1", mock_server)
+        await client.verify(HttpRequest(path="/test"), VerificationTimes.once())
+        sent = json.loads(MockHandler.last_request_body)
+        assert sent["times"] == {"atLeast": 1, "atMost": 1}
+
+    @pytest.mark.asyncio
     async def test_verify_with_times(self, mock_server):
         client = AsyncMockServerClient("127.0.0.1", mock_server)
         await client.verify(

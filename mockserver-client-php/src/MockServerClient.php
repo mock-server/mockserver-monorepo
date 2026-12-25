@@ -362,7 +362,7 @@ class MockServerClient
      * request was received AND the matching response was returned.
      *
      * @param HttpRequest $request The request to verify
-     * @param VerificationTimes|null $times Expected call count (null = at least once)
+     * @param VerificationTimes|null $times Expected call count (null = left out, so the server checks at least once)
      * @param HttpResponse|null $httpResponse Optional response matcher
      * @throws VerificationException If verification fails
      * @throws MockServerException On communication errors
@@ -416,7 +416,7 @@ class MockServerClient
      *
      * @param HttpRequest $request The request matcher
      * @param HttpResponse $httpResponse The response matcher
-     * @param VerificationTimes|null $times Expected call count (null = at least once)
+     * @param VerificationTimes|null $times Expected call count (null = left out, so the server checks at least once)
      * @throws VerificationException If verification fails
      * @throws MockServerException On communication errors
      */
@@ -436,7 +436,7 @@ class MockServerClient
      * matches any request that produced a response matching $httpResponse.
      *
      * @param HttpResponse $httpResponse The response matcher
-     * @param VerificationTimes|null $times Expected call count (null = at least once)
+     * @param VerificationTimes|null $times Expected call count (null = left out, so the server checks at least once)
      * @throws VerificationException If verification fails
      * @throws MockServerException On communication errors
      */

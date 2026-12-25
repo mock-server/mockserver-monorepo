@@ -13,7 +13,7 @@ public class Verification extends ObjectWithJsonToString {
     private RequestDefinition httpRequest;
     private HttpResponse httpResponse;
     private ExpectationId expectationId;
-    private VerificationTimes times = VerificationTimes.atLeast(1);
+    private VerificationTimes times;
     private Integer maximumNumberOfRequestToReturnInVerificationFailure;
     private Disposition disposition;
     private Long timeout;
@@ -54,8 +54,18 @@ public class Verification extends ObjectWithJsonToString {
         return this;
     }
 
+    /**
+     * @return the times to verify, or at least once when none were given
+     */
     public VerificationTimes getTimes() {
-        return times;
+        return times != null ? times : VerificationTimes.atLeast(1);
+    }
+
+    /**
+     * @return whether times were given; without them a verification checks at least once
+     */
+    public boolean hasTimes() {
+        return times != null;
     }
 
     public Integer getMaximumNumberOfRequestToReturnInVerificationFailure() {
