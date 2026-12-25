@@ -13,6 +13,7 @@ class ConnectionOptions implements \JsonSerializable
     private ?int $contentLengthHeaderOverride = null;
     private ?bool $suppressConnectionHeader = null;
     private ?int $chunkSize = null;
+    private ?Delay $chunkDelay = null;
     private ?bool $keepAliveOverride = null;
     private ?bool $closeSocket = null;
     private ?Delay $closeSocketDelay = null;
@@ -38,6 +39,15 @@ class ConnectionOptions implements \JsonSerializable
     public function chunkSize(int $chunkSize): self
     {
         $this->chunkSize = $chunkSize;
+        return $this;
+    }
+
+    /**
+     * Pause between body chunks when chunkSize is set.
+     */
+    public function chunkDelay(Delay $delay): self
+    {
+        $this->chunkDelay = $delay;
         return $this;
     }
 
@@ -85,6 +95,9 @@ class ConnectionOptions implements \JsonSerializable
         }
         if ($this->chunkSize !== null) {
             $data['chunkSize'] = $this->chunkSize;
+        }
+        if ($this->chunkDelay !== null) {
+            $data['chunkDelay'] = $this->chunkDelay->toArray();
         }
         if ($this->keepAliveOverride !== null) {
             $data['keepAliveOverride'] = $this->keepAliveOverride;

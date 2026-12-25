@@ -60,6 +60,17 @@ fn binary_upstream() {
 }
 
 #[test]
+fn key_match_style() {
+    assert_policy(
+        &[
+            (KeyMatchStyle::MatchingKey, "MATCHING_KEY"),
+            (KeyMatchStyle::SubSet, "SUB_SET"),
+        ],
+        KeyMatchStyle::Unknown,
+    );
+}
+
+#[test]
 fn response_mode() {
     assert_policy(
         &[

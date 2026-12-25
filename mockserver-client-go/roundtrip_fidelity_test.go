@@ -63,6 +63,9 @@ func canonMulti(v interface{}) map[string]interface{} {
 		for k, val := range vv {
 			if lst, ok := val.([]interface{}); ok {
 				out[k] = lst
+			} else if _, isString := val.(string); isString && k == "keyMatchStyle" {
+				// a setting, not a name: kept scalar so reading it as a name shows as a diff
+				out[k] = val
 			} else {
 				out[k] = []interface{}{val}
 			}
@@ -130,7 +133,11 @@ func norm(v interface{}, key string) interface{} {
 	if multiValueKeys[key] {
 		out := map[string]interface{}{}
 		for k, vs := range canonMulti(v) {
-			lst := vs.([]interface{})
+			lst, ok := vs.([]interface{})
+			if !ok {
+				out[k] = vs
+				continue
+			}
 			normed := make([]interface{}, len(lst))
 			for i, x := range lst {
 				normed[i] = norm(x, "")

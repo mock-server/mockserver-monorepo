@@ -93,6 +93,33 @@ public sealed class HttpRequest
     public Dictionary<string, List<MatcherValue>>? PathParameterMatchers { get; set; }
 
     /// <summary>
+    /// The <c>keyMatchStyle</c> entry inside the object form of <c>headers</c>. Null means not set, which
+    /// the server reads as <see cref="Models.KeyMatchStyle.SUB_SET"/>. Additive: the header maps keep their
+    /// types. Serialised by <see cref="HttpRequestConverter"/>, like <see cref="HeaderMatchers"/>.
+    /// </summary>
+    [JsonIgnore]
+    public KeyMatchStyle? HeaderKeyMatchStyle { get; set; }
+
+    /// <summary>The <c>keyMatchStyle</c> entry of <c>queryStringParameters</c>. See <see cref="HeaderKeyMatchStyle"/>.</summary>
+    [JsonIgnore]
+    public KeyMatchStyle? QueryStringParameterKeyMatchStyle { get; set; }
+
+    /// <summary>The <c>keyMatchStyle</c> entry of <c>pathParameters</c>. See <see cref="HeaderKeyMatchStyle"/>.</summary>
+    [JsonIgnore]
+    public KeyMatchStyle? PathParameterKeyMatchStyle { get; set; }
+
+    // A keyMatchStyle value this client version does not know, read from a newer server. Kept verbatim and
+    // sent back when the matching property above is null, so a retrieved expectation re-sends unchanged.
+    [JsonIgnore]
+    internal string? UnknownHeaderKeyMatchStyle { get; set; }
+
+    [JsonIgnore]
+    internal string? UnknownQueryStringParameterKeyMatchStyle { get; set; }
+
+    [JsonIgnore]
+    internal string? UnknownPathParameterKeyMatchStyle { get; set; }
+
+    /// <summary>
     /// The request body matcher. Accepts a raw string, a <see cref="TypedBody"/>, <see cref="FileBody"/>,
     /// <see cref="AllOfBody"/>, or the fully-typed <see cref="Models.Body"/>; on deserialisation an
     /// unrecognised shape is preserved as a raw <c>JsonElement</c> so it round-trips without loss.
@@ -271,6 +298,20 @@ internal sealed class StringOrJsonElementConverter : JsonConverter<object>
 
     public override void Write(Utf8JsonWriter writer, object value, JsonSerializerOptions options)
         => JsonSerializer.Serialize(writer, value, value.GetType(), options);
+}
+
+/// <summary>
+/// How the server matches the values of a header, query-string parameter or path parameter whose name
+/// matches. Sent as the <c>keyMatchStyle</c> entry inside the object form of that field.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum KeyMatchStyle
+{
+    /// <summary>Every request value for a listed name must match one of the listed values.</summary>
+    MATCHING_KEY,
+
+    /// <summary>The request must have at least the listed values for each name (the server default).</summary>
+    SUB_SET
 }
 
 /// <summary>Transport protocol a request matcher constrains to.</summary>

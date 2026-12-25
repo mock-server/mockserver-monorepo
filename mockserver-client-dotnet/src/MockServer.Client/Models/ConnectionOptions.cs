@@ -26,4 +26,19 @@ public sealed class ConnectionOptions
     [JsonPropertyName("keepAliveOverride")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? KeepAliveOverride { get; set; }
+
+    /// <summary>Sends the body in chunks of this many bytes.</summary>
+    [JsonPropertyName("chunkSize")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ChunkSize { get; set; }
+
+    /// <summary>Pause between body chunks when <see cref="ChunkSize"/> is set.</summary>
+    [JsonPropertyName("chunkDelay")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Delay? ChunkDelay { get; set; }
+
+    /// <summary>Wait this long before closing the socket when <see cref="CloseSocket"/> is set.</summary>
+    [JsonPropertyName("closeSocketDelay")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Delay? CloseSocketDelay { get; set; }
 }

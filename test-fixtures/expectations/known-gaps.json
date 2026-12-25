@@ -6,9 +6,10 @@
   "_notation": "segment.segment ; array index as a literal index in a diff but written as '*' here so entries are fixture-length independent. A shorter entry excuses its whole subtree.",
   "python": [],
   "ruby": [],
-  "_go_note": "httpRequest.pathParameters is a pre-existing model limitation, not a droppable field: HttpRequest.PathParametersList is typed map[string][]string and the public builder RequestBuilder.PathParameter(name string, values ...string) writes into it, but the schema-matcher wire form is { name: [ { schema: {...} } ] }, which []string cannot hold. Widening the field (or the builder) to carry schema objects is a breaking type/signature change, disallowed by the additive-only contract, so this one path is retained. All other go gaps were closed by additively adding typed fields. STILL ACCURATE after the matcher-value work: PathParameterMatchers carries the nottable object form (not/optional/value), NOT the schema matcher form ({schema:{...}}) this entry is about, so this gap is unchanged and the ratchet correctly still requires it.",
+  "_go_note": "httpRequest.pathParameters is a pre-existing model limitation, not a droppable field: HttpRequest.PathParametersList is typed map[string][]string and the public builder RequestBuilder.PathParameter(name string, values ...string) writes into it, but the schema-matcher wire form is { name: [ { schema: {...} } ] }, which []string cannot hold. Widening the field (or the builder) to carry schema objects is a breaking type/signature change, disallowed by the additive-only contract, so this one path is retained. All other go gaps were closed by additively adding typed fields. STILL ACCURATE after the matcher-value work: PathParameterMatchers carries the nottable object form (not/optional/value), NOT the schema matcher form ({schema:{...}}) this entry is about, so this gap is unchanged and the ratchet correctly still requires it. SCOPED to the two schema-matcher entries of matcher_request_path_parameters.json (cartId, maxItemCount) rather than the whole field, so any other pathParameters diff -- such as a dropped keyMatchStyle -- is not excused.",
   "go": [
-    "httpRequest.pathParameters",
+    "httpRequest.pathParameters.cartId.*",
+    "httpRequest.pathParameters.maxItemCount.*",
     "httpResponse.generateFromSchema",
     "httpSseResponse.templateType",
     "httpWebSocketResponse.templateType",

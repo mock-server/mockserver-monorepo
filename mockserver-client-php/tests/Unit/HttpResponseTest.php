@@ -131,6 +131,20 @@ class HttpResponseTest extends TestCase
         $this->assertTrue($array['connectionOptions']['suppressContentLengthHeader']);
     }
 
+    public function testConnectionOptionsChunkingAndCloseSocketDelay(): void
+    {
+        $opts = (new ConnectionOptions())
+            ->chunkSize(8)
+            ->chunkDelay(Delay::milliseconds(5))
+            ->closeSocketDelay(Delay::milliseconds(20));
+
+        $this->assertSame([
+            'chunkSize' => 8,
+            'chunkDelay' => ['timeUnit' => 'MILLISECONDS', 'value' => 5],
+            'closeSocketDelay' => ['timeUnit' => 'MILLISECONDS', 'value' => 20],
+        ], $opts->toArray());
+    }
+
     public function testFileBody(): void
     {
         $response = HttpResponse::response()

@@ -67,6 +67,12 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         ReplaceWithMatchers(node, "cookies", value.CookieMatchers, options);
         ReplaceWithMatchers(node, "pathParameters", value.PathParameterMatchers, options);
 
+        AddKeyMatchStyle(node, "headers", value.HeaderKeyMatchStyle?.ToString() ?? value.UnknownHeaderKeyMatchStyle);
+        AddKeyMatchStyle(node, "queryStringParameters",
+            value.QueryStringParameterKeyMatchStyle?.ToString() ?? value.UnknownQueryStringParameterKeyMatchStyle);
+        AddKeyMatchStyle(node, "pathParameters",
+            value.PathParameterKeyMatchStyle?.ToString() ?? value.UnknownPathParameterKeyMatchStyle);
+
         // Conditional and anyOf branches go back through this converter so their own matcher maps survive.
         WriteBranch(node, "if", value.If, options);
         WriteBranch(node, "then", value.Then, options);
@@ -93,6 +99,43 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         }
     }
 
+    private const string KeyMatchStyleKey = "keyMatchStyle";
+
+    // The style is an entry inside the field's object form, beside the name -> values entries.
+    private static void AddKeyMatchStyle(JsonObject node, string key, string? style)
+    {
+        if (style is null)
+        {
+            return;
+        }
+        if (node[key] is not JsonObject field)
+        {
+            field = new JsonObject();
+            node[key] = field;
+        }
+        field[KeyMatchStyleKey] = style;
+    }
+
+    // Removes a string keyMatchStyle entry so it is never read as a name. A value this client does not
+    // know is returned as raw text, to be sent back verbatim. A non-string value is left in place and decodes
+    // as it did before the style was modelled.
+    private static (KeyMatchStyle? Style, string? Unknown) TakeKeyMatchStyle(JsonNode? field)
+    {
+        if (field is not JsonObject obj
+            || obj[KeyMatchStyleKey] is not JsonValue value
+            || !value.TryGetValue<string>(out var name))
+        {
+            return (null, null);
+        }
+        obj.Remove(KeyMatchStyleKey);
+        return name switch
+        {
+            nameof(KeyMatchStyle.MATCHING_KEY) => (KeyMatchStyle.MATCHING_KEY, null),
+            nameof(KeyMatchStyle.SUB_SET) => (KeyMatchStyle.SUB_SET, null),
+            _ => (null, name),
+        };
+    }
+
     private static void WriteBranch(JsonObject node, string key, HttpRequest? branch, JsonSerializerOptions options)
     {
         if (branch is not null)
@@ -114,8 +157,14 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         var headers = DetachObject(node, "headers");
         var query = DetachObject(node, "queryStringParameters");
         var cookies = DetachObject(node, "cookies");
+        var headerKeyMatchStyle = TakeKeyMatchStyle(headers);
+        var queryKeyMatchStyle = TakeKeyMatchStyle(query);
         // pathParameters is left in place: it deserialises into List<JsonElement>, which round-trips the
         // nottable and date-time object forms AND the schema-matcher form ({"schema":{...}}) losslessly.
+        // Its string keyMatchStyle entry is taken out first, as a string is not a List<JsonElement>.
+        var pathKeyMatchStyle = node.TryGetPropertyValue("pathParameters", out var pathParameters)
+            ? TakeKeyMatchStyle(pathParameters)
+            : (null, null);
 
         // path/method are plain strings on this model; tolerate an object-form (nottable) value by
         // flattening it to the plain string, so the rest of the request still decodes.
@@ -144,6 +193,9 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         DecodeMulti(headers, options, plain => request.Headers = plain, matchers => request.HeaderMatchers = matchers);
         DecodeMulti(query, options, plain => request.QueryStringParameters = plain, matchers => request.QueryStringParameterMatchers = matchers);
         DecodeSingle(cookies, options, plain => request.Cookies = plain, matchers => request.CookieMatchers = matchers);
+        (request.HeaderKeyMatchStyle, request.UnknownHeaderKeyMatchStyle) = headerKeyMatchStyle;
+        (request.QueryStringParameterKeyMatchStyle, request.UnknownQueryStringParameterKeyMatchStyle) = queryKeyMatchStyle;
+        (request.PathParameterKeyMatchStyle, request.UnknownPathParameterKeyMatchStyle) = pathKeyMatchStyle;
 
         return request;
     }

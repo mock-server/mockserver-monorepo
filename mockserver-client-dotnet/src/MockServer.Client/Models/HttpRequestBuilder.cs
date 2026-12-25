@@ -137,6 +137,27 @@ public sealed class HttpRequestBuilder
         return this;
     }
 
+    /// <summary>Sets how header values are matched (the <c>keyMatchStyle</c> entry of <c>headers</c>).</summary>
+    public HttpRequestBuilder WithHeaderKeyMatchStyle(KeyMatchStyle style)
+    {
+        _request.HeaderKeyMatchStyle = style;
+        return this;
+    }
+
+    /// <summary>Sets how query-string parameter values are matched. See <see cref="WithHeaderKeyMatchStyle"/>.</summary>
+    public HttpRequestBuilder WithQueryStringParameterKeyMatchStyle(KeyMatchStyle style)
+    {
+        _request.QueryStringParameterKeyMatchStyle = style;
+        return this;
+    }
+
+    /// <summary>Sets how path-parameter values are matched. See <see cref="WithHeaderKeyMatchStyle"/>.</summary>
+    public HttpRequestBuilder WithPathParameterKeyMatchStyle(KeyMatchStyle style)
+    {
+        _request.PathParameterKeyMatchStyle = style;
+        return this;
+    }
+
     /// <summary>
     /// Sets a plain string body matcher.
     /// </summary>

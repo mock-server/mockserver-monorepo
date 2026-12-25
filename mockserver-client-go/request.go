@@ -36,6 +36,15 @@ type HttpRequest struct {
 	CookieMatchers               map[string]MatcherValue   `json:"-"`
 	PathParameterMatchers        map[string][]MatcherValue `json:"-"`
 
+	// HeaderKeyMatchStyle, QueryStringParameterKeyMatchStyle and
+	// PathParameterKeyMatchStyle carry the `keyMatchStyle` entry the server
+	// allows inside the object form of each field. Empty means not set, which
+	// the server reads as SUB_SET. They are additive and sit beside the maps
+	// above, so the maps keep their types.
+	HeaderKeyMatchStyle               KeyMatchStyle `json:"-"`
+	QueryStringParameterKeyMatchStyle KeyMatchStyle `json:"-"`
+	PathParameterKeyMatchStyle        KeyMatchStyle `json:"-"`
+
 	// Not negates the whole request matcher (match everything except this).
 	Not *bool `json:"not,omitempty"`
 	// Protocol constrains the matcher to a wire protocol: "HTTP_1_1",
@@ -94,6 +103,22 @@ func ConditionalRequest(ifReq, thenReq, elseReq *HttpRequest) *HttpRequest {
 func AnyOfRequest(branches ...*HttpRequest) *HttpRequest {
 	return &HttpRequest{AnyOf: append([]*HttpRequest{}, branches...)}
 }
+
+// KeyMatchStyle selects how the server matches the values of a header, query
+// string parameter or path parameter whose name matches.
+type KeyMatchStyle string
+
+const (
+	// KeyMatchStyleSubSet passes when the request has at least the listed
+	// values for each name. It is the server default.
+	KeyMatchStyleSubSet KeyMatchStyle = "SUB_SET"
+	// KeyMatchStyleMatchingKey requires every request value for a listed name
+	// to match one of the listed values.
+	KeyMatchStyleMatchingKey KeyMatchStyle = "MATCHING_KEY"
+)
+
+// keyMatchStyleKey is the reserved entry name inside a keyToMultiValue object.
+const keyMatchStyleKey = "keyMatchStyle"
 
 // SocketAddress represents a socket address constraint.
 type SocketAddress struct {
@@ -184,6 +209,26 @@ func (b *RequestBuilder) PathParameter(name string, values ...string) *RequestBu
 		b.request.PathParametersList = make(map[string][]string)
 	}
 	b.request.PathParametersList[name] = values
+	return b
+}
+
+// HeaderKeyMatchStyle sets how header values are matched. See KeyMatchStyle.
+func (b *RequestBuilder) HeaderKeyMatchStyle(style KeyMatchStyle) *RequestBuilder {
+	b.request.HeaderKeyMatchStyle = style
+	return b
+}
+
+// QueryStringParameterKeyMatchStyle sets how query string parameter values are
+// matched. See KeyMatchStyle.
+func (b *RequestBuilder) QueryStringParameterKeyMatchStyle(style KeyMatchStyle) *RequestBuilder {
+	b.request.QueryStringParameterKeyMatchStyle = style
+	return b
+}
+
+// PathParameterKeyMatchStyle sets how path parameter values are matched. See
+// KeyMatchStyle.
+func (b *RequestBuilder) PathParameterKeyMatchStyle(style KeyMatchStyle) *RequestBuilder {
+	b.request.PathParameterKeyMatchStyle = style
 	return b
 }
 
@@ -558,7 +603,32 @@ func (r HttpRequest) MarshalJSON() ([]byte, error) {
 		aux.PathParameters = r.PathParametersList
 	}
 
+	aux.Headers = withKeyMatchStyle(aux.Headers, r.HeaderKeyMatchStyle)
+	aux.QueryStringParams = withKeyMatchStyle(aux.QueryStringParams, r.QueryStringParameterKeyMatchStyle)
+	aux.PathParameters = withKeyMatchStyle(aux.PathParameters, r.PathParameterKeyMatchStyle)
+
 	return json.Marshal(aux)
+}
+
+// withKeyMatchStyle adds the keyMatchStyle entry to the object form of a
+// keyToMultiValue field. entries is nil or one of the two map types above.
+func withKeyMatchStyle(entries interface{}, style KeyMatchStyle) interface{} {
+	if style == "" {
+		return entries
+	}
+	out := map[string]interface{}{}
+	switch m := entries.(type) {
+	case map[string][]string:
+		for k, v := range m {
+			out[k] = v
+		}
+	case map[string][]MatcherValue:
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	out[keyMatchStyleKey] = style
+	return out
 }
 
 // HeaderMatcher adds a header matcher whose values are taken verbatim, so a
@@ -663,13 +733,13 @@ func (r *HttpRequest) UnmarshalJSON(data []byte) error {
 		}
 	}
 
-	if err := decodeMultiValueMatchers(aux.Headers, &r.Headers, &r.HeaderMatchers); err != nil {
+	if err := decodeMultiValueMatchers(aux.Headers, &r.Headers, &r.HeaderMatchers, &r.HeaderKeyMatchStyle); err != nil {
 		return err
 	}
-	if err := decodeMultiValueMatchers(aux.QueryStringParams, &r.QueryStringParams, &r.QueryStringParameterMatchers); err != nil {
+	if err := decodeMultiValueMatchers(aux.QueryStringParams, &r.QueryStringParams, &r.QueryStringParameterMatchers, &r.QueryStringParameterKeyMatchStyle); err != nil {
 		return err
 	}
-	if err := decodeMultiValueMatchers(aux.PathParameters, &r.PathParametersList, &r.PathParameterMatchers); err != nil {
+	if err := decodeMultiValueMatchers(aux.PathParameters, &r.PathParametersList, &r.PathParameterMatchers, &r.PathParameterKeyMatchStyle); err != nil {
 		return err
 	}
 	// typeErr is a tolerated path/method mismatch (see above) and is deliberately
@@ -679,14 +749,30 @@ func (r *HttpRequest) UnmarshalJSON(data []byte) error {
 }
 
 // decodeMultiValueMatchers decodes a keyToMultiValue field, mirroring it into
-// the plain map when every value survives the plain form.
-func decodeMultiValueMatchers(raw json.RawMessage, plainOut *map[string][]string, matcherOut *map[string][]MatcherValue) error {
+// the plain map when every value survives the plain form. A string-valued
+// keyMatchStyle entry goes to styleOut rather than being read as a name.
+func decodeMultiValueMatchers(raw json.RawMessage, plainOut *map[string][]string, matcherOut *map[string][]MatcherValue, styleOut *KeyMatchStyle) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	decoded := map[string][]MatcherValue{}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	entries := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &entries); err != nil {
 		return err
+	}
+	if style, ok := entries[keyMatchStyleKey]; ok {
+		var s string
+		if json.Unmarshal(style, &s) == nil {
+			*styleOut = KeyMatchStyle(s)
+			delete(entries, keyMatchStyleKey)
+		}
+	}
+	decoded := make(map[string][]MatcherValue, len(entries))
+	for key, value := range entries {
+		var values []MatcherValue
+		if err := json.Unmarshal(value, &values); err != nil {
+			return err
+		}
+		decoded[key] = values
 	}
 	needsMatchers := false
 	for _, values := range decoded {

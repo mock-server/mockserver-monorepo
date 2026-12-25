@@ -74,11 +74,26 @@ export const responseStaticLiteral: Expectation = {
             closeSocket: false,
             contentLengthHeaderOverride: 12,
             suppressContentLengthHeader: false,
-            suppressConnectionHeader: true
+            suppressConnectionHeader: true,
+            chunkSize: 8,
+            chunkDelay: { timeUnit: 'MILLISECONDS', value: 5 },
+            closeSocketDelay: { timeUnit: 'MILLISECONDS', value: 20 }
         }
     },
     times: { remainingTimes: 5, unlimited: false },
     timeToLive: { timeUnit: 'SECONDS', timeToLive: 3600, unlimited: false }
+};
+
+/* keyMatchStyle inside the object form of headers, query and path parameters. */
+export const keyMatchStyleLiteral: Expectation = {
+    httpRequest: {
+        method: 'GET',
+        path: '/key-match-style/{id}',
+        headers: { keyMatchStyle: 'MATCHING_KEY', 'X-Exact': ['only'] },
+        queryStringParameters: { keyMatchStyle: 'SUB_SET', q: ['1'] },
+        pathParameters: { keyMatchStyle: 'MATCHING_KEY', id: ['[0-9]+'] }
+    },
+    httpResponse: { body: 'ok' }
 };
 
 /* Response actions. */

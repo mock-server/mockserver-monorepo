@@ -175,4 +175,30 @@ public class IntegrationTests : IDisposable
 
         _client.Reset();
     }
+
+    // Read as a header name, keyMatchStyle re-sent as "keyMatchStyle":["MATCHING_KEY"], which the server
+    // rejects with 400, so a retrieved expectation could not be re-sent.
+    [SkippableFact]
+    public void KeyMatchStyle_SurvivesRetrieveAndReSend()
+    {
+        SkipIfNoServer();
+
+        _client!.Reset();
+
+        _client.When(
+            HttpRequest.Request().WithPath("/kms")
+                .WithHeader("X-A", "b").WithHeaderKeyMatchStyle(KeyMatchStyle.MATCHING_KEY)
+                .WithQueryStringParameter("q", "1").WithQueryStringParameterKeyMatchStyle(KeyMatchStyle.MATCHING_KEY)
+        ).Respond(HttpResponse.Response().WithStatusCode(200));
+
+        var retrieved = _client.RetrieveActiveExpectations().Single();
+        retrieved.HttpRequest!.HeaderKeyMatchStyle.Should().Be(KeyMatchStyle.MATCHING_KEY);
+        retrieved.HttpRequest.QueryStringParameterKeyMatchStyle.Should().Be(KeyMatchStyle.MATCHING_KEY);
+        retrieved.HttpRequest.Headers.Should().NotContainKey("keyMatchStyle");
+
+        var act = () => _client.Upsert(retrieved);
+        act.Should().NotThrow("a retrieved expectation must re-send cleanly");
+
+        _client.Reset();
+    }
 }

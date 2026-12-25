@@ -14,7 +14,7 @@ is dropped **silently**. This harness turns every such silent drop into a visibl
 
 ```
 test-fixtures/expectations/
-  *.json               65 single-Expectation fixtures, each validated 2xx by PUT /mockserver/expectation (except action_dns_response.json: its NS authority record is not in the dnsRecord type enum)
+  *.json               66 single-Expectation fixtures, each validated 2xx by PUT /mockserver/expectation (except action_dns_response.json: its NS authority record is not in the dnsRecord type enum)
   known-gaps.json      language -> [dropped/mutated JSON paths] ledger (the model-completion backlog)
 ```
 
@@ -38,18 +38,20 @@ flowchart LR
 ```
 
 Each client test: parse fixture → client-deserialize → client-serialize → compare (null==absent normalized;
-headers/query/trailers/cookies canonicalized across both valid encodings) → assert every diff path is listed in
+headers/query/trailers/cookies canonicalized across both valid encodings, with a string `keyMatchStyle` entry kept
+as a scalar so a client that reads it as a name shows a diff) → assert every diff path is listed in
 `known-gaps.json` for that language. A **ratchet** also fails the test if a listed gap no longer matches any
 diff (i.e. the model was fixed) — forcing the stale entry to be removed.
 
-## Fixture inventory (65)
+## Fixture inventory (66)
 
 - Body matchers: STRING(+subString), JSON(+matchType STRICT), JSON_SCHEMA, JSON_PATH, XML, XML_SCHEMA, XPATH,
   REGEX(+not/optional), PARAMETERS, BINARY, GRAPHQL, WASM, ALL_OF; JSON_PATH and XPATH with a `dateTime`
   comparison on the selected value; plus JWT request matcher and pathParameters.
 - Matcher values: the nottable object form (literal `!`/`?` values) and the date-time matcher object form
-  (`before` / `after` / `equalToDateTime` with every option, beside a plain value that only looks like one).
-- Actions: static response (delay+connectionOptions+cookies+trailers+reasonPhrase), FILE response body
+  (`before` / `after` / `equalToDateTime` with every option, beside a plain value that only looks like one);
+  `keyMatchStyle` (MATCHING_KEY and SUB_SET) inside the object form of headers, query and path parameters.
+- Actions: static response (delay+connectionOptions incl. chunkSize/chunkDelay/closeSocketDelay+cookies+trailers+reasonPhrase), FILE response body
   (+templateType+templatedFilePath), forward, override (+primary),
   forward with fallback, forward validate, forward template (+delay+primary), forward class/object callback,
   response template (JS; MUSTACHE+delay+primary+parameters), response class/object callback, error, websocket, sse, binary (+upstream), dns, grpc stream, grpc bidi, llm

@@ -41,7 +41,9 @@ final class FidelityComparator
         $out = [];
         if (self::isJsonObject($v)) {
             foreach ($v as $k => $val) {
-                $out[$k] = self::isJsonList($val) ? $val : [$val];
+                // keyMatchStyle is a setting, not a name: kept scalar so reading it as a name shows as a diff
+                $keepScalar = $k === 'keyMatchStyle' && is_string($val);
+                $out[$k] = self::isJsonList($val) || $keepScalar ? $val : [$val];
             }
         } elseif (self::isJsonList($v)) {
             foreach ($v as $e) {
@@ -88,7 +90,7 @@ final class FidelityComparator
         if ($key !== null && in_array($key, self::MULTI, true)) {
             $r = [];
             foreach (self::canonMulti($v) as $k => $vs) {
-                $r[$k] = array_map(static fn($x) => self::norm($x), $vs);
+                $r[$k] = is_array($vs) ? array_map(static fn($x) => self::norm($x), $vs) : $vs;
             }
             return $r;
         }

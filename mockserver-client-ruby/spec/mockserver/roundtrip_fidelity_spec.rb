@@ -31,7 +31,8 @@ module RoundtripComparator
   def canon_multi(value)
     out = {}
     if value.is_a?(Hash)
-      value.each { |k, v| out[k] = v.is_a?(Array) ? v : [v] }
+      # keyMatchStyle is a setting, not a name: kept scalar so reading it as a name shows as a diff
+      value.each { |k, v| out[k] = v.is_a?(Array) || (k == 'keyMatchStyle' && v.is_a?(String)) ? v : [v] }
     elsif value.is_a?(Array)
       value.each do |e|
         next unless e.is_a?(Hash) && e.key?('name')
@@ -60,7 +61,7 @@ module RoundtripComparator
     return nil if value.nil?
 
     if MULTI_KEYS.include?(key)
-      return canon_multi(value).transform_values { |vs| vs.map { |x| norm(x) } }
+      return canon_multi(value).transform_values { |vs| vs.is_a?(Array) ? vs.map { |x| norm(x) } : vs }
     end
     if SINGLE_KEYS.include?(key)
       return canon_single(value).transform_values { |x| norm(x) }

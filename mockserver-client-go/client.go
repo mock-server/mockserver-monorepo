@@ -510,12 +510,12 @@ func (e *VerificationError) Error() string {
 }
 
 // Verify asserts that a request matching the given builder was received
-// the specified number of times. Pass nil for times to use the server default.
+// the specified number of times. Pass nil for times to mean at least once.
 func (c *Client) Verify(rb *RequestBuilder, times *VerificationTimes) error {
 	req := rb.Build()
 	v := verification{
 		HttpRequest: &req,
-		Times:       times,
+		Times:       atLeastOnceIfNil(times),
 	}
 
 	body, err := json.Marshal(v)
@@ -540,10 +540,10 @@ func (c *Client) Verify(rb *RequestBuilder, times *VerificationTimes) error {
 // VerifyResponse asserts that a request-response pair matching the given
 // builders was recorded. This verifies proxied/forwarded responses rather
 // than simply whether a request was received. Pass nil for request to verify
-// only the response. Pass nil for times to use the server default.
+// only the response. Pass nil for times to mean at least once.
 func (c *Client) VerifyResponse(rb *RequestBuilder, respB *ResponseBuilder, times *VerificationTimes) error {
 	v := verification{
-		Times: times,
+		Times: atLeastOnceIfNil(times),
 	}
 	if rb != nil {
 		req := rb.Build()

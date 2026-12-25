@@ -206,6 +206,12 @@ public class RoundTripFidelityTests
             {
                 result[kv.Key] = kv.Value.Select(x => Norm(x, null)).ToList();
             }
+            // keyMatchStyle is a setting, not a name: kept scalar so reading it as a name shows as a diff
+            if (node is JsonObject multi && multi["keyMatchStyle"] is JsonValue style
+                && style.GetValueKind() == JsonValueKind.String)
+            {
+                result["keyMatchStyle"] = style;
+            }
             return result;
         }
 

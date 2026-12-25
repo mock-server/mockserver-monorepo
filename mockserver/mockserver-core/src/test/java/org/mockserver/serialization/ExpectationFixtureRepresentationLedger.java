@@ -82,6 +82,8 @@ final class ExpectationFixtureRepresentationLedger {
         new Entry("matcher_body_json_strict.json", "a JSON body given as a JSON string is written as the JSON value; "
             + "the model keeps the text as given, so only its whitespace differs", Proof.SAME_WRITTEN_FORM, List.of(changed("/httpRequest/body/json"))),
         entry("matcher_request_jwt.json", "Bearer is the default JWT scheme and is not written", dropped("/httpRequest/jwt/scheme")),
+        entry("matcher_request_key_match_style.json", "SUB_SET is the default keyMatchStyle and is not written",
+            dropped("/httpRequest/queryStringParameters/keyMatchStyle")),
         entry("matcher_request_literal_not.json", "the nottable object form {not:true,value:X} is written as its string form !X",
             changed("/httpRequest/method"), changed("/httpRequest/headers/X-Negated/0")),
         entry("top_scenario.json", "the schema accepts timestamp so log output can be loaded as an expectation; the model ignores it",

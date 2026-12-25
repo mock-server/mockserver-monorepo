@@ -728,6 +728,20 @@ pub struct HttpRequest {
     /// [`cookie_matcher`](Self::cookie_matcher).
     pub cookie_matchers: Option<HashMap<String, MatcherValue>>,
 
+    /// The `keyMatchStyle` entry inside the object form of `headers`. `None`
+    /// means not set, which the server reads as [`KeyMatchStyle::SubSet`].
+    /// Additive: the header maps keep their types. Set via
+    /// [`header_key_match_style`](Self::header_key_match_style).
+    pub header_key_match_style: Option<KeyMatchStyle>,
+
+    /// The `keyMatchStyle` entry of `queryStringParameters`. See
+    /// [`header_key_match_style`](Self::header_key_match_style).
+    pub query_string_parameter_key_match_style: Option<KeyMatchStyle>,
+
+    /// The `keyMatchStyle` entry of `pathParameters`. See
+    /// [`header_key_match_style`](Self::header_key_match_style).
+    pub path_parameter_key_match_style: Option<KeyMatchStyle>,
+
     /// Guard of a conditional (if/then/else) request matcher (`"if"`). When
     /// set, this request is a conditional matcher: if the guard matches,
     /// [`then_request`](Self::then_request) must match too, otherwise
@@ -848,6 +862,126 @@ fn split_single(decoded: Option<HashMap<String, MatcherValue>>) -> SplitSingle {
     (Some(plain), None)
 }
 
+/// How the server matches the values of a header, query-string parameter or
+/// path parameter whose name matches. Sent as the `keyMatchStyle` entry inside
+/// the object form of that field.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
+pub enum KeyMatchStyle {
+    /// Every request value for a listed name must match one of the listed values.
+    MatchingKey,
+    /// The request must have at least the listed values for each name (the
+    /// server default).
+    SubSet,
+    /// A value from a newer MockServer that this client version does not
+    /// recognise, so reading it does not fail the whole response. It cannot be
+    /// sent: serialising it returns an error.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+const KEY_MATCH_STYLE: &str = "keyMatchStyle";
+
+/// The object form of a keyToMultiValue field: name -> values entries plus an
+/// optional string `keyMatchStyle` entry. A non-string `keyMatchStyle` entry is
+/// kept as an ordinary name, as it was before the style was modelled.
+struct StyledMap<V> {
+    key_match_style: Option<KeyMatchStyle>,
+    entries: HashMap<String, V>,
+}
+
+impl<V> StyledMap<V> {
+    fn styled(entries: Option<HashMap<String, V>>, style: Option<KeyMatchStyle>) -> Option<Self> {
+        if entries.is_none() && style.is_none() {
+            return None;
+        }
+        Some(StyledMap {
+            key_match_style: style,
+            entries: entries.unwrap_or_default(),
+        })
+    }
+
+    /// Split back into (entries, style). A field holding only the style
+    /// decodes with no entries map, so it re-sends exactly as it arrived.
+    fn unstyled(map: Option<Self>) -> (Option<HashMap<String, V>>, Option<KeyMatchStyle>) {
+        match map {
+            None => (None, None),
+            Some(m) if m.entries.is_empty() && m.key_match_style.is_some() => {
+                (None, m.key_match_style)
+            }
+            Some(m) => (Some(m.entries), m.key_match_style),
+        }
+    }
+}
+
+impl<V: Serialize> Serialize for StyledMap<V> {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        for (k, v) in &self.entries {
+            map.serialize_entry(k, v)?;
+        }
+        if let Some(style) = &self.key_match_style {
+            map.serialize_entry(KEY_MATCH_STYLE, style)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de, V: serde::de::DeserializeOwned> Deserialize<'de> for StyledMap<V> {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct StyledVisitor<V>(std::marker::PhantomData<V>);
+
+        impl<'de, V: serde::de::DeserializeOwned> serde::de::Visitor<'de> for StyledVisitor<V> {
+            type Value = StyledMap<V>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object of name -> values, with an optional keyMatchStyle")
+            }
+
+            fn visit_map<A>(self, mut access: A) -> std::result::Result<StyledMap<V>, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                use serde::de::Error;
+                let mut out = StyledMap {
+                    key_match_style: None,
+                    entries: HashMap::new(),
+                };
+                while let Some(key) = access.next_key::<String>()? {
+                    if key != KEY_MATCH_STYLE {
+                        let value = access.next_value::<V>()?;
+                        out.entries.insert(key, value);
+                        continue;
+                    }
+                    match access.next_value::<serde_json::Value>()? {
+                        serde_json::Value::String(style) => {
+                            out.key_match_style = Some(
+                                serde_json::from_value(serde_json::Value::String(style))
+                                    .map_err(A::Error::custom)?,
+                            );
+                        }
+                        other => {
+                            let value = serde_json::from_value(other).map_err(A::Error::custom)?;
+                            out.entries.insert(key, value);
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+
+        deserializer.deserialize_map(StyledVisitor(std::marker::PhantomData))
+    }
+}
+
 impl Serialize for HttpRequest {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where
@@ -861,9 +995,9 @@ impl Serialize for HttpRequest {
             #[serde(skip_serializing_if = "Option::is_none")]
             path: &'a Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            query_string_parameters: Option<HashMap<String, Vec<MatcherValue>>>,
+            query_string_parameters: Option<StyledMap<Vec<MatcherValue>>>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            headers: Option<HashMap<String, Vec<MatcherValue>>>,
+            headers: Option<StyledMap<Vec<MatcherValue>>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             body: &'a Option<Body>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -879,7 +1013,7 @@ impl Serialize for HttpRequest {
             #[serde(skip_serializing_if = "Option::is_none")]
             protocol: &'a Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            path_parameters: &'a Option<HashMap<String, ParameterValues>>,
+            path_parameters: Option<StyledMap<ParameterValues>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             cookies: Option<HashMap<String, MatcherValue>>,
             #[serde(rename = "if", skip_serializing_if = "Option::is_none")]
@@ -901,11 +1035,17 @@ impl Serialize for HttpRequest {
         Wire {
             method: &self.method,
             path: &self.path,
-            query_string_parameters: effective_multi(
-                &self.query_string_parameters,
-                &self.query_string_parameter_matchers,
+            query_string_parameters: StyledMap::styled(
+                effective_multi(
+                    &self.query_string_parameters,
+                    &self.query_string_parameter_matchers,
+                ),
+                self.query_string_parameter_key_match_style,
             ),
-            headers: effective_multi(&self.headers, &self.header_matchers),
+            headers: StyledMap::styled(
+                effective_multi(&self.headers, &self.header_matchers),
+                self.header_key_match_style,
+            ),
             body: &self.body,
             jwt: &self.jwt,
             socket_address: &self.socket_address,
@@ -913,7 +1053,10 @@ impl Serialize for HttpRequest {
             secure: &self.secure,
             keep_alive: &self.keep_alive,
             protocol: &self.protocol,
-            path_parameters: &self.path_parameters,
+            path_parameters: StyledMap::styled(
+                self.path_parameters.clone(),
+                self.path_parameter_key_match_style,
+            ),
             cookies: effective_single(&self.cookies, &self.cookie_matchers),
             if_request: &self.if_request,
             then_request: &self.then_request,
@@ -940,9 +1083,9 @@ impl<'de> Deserialize<'de> for HttpRequest {
             #[serde(default, deserialize_with = "de_lenient_optional_string")]
             path: Option<String>,
             #[serde(default)]
-            query_string_parameters: Option<HashMap<String, Vec<MatcherValue>>>,
+            query_string_parameters: Option<StyledMap<Vec<MatcherValue>>>,
             #[serde(default)]
-            headers: Option<HashMap<String, Vec<MatcherValue>>>,
+            headers: Option<StyledMap<Vec<MatcherValue>>>,
             #[serde(default)]
             body: Option<Body>,
             #[serde(default)]
@@ -958,7 +1101,7 @@ impl<'de> Deserialize<'de> for HttpRequest {
             #[serde(default)]
             protocol: Option<String>,
             #[serde(default)]
-            path_parameters: Option<HashMap<String, ParameterValues>>,
+            path_parameters: Option<StyledMap<ParameterValues>>,
             #[serde(default)]
             cookies: Option<HashMap<String, MatcherValue>>,
             #[serde(default, rename = "if")]
@@ -978,9 +1121,14 @@ impl<'de> Deserialize<'de> for HttpRequest {
         }
 
         let wire = Wire::deserialize(deserializer)?;
-        let (headers, header_matchers) = split_multi(wire.headers);
+        let (headers, header_key_match_style) = StyledMap::unstyled(wire.headers);
+        let (headers, header_matchers) = split_multi(headers);
+        let (query_string_parameters, query_string_parameter_key_match_style) =
+            StyledMap::unstyled(wire.query_string_parameters);
         let (query_string_parameters, query_string_parameter_matchers) =
-            split_multi(wire.query_string_parameters);
+            split_multi(query_string_parameters);
+        let (path_parameters, path_parameter_key_match_style) =
+            StyledMap::unstyled(wire.path_parameters);
         let (cookies, cookie_matchers) = split_single(wire.cookies);
         Ok(HttpRequest {
             method: wire.method,
@@ -994,11 +1142,14 @@ impl<'de> Deserialize<'de> for HttpRequest {
             secure: wire.secure,
             keep_alive: wire.keep_alive,
             protocol: wire.protocol,
-            path_parameters: wire.path_parameters,
+            path_parameters,
             cookies,
             header_matchers,
             query_string_parameter_matchers,
             cookie_matchers,
+            header_key_match_style,
+            query_string_parameter_key_match_style,
+            path_parameter_key_match_style,
             if_request: wire.if_request,
             then_request: wire.then_request,
             else_request: wire.else_request,
@@ -1114,6 +1265,26 @@ impl HttpRequest {
             .entry(key.into())
             .or_default()
             .push(value);
+        self
+    }
+
+    /// Set how header values are matched (the `keyMatchStyle` entry of `headers`).
+    pub fn header_key_match_style(mut self, style: KeyMatchStyle) -> Self {
+        self.header_key_match_style = Some(style);
+        self
+    }
+
+    /// Set how query-string parameter values are matched. See
+    /// [`header_key_match_style`](Self::header_key_match_style).
+    pub fn query_param_key_match_style(mut self, style: KeyMatchStyle) -> Self {
+        self.query_string_parameter_key_match_style = Some(style);
+        self
+    }
+
+    /// Set how path parameter values are matched. See
+    /// [`header_key_match_style`](Self::header_key_match_style).
+    pub fn path_param_key_match_style(mut self, style: KeyMatchStyle) -> Self {
+        self.path_parameter_key_match_style = Some(style);
         self
     }
 

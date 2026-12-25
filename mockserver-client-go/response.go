@@ -37,6 +37,7 @@ type ConnectionOptions struct {
 	ContentLengthHeaderOverride *int   `json:"contentLengthHeaderOverride,omitempty"`
 	SuppressConnectionHeader    *bool  `json:"suppressConnectionHeader,omitempty"`
 	ChunkSize                   *int   `json:"chunkSize,omitempty"`
+	ChunkDelay                  *Delay `json:"chunkDelay,omitempty"`
 	KeepAliveOverride           *bool  `json:"keepAliveOverride,omitempty"`
 	CloseSocket                 *bool  `json:"closeSocket,omitempty"`
 	CloseSocketDelay            *Delay `json:"closeSocketDelay,omitempty"`

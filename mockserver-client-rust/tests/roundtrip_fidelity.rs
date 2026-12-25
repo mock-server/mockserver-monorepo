@@ -42,7 +42,12 @@ fn canon_multi(v: &Value) -> Map<String, Value> {
     match v {
         Value::Object(m) => {
             for (k, val) in m {
-                out.insert(k.clone(), as_value_list(val));
+                // keyMatchStyle is a setting, not a name: kept scalar so reading it as a name shows as a diff
+                if k == "keyMatchStyle" && val.is_string() {
+                    out.insert(k.clone(), val.clone());
+                } else {
+                    out.insert(k.clone(), as_value_list(val));
+                }
             }
         }
         Value::Array(a) => {

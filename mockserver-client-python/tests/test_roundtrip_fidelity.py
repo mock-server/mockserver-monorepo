@@ -60,7 +60,11 @@ def _canon_multi(v):
     out = {}
     if isinstance(v, dict):
         for k, val in v.items():
-            out[k] = val if isinstance(val, list) else [val]
+            if k == "keyMatchStyle" and isinstance(val, str):
+                # a setting, not a name: kept scalar so reading it as a name shows as a diff
+                out[k] = val
+            else:
+                out[k] = val if isinstance(val, list) else [val]
     elif isinstance(v, list):
         for e in v:
             if isinstance(e, dict) and "name" in e:
@@ -85,7 +89,7 @@ def norm(v, key=None):
     if v is None:
         return None
     if key in MULTI:
-        return {k: [norm(x) for x in vs] for k, vs in _canon_multi(v).items()}
+        return {k: [norm(x) for x in vs] if isinstance(vs, list) else vs for k, vs in _canon_multi(v).items()}
     if key in SINGLE:
         return {k: norm(x) for k, x in _canon_single(v).items()}
     if isinstance(v, dict):

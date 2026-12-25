@@ -1,0 +1,27 @@
+{
+  "httpRequest": {
+    "method": "GET",
+    "path": "/key-match-style/{id}",
+    "headers": {
+      "keyMatchStyle": "MATCHING_KEY",
+      "X-Exact": [
+        "only"
+      ]
+    },
+    "queryStringParameters": {
+      "keyMatchStyle": "SUB_SET",
+      "q": [
+        "1"
+      ]
+    },
+    "pathParameters": {
+      "keyMatchStyle": "MATCHING_KEY",
+      "id": [
+        "[0-9]+"
+      ]
+    }
+  },
+  "httpResponse": {
+    "body": "ok"
+  }
+}

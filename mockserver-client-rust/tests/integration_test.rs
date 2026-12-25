@@ -219,6 +219,51 @@ fn test_verify_failure() {
     }
 }
 
+/// One keyMatchStyle expectation used to fail the decode of the whole
+/// retrieved list. It must now retrieve, keep its style and re-send cleanly.
+#[test]
+#[ignore]
+fn test_key_match_style_survives_retrieve_and_re_send() {
+    let client = get_client();
+    client.reset().expect("reset failed");
+
+    client
+        .when(
+            HttpRequest::new()
+                .path("/kms")
+                .header("X-A", "b")
+                .header_key_match_style(KeyMatchStyle::MatchingKey)
+                .query_param("q", "1")
+                .query_param_key_match_style(KeyMatchStyle::MatchingKey),
+        )
+        .respond(HttpResponse::new().status_code(200))
+        .expect("creating expectation failed");
+    client
+        .when(HttpRequest::new().path("/plain"))
+        .respond(HttpResponse::new().status_code(200))
+        .expect("creating expectation failed");
+
+    let expectations = client
+        .retrieve_active_expectations(None)
+        .expect("one keyMatchStyle expectation must not fail the whole retrieve");
+    assert_eq!(expectations.len(), 2);
+    let kms = expectations
+        .iter()
+        .find(|e| e.http_request.as_ref().and_then(|r| r.path.as_deref()) == Some("/kms"))
+        .expect("the /kms expectation was not retrieved");
+    let kms_request = kms.http_request.as_ref().unwrap();
+    assert_eq!(kms_request.header_key_match_style, Some(KeyMatchStyle::MatchingKey));
+    assert_eq!(
+        kms_request.query_string_parameter_key_match_style,
+        Some(KeyMatchStyle::MatchingKey)
+    );
+    client
+        .upsert(std::slice::from_ref(kms))
+        .expect("re-sending the retrieved expectation must be accepted");
+
+    client.reset().expect("reset failed");
+}
+
 #[test]
 #[ignore]
 fn test_forward_expectation() {

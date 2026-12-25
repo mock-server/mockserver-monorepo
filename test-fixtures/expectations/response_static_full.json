@@ -47,7 +47,16 @@
       "closeSocket": false,
       "contentLengthHeaderOverride": 12,
       "suppressContentLengthHeader": false,
-      "suppressConnectionHeader": true
+      "suppressConnectionHeader": true,
+      "chunkSize": 8,
+      "chunkDelay": {
+        "timeUnit": "MILLISECONDS",
+        "value": 5
+      },
+      "closeSocketDelay": {
+        "timeUnit": "MILLISECONDS",
+        "value": 20
+      }
     },
     "trailers": {
       "X-Trailer": [

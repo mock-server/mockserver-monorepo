@@ -3,6 +3,7 @@ package mockserver_test
 import (
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	mockserver "github.com/mock-server/mockserver-monorepo/mockserver-client-go/v9"
@@ -84,47 +85,138 @@ func TestIntegration_CreateAndVerify(t *testing.T) {
 	}
 }
 
+func TestIntegration_Verify(t *testing.T) {
+	client := skipIfNoServer(t)
+	mustReset(t, client)
+
+	if _, err := client.When(mockserver.Request().Path("/verify-x")).
+		Respond(mockserver.Response().StatusCode(200)); err != nil {
+		t.Fatalf("creating expectation: %v", err)
+	}
+	send(t, newReq(t, "/verify-x"))
+
+	if err := client.Verify(mockserver.Request().Path("/verify-x"), nil); err != nil {
+		t.Errorf("Verify(/verify-x, nil) after one request: %v", err)
+	}
+	if err := client.Verify(mockserver.Request().Path("/verify-x"), mockserver.AtLeast(1)); err != nil {
+		t.Errorf("Verify(/verify-x, AtLeast(1)) after one request: %v", err)
+	}
+	if err := client.Verify(mockserver.Request().Path("/verify-x"), mockserver.ExactlyTimes(1)); err != nil {
+		t.Errorf("Verify(/verify-x, ExactlyTimes(1)) after one request: %v", err)
+	}
+	assertVerificationError(t, "Verify(/verify-y, AtLeast(1))",
+		client.Verify(mockserver.Request().Path("/verify-y"), mockserver.AtLeast(1)), "Request not found")
+	// "never" must fail after one request, not pass as "exactly once"
+	assertVerificationError(t, "Verify(/verify-x, Never())",
+		client.Verify(mockserver.Request().Path("/verify-x"), mockserver.Never()), "")
+	assertVerificationError(t, "Verify(/verify-x, ExactlyTimes(0))",
+		client.Verify(mockserver.Request().Path("/verify-x"), mockserver.ExactlyTimes(0)), "")
+	// a literal meaning "at least 3" must fail after one request
+	assertVerificationError(t, "Verify(/verify-x, &VerificationTimes{AtLeast: 3})",
+		client.Verify(mockserver.Request().Path("/verify-x"), &mockserver.VerificationTimes{AtLeast: 3}), "")
+	// nil means at least once, so a second request must not turn it into a failure
+	send(t, newReq(t, "/verify-x"))
+	if err := client.Verify(mockserver.Request().Path("/verify-x"), nil); err != nil {
+		t.Errorf("Verify(/verify-x, nil) after two requests: %v", err)
+	}
+	assertVerificationError(t, "Verify(/verify-y, nil)",
+		client.Verify(mockserver.Request().Path("/verify-y"), nil), "Request not found at least once")
+	if err := client.Verify(mockserver.Request().Path("/verify-y"), mockserver.Never()); err != nil {
+		t.Errorf("Verify(/verify-y, Never()) with no /verify-y traffic: %v", err)
+	}
+	// the zero literal is rejected rather than guessed at
+	if err := client.Verify(mockserver.Request().Path("/verify-y"), &mockserver.VerificationTimes{}); err == nil ||
+		!strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("Verify(/verify-y, &VerificationTimes{}): want the ambiguity error, got %v", err)
+	}
+
+	mustReset(t, client)
+}
+
 func TestIntegration_VerifySequence(t *testing.T) {
 	client := skipIfNoServer(t)
+	mustReset(t, client)
 
-	if err := client.Reset(); err != nil {
-		t.Fatalf("Reset failed: %v", err)
-	}
-
-	// Create expectations for two paths
-	_, err := client.When(
-		mockserver.Request().Method("GET").Path("/seq-a"),
-	).Respond(
-		mockserver.Response().StatusCode(200),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = client.When(
-		mockserver.Request().Method("GET").Path("/seq-b"),
-	).Respond(
-		mockserver.Response().StatusCode(200),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Note: actual verification of sequence requires making real HTTP calls
-	// to the mock server, which is outside the scope of this client-only test.
-	// We just verify the API call itself works.
-	err = client.VerifySequence(
-		mockserver.Request().Path("/seq-a"),
-		mockserver.Request().Path("/seq-b"),
-	)
-	// This may return a 406 since no actual requests were made — that's fine
-	if err != nil {
-		if _, ok := err.(*mockserver.VerificationError); !ok {
-			t.Fatalf("unexpected error type: %T: %v", err, err)
+	for _, path := range []string{"/seq-a", "/seq-b"} {
+		if _, err := client.When(mockserver.Request().Method("GET").Path(path)).
+			Respond(mockserver.Response().StatusCode(200)); err != nil {
+			t.Fatal(err)
 		}
 	}
+	send(t, newReq(t, "/seq-a"))
+	send(t, newReq(t, "/seq-b"))
 
-	if err := client.Reset(); err != nil {
-		t.Fatalf("final Reset failed: %v", err)
+	if err := client.VerifySequence(
+		mockserver.Request().Path("/seq-a"),
+		mockserver.Request().Path("/seq-b"),
+	); err != nil {
+		t.Errorf("VerifySequence in the order sent: %v", err)
+	}
+	assertVerificationError(t, "VerifySequence out of order", client.VerifySequence(
+		mockserver.Request().Path("/seq-b"),
+		mockserver.Request().Path("/seq-a"),
+	), "Request sequence not found")
+
+	mustReset(t, client)
+}
+
+// A keyMatchStyle matcher must survive a retrieve: before, one such expectation
+// made RetrieveActiveExpectations fail to decode for every expectation.
+func TestIntegration_KeyMatchStyleSurvivesRetrieve(t *testing.T) {
+	client := skipIfNoServer(t)
+	mustReset(t, client)
+
+	if _, err := client.When(mockserver.Request().Path("/kms").
+		Header("X-A", "b").HeaderKeyMatchStyle(mockserver.KeyMatchStyleMatchingKey).
+		QueryStringParameter("q", "1").QueryStringParameterKeyMatchStyle(mockserver.KeyMatchStyleMatchingKey),
+	).Respond(mockserver.Response().StatusCode(200)); err != nil {
+		t.Fatalf("creating expectation: %v", err)
+	}
+	if _, err := client.When(mockserver.Request().Path("/plain")).
+		Respond(mockserver.Response().StatusCode(200)); err != nil {
+		t.Fatalf("creating expectation: %v", err)
+	}
+
+	expectations, err := client.RetrieveActiveExpectations(nil)
+	if err != nil {
+		t.Fatalf("RetrieveActiveExpectations: %v", err)
+	}
+	if len(expectations) != 2 {
+		t.Fatalf("expected 2 expectations, got %d", len(expectations))
+	}
+	var found bool
+	for _, e := range expectations {
+		if e.HttpRequest.Path != "/kms" {
+			continue
+		}
+		found = true
+		if e.HttpRequest.HeaderKeyMatchStyle != mockserver.KeyMatchStyleMatchingKey ||
+			e.HttpRequest.QueryStringParameterKeyMatchStyle != mockserver.KeyMatchStyleMatchingKey {
+			t.Errorf("keyMatchStyle lost on retrieve: %+v", e.HttpRequest)
+		}
+		if _, ok := e.HttpRequest.Headers["keyMatchStyle"]; ok {
+			t.Errorf("keyMatchStyle read as a header name: %v", e.HttpRequest.Headers)
+		}
+		// re-sending the retrieved expectation must be accepted
+		if _, err := client.Upsert(e); err != nil {
+			t.Errorf("re-sending the retrieved expectation: %v", err)
+		}
+	}
+	if !found {
+		t.Error("the /kms expectation was not retrieved")
+	}
+
+	mustReset(t, client)
+}
+
+func assertVerificationError(t *testing.T, what string, err error, wantText string) {
+	t.Helper()
+	verr, ok := err.(*mockserver.VerificationError)
+	if !ok {
+		t.Errorf("%s: want *VerificationError, got %T: %v", what, err, err)
+		return
+	}
+	if wantText != "" && !strings.Contains(verr.Message, wantText) {
+		t.Errorf("%s: message %q does not contain %q", what, verr.Message, wantText)
 	}
 }
