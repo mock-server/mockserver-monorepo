@@ -1,0 +1,9 @@
+{
+  "httpRequest": {
+    "path": "/clscb2"
+  },
+  "httpResponseClassCallback": {
+    "callbackClass": "org.mockserver.examples.ResponseCallback",
+    "primary": false
+  }
+}

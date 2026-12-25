@@ -1,0 +1,14 @@
+{
+  "httpRequest": {
+    "not": true,
+    "binaryData": "AAECAw==",
+    "socketAddress": {
+      "host": "binary.example.com",
+      "port": 9000,
+      "scheme": "HTTP"
+    }
+  },
+  "binaryResponse": {
+    "binaryData": "BAUGBw=="
+  }
+}

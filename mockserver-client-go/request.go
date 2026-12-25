@@ -57,6 +57,21 @@ type HttpRequest struct {
 	// address or CIDR range, IPv4 or IPv6 (e.g. "10.0.0.0/8"); prefix with "!"
 	// to match any other address. It is the TCP peer, not X-Forwarded-For.
 	ClientIP string `json:"clientIp,omitempty"`
+	// ClientCertificate matches the mTLS certificate the client presented.
+	ClientCertificate *ClientCertificateMatcher `json:"clientCertificate,omitempty"`
+
+	// ClientCertificateChain, LocalAddress, RemoteAddress and OriginalBody are
+	// set by the server on a recorded request: the certificate chain the client
+	// presented, the local and remote socket addresses, and the raw body.
+	ClientCertificateChain []X509Certificate `json:"clientCertificateChain,omitempty"`
+	LocalAddress           string            `json:"localAddress,omitempty"`
+	RemoteAddress          string            `json:"remoteAddress,omitempty"`
+	OriginalBody           []byte            `json:"originalBody,omitempty"`
+
+	// --- Binary request definition (RequestDefinition: BinaryRequestDefinition) ---
+	// When set, this expectation matches a raw binary (non-HTTP) message equal
+	// to BinaryData; SocketAddress and Not still apply.
+	BinaryData []byte `json:"binaryData,omitempty"`
 
 	// --- DNS request definition (RequestDefinition: DnsRequestDefinition) ---
 	// When set, this expectation matches a DNS query rather than an HTTP
@@ -119,6 +134,23 @@ const (
 
 // keyMatchStyleKey is the reserved entry name inside a keyToMultiValue object.
 const keyMatchStyleKey = "keyMatchStyle"
+
+// ClientCertificateMatcher matches fields of the client's mTLS certificate.
+// Each is a string (regex, "!" negates) or a {"schema": {...}} matcher.
+type ClientCertificateMatcher struct {
+	Subject           interface{} `json:"subject,omitempty"`
+	Issuer            interface{} `json:"issuer,omitempty"`
+	FingerprintSha256 interface{} `json:"fingerprintSha256,omitempty"`
+}
+
+// X509Certificate describes one certificate of a recorded request's client
+// certificate chain.
+type X509Certificate struct {
+	IssuerDistinguishedName  string `json:"issuerDistinguishedName,omitempty"`
+	SubjectDistinguishedName string `json:"subjectDistinguishedName,omitempty"`
+	SerialNumber             string `json:"serialNumber,omitempty"`
+	SignatureAlgorithmName   string `json:"signatureAlgorithmName,omitempty"`
+}
 
 // SocketAddress represents a socket address constraint.
 type SocketAddress struct {

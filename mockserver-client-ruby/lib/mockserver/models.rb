@@ -1073,10 +1073,16 @@ module MockServer
     # *_key_match_style is SUB_SET (the server's default: one value of a key
     # must match) or MATCHING_KEY (every value must); a Hash with a
     # 'keyMatchStyle' key sets it too.
+    # not_request negates the whole matcher (wire key +not+); binary_data (base64)
+    # makes it a raw binary request matcher, discriminated like dns_name;
+    # client_certificate is the mTLS certificate matcher. client_certificate_chain,
+    # local_address, remote_address and original_body are set on recorded requests.
     attr_accessor :method, :path, :body, :secure, :protocol, :keep_alive, :respond_before_body,
                   :socket_address, :jwt, :dns_name, :dns_type, :dns_class,
                   :headers_key_match_style, :query_string_parameters_key_match_style,
-                  :path_parameters_key_match_style, :client_ip
+                  :path_parameters_key_match_style, :client_ip, :not_request, :binary_data,
+                  :client_certificate, :client_certificate_chain, :local_address, :remote_address,
+                  :original_body
     attr_reader :query_string_parameters, :headers, :cookies, :path_parameters
 
     def initialize(method: nil, path: nil, query_string_parameters: nil, headers: nil,
@@ -1084,7 +1090,9 @@ module MockServer
                    respond_before_body: nil, path_parameters: nil, socket_address: nil,
                    jwt: nil, dns_name: nil, dns_type: nil, dns_class: nil,
                    headers_key_match_style: nil, query_string_parameters_key_match_style: nil,
-                   path_parameters_key_match_style: nil, client_ip: nil)
+                   path_parameters_key_match_style: nil, client_ip: nil, not_request: nil,
+                   binary_data: nil, client_certificate: nil, client_certificate_chain: nil,
+                   local_address: nil, remote_address: nil, original_body: nil)
       @method = method
       @path = path
       self.query_string_parameters = query_string_parameters
@@ -1102,6 +1110,13 @@ module MockServer
       @dns_type = dns_type
       @dns_class = dns_class
       @client_ip = client_ip
+      @not_request = not_request
+      @binary_data = binary_data
+      @client_certificate = client_certificate
+      @client_certificate_chain = client_certificate_chain
+      @local_address = local_address
+      @remote_address = remote_address
+      @original_body = original_body
       @headers_key_match_style = headers_key_match_style if headers_key_match_style
       @query_string_parameters_key_match_style = query_string_parameters_key_match_style if query_string_parameters_key_match_style
       @path_parameters_key_match_style = path_parameters_key_match_style if path_parameters_key_match_style
@@ -1136,6 +1151,7 @@ module MockServer
                           MockServer.serialize_key_multi_values_object(@path_parameters)
                         end
       MockServer.strip_none({
+        'not'                   => @not_request,
         'method'                => @method,
         'path'                  => @path,
         'queryStringParameters' => MockServer.serialize_key_multi_values(@query_string_parameters,
@@ -1153,7 +1169,13 @@ module MockServer
         'jwt'                   => @jwt&.to_h,
         'dnsName'               => @dns_name,
         'dnsType'               => @dns_type,
-        'dnsClass'              => @dns_class
+        'dnsClass'              => @dns_class,
+        'binaryData'            => @binary_data,
+        'clientCertificate'     => @client_certificate,
+        'clientCertificateChain' => @client_certificate_chain,
+        'localAddress'          => @local_address,
+        'remoteAddress'         => @remote_address,
+        'originalBody'          => @original_body
       })
     end
 
@@ -1178,6 +1200,13 @@ module MockServer
         dns_name:                data['dnsName'],
         dns_type:                data['dnsType'],
         dns_class:               data['dnsClass'],
+        not_request:             data['not'],
+        binary_data:             data['binaryData'],
+        client_certificate:      data['clientCertificate'],
+        client_certificate_chain: data['clientCertificateChain'],
+        local_address:           data['localAddress'],
+        remote_address:          data['remoteAddress'],
+        original_body:           data['originalBody'],
         headers_key_match_style: MockServer.key_match_style(data['headers']),
         query_string_parameters_key_match_style: MockServer.key_match_style(data['queryStringParameters']),
         path_parameters_key_match_style: MockServer.key_match_style(data['pathParameters'])

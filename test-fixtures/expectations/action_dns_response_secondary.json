@@ -1,5 +1,6 @@
 {
   "httpRequest": {
+    "not": true,
     "dnsName": "secondary.example.com",
     "dnsType": "A",
     "dnsClass": "IN"

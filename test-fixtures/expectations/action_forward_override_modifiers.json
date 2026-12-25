@@ -1,0 +1,133 @@
+{
+  "httpRequest": {
+    "path": "/ovrmod/.*"
+  },
+  "httpOverrideForwardedRequest": {
+    "requestOverride": {
+      "path": "/other",
+      "headers": {
+        "Host": [
+          "target.host.com"
+        ]
+      }
+    },
+    "requestModifier": {
+      "path": {
+        "regex": "^/ovrmod/(.*)$",
+        "substitution": "/other/$1"
+      },
+      "queryStringParameters": {
+        "add": {
+          "added": [
+            "1"
+          ]
+        },
+        "replace": {
+          "replaced": [
+            "2"
+          ]
+        },
+        "remove": [
+          "removed"
+        ]
+      },
+      "headers": {
+        "add": {
+          "X-Req-Added": [
+            "a"
+          ]
+        },
+        "replace": {
+          "X-Req-Replaced": [
+            "r"
+          ]
+        },
+        "remove": [
+          "X-Req-Removed"
+        ]
+      },
+      "cookies": {
+        "add": {
+          "reqAdded": "c"
+        },
+        "replace": {
+          "reqReplaced": "d"
+        },
+        "remove": [
+          "reqRemoved"
+        ]
+      }
+    },
+    "responseOverride": {
+      "statusCode": 200,
+      "body": "overridden"
+    },
+    "responseModifier": {
+      "headers": {
+        "add": {
+          "X-Ovr-Added": [
+            "a"
+          ]
+        },
+        "replace": {
+          "X-Ovr-Replaced": [
+            "r"
+          ]
+        },
+        "remove": [
+          "X-Ovr-Removed"
+        ]
+      },
+      "cookies": {
+        "add": {
+          "ovrAdded": "c"
+        },
+        "replace": {
+          "ovrReplaced": "d"
+        },
+        "remove": [
+          "ovrRemoved"
+        ]
+      },
+      "condition": {
+        "statusCode": 200,
+        "statusCodeRange": "2xx",
+        "responseHasHeader": "Content-Type",
+        "requestHasHeader": "X-Debug"
+      },
+      "modifiers": [
+        {
+          "condition": {
+            "statusCode": 404
+          },
+          "headers": {
+            "add": {
+              "X-Ovr-Missing": [
+                "yes"
+              ]
+            }
+          }
+        }
+      ],
+      "jsonPatch": [
+        {
+          "op": "add",
+          "path": "/added",
+          "value": true
+        }
+      ],
+      "jsonMergePatch": {
+        "merged": 1
+      }
+    },
+    "responseTemplate": {
+      "templateType": "MUSTACHE",
+      "template": "{\"statusCode\": 200, \"body\": \"{{response.body}}\"}"
+    },
+    "delay": {
+      "timeUnit": "MILLISECONDS",
+      "value": 5
+    },
+    "primary": false
+  }
+}

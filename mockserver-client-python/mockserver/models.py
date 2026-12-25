@@ -1362,6 +1362,15 @@ class HttpRequest:
     # (e.g. "10.0.0.0/8"); prefix with "!" to match any other address. This is the
     # TCP peer address, not X-Forwarded-For.
     client_ip: str | None = None
+    # mTLS client-certificate matcher: {"subject", "issuer", "fingerprintSha256"},
+    # each a string or {"schema": {...}}.
+    client_certificate: dict | None = None
+    # Set by the server on a recorded request: the certificate chain the client
+    # presented, the local and remote socket addresses, and the raw body as base64.
+    client_certificate_chain: list[dict] | None = None
+    local_address: str | None = None
+    remote_address: str | None = None
+    original_body: str | None = None
 
     # headers, query_string_parameters, path_parameters and cookies also accept
     # a dict ({name: [values]} or {name: value}; cookies {name: value}) or a
@@ -1416,6 +1425,11 @@ class HttpRequest:
             "jwt": self.jwt.to_dict() if self.jwt else None,
             "protocol": self.protocol,
             "clientIp": self.client_ip,
+            "clientCertificate": self.client_certificate,
+            "clientCertificateChain": self.client_certificate_chain,
+            "localAddress": self.local_address,
+            "remoteAddress": self.remote_address,
+            "originalBody": self.original_body,
         })
 
     @classmethod
@@ -1438,6 +1452,11 @@ class HttpRequest:
             not_request=data.get("not"),
             protocol=data.get("protocol"),
             client_ip=data.get("clientIp"),
+            client_certificate=data.get("clientCertificate"),
+            client_certificate_chain=data.get("clientCertificateChain"),
+            local_address=data.get("localAddress"),
+            remote_address=data.get("remoteAddress"),
+            original_body=data.get("originalBody"),
             headers_key_match_style=_key_match_style(data.get("headers")),
             query_string_parameters_key_match_style=_key_match_style(data.get("queryStringParameters")),
             path_parameters_key_match_style=_key_match_style(data.get("pathParameters")),
@@ -1576,9 +1595,12 @@ class DnsRequestDefinition:
     dns_name: str | None = None
     dns_type: str | None = None
     dns_class: str | None = None
+    # Negates the matcher (wire key "not"), as HttpRequest.not_request does.
+    not_request: bool | None = None
 
     def to_dict(self) -> dict:
         return _strip_none({
+            "not": self.not_request,
             "dnsName": self.dns_name,
             "dnsType": self.dns_type,
             "dnsClass": self.dns_class,
@@ -1592,11 +1614,42 @@ class DnsRequestDefinition:
             dns_name=data.get("dnsName"),
             dns_type=data.get("dnsType"),
             dns_class=data.get("dnsClass"),
+            not_request=data.get("not"),
         )
 
     @staticmethod
     def dns_request(dns_name: str, dns_type: str | None = None, dns_class: str | None = None) -> DnsRequestDefinition:
         return DnsRequestDefinition(dns_name=dns_name, dns_type=dns_type, dns_class=dns_class)
+
+
+@dataclass
+class BinaryRequestDefinition:
+    """A raw binary (non-HTTP) request matcher — an alternative to :class:`HttpRequest`
+    as the ``http_request`` of an expectation (paired with a ``binary_response``).
+    MockServer recognises it by the presence of ``binaryData`` (base64).
+    """
+
+    binary_data: str | None = None
+    socket_address: SocketAddress | None = None
+    # Negates the matcher (wire key "not"), as HttpRequest.not_request does.
+    not_request: bool | None = None
+
+    def to_dict(self) -> dict:
+        return _strip_none({
+            "not": self.not_request,
+            "binaryData": self.binary_data,
+            "socketAddress": self.socket_address.to_dict() if self.socket_address else None,
+        })
+
+    @classmethod
+    def from_dict(cls, data: dict) -> BinaryRequestDefinition:
+        if data is None:
+            return None
+        return cls(
+            binary_data=data.get("binaryData"),
+            socket_address=SocketAddress.from_dict(data.get("socketAddress")),
+            not_request=data.get("not"),
+        )
 
 
 @dataclass
@@ -1709,13 +1762,16 @@ def _deserialize_request_definition(data: Any) -> Any | None:
     type. A dict carrying ``dnsName`` is a :class:`DnsRequestDefinition`, one
     carrying ``anyOf`` an :class:`AnyOfRequestDefinition`, one carrying ``if`` a
     :class:`ConditionalRequestDefinition`, one carrying ``specUrlOrPayload`` an
-    :class:`OpenAPIDefinition`; anything else is an
+    :class:`OpenAPIDefinition`, one carrying ``binaryData`` a
+    :class:`BinaryRequestDefinition`; anything else is an
     :class:`HttpRequest`.
     """
     if data is None:
         return None
     if isinstance(data, dict) and "dnsName" in data:
         return DnsRequestDefinition.from_dict(data)
+    if isinstance(data, dict) and "binaryData" in data:
+        return BinaryRequestDefinition.from_dict(data)
     if isinstance(data, dict) and "anyOf" in data:
         return AnyOfRequestDefinition.from_dict(data)
     if isinstance(data, dict) and "if" in data:
@@ -1728,7 +1784,7 @@ def _deserialize_request_definition(data: Any) -> Any | None:
 def _deserialize_recorded_request(data: Any) -> Any | None:
     """Deserialize one element of a recorded-requests retrieve. A DNS query is a
     :class:`DnsRequestDefinition` and an HTTP request an :class:`HttpRequest`; a
-    binary message (``binaryData``) has no model here, so its dict is returned as is.
+    binary message (``binaryData``) is returned as its dict, as it always has been.
     """
     if isinstance(data, dict) and "binaryData" in data:
         return data
@@ -3431,7 +3487,8 @@ class Expectation:
     id: str | None = None
     priority: int | None = None
     percentage: int | None = None
-    http_request: HttpRequest | DnsRequestDefinition | ConditionalRequestDefinition | AnyOfRequestDefinition | None = None
+    http_request: (HttpRequest | DnsRequestDefinition | ConditionalRequestDefinition | AnyOfRequestDefinition
+                   | OpenAPIDefinition | BinaryRequestDefinition | None) = None
     http_response: HttpResponse | None = None
     http_response_template: HttpTemplate | None = None
     http_response_class_callback: HttpClassCallback | None = None

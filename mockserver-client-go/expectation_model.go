@@ -277,9 +277,24 @@ type RequestModifier struct {
 	Cookies               *CookiesModifier         `json:"cookies,omitempty"`
 }
 
-// ResponseModifier declaratively rewrites a response's headers and cookies — the
-// responseModifier of HttpOverrideForwardedRequest and HttpTemplate.
+// ResponseModifier declaratively rewrites a response — the responseModifier of
+// HttpOverrideForwardedRequest and HttpTemplate. Condition gates it; Modifiers
+// is an ordered chain, each applied to the previous one's output; JsonPatch
+// (RFC 6902) and JsonMergePatch (RFC 7386) rewrite a JSON response body.
 type ResponseModifier struct {
-	Headers *HeadersModifier `json:"headers,omitempty"`
-	Cookies *CookiesModifier `json:"cookies,omitempty"`
+	Headers        *HeadersModifier           `json:"headers,omitempty"`
+	Cookies        *CookiesModifier           `json:"cookies,omitempty"`
+	Condition      *ResponseModifierCondition `json:"condition,omitempty"`
+	Modifiers      []*ResponseModifier        `json:"modifiers,omitempty"`
+	JsonPatch      []interface{}              `json:"jsonPatch,omitempty"`
+	JsonMergePatch map[string]interface{}     `json:"jsonMergePatch,omitempty"`
+}
+
+// ResponseModifierCondition applies a ResponseModifier only when every set
+// field holds. StatusCodeRange is a class such as "2xx" or "5xx".
+type ResponseModifierCondition struct {
+	StatusCode        int    `json:"statusCode,omitempty"`
+	StatusCodeRange   string `json:"statusCodeRange,omitempty"`
+	ResponseHasHeader string `json:"responseHasHeader,omitempty"`
+	RequestHasHeader  string `json:"requestHasHeader,omitempty"`
 }

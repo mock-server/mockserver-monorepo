@@ -6,7 +6,10 @@
 //   1. every top-level key in the server Expectation JSON schema (expectation.json),
 //   2. every ACTION_FAMILY_KEYS member (the mutually-exclusive action/response slot),
 //   3. every StandardActionType (composer action kind) — via its JSON key,
-//   4. every BodyMatcherType (composer body matcher) — via its server body `type`.
+//   4. every BodyMatcherType (composer body matcher) — via its server body `type`,
+//   5. every property (and inline nested child) of each action's schema, keyed by action key,
+//   6. every property of every request-definition variant, and the keyToMultiValue object form,
+//   7. every property of the delay schema, wherever a delay appears.
 //
 // So when a new server feature / action / body matcher lands, this test fails in CI until a
 // fixture covers it — which in turn makes the per-language fidelity tests exercise it. The
@@ -37,29 +40,34 @@ const schemaModules = import.meta.glob(
   { eager: true, import: 'default' },
 ) as Record<string, { properties: Record<string, unknown> }>;
 
+interface Schema {
+  properties?: Record<string, unknown>;
+  required?: string[];
+  anyOf?: unknown[];
+  oneOf?: unknown[];
+  definitions?: Record<string, unknown>;
+}
+type SchemaWithProperties = Schema & { properties: Record<string, unknown> };
+
 // Every schema file, so the gate can reach BELOW the top level. The original gate compared only
 // depth-0 keys, which is why nested fields (templateType, primary, graphqlSubscriptionFilter) were
 // expressible by zero clients while known-gaps.json read clean — no fixture ever probed them.
-//
-// Globbed wholesale and then filtered by ACTION_FAMILY_KEYS rather than named in a brace list: a
-// hand-maintained list of schemas sitting next to the check that reads it is the exact shape of
-// blind spot this gate exists to remove — it would silently stop covering any action added later.
 const allSchemaModules = import.meta.glob(
   '../../../mockserver/mockserver-core/src/main/resources/org/mockserver/model/schema/*.json',
   { eager: true, import: 'default' },
-) as Record<string, { properties?: Record<string, unknown> }>;
+) as Record<string, Schema>;
 
 const schemaNameOf = (path: string) => path.split('/').pop()!.replace('.json', '');
 
-const actionSchemaModules = Object.fromEntries(
-  Object.entries(allSchemaModules).filter(
-    ([path, schema]) =>
-      ACTION_FAMILY_KEYS.includes(schemaNameOf(path)) &&
-      // a handful of action-family keys are expectation-level constructs (httpResponses,
-      // responseMode, responseWeights, switchAfter) with no schema file of their own
-      schema && typeof schema.properties === 'object',
-  ),
-) as Record<string, { properties: Record<string, unknown> }>;
+const schemasByName: Record<string, Schema> = Object.fromEntries(
+  Object.entries(allSchemaModules).map(([path, s]) => [schemaNameOf(path), s]),
+);
+
+/** The definition name a `{"$ref": "#/definitions/<name>"}` spec points at, if any. */
+const refName = (spec: unknown): string | undefined => {
+  const ref = (spec as { $ref?: unknown } | undefined)?.$ref;
+  return typeof ref === 'string' && ref.startsWith('#/definitions/') ? ref.slice('#/definitions/'.length) : undefined;
+};
 
 const fixtures = Object.entries(fixtureModules)
   .filter(([p]) => !p.endsWith(MANIFEST))
@@ -67,6 +75,24 @@ const fixtures = Object.entries(fixtureModules)
   .map(([p, json]) => ({ name: p.split('/').pop()!, json }));
 
 const schema = Object.values(schemaModules)[0]!;
+
+// Action-family keys whose value is not one object of an action schema: httpResponses is an array
+// of httpResponse (its items are the httpResponse model, gated under that key) and the other three
+// are scalars.
+const ACTION_KEYS_WITHOUT_OWN_SCHEMA = ['httpResponses', 'responseMode', 'responseWeights', 'switchAfter'];
+
+// Each action key paired with the schema expectation.json $refs for it. The key, not the schema file
+// name, is the unit checked: httpResponseTemplate and httpForwardTemplate share httpTemplate.json, and
+// a gate keyed by file name skipped every action whose key differs from its file name.
+// A schema that is a oneOf of object forms (httpOverrideForwardedRequest: requestOverride/... or the
+// legacy httpRequest/httpResponse) contributes the union of its forms' properties.
+const actionSchemas: [string, SchemaWithProperties][] = ACTION_FAMILY_KEYS.flatMap((actionKey) => {
+  const actionSchema = schemasByName[refName(schema.properties[actionKey]) ?? ''];
+  if (actionSchema?.properties) return [[actionKey, actionSchema as SchemaWithProperties]];
+  const forms = (actionSchema?.oneOf ?? []) as Schema[];
+  if (forms.length === 0 || !forms.every((form) => form.properties)) return [];
+  return [[actionKey, { properties: Object.assign({}, ...forms.map((form) => form.properties)) }]];
+});
 
 /** Every top-level key that appears across all fixtures. */
 function topLevelKeys(): Set<string> {
@@ -142,6 +168,100 @@ function instancesFor(actionKey: string): Record<string, unknown>[] {
   return out;
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * `label.property` for every property of `s` that no instance sets, and `label.property.child` for
+ * every child of an inline nested object property that no instance sets.
+ */
+function propertyGaps(label: string, s: SchemaWithProperties, instances: Record<string, unknown>[]): string[] {
+  const gaps: string[] = [];
+  for (const [property, spec] of Object.entries(s.properties)) {
+    if (!instances.some((instance) => property in instance)) gaps.push(`${label}.${property}`);
+    const nested = (spec as Schema).properties;
+    if (!nested) continue;
+    for (const child of Object.keys(nested)) {
+      if (!instances.some((instance) => isPlainObject(instance[property]) && child in instance[property])) {
+        gaps.push(`${label}.${property}.${child}`);
+      }
+    }
+  }
+  return gaps;
+}
+
+// The request-definition variants an expectation's httpRequest may be (httpRequest, openAPIDefinition,
+// conditionalRequestDefinition, …), read from the schema the expectation $refs.
+const requestDefinitionSchema = schemasByName[refName(schema.properties['httpRequest']) ?? ''];
+const requestVariants: [string, SchemaWithProperties][] = (requestDefinitionSchema?.anyOf ?? []).map((spec) => {
+  const name = refName(spec) ?? '';
+  return [name, schemasByName[name] as SchemaWithProperties];
+});
+
+/** The variant an instance is: the one whose required keys it all has; httpRequest requires none. */
+function requestVariantOf(instance: Record<string, unknown>): string {
+  const match = requestVariants.find(([, s]) => (s.required ?? []).length > 0 && s.required!.every((k) => k in instance));
+  return match ? match[0] : 'httpRequest';
+}
+
+/** The properties of a composite variant that hold further request definitions (anyOf; if/then/else). */
+function branchKeys(s: SchemaWithProperties): string[] {
+  const local = Object.keys(s.definitions ?? {});
+  return Object.entries(s.properties)
+    .filter(([, spec]) => [refName(spec), refName((spec as { items?: unknown }).items)].some((n) => n && local.includes(n)))
+    .map(([key]) => key);
+}
+
+/** Every request definition in the corpus (each fixture's httpRequest and its composite branches) with its variant. */
+function requestDefinitionInstances(): [string, Record<string, unknown>][] {
+  const out: [string, Record<string, unknown>][] = [];
+  const visit = (v: unknown): void => {
+    if (!isPlainObject(v)) return;
+    const variant = requestVariantOf(v);
+    out.push([variant, v]);
+    for (const key of branchKeys(schemasByName[variant] as SchemaWithProperties)) {
+      const branch = v[key];
+      (Array.isArray(branch) ? branch : [branch]).forEach(visit);
+    }
+  };
+  fixtures.forEach(({ json }) => visit(json['httpRequest']));
+  return out;
+}
+
+/** Every property name that some schema declares as a delay ($ref delay), at any depth. */
+function delayKeys(): Set<string> {
+  const keys = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      v.forEach(walk);
+    } else if (isPlainObject(v)) {
+      if (isPlainObject(v['properties'])) {
+        for (const [k, spec] of Object.entries(v['properties'])) if (refName(spec) === 'delay') keys.add(k);
+      }
+      Object.values(v).forEach(walk);
+    }
+  };
+  Object.values(schemasByName).forEach(walk);
+  return keys;
+}
+
+/** Every object found under a delay-typed key anywhere in the corpus. */
+function delayInstances(): Record<string, unknown>[] {
+  const keys = delayKeys();
+  const out: Record<string, unknown>[] = [];
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      v.forEach(walk);
+    } else if (isPlainObject(v)) {
+      for (const [k, val] of Object.entries(v)) {
+        if (keys.has(k) && isPlainObject(val)) out.push(val);
+        walk(val);
+      }
+    }
+  };
+  fixtures.forEach(({ json }) => walk(json));
+  return out;
+}
+
 describe('client fidelity fixtures — coverage gate', () => {
   it('has a non-trivial fixture set and excludes the gap manifest', () => {
     expect(fixtures.length).toBeGreaterThanOrEqual(40);
@@ -170,13 +290,29 @@ describe('client fidelity fixtures — coverage gate', () => {
     expect(missing, `StandardActionType kinds not exercised: ${missing.join(', ')}`).toEqual([]);
   });
 
+  // The depth gates below only see action keys in actionSchemas, so prove nothing fell out of it:
+  // every action key resolves to a schema, every key said to have none really has none, and every
+  // action expectation.json accepts is an ACTION_FAMILY_KEYS member.
+  it('maps every action key to the schema the Expectation schema gives it', () => {
+    const mapped = actionSchemas.map(([k]) => k);
+    const unmapped = ACTION_FAMILY_KEYS.filter((k) => !mapped.includes(k) && !ACTION_KEYS_WITHOUT_OWN_SCHEMA.includes(k));
+    expect(unmapped, `action keys with no resolvable schema: ${unmapped.join(', ')}`).toEqual([]);
+
+    const withSchema = ACTION_KEYS_WITHOUT_OWN_SCHEMA.filter((k) => !ACTION_FAMILY_KEYS.includes(k) || refName(schema.properties[k]));
+    expect(withSchema, `listed as having no schema, but not an action key or $ref-typed: ${withSchema.join(', ')}`).toEqual([]);
+
+    const accepted = ((schema as Schema).anyOf ?? []).flatMap((alt) => (alt as Schema).required ?? []);
+    // steps is the alternative to a single action, not an action slot
+    const notActionFamily = accepted.filter((k) => k !== 'steps' && !ACTION_FAMILY_KEYS.includes(k));
+    expect(notActionFamily, `actions the Expectation schema accepts that ACTION_FAMILY_KEYS omits: ${notActionFamily.join(', ')}`).toEqual([]);
+  });
+
   // Depth-1 gate: for each action schema, every property it declares must appear as a key
   // somewhere under the matching action key in some fixture. Catches the class of gap where a
   // field exists server-side, no fixture sets it, so no client is ever forced to express it.
   it('exercises every property of every action schema, not just the top-level key', () => {
     const gaps: string[] = [];
-    for (const [path, actionSchema] of Object.entries(actionSchemaModules)) {
-      const actionKey = schemaNameOf(path);
+    for (const [actionKey, actionSchema] of actionSchemas) {
       const seen = new Set<string>();
       for (const { json } of fixtures) {
         const action = json[actionKey];
@@ -211,8 +347,7 @@ describe('client fidelity fixtures — coverage gate', () => {
   // with this gate. Widening it later is a ratchet, not a flag flip.
   it('exercises every child property of every inline nested action object', () => {
     const gaps: string[] = [];
-    for (const [path, actionSchema] of Object.entries(actionSchemaModules)) {
-      const actionKey = schemaNameOf(path);
+    for (const [actionKey, actionSchema] of actionSchemas) {
       const instances = instancesFor(actionKey);
       if (instances.length === 0) continue;
       for (const [property, spec] of Object.entries(actionSchema.properties)) {
@@ -244,8 +379,7 @@ describe('client fidelity fixtures — coverage gate', () => {
   // in the tree is a worthwhile but much larger fixture-authoring job (see report).
   it('exercises both true and false for every action-level boolean', () => {
     const oneSided: string[] = [];
-    for (const [path, actionSchema] of Object.entries(actionSchemaModules)) {
-      const actionKey = schemaNameOf(path);
+    for (const [actionKey, actionSchema] of actionSchemas) {
       const booleanProps = Object.entries(actionSchema.properties)
         .filter(([, spec]) => (spec as { type?: string }).type === 'boolean')
         .map(([name]) => name);
@@ -266,6 +400,56 @@ describe('client fidelity fixtures — coverage gate', () => {
       oneSided,
       `action-level booleans exercised with only one value — a truthiness bug in the unexercised direction would be invisible: ${oneSided.join(', ')}`,
     ).toEqual([]);
+  });
+
+  // The request matcher is shared by every action, so the action gates never reach it. Each
+  // request-definition variant must have a fixture, and every property and inline nested child
+  // it declares must be set by some instance of it (top-level or inside an anyOf / if-then-else).
+  it('exercises every property of every request-definition variant', () => {
+    expect(requestVariants.length, 'requestDefinition.json variants not found').toBeGreaterThan(1);
+    const fallbacks = requestVariants.filter(([, s]) => (s.required ?? []).length === 0).map(([n]) => n);
+    expect(fallbacks, 'exactly httpRequest may have no required keys, or variants cannot be told apart').toEqual(['httpRequest']);
+
+    const instances = requestDefinitionInstances();
+    const gaps = requestVariants.flatMap(([variant, s]) => {
+      const ofVariant = instances.filter(([v]) => v === variant).map(([, instance]) => instance);
+      return ofVariant.length === 0 ? [`${variant} (no fixture)`] : propertyGaps(variant, s, ofVariant);
+    });
+    expect(gaps, `request-definition properties not exercised by any fixture: ${gaps.join(', ')}`).toEqual([]);
+  });
+
+  // headers / queryStringParameters / pathParameters accept an object form whose declared
+  // properties (keyMatchStyle) are settings, not names; a client typing the map as name -> values
+  // fails to decode them, so each such field must carry them in some fixture.
+  it('exercises the object-form settings of every keyToMultiValue request field', () => {
+    const objectForm = (schemasByName['keyToMultiValue']?.oneOf ?? []).find(
+      (form) => (form as { type?: string }).type === 'object',
+    ) as Schema | undefined;
+    const settings = Object.keys(objectForm?.properties ?? {});
+    expect(settings.length, 'keyToMultiValue.json object form has no declared properties').toBeGreaterThan(0);
+
+    const httpRequestSchema = schemasByName['httpRequest'] as SchemaWithProperties;
+    const fields = Object.entries(httpRequestSchema.properties)
+      .filter(([, spec]) => refName(spec) === 'keyToMultiValue')
+      .map(([name]) => name);
+    expect(fields.length, 'httpRequest.json has no keyToMultiValue fields').toBeGreaterThan(0);
+
+    const requests = requestDefinitionInstances().filter(([v]) => v === 'httpRequest').map(([, r]) => r);
+    const gaps = fields.flatMap((field) =>
+      settings
+        .filter((setting) => !requests.some((r) => isPlainObject(r[field]) && setting in r[field]))
+        .map((setting) => `httpRequest.${field}.${setting}`),
+    );
+    expect(gaps, `keyToMultiValue object-form settings not exercised by any fixture: ${gaps.join(', ')}`).toEqual([]);
+  });
+
+  // delay.json is reused under many keys (delay, chunkDelay, closeSocketDelay, latency, timeout, …),
+  // read from the schemas. Taken over every such instance, every delay property and every child of
+  // its inline nested objects (distribution) must be set somewhere.
+  it('exercises every property of the delay schema', () => {
+    expect([...delayKeys()], 'no schema property $refs delay').toContain('delay');
+    const gaps = propertyGaps('delay', schemasByName['delay'] as SchemaWithProperties, delayInstances());
+    expect(gaps, `delay properties not exercised by any fixture: ${gaps.join(', ')}`).toEqual([]);
   });
 
   it('exercises every BodyMatcherType (via its server body type)', () => {

@@ -1,0 +1,20 @@
+{
+  "httpRequest": {
+    "path": "/recorded",
+    "respondBeforeBody": true,
+    "originalBody": "eyJyYXciOnRydWV9",
+    "localAddress": "127.0.0.1:1080",
+    "remoteAddress": "10.0.0.7:53124",
+    "clientCertificateChain": [
+      {
+        "issuerDistinguishedName": "CN=Example CA",
+        "subjectDistinguishedName": "CN=client.example.com",
+        "serialNumber": "1234567890",
+        "signatureAlgorithmName": "SHA256withRSA"
+      }
+    ]
+  },
+  "httpResponse": {
+    "body": "recorded"
+  }
+}

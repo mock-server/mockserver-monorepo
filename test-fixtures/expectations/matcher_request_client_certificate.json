@@ -1,0 +1,14 @@
+{
+  "httpRequest": {
+    "not": true,
+    "path": "/mtls",
+    "clientCertificate": {
+      "subject": "CN=client.example.com, O=Example",
+      "issuer": "CN=Example CA",
+      "fingerprintSha256": "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89"
+    }
+  },
+  "httpResponse": {
+    "statusCode": 403
+  }
+}

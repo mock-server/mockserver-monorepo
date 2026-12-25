@@ -1,0 +1,10 @@
+{
+  "httpRequest": {
+    "path": "/objcb2"
+  },
+  "httpResponseObjectCallback": {
+    "clientId": "client-xyz-2",
+    "responseCallback": false,
+    "primary": false
+  }
+}

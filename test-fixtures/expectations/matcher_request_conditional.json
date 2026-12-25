@@ -1,0 +1,17 @@
+{
+  "httpRequest": {
+    "not": true,
+    "if": {
+      "path": "/cond/.*"
+    },
+    "then": {
+      "method": "GET"
+    },
+    "else": {
+      "method": "POST"
+    }
+  },
+  "httpResponse": {
+    "body": "conditional"
+  }
+}

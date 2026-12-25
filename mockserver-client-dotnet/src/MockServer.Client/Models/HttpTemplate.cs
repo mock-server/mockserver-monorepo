@@ -31,6 +31,14 @@ public sealed class HttpTemplate
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, JsonElement>? Parameters { get; set; }
 
+    [JsonPropertyName("responseOverride")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HttpResponse? ResponseOverride { get; set; }
+
+    [JsonPropertyName("responseModifier")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HttpResponseModifier? ResponseModifier { get; set; }
+
     /// <summary>Optional delay applied before the templated action runs.</summary>
     [JsonPropertyName("delay")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -1,0 +1,81 @@
+{
+  "httpRequest": {
+    "path": "/tmplfile"
+  },
+  "httpResponseTemplate": {
+    "templateType": "VELOCITY",
+    "templateFile": "templates/response.vm",
+    "responseOverride": {
+      "statusCode": 202,
+      "body": "from the override"
+    },
+    "responseModifier": {
+      "headers": {
+        "add": {
+          "X-Tmpl-Added": [
+            "a"
+          ]
+        },
+        "replace": {
+          "X-Tmpl-Replaced": [
+            "r"
+          ]
+        },
+        "remove": [
+          "X-Tmpl-Removed"
+        ]
+      },
+      "cookies": {
+        "add": {
+          "tmplAdded": "c"
+        },
+        "replace": {
+          "tmplReplaced": "d"
+        },
+        "remove": [
+          "tmplRemoved"
+        ]
+      },
+      "condition": {
+        "statusCode": 200,
+        "statusCodeRange": "2xx",
+        "responseHasHeader": "Content-Type",
+        "requestHasHeader": "X-Debug"
+      },
+      "modifiers": [
+        {
+          "condition": {
+            "statusCode": 404
+          },
+          "headers": {
+            "add": {
+              "X-Tmpl-Missing": [
+                "yes"
+              ]
+            }
+          }
+        }
+      ],
+      "jsonPatch": [
+        {
+          "op": "add",
+          "path": "/added",
+          "value": true
+        }
+      ],
+      "jsonMergePatch": {
+        "merged": 1
+      }
+    },
+    "delay": {
+      "timeUnit": "MILLISECONDS",
+      "value": 10,
+      "distribution": {
+        "type": "UNIFORM",
+        "min": 5,
+        "max": 15
+      }
+    },
+    "primary": true
+  }
+}

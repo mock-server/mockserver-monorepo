@@ -1,0 +1,10 @@
+{
+  "httpRequest": {
+    "path": "/fwdobj2"
+  },
+  "httpForwardObjectCallback": {
+    "clientId": "client-123-2",
+    "responseCallback": false,
+    "primary": false
+  }
+}

@@ -4,6 +4,11 @@
   },
   "httpForwardObjectCallback": {
     "clientId": "client-123",
-    "responseCallback": true
+    "responseCallback": true,
+    "delay": {
+      "timeUnit": "SECONDS",
+      "value": 1
+    },
+    "primary": true
   }
 }

@@ -42,7 +42,7 @@
  * This file is compiled (not executed) — it is listed in tsconfig.json `include`.
  */
 
-import { DateTimeMatcher, Expectation, JsonPathBodyMatcher, XPathBodyMatcher } from '../mockServer';
+import { DateTimeMatcher, Expectation, HttpResponseModifier, JsonPathBodyMatcher, XPathBodyMatcher } from '../mockServer';
 
 /* ================================================================== *
  * SECTION 1 — POSITIVE COVERAGE (must compile clean)
@@ -116,12 +116,21 @@ export const responseTemplateMustacheLiteral: Expectation = {
 
 export const responseClassCallbackLiteral: Expectation = {
     httpRequest: { path: '/clscb' },
-    httpResponseClassCallback: { callbackClass: 'org.mockserver.examples.ResponseCallback' }
+    httpResponseClassCallback: {
+        callbackClass: 'org.mockserver.examples.ResponseCallback',
+        delay: { timeUnit: 'MILLISECONDS', value: 30, distribution: { type: 'GAUSSIAN', mean: 30, stdDev: 5 } },
+        primary: true
+    }
 };
 
 export const responseObjectCallbackLiteral: Expectation = {
     httpRequest: { path: '/objcb' },
-    httpResponseObjectCallback: { clientId: 'client-xyz', responseCallback: true }
+    httpResponseObjectCallback: {
+        clientId: 'client-xyz',
+        responseCallback: true,
+        delay: { timeUnit: 'MILLISECONDS', value: 5, template: "$!request.headers['X-Delay-Millis'][0]", templateType: 'VELOCITY' },
+        primary: true
+    }
 };
 
 /* Forward actions (present in the type). */
@@ -137,12 +146,12 @@ export const forwardTemplateLiteral: Expectation = {
 
 export const forwardClassCallbackLiteral: Expectation = {
     httpRequest: { path: '/fwdcb' },
-    httpForwardClassCallback: { callbackClass: 'org.mockserver.examples.ForwardCallback', delay: { timeUnit: 'MILLISECONDS', value: 1 } }
+    httpForwardClassCallback: { callbackClass: 'org.mockserver.examples.ForwardCallback', delay: { timeUnit: 'MILLISECONDS', value: 1 }, primary: true }
 };
 
 export const forwardObjectCallbackLiteral: Expectation = {
     httpRequest: { path: '/fwdobj' },
-    httpForwardObjectCallback: { clientId: 'client-123', responseCallback: true }
+    httpForwardObjectCallback: { clientId: 'client-123', responseCallback: true, delay: { timeUnit: 'SECONDS', value: 1 }, primary: true }
 };
 
 export const forwardOverrideLiteral: Expectation = {
@@ -606,6 +615,152 @@ export const llmCompletionGenerateLiteral: Expectation = {
                 seed: 42
             }
         }
+    }
+};
+
+/* A response modifier setting every field, as the template and override fixtures do. */
+const fullResponseModifier = (prefix: string): HttpResponseModifier => ({
+    headers: { add: { [`X-${prefix}-Added`]: ['a'] }, replace: { [`X-${prefix}-Replaced`]: ['r'] }, remove: [`X-${prefix}-Removed`] },
+    cookies: { add: { added: 'c' }, replace: { replaced: 'd' }, remove: ['removed'] },
+    condition: { statusCode: 200, statusCodeRange: '2xx', responseHasHeader: 'Content-Type', requestHasHeader: 'X-Debug' },
+    modifiers: [{ condition: { statusCode: 404 }, headers: { add: { [`X-${prefix}-Missing`]: ['yes'] } } }],
+    jsonPatch: [{ op: 'add', path: '/added', value: true }],
+    jsonMergePatch: { merged: 1 }
+});
+
+/* action_response_template_file.json */
+export const responseTemplateFileLiteral: Expectation = {
+    httpRequest: { path: '/tmplfile' },
+    httpResponseTemplate: {
+        templateType: 'VELOCITY',
+        templateFile: 'templates/response.vm',
+        responseOverride: { statusCode: 202, body: 'from the override' },
+        responseModifier: fullResponseModifier('Tmpl'),
+        delay: { timeUnit: 'MILLISECONDS', value: 10, distribution: { type: 'UNIFORM', min: 5, max: 15 } },
+        primary: true
+    }
+};
+
+/* action_forward_template_file.json */
+export const forwardTemplateFileLiteral: Expectation = {
+    httpRequest: { path: '/fwdtmplfile' },
+    httpForwardTemplate: {
+        templateType: 'JAVASCRIPT',
+        templateFile: 'templates/forward.js',
+        parameters: { target: 'localhost:1081', retries: 2 },
+        responseOverride: { statusCode: 203 },
+        responseModifier: fullResponseModifier('Fwd'),
+        delay: { timeUnit: 'MILLISECONDS', value: 20, distribution: { type: 'LOG_NORMAL', median: 20, p99: 200 } },
+        primary: false
+    }
+};
+
+/* action_forward_override_modifiers.json */
+export const forwardOverrideModifiersLiteral: Expectation = {
+    httpRequest: { path: '/ovrmod/.*' },
+    httpOverrideForwardedRequest: {
+        requestOverride: { path: '/other', headers: { Host: ['target.host.com'] } },
+        requestModifier: {
+            path: { regex: '^/ovrmod/(.*)$', substitution: '/other/$1' },
+            queryStringParameters: { add: { added: ['1'] }, replace: { replaced: ['2'] }, remove: ['removed'] },
+            headers: { add: { 'X-Req-Added': ['a'] }, replace: { 'X-Req-Replaced': ['r'] }, remove: ['X-Req-Removed'] },
+            cookies: { add: { reqAdded: 'c' }, replace: { reqReplaced: 'd' }, remove: ['reqRemoved'] }
+        },
+        responseOverride: { statusCode: 200, body: 'overridden' },
+        responseModifier: fullResponseModifier('Ovr'),
+        responseTemplate: { templateType: 'MUSTACHE', template: '{"statusCode": 200, "body": "{{response.body}}"}' },
+        delay: { timeUnit: 'MILLISECONDS', value: 5 },
+        primary: false
+    }
+};
+
+/* action_{response,forward}_{class,object}_callback_secondary.json */
+export const responseClassCallbackSecondaryLiteral: Expectation = {
+    httpRequest: { path: '/clscb2' },
+    httpResponseClassCallback: { callbackClass: 'org.mockserver.examples.ResponseCallback', primary: false }
+};
+
+export const forwardClassCallbackSecondaryLiteral: Expectation = {
+    httpRequest: { path: '/fwdcb2' },
+    httpForwardClassCallback: { callbackClass: 'org.mockserver.examples.ForwardCallback', primary: false }
+};
+
+export const responseObjectCallbackSecondaryLiteral: Expectation = {
+    httpRequest: { path: '/objcb2' },
+    httpResponseObjectCallback: { clientId: 'client-xyz-2', responseCallback: false, primary: false }
+};
+
+export const forwardObjectCallbackSecondaryLiteral: Expectation = {
+    httpRequest: { path: '/fwdobj2' },
+    httpForwardObjectCallback: { clientId: 'client-123-2', responseCallback: false, primary: false }
+};
+
+/* matcher_request_client_certificate.json */
+export const matcherRequestClientCertificateLiteral: Expectation = {
+    httpRequest: {
+        not: true,
+        path: '/mtls',
+        clientCertificate: {
+            subject: 'CN=client.example.com, O=Example',
+            issuer: 'CN=Example CA',
+            fingerprintSha256: 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89'
+        }
+    },
+    httpResponse: { statusCode: 403 }
+};
+
+/* matcher_request_recorded_fields.json */
+export const matcherRequestRecordedFieldsLiteral: Expectation = {
+    httpRequest: {
+        path: '/recorded',
+        respondBeforeBody: true,
+        originalBody: 'eyJyYXciOnRydWV9',
+        localAddress: '127.0.0.1:1080',
+        remoteAddress: '10.0.0.7:53124',
+        clientCertificateChain: [{
+            issuerDistinguishedName: 'CN=Example CA',
+            subjectDistinguishedName: 'CN=client.example.com',
+            serialNumber: '1234567890',
+            signatureAlgorithmName: 'SHA256withRSA'
+        }]
+    },
+    httpResponse: { body: 'recorded' }
+};
+
+/* matcher_request_openapi.json */
+export const matcherRequestOpenApiLiteral: Expectation = {
+    httpRequest: {
+        not: true,
+        specUrlOrPayload: {
+            openapi: '3.0.0',
+            info: { title: 'pets', version: '1' },
+            paths: { '/pets': { get: { operationId: 'listPets', responses: { '200': { description: 'ok' } } } } }
+        },
+        operationId: 'listPets',
+        contextPathPrefix: '/v1'
+    },
+    httpResponse: { statusCode: 404 }
+};
+
+/* matcher_request_binary_data.json */
+export const matcherRequestBinaryDataLiteral: Expectation = {
+    httpRequest: { not: true, binaryData: 'AAECAw==', socketAddress: { host: 'binary.example.com', port: 9000, scheme: 'HTTP' } },
+    binaryResponse: { binaryData: 'BAUGBw==' }
+};
+
+/* matcher_request_conditional.json */
+export const matcherRequestConditionalLiteral: Expectation = {
+    httpRequest: { not: true, if: { path: '/cond/.*' }, then: { method: 'GET' }, else: { method: 'POST' } },
+    httpResponse: { body: 'conditional' }
+};
+
+/* action_dns_response_secondary.json */
+export const dnsResponseSecondaryLiteral: Expectation = {
+    httpRequest: { not: true, dnsName: 'secondary.example.com', dnsType: 'A', dnsClass: 'IN' },
+    dnsResponse: {
+        responseCode: 'NOERROR',
+        answerRecords: [{ name: 'secondary.example.com', type: 'A', dnsClass: 'IN', ttl: 60, value: '93.184.216.36' }],
+        primary: false
     }
 };
 

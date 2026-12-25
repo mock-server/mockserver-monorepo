@@ -1,0 +1,29 @@
+{
+  "httpRequest": {
+    "not": true,
+    "specUrlOrPayload": {
+      "openapi": "3.0.0",
+      "info": {
+        "title": "pets",
+        "version": "1"
+      },
+      "paths": {
+        "/pets": {
+          "get": {
+            "operationId": "listPets",
+            "responses": {
+              "200": {
+                "description": "ok"
+              }
+            }
+          }
+        }
+      }
+    },
+    "operationId": "listPets",
+    "contextPathPrefix": "/v1"
+  },
+  "httpResponse": {
+    "statusCode": 404
+  }
+}

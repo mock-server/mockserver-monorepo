@@ -3,6 +3,16 @@
     "path": "/clscb"
   },
   "httpResponseClassCallback": {
-    "callbackClass": "org.mockserver.examples.ResponseCallback"
+    "callbackClass": "org.mockserver.examples.ResponseCallback",
+    "delay": {
+      "timeUnit": "MILLISECONDS",
+      "value": 30,
+      "distribution": {
+        "type": "GAUSSIAN",
+        "mean": 30,
+        "stdDev": 5
+      }
+    },
+    "primary": true
   }
 }

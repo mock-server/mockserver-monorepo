@@ -48,11 +48,24 @@ class HttpRequest implements \JsonSerializable
     private string|array|null $specUrlOrPayload = null;
     private ?string $operationId = null;
     private ?string $contextPathPrefix = null;
-    private ?HttpRequest $ifRequest = null;
-    private ?HttpRequest $thenRequest = null;
-    private ?HttpRequest $elseRequest = null;
+    private ?HttpRequest $if = null;
+    private ?HttpRequest $then = null;
+    private ?HttpRequest $else = null;
     /** @var list<HttpRequest|array<string, mixed>>|null branches; a decoded JSON branch is written as is */
     private ?array $anyOf = null;
+    private ?bool $respondBeforeBody = null;
+    /** base64 raw binary (non-HTTP) message to match */
+    private ?string $binaryData = null;
+    /** @var array<string, mixed>|null mTLS client-certificate matcher: subject, issuer, fingerprintSha256 */
+    private ?array $clientCertificate = null;
+    /** @var list<array<string, string>>|null set by the server on a recorded request */
+    private ?array $clientCertificateChain = null;
+    /** set by the server on a recorded request */
+    private ?string $localAddress = null;
+    /** set by the server on a recorded request */
+    private ?string $remoteAddress = null;
+    /** set by the server on a recorded request: the raw body, base64 */
+    private ?string $originalBody = null;
     /**
      * Fields read by {@see HttpRequest::fromArray()} that this class does not
      * model, written back unchanged by {@see HttpRequest::toArray()}.
@@ -91,9 +104,9 @@ class HttpRequest implements \JsonSerializable
         ?HttpRequest $elseRequest = null,
     ): self {
         $request = new self();
-        $request->ifRequest = $ifRequest;
-        $request->thenRequest = $thenRequest;
-        $request->elseRequest = $elseRequest;
+        $request->if = $ifRequest;
+        $request->then = $thenRequest;
+        $request->else = $elseRequest;
         return $request;
     }
 
@@ -465,7 +478,7 @@ class HttpRequest implements \JsonSerializable
      */
     public function ifRequest(HttpRequest $ifRequest): self
     {
-        $this->ifRequest = $ifRequest;
+        $this->if = $ifRequest;
         return $this;
     }
 
@@ -474,7 +487,7 @@ class HttpRequest implements \JsonSerializable
      */
     public function thenRequest(HttpRequest $thenRequest): self
     {
-        $this->thenRequest = $thenRequest;
+        $this->then = $thenRequest;
         return $this;
     }
 
@@ -483,7 +496,7 @@ class HttpRequest implements \JsonSerializable
      */
     public function elseRequest(HttpRequest $elseRequest): self
     {
-        $this->elseRequest = $elseRequest;
+        $this->else = $elseRequest;
         return $this;
     }
 
@@ -570,17 +583,17 @@ class HttpRequest implements \JsonSerializable
 
     public function getIfRequest(): ?HttpRequest
     {
-        return $this->ifRequest;
+        return $this->if;
     }
 
     public function getThenRequest(): ?HttpRequest
     {
-        return $this->thenRequest;
+        return $this->then;
     }
 
     public function getElseRequest(): ?HttpRequest
     {
-        return $this->elseRequest;
+        return $this->else;
     }
 
     /**
@@ -588,7 +601,7 @@ class HttpRequest implements \JsonSerializable
      */
     public function isConditional(): bool
     {
-        return $this->ifRequest !== null;
+        return $this->if !== null;
     }
 
     /**
@@ -667,6 +680,10 @@ class HttpRequest implements \JsonSerializable
             case 'clientIp':
             case 'operationId':
             case 'contextPathPrefix':
+            case 'binaryData':
+            case 'localAddress':
+            case 'remoteAddress':
+            case 'originalBody':
                 if (!is_string($value)) {
                     return false;
                 }
@@ -675,6 +692,7 @@ class HttpRequest implements \JsonSerializable
             case 'keepAlive':
             case 'secure':
             case 'not':
+            case 'respondBeforeBody':
                 if (!is_bool($value)) {
                     return false;
                 }
@@ -692,6 +710,8 @@ class HttpRequest implements \JsonSerializable
                 return true;
             case 'socketAddress':
             case 'jwt':
+            case 'clientCertificate':
+            case 'clientCertificateChain':
                 if (!is_array($value)) {
                     return false;
                 }
@@ -710,7 +730,7 @@ class HttpRequest implements \JsonSerializable
                 if (!is_array($value)) {
                     return false;
                 }
-                $this->{$key . 'Request'} = self::fromArray($value);
+                $this->{$key} = self::fromArray($value);
                 return true;
             case 'anyOf':
                 if (!is_array($value) || !array_is_list($value)) {
@@ -840,20 +860,25 @@ class HttpRequest implements \JsonSerializable
         if ($this->contextPathPrefix !== null) {
             $data['contextPathPrefix'] = $this->contextPathPrefix;
         }
-        if ($this->ifRequest !== null) {
-            $data['if'] = $this->ifRequest->toArray() ?: new \stdClass();
+        if ($this->if !== null) {
+            $data['if'] = $this->if->toArray() ?: new \stdClass();
         }
-        if ($this->thenRequest !== null) {
-            $data['then'] = $this->thenRequest->toArray() ?: new \stdClass();
+        if ($this->then !== null) {
+            $data['then'] = $this->then->toArray() ?: new \stdClass();
         }
-        if ($this->elseRequest !== null) {
-            $data['else'] = $this->elseRequest->toArray() ?: new \stdClass();
+        if ($this->else !== null) {
+            $data['else'] = $this->else->toArray() ?: new \stdClass();
         }
         if ($this->anyOf !== null) {
             $data['anyOf'] = array_map(
                 static fn (mixed $branch): mixed => $branch instanceof HttpRequest ? ($branch->toArray() ?: new \stdClass()) : $branch,
                 $this->anyOf,
             );
+        }
+        foreach (['respondBeforeBody', 'binaryData', 'clientCertificate', 'clientCertificateChain', 'localAddress', 'remoteAddress', 'originalBody'] as $key) {
+            if ($this->{$key} !== null) {
+                $data[$key] = $this->{$key};
+            }
         }
         foreach ($this->additionalFields as $key => $value) {
             if (!array_key_exists($key, $data)) {

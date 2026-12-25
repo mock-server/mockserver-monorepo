@@ -14,7 +14,7 @@ is dropped **silently**. This harness turns every such silent drop into a visibl
 
 ```
 test-fixtures/expectations/
-  *.json               66 single-Expectation fixtures, each validated 2xx by PUT /mockserver/expectation (except action_dns_response.json: its NS authority record is not in the dnsRecord type enum)
+  *.json               78 single-Expectation fixtures, each validated 2xx by PUT /mockserver/expectation (except action_dns_response.json: its NS authority record is not in the dnsRecord type enum)
   known-gaps.json      language -> [dropped/mutated JSON paths] ledger (the model-completion backlog)
 ```
 
@@ -43,26 +43,35 @@ as a scalar so a client that reads it as a name shows a diff) → assert every d
 `known-gaps.json` for that language. A **ratchet** also fails the test if a listed gap no longer matches any
 diff (i.e. the model was fixed) — forcing the stale entry to be removed.
 
-## Fixture inventory (66)
+## Fixture inventory (78)
 
 - Body matchers: STRING(+subString), JSON(+matchType STRICT), JSON_SCHEMA, JSON_PATH, XML, XML_SCHEMA, XPATH,
   REGEX(+not/optional), PARAMETERS, BINARY, GRAPHQL, WASM, ALL_OF; JSON_PATH and XPATH with a `dateTime`
   comparison on the selected value; plus JWT request matcher and pathParameters.
+- Request matchers: every request-definition variant — HTTP (+`not`, mTLS `clientCertificate`, and the fields a
+  recorded request carries: `respondBeforeBody`, `originalBody`, `localAddress`, `remoteAddress`,
+  `clientCertificateChain`), OpenAPI (+`not`+`contextPathPrefix`, inline spec object), binary (`binaryData`),
+  DNS (+`not`), conditional (`if`/`then`/`else`) and `anyOf`.
 - Matcher values: the nottable object form (literal `!`/`?` values) and the date-time matcher object form
   (`before` / `after` / `equalToDateTime` with every option, beside a plain value that only looks like one);
   `keyMatchStyle` (MATCHING_KEY and SUB_SET) inside the object form of headers, query and path parameters.
 - Actions: static response (delay+connectionOptions incl. chunkSize/chunkDelay/closeSocketDelay+cookies+trailers+reasonPhrase), FILE response body
-  (+templateType+templatedFilePath), forward, override (+primary),
-  forward with fallback, forward validate, forward template (+delay+primary), forward class/object callback,
-  response template (JS; MUSTACHE+delay+primary+parameters), response class/object callback, error, websocket, sse, binary (+upstream), dns, grpc stream, grpc bidi, llm
+  (+templateType+templatedFilePath), forward, override (legacy httpRequest/httpResponse+primary; and
+  requestOverride+requestModifier+responseOverride+responseModifier+responseTemplate), forward with fallback, forward
+  validate, forward template (+delay+primary; templateFile+parameters+responseOverride+responseModifier), forward
+  class/object callback (+delay, primary true and false), response template (JS; MUSTACHE+delay+primary+parameters;
+  templateFile+responseOverride+responseModifier), response class/object callback (+delay, primary true and false), error, websocket, sse, binary (+upstream), dns, grpc stream, grpc bidi, llm
   (completion+conversationPredicates+normalization+streamingPhysics; completion.generate; embedding+rerank+moderation+contentFilter+chaos).
+- Delays: fixed, `template`+`templateType`, and each `distribution` (UNIFORM, LOG_NORMAL, GAUSSIAN).
 - Response sequences: httpResponses with responseMode SEQUENTIAL / WEIGHTED(+responseWeights) / SWITCH(+switchAfter) / RANDOM.
 - Top-level: chaos, rateLimit, percentage, beforeActions, afterActions, capture, namespace, metadata (`top_metadata.json`: nested values, a null, and `!`/`?`/`%`/`+`/space characters), steps, scenario
   bindings + crossProtocolScenarios, explicit priority / times / timeToLive (+endDate, the absolute expiry the server returns).
 
 Every fixture is a single Expectation object and is validated against a live MockServer (201 on PUT). Adding a
 new server feature should add a fixture; the meta-test fails CI until every action type, body-matcher type and
-top-level Expectation key is exercised.
+top-level Expectation key is exercised, together with every property of each action's schema (matched by action
+key, so `httpResponseTemplate` and `httpForwardTemplate` are both checked against `httpTemplate.json`), of each
+request-definition variant, of the `keyToMultiValue` object form and of `delay.json`.
 
 `ExpectationFixtureCorpusRoundTripTest` (mockserver-core) puts every fixture through the schema validator and
 `ExpectationSerializer`, as `PUT /mockserver/expectation` then `retrieve` does, and requires the re-serialised JSON to

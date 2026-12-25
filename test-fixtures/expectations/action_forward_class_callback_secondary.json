@@ -1,0 +1,9 @@
+{
+  "httpRequest": {
+    "path": "/fwdcb2"
+  },
+  "httpForwardClassCallback": {
+    "callbackClass": "org.mockserver.examples.ForwardCallback",
+    "primary": false
+  }
+}

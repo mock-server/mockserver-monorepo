@@ -173,6 +173,8 @@ export interface AnyOfRequestDefinition {
 export type Protocol = "HTTP_1_1" | "HTTP_2" | "HTTP_3";
 
 export interface HttpRequest {
+  /** negate the whole matcher */
+  not?: boolean;
   secure?: boolean;
   keepAlive?: boolean;
   respondBeforeBody?: boolean;
@@ -196,6 +198,33 @@ export interface HttpRequest {
 
   /** JSON Web Token (JWT) request matcher */
   jwt?: Jwt;
+
+  /** mTLS client-certificate matcher */
+  clientCertificate?: ClientCertificate;
+
+  /** set by the server on a recorded request: the certificate chain the client presented */
+  clientCertificateChain?: X509Certificate[];
+  /** set by the server on a recorded request: the local socket address */
+  localAddress?: string;
+  /** set by the server on a recorded request: the client's socket address */
+  remoteAddress?: string;
+  /** set by the server on a recorded request: the raw body, base64 */
+  originalBody?: string;
+}
+
+/** Matches fields of the certificate the client presented over mTLS. */
+export interface ClientCertificate {
+  subject?: StringOrJsonSchema;
+  issuer?: StringOrJsonSchema;
+  fingerprintSha256?: StringOrJsonSchema;
+}
+
+/** One certificate of a recorded request's client certificate chain. */
+export interface X509Certificate {
+  issuerDistinguishedName?: string;
+  subjectDistinguishedName?: string;
+  serialNumber?: string;
+  signatureAlgorithmName?: string;
 }
 
 /**
@@ -215,8 +244,13 @@ export interface Jwt {
 }
 
 export interface OpenAPIDefinition {
-  specUrlOrPayload?: string;
+  /** negate the whole matcher */
+  not?: boolean;
+  /** the spec as a URL, file or classpath reference, an inline JSON/YAML string, or an inline spec object */
+  specUrlOrPayload?: string | Record<string, any>;
   operationId?: string;
+  /** a path prefix, such as "/v1", the spec's paths are served under */
+  contextPathPrefix?: string;
 }
 
 export interface HttpResponse {
@@ -246,6 +280,8 @@ export interface HttpTemplate {
   templateFile?: string;
   /** values the template reads as parameters, such as parameters.greeting, so one template can be reused with different values */
   parameters?: Record<string, any>;
+  responseOverride?: HttpResponse;
+  responseModifier?: HttpResponseModifier;
 }
 
 export interface HttpForward {
@@ -374,6 +410,8 @@ export type HttpOverrideForwardedRequest =
       };
       responseOverride?: HttpResponse;
       responseModifier?: HttpResponseModifier;
+      /** a template that produces the response returned to the caller */
+      responseTemplate?: HttpTemplate;
     }
   | { delay?: Delay; primary?: boolean; httpRequest?: HttpRequest; httpResponse?: HttpResponse };
 
@@ -652,6 +690,9 @@ export interface Delay {
   timeUnit?: string;
   value?: number;
   distribution?: DelayDistribution;
+  /** rendered against the request to give the delay in milliseconds; value/timeUnit apply when it is not a number */
+  template?: string;
+  templateType?: "VELOCITY" | "MUSTACHE";
 }
 
 export interface SseEvent {

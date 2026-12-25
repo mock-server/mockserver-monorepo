@@ -1,0 +1,84 @@
+{
+  "httpRequest": {
+    "path": "/fwdtmplfile"
+  },
+  "httpForwardTemplate": {
+    "templateType": "JAVASCRIPT",
+    "templateFile": "templates/forward.js",
+    "parameters": {
+      "target": "localhost:1081",
+      "retries": 2
+    },
+    "responseOverride": {
+      "statusCode": 203
+    },
+    "responseModifier": {
+      "headers": {
+        "add": {
+          "X-Fwd-Added": [
+            "a"
+          ]
+        },
+        "replace": {
+          "X-Fwd-Replaced": [
+            "r"
+          ]
+        },
+        "remove": [
+          "X-Fwd-Removed"
+        ]
+      },
+      "cookies": {
+        "add": {
+          "fwdAdded": "c"
+        },
+        "replace": {
+          "fwdReplaced": "d"
+        },
+        "remove": [
+          "fwdRemoved"
+        ]
+      },
+      "condition": {
+        "statusCode": 200,
+        "statusCodeRange": "2xx",
+        "responseHasHeader": "Content-Type",
+        "requestHasHeader": "X-Debug"
+      },
+      "modifiers": [
+        {
+          "condition": {
+            "statusCode": 404
+          },
+          "headers": {
+            "add": {
+              "X-Fwd-Missing": [
+                "yes"
+              ]
+            }
+          }
+        }
+      ],
+      "jsonPatch": [
+        {
+          "op": "add",
+          "path": "/added",
+          "value": true
+        }
+      ],
+      "jsonMergePatch": {
+        "merged": 1
+      }
+    },
+    "delay": {
+      "timeUnit": "MILLISECONDS",
+      "value": 20,
+      "distribution": {
+        "type": "LOG_NORMAL",
+        "median": 20,
+        "p99": 200
+      }
+    },
+    "primary": false
+  }
+}

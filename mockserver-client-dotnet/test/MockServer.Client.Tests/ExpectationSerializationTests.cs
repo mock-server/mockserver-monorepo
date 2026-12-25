@@ -363,4 +363,30 @@ public class ExpectationSerializationTests
         deserialized!.TemplatedFilePath.Should().BeTrue();
         JsonSerializer.Serialize(deserialized, JsonOptions).Should().Be(json);
     }
+
+    [Fact]
+    public void DelayDistribution_WithoutType_OmitsType()
+    {
+        var distribution = new DelayDistribution { Mean = 30, StdDev = 5 };
+
+        foreach (var options in new[] { JsonOptions, new JsonSerializerOptions() })
+        {
+            var json = JsonDocument.Parse(JsonSerializer.Serialize(distribution, options)).RootElement;
+            json.TryGetProperty("type", out _).Should().BeFalse();
+            json.GetProperty("mean").GetInt64().Should().Be(30);
+            json.GetProperty("stdDev").GetInt64().Should().Be(5);
+        }
+    }
+
+    [Fact]
+    public void DelayDistribution_WithType_WritesType()
+    {
+        var distribution = new DelayDistribution { Type = DelayDistributionType.GAUSSIAN, Mean = 30, StdDev = 5 };
+
+        var json = JsonDocument.Parse(JsonSerializer.Serialize(distribution, JsonOptions)).RootElement;
+
+        json.GetProperty("type").GetString().Should().Be("GAUSSIAN");
+        JsonSerializer.Deserialize<DelayDistribution>(json.GetRawText(), JsonOptions)!.Type
+            .Should().Be(DelayDistributionType.GAUSSIAN);
+    }
 }

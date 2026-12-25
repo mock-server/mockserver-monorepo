@@ -29,6 +29,28 @@ public sealed class HttpOverrideForwardedRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public HttpResponse? HttpResponse { get; set; }
 
+    /// <summary>
+    /// The request override under its current name, which the server writes on retrieve. The schema accepts
+    /// either this group (<see cref="RequestOverride"/>, <see cref="RequestModifier"/>, <see cref="ResponseOverride"/>,
+    /// <see cref="ResponseModifier"/>, <see cref="ResponseTemplate"/>) or the legacy <see cref="HttpRequest"/> and
+    /// <see cref="HttpResponse"/>, not both.
+    /// </summary>
+    [JsonPropertyName("requestOverride")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HttpRequest? RequestOverride { get; set; }
+
+    [JsonPropertyName("requestModifier")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HttpRequestModifier? RequestModifier { get; set; }
+
+    [JsonPropertyName("responseOverride")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HttpResponse? ResponseOverride { get; set; }
+
+    [JsonPropertyName("responseModifier")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HttpResponseModifier? ResponseModifier { get; set; }
+
     [JsonPropertyName("responseTemplate")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public HttpTemplate? ResponseTemplate { get; set; }

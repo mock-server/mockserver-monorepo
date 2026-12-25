@@ -44,6 +44,14 @@ public sealed class HttpRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DnsClass { get; set; }
 
+    /// <summary>
+    /// Base64 raw binary (non-HTTP) message to match. Setting it makes this a binary matcher (the server's
+    /// <c>binaryRequestDefinition</c>); use it with <see cref="SocketAddress"/> and <see cref="Not"/> only.
+    /// </summary>
+    [JsonPropertyName("binaryData")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BinaryData { get; set; }
+
     [JsonPropertyName("queryStringParameters")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, List<string>>? QueryStringParameters { get; set; }

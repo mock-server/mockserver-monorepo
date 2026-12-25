@@ -4,6 +4,13 @@
   },
   "httpResponseObjectCallback": {
     "clientId": "client-xyz",
-    "responseCallback": true
+    "responseCallback": true,
+    "delay": {
+      "timeUnit": "MILLISECONDS",
+      "value": 5,
+      "template": "$!request.headers['X-Delay-Millis'][0]",
+      "templateType": "VELOCITY"
+    },
+    "primary": true
   }
 }
