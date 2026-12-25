@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class TimeToLive extends ObjectWithReflectiveEqualsHashCodeToString {
 
-    private static final String[] EXCLUDED_FIELDS = {"endDate"};
+    private static final String[] EXCLUDED_FIELDS = {"endDate", "endDateFixed"};
     private static final TimeToLive TIME_TO_LIVE_UNLIMITED = new TimeToLive(null, null, true) {
         public boolean stillAlive() {
             return true;
@@ -24,6 +24,7 @@ public class TimeToLive extends ObjectWithReflectiveEqualsHashCodeToString {
     private final Long timeToLive;
     private final boolean unlimited;
     private long endDate;
+    private boolean endDateFixed;
 
     private TimeToLive(TimeUnit timeUnit, Long timeToLive, boolean unlimited) {
         this.timeUnit = timeUnit;
@@ -55,9 +56,33 @@ public class TimeToLive extends ObjectWithReflectiveEqualsHashCodeToString {
         return endDate;
     }
 
+    /**
+     * Sets the absolute expiry, in epoch milliseconds, which wins over the one computed from the duration.
+     */
     public TimeToLive setEndDate(long endDate) {
         this.endDate = endDate;
+        this.endDateFixed = true;
         return this;
+    }
+
+    /**
+     * Keeps the expiry computed from the duration as the absolute one. The server calls this as it stores an
+     * expectation, so the expectation's JSON carries {@code endDate} from then on; a model built in a client
+     * leaves it out, and the server computes the expiry when it receives the expectation.
+     */
+    public TimeToLive fixEndDate() {
+        if (!unlimited) {
+            this.endDateFixed = true;
+        }
+        return this;
+    }
+
+    /**
+     * @return true once the absolute expiry is set or fixed, so it is written with the expectation
+     */
+    @JsonIgnore
+    public boolean isEndDateFixed() {
+        return endDateFixed;
     }
 
     public boolean isUnlimited() {

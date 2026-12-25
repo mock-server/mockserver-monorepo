@@ -16,6 +16,7 @@ import org.mockserver.matchers.MatchDifference;
 import org.mockserver.matchers.MatcherBuilder;
 import org.mockserver.matchers.NotMatchedLogBudget;
 import org.mockserver.matchers.ParsedBodyCache;
+import org.mockserver.matchers.TimeToLive;
 import org.mockserver.metrics.Metrics;
 import org.mockserver.mock.drift.PercentileTracker;
 import org.mockserver.mock.listeners.MockServerMatcherNotifier;
@@ -510,6 +511,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                         }
                         // throws for a rejected expectation before the existing one is touched
                         PreparedUpsert upsert = prepareUpsert(httpRequestMatcher, expectation);
+                        fixEndDate(expectation, upsert.changes() ? null : httpRequestMatcher.getExpectation());
                         if (httpRequestMatcher.getExpectation() != null && httpRequestMatcher.getExpectation().getAction() != null) {
                             metrics.decrement(httpRequestMatcher.getExpectation().getAction().getType());
                         }
@@ -533,6 +535,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                         matcherCacheById.put(expectationId, httpRequestMatcher);
                         upsertedMatcher = httpRequestMatcher;
                     } else {
+                        fixEndDate(expectation, null);
                         upsertedMatcher = addPrioritisedExpectation(expectation, cause);
                         added = true;
                     }
@@ -703,9 +706,12 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                                     // propagate created time from previous entry to avoid re-ordering on update
                                     expectation.withCreated(existing.getExpectation().getCreated());
                                 }
-                                preparedUpserts.put(expectation.getId(), prepareUpsert(existing, expectation));
+                                PreparedUpsert upsert = prepareUpsert(existing, expectation);
+                                preparedUpserts.put(expectation.getId(), upsert);
+                                fixEndDate(expectation, upsert.changes() ? null : existing.getExpectation());
                             } else {
                                 preparedAdds.put(expectation.getId(), matcherBuilder.transformsToMatcher(expectation));
+                                fixEndDate(expectation, null);
                             }
                             applied.add(expectation);
                         } catch (RuntimeException rejected) {
@@ -965,6 +971,24 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             );
         }
         return httpRequestMatcher;
+    }
+
+    /**
+     * Fixes the expiry of an expectation as it is stored, so its JSON carries the absolute {@code endDate} and a
+     * re-sent copy keeps it. An upsert that changes nothing keeps the stored expiry, which the copy put in the state
+     * backend then carries too.
+     */
+    private static void fixEndDate(Expectation expectation, Expectation unchangedStored) {
+        TimeToLive timeToLive = expectation.getTimeToLive();
+        if (timeToLive == null || timeToLive.isUnlimited()) {
+            return;
+        }
+        TimeToLive storedTimeToLive = unchangedStored != null ? unchangedStored.getTimeToLive() : null;
+        if (!timeToLive.isEndDateFixed() && storedTimeToLive != null && !storedTimeToLive.isUnlimited()) {
+            timeToLive.setEndDate(storedTimeToLive.getEndDate());
+        } else {
+            timeToLive.fixEndDate();
+        }
     }
 
     /**

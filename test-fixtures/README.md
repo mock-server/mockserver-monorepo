@@ -58,7 +58,7 @@ diff (i.e. the model was fixed) — forcing the stale entry to be removed.
   (completion+conversationPredicates+normalization+streamingPhysics; completion.generate; embedding+rerank+moderation+contentFilter+chaos).
 - Response sequences: httpResponses with responseMode SEQUENTIAL / WEIGHTED(+responseWeights) / SWITCH(+switchAfter) / RANDOM.
 - Top-level: chaos, rateLimit, percentage, beforeActions, afterActions, capture, namespace, metadata (`top_metadata.json`: nested values, a null, and `!`/`?`/`%`/`+`/space characters), steps, scenario
-  bindings + crossProtocolScenarios, explicit priority / times / timeToLive.
+  bindings + crossProtocolScenarios, explicit priority / times / timeToLive (+endDate, the absolute expiry the server returns).
 
 Every fixture is a single Expectation object and is validated against a live MockServer (201 on PUT). Adding a
 new server feature should add a fixture; the meta-test fails CI until every action type, body-matcher type and

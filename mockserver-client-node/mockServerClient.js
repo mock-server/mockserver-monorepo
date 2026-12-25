@@ -2982,11 +2982,12 @@ var mockServerClient;
          *
          * @param serviceHost  the upstream host to break
          * @param chaos        the HttpChaosProfile to apply to that host
-         * @param ttlMillis    optional; if set, the chaos auto-reverts after this many ms
+         * @param ttlMillis    optional; if set, the chaos auto-reverts after this many ms (sent as given;
+         *                     the server rejects a value below 1)
          */
         var setServiceChaos = function (serviceHost, chaos, ttlMillis) {
             var body = {host: serviceHost, chaos: chaos};
-            if (ttlMillis && ttlMillis > 0) {
+            if (ttlMillis !== undefined && ttlMillis !== null) {
                 body.ttlMillis = ttlMillis;
             }
             return makeRequest(host, port, "/mockserver/serviceChaos", body);

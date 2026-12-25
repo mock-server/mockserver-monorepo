@@ -81,7 +81,7 @@ export const responseStaticLiteral: Expectation = {
         }
     },
     times: { remainingTimes: 5, unlimited: false },
-    timeToLive: { timeUnit: 'SECONDS', timeToLive: 3600, unlimited: false }
+    timeToLive: { timeUnit: 'SECONDS', timeToLive: 3600, endDate: 4102444800000, unlimited: false }
 };
 
 /* keyMatchStyle inside the object form of headers, query and path parameters. */

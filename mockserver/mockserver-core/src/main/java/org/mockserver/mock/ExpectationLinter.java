@@ -23,10 +23,12 @@ import org.mockserver.model.KeysToMultiValues;
 import org.mockserver.model.NottableMatcherString;
 import org.mockserver.model.NottableString;
 import org.mockserver.serialization.ExpectationSerializer;
+import org.mockserver.time.TimeService;
 import org.slf4j.event.Level;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -87,6 +89,7 @@ public final class ExpectationLinter {
         SHADOWED(Severity.WARNING),
         TIMES_ZERO(Severity.WARNING),
         TIME_TO_LIVE_ZERO(Severity.WARNING),
+        TIME_TO_LIVE_EXPIRED(Severity.WARNING),
         PERCENTAGE_ZERO(Severity.WARNING),
         UNREACHABLE_RESPONSES(Severity.WARNING),
         PATH_MISSING_LEADING_SLASH(Severity.WARNING),
@@ -405,8 +408,14 @@ public final class ExpectationLinter {
             addIssue(report, new Issue(Rule.TIMES_ZERO, "times", "never matches: times allows " + times.getRemainingTimes() + " matches; remove times for unlimited matches, or set remainingTimes to at least 1", subject, null));
         }
         TimeToLive timeToLive = expectation.getTimeToLive();
-        if (timeToLive != null && !timeToLive.isUnlimited() && timeToLive.getTimeToLive() != null && timeToLive.getTimeToLive() <= 0) {
-            addIssue(report, new Issue(Rule.TIME_TO_LIVE_ZERO, "timeToLive", "never matches: its time to live is " + timeToLive.getTimeToLive() + ", so it expires as it is created", subject, null));
+        if (timeToLive != null && !timeToLive.isUnlimited()) {
+            // an endDate still ahead wins over a zero duration
+            boolean endDateAhead = timeToLive.isEndDateFixed() && timeToLive.getEndDate() > TimeService.currentTimeMillis();
+            if (timeToLive.getTimeToLive() != null && timeToLive.getTimeToLive() <= 0 && !endDateAhead) {
+                addIssue(report, new Issue(Rule.TIME_TO_LIVE_ZERO, "timeToLive", "never matches: its time to live is " + timeToLive.getTimeToLive() + ", so it expires as it is created", subject, null));
+            } else if (timeToLive.isEndDateFixed() && !endDateAhead) {
+                addIssue(report, new Issue(Rule.TIME_TO_LIVE_EXPIRED, "timeToLive.endDate", "never matches: its endDate " + Instant.ofEpochMilli(timeToLive.getEndDate()) + " has passed; remove endDate to start a new expiry from when MockServer receives it", subject, null));
+            }
         }
         if (expectation.getPercentage() != null && expectation.getPercentage() <= 0) {
             addIssue(report, new Issue(Rule.PERCENTAGE_ZERO, "percentage", "never served: percentage is " + expectation.getPercentage() + ", so every matching request passes it over", subject, null));

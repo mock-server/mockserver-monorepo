@@ -206,6 +206,26 @@ public class HttpStateLintTest {
     }
 
     @Test
+    public void shouldFlagAnEndDateThatHasPassed() throws Exception {
+        Expectation expired = new Expectation(request().withPath("/expired"), Times.unlimited(), TimeToLive.exactly(TimeUnit.HOURS, 1L).setEndDate(System.currentTimeMillis() - 1000), 0).thenRespond(response());
+        Expectation ahead = new Expectation(request().withPath("/ahead"), Times.unlimited(), TimeToLive.exactly(TimeUnit.HOURS, 1L).setEndDate(System.currentTimeMillis() + 3_600_000), 0).thenRespond(response());
+
+        assertThat(issue(lint(expired), "TIME_TO_LIVE_EXPIRED").path("message").asText(), containsString("has passed"));
+        assertThat(rules(lint(ahead)), not(hasItem("TIME_TO_LIVE_EXPIRED")));
+        assertThat(rules(lint(new Expectation(request().withPath("/fresh"), Times.unlimited(), TimeToLive.exactly(TimeUnit.HOURS, 1L), 0).thenRespond(response()))), not(hasItem("TIME_TO_LIVE_EXPIRED")));
+    }
+
+    @Test
+    public void shouldNotFlagAZeroTimeToLiveWhoseEndDateIsAhead() throws Exception {
+        Expectation expectation = new Expectation(request().withPath("/zero-ahead"), Times.unlimited(), TimeToLive.exactly(TimeUnit.SECONDS, 0L).setEndDate(System.currentTimeMillis() + 3_600_000), 0).thenRespond(response());
+
+        List<String> rules = rules(lint(expectation));
+
+        assertThat(rules, not(hasItem("TIME_TO_LIVE_ZERO")));
+        assertThat(rules, not(hasItem("TIME_TO_LIVE_EXPIRED")));
+    }
+
+    @Test
     public void shouldFlagSequentialResponsesThatTimesNeverReaches() throws Exception {
         Expectation expectation = new Expectation(request().withPath("/sequence"), Times.exactly(2), TimeToLive.unlimited(), 0)
             .thenRespond(java.util.Arrays.asList(response().withBody("one"), response().withBody("two"), response().withBody("three")));

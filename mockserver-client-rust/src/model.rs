@@ -4281,6 +4281,12 @@ pub struct TimeToLive {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_to_live: Option<u64>,
 
+    /// Absolute expiry in epoch milliseconds, set by the server when it stores
+    /// the expectation. Send it back unchanged to keep the original expiry;
+    /// `None` starts a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_date: Option<i64>,
+
     #[serde(default)]
     pub unlimited: bool,
 }
@@ -4291,6 +4297,7 @@ impl TimeToLive {
         Self {
             time_unit: None,
             time_to_live: None,
+            end_date: None,
             unlimited: true,
         }
     }
@@ -4300,6 +4307,7 @@ impl TimeToLive {
         Self {
             time_unit: Some("SECONDS".to_string()),
             time_to_live: Some(seconds),
+            end_date: None,
             unlimited: false,
         }
     }
@@ -4309,6 +4317,7 @@ impl TimeToLive {
         Self {
             time_unit: Some("MILLISECONDS".to_string()),
             time_to_live: Some(millis),
+            end_date: None,
             unlimited: false,
         }
     }

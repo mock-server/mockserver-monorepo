@@ -74,8 +74,8 @@ public class ObjectMapperFactory {
 
     // Cache of ObjectMappers built with extra custom serializers, keyed by the serializer-set
     // signature (the sorted set of serializer concrete classes) plus the serialiseDefaultValues
-    // flag. The custom serializers in practice are a tiny, stable set (e.g. JsonNodeExampleSerializer,
-    // TimeToLiveDTOPersistenceSerializer), so without a cache every export rebuilt a full ObjectMapper
+    // flag. The custom serializers in practice are a tiny, stable set (e.g. JsonNodeExampleSerializer),
+    // so without a cache every export rebuilt a full ObjectMapper
     // — registering every (de)serializer module — on each call. An ObjectMapper is thread-safe once
     // configured and only read (serialised) afterwards, and the cache is a ConcurrentHashMap built via
     // computeIfAbsent, so reuse is thread-safe.

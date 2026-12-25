@@ -545,11 +545,14 @@ class TimeToLive:
     time_unit: str | None = None
     time_to_live: int | None = None
     unlimited: bool | None = None
+    # absolute expiry in epoch milliseconds, set by the server; sent back as retrieved
+    end_date: int | None = None
 
     def to_dict(self) -> dict:
         return _strip_none({
             "timeUnit": self.time_unit,
             "timeToLive": self.time_to_live,
+            "endDate": self.end_date,
             "unlimited": self.unlimited,
         })
 
@@ -561,6 +564,7 @@ class TimeToLive:
             time_unit=data.get("timeUnit"),
             time_to_live=data.get("timeToLive"),
             unlimited=data.get("unlimited"),
+            end_date=data.get("endDate"),
         )
 
 

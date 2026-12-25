@@ -20,7 +20,7 @@ public class TimeToLiveDTO extends ObjectWithReflectiveEqualsHashCodeToString im
     public TimeToLiveDTO(TimeToLive timeToLive) {
         this.timeUnit = timeToLive.getTimeUnit();
         this.timeToLive = timeToLive.getTimeToLive();
-        this.endDate = timeToLive.getEndDate();
+        this.endDate = timeToLive.isEndDateFixed() ? timeToLive.getEndDate() : null;
         this.unlimited = timeToLive.isUnlimited();
     }
 

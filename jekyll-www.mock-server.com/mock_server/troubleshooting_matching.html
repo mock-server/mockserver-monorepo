@@ -1056,6 +1056,7 @@ foreach ($explanation-&gt;skippedExpectations as $skipped) {
     <tbody>
     <tr><td><code>SHADOWED</code></td><td>An expectation evaluated earlier (higher priority, or the same priority and created earlier) matches every request this one matches and never runs out, so this one is never used. Give this one a higher priority, or make the other more specific.</td></tr>
     <tr><td><code>TIMES_ZERO</code>, <code>TIME_TO_LIVE_ZERO</code>, <code>PERCENTAGE_ZERO</code></td><td><code>times</code>, <code>timeToLive</code> or <code>percentage</code> is 0, so the expectation is never served</td></tr>
+    <tr><td><code>TIME_TO_LIVE_EXPIRED</code></td><td><code>timeToLive.endDate</code> has already passed, for example in a file saved from <code>retrieve</code> after the expiry, so the expectation is never served. Remove <code>endDate</code> to give it a new expiry</td></tr>
     <tr><td><code>UNREACHABLE_RESPONSES</code></td><td>A list of responses that <code>times</code> never reaches: with <code>times</code> of 2, the third response is never sent</td></tr>
     <tr><td><code>PATH_MISSING_LEADING_SLASH</code></td><td><code>users/1</code> instead of <code>/users/1</code></td></tr>
     <tr><td><code>PATH_INCLUDES_SCHEME_AND_HOST</code></td><td><code>https://api.example.com/users</code>: the path is matched without the scheme and host</td></tr>

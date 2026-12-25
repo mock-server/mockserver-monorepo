@@ -14,7 +14,6 @@ import org.mockserver.mock.listeners.MockServerMatcherNotifier.Cause;
 import org.mockserver.serialization.SerializationFailure;
 import org.mockserver.serialization.ExpectationSerializer;
 import org.mockserver.serialization.model.ExpectationDTO;
-import org.mockserver.serialization.serializers.response.TimeToLiveDTOPersistenceSerializer;
 import org.mockserver.state.Blob;
 import org.mockserver.state.BlobKeys;
 import org.mockserver.state.BlobStore;
@@ -90,7 +89,7 @@ public class ExpectationFileSystemPersistence implements MockServerMatcherListen
         if (configuration.persistExpectations()) {
             this.mockServerLogger = mockServerLogger;
             this.requestMatchers = requestMatchers;
-            this.objectWriter = createObjectMapper(true, false, new TimeToLiveDTOPersistenceSerializer());
+            this.objectWriter = createObjectMapper(true, false);
             this.filePath = Paths.get(configuration.persistedExpectationsPath());
             this.blobKey = BlobKeys.forPersistedFile(blobStore, filePath);
             this.blobStore = blobStore;

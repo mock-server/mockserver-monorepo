@@ -197,3 +197,27 @@ describe('client.startChaosExperiment', function () {
         assert.ok(rejected, 'expected startChaosExperiment to reject on error');
     });
 });
+
+// =========================================================================
+// setServiceChaos — ttlMillis is passed through whenever it is given; the server checks it
+// =========================================================================
+
+describe('setServiceChaos ttlMillis', function () {
+    var chaos = { errorStatus: 503, errorProbability: 1.0 };
+
+    [60000, 0, -5].forEach(function (ttlMillis) {
+        it('sends ttlMillis ' + ttlMillis + ' as given', async function () {
+            await clientWith(resolveStub('')).setServiceChaos('payments.svc', chaos, ttlMillis);
+
+            assert.equal(captured.length, 1);
+            assert.equal(captured[0].path, '/mockserver/serviceChaos');
+            assert.deepEqual(captured[0].body, { host: 'payments.svc', chaos: chaos, ttlMillis: ttlMillis });
+        });
+    });
+
+    it('leaves ttlMillis out when it is not given', async function () {
+        await clientWith(resolveStub('')).setServiceChaos('payments.svc', chaos);
+
+        assert.deepEqual(captured[0].body, { host: 'payments.svc', chaos: chaos });
+    });
+});

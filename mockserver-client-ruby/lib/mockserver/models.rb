@@ -501,18 +501,21 @@ module MockServer
   end
 
   class TimeToLive
-    attr_accessor :time_unit, :time_to_live, :unlimited
+    # end_date is the absolute expiry in epoch milliseconds, set by the server; sent back as retrieved
+    attr_accessor :time_unit, :time_to_live, :unlimited, :end_date
 
-    def initialize(time_unit: nil, time_to_live: nil, unlimited: nil)
+    def initialize(time_unit: nil, time_to_live: nil, unlimited: nil, end_date: nil)
       @time_unit = time_unit
       @time_to_live = time_to_live
       @unlimited = unlimited
+      @end_date = end_date
     end
 
     def to_h
       MockServer.strip_none({
         'timeUnit'   => @time_unit,
         'timeToLive' => @time_to_live,
+        'endDate'    => @end_date,
         'unlimited'  => @unlimited
       })
     end
@@ -523,7 +526,8 @@ module MockServer
       new(
         time_unit:    data['timeUnit'],
         time_to_live: data['timeToLive'],
-        unlimited:    data['unlimited']
+        unlimited:    data['unlimited'],
+        end_date:     data['endDate']
       )
     end
 

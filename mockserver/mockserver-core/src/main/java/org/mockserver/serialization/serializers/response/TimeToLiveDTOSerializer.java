@@ -23,6 +23,9 @@ public class TimeToLiveDTOSerializer extends StdSerializer<TimeToLiveDTO> {
         if (!timeToLive.isUnlimited()) {
             jgen.writeObjectField("timeUnit", timeToLive.getTimeUnit());
             jgen.writeNumberField("timeToLive", timeToLive.getTimeToLive());
+            if (timeToLive.getEndDate() != null) {
+                jgen.writeNumberField("endDate", timeToLive.getEndDate());
+            }
         } else {
             jgen.writeBooleanField("unlimited", timeToLive.isUnlimited());
         }

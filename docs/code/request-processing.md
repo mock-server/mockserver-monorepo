@@ -637,7 +637,8 @@ warnings only, one WARN per file"]
 | `INVALID_EXPECTATION` | ERROR | the entry fails schema validation, so `PUT /mockserver/expectation` would reject it (body and CLI only) |
 | `DUPLICATE_ID` | WARNING | a later entry with the same id is the one the store keeps (body, CLI and on load): `PUT /mockserver/expectation` upserts each entry in turn, and `RequestMatchers.update`, which loads each initialisation file, keeps the last entry for an id, as does a later file's load; the message says whether a later entry in the same file or a later file replaces it |
 | `SHADOWED` | WARNING | an expectation evaluated earlier always matches first |
-| `TIMES_ZERO`, `TIME_TO_LIVE_ZERO`, `PERCENTAGE_ZERO` | WARNING | the expectation can never be served |
+| `TIMES_ZERO`, `TIME_TO_LIVE_ZERO`, `PERCENTAGE_ZERO` | WARNING | the expectation can never be served (`TIME_TO_LIVE_ZERO` is not raised when a `timeToLive.endDate` still ahead wins over the zero duration) |
+| `TIME_TO_LIVE_EXPIRED` | WARNING | `timeToLive.endDate` is at or before now, for example in a file saved from `retrieve` after the expiry passed |
 | `UNREACHABLE_RESPONSES` | WARNING | `SEQUENTIAL` or `SWITCH` `httpResponses` that limited `times` never reach |
 | `PATH_MISSING_LEADING_SLASH`, `PATH_INCLUDES_SCHEME_AND_HOST`, `PATH_INCLUDES_QUERY_STRING`, `PATH_GLOB_WILDCARD`, `PATH_TEMPLATE_WITHOUT_PATH_PARAMETERS` | WARNING | the path cannot match the request it describes |
 | `METHOD_TYPO`, `HEADER_NAME_TYPO` | WARNING | an unknown method or header name within edit distance 1 (optimal string alignment) of a known one, or a known header written with `_`; a header that is a known name with a prefix added or removed (`X-Authorization`, `Request-Id`) is a custom header, not a typo |

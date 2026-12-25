@@ -422,6 +422,8 @@ export interface Times {
 export interface TimeToLive {
   timeUnit?: "DAYS" | "HOURS" | "MINUTES" | "SECONDS" | "MILLISECONDS" | "MICROSECONDS" | "NANOSECONDS";
   timeToLive?: number;
+  /** absolute expiry in epoch milliseconds, set by the server; send it back unchanged to keep the original expiry */
+  endDate?: number;
   unlimited?: boolean;
 }
 

@@ -66,6 +66,7 @@ import static org.mockserver.testing.AllocationMeasurement.allocatedBytes;
  */
 public class ExpectationDefinitionEqualityTest {
 
+    private static final String END_DATE = "/timeToLive/endDate";
     private static final Path CORPUS = Paths.get("../../test-fixtures/expectations");
     private static final ObjectMapper PLAIN = new ObjectMapper();
     private static final ExpectationSerializer SERIALIZER = new ExpectationSerializer(new MockServerLogger(ExpectationDefinitionEqualityTest.class));
@@ -119,6 +120,22 @@ public class ExpectationDefinitionEqualityTest {
 
         assertThat(comparison.unchanged(), is(true));
         assertThat(comparison.requestChanged(), is(false));
+    }
+
+    @Test
+    public void shouldKeepTheStoredExpiryOnlyWhenTheUpdateGivesNoEndDate() {
+        Expectation stored = SERIALIZER.deserialize(ttlExpectation(", \"endDate\": 4102444800000"));
+
+        assertThat(ExpectationDefinitionEquality.compare(stored, SERIALIZER.deserialize(ttlExpectation(""))).unchanged(), is(true));
+        assertThat(ExpectationDefinitionEquality.compare(stored, SERIALIZER.deserialize(ttlExpectation(", \"endDate\": 4102444800000"))).unchanged(), is(true));
+        ExpectationDefinitionEquality.Comparison newEndDate = ExpectationDefinitionEquality.compare(stored, SERIALIZER.deserialize(ttlExpectation(", \"endDate\": 4102444800001")));
+        assertThat(newEndDate.unchanged(), is(false));
+        assertThat(newEndDate.requestChanged(), is(false));
+    }
+
+    private static String ttlExpectation(String endDate) {
+        return "{\"id\": \"ttl\", \"httpRequest\": {\"path\": \"/ttl\"}, \"httpResponse\": {\"statusCode\": 200}, " +
+            "\"timeToLive\": {\"timeUnit\": \"HOURS\", \"timeToLive\": 1" + endDate + "}}";
     }
 
     @Test
@@ -272,7 +289,9 @@ public class ExpectationDefinitionEqualityTest {
                 String description = name + " " + (remove ? "removed " : "changed ") + leaf;
                 ExpectationDefinitionEquality.Comparison comparison = ExpectationDefinitionEquality.compare(original, mutated);
                 boolean underRequest = leaf.startsWith("/httpRequest/");
-                if (comparison.unchanged()) {
+                if (comparison.unchanged() && remove && leaf.equals(END_DATE)) {
+                    continue; // an update without endDate keeps the stored expiry, by design
+                } else if (comparison.unchanged()) {
                     failures.add(description + ": reported unchanged");
                 } else if (comparison.requestChanged() != underRequest) {
                     failures.add(description + ": requestChanged was " + comparison.requestChanged());

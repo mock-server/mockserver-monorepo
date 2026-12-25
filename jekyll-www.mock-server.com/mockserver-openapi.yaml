@@ -194,6 +194,7 @@ paths:
                             - SHADOWED
                             - TIMES_ZERO
                             - TIME_TO_LIVE_ZERO
+                            - TIME_TO_LIVE_EXPIRED
                             - PERCENTAGE_ZERO
                             - UNREACHABLE_RESPONSES
                             - PATH_MISSING_LEADING_SLASH
@@ -6055,6 +6056,10 @@ components:
             - NANOSECONDS
         timeToLive:
           type: integer
+        endDate:
+          description: "absolute expiry in epoch milliseconds. The server sets it when it stores the expectation, to the time it received it plus timeToLive, and returns it when expectations are retrieved, so re-sending a retrieved expectation keeps its original expiry. It is read only when timeUnit is also given, and ignored otherwise. When sent with timeUnit and timeToLive, endDate wins and timeToLive is kept only as the original duration; leave it out to start a new expiry from the time the server receives the expectation. Re-sending an expectation by id with nothing else changed and no endDate keeps its stored expiry."
+          type: integer
+          format: int64
         unlimited:
           type: boolean
     ResponseModifier:

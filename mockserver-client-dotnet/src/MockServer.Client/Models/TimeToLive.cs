@@ -16,6 +16,14 @@ public sealed class TimeToLive
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? Value { get; set; }
 
+    /// <summary>
+    /// Absolute expiry in epoch milliseconds, set by the server when it stores the expectation.
+    /// Send it back unchanged to keep the original expiry; leave it null to start a new one.
+    /// </summary>
+    [JsonPropertyName("endDate")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? EndDate { get; set; }
+
     [JsonPropertyName("unlimited")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Unlimited { get; set; }

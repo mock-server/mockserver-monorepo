@@ -2,6 +2,8 @@ package org.mockserver.mock;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.mockserver.matchers.TimeToLive;
 import org.mockserver.model.BinaryRequestDefinition;
 import org.mockserver.model.DnsRequestDefinition;
 import org.mockserver.model.OpenAPIDefinition;
@@ -18,6 +20,9 @@ import java.util.Set;
  * {@code style} or a collection's {@code keyMatchStyle}. This compares the written form too, the JSON the control
  * plane writes for {@code retrieve}, so every field a user can set takes part, including fields added later.
  * Control plane only: it serialises both expectations, and is never called while matching a request.
+ * <p>
+ * An update that gives no {@code timeToLive.endDate} leaves the stored expiry out of the comparison, so re-sending an
+ * expectation unchanged keeps its expiry; an update that gives one changes it.
  * <p>
  * A request whose {@code equals} already covers every field it writes is not written: an OpenAPI request carries the
  * whole spec, which writing would re-parse for every operation of an import. For those types a field added later
@@ -57,12 +62,20 @@ public final class ExpectationDefinitionEquality {
         try {
             storedTree = writtenForm(stored, writeRequest);
             updatedTree = writtenForm(updated, writeRequest);
+            if (!givesEndDate(updated) && storedTree.get("timeToLive") instanceof ObjectNode storedTimeToLive) {
+                storedTimeToLive.remove("endDate");
+            }
         } catch (RuntimeException unserialisable) {
             // an expectation that cannot be written cannot be shown to be unchanged, so the upsert is applied
             return REQUEST_CHANGED;
         }
         boolean requestChanged = !Objects.equals(storedTree.get("httpRequest"), updatedTree.get("httpRequest"));
         return new Comparison(!requestChanged && stored.equals(updated) && storedTree.equals(updatedTree), requestChanged);
+    }
+
+    private static boolean givesEndDate(Expectation expectation) {
+        TimeToLive timeToLive = expectation.getTimeToLive();
+        return timeToLive != null && timeToLive.isEndDateFixed();
     }
 
     private static JsonNode writtenForm(Expectation expectation, boolean writeRequest) {

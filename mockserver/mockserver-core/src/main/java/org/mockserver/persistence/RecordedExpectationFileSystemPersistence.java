@@ -9,7 +9,6 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.mock.listeners.MockServerLogListener;
 import org.mockserver.serialization.SerializationFailure;
 import org.mockserver.serialization.model.ExpectationDTO;
-import org.mockserver.serialization.serializers.response.TimeToLiveDTOPersistenceSerializer;
 import org.mockserver.state.BlobKeys;
 import org.mockserver.state.BlobStore;
 import org.slf4j.event.Level;
@@ -57,7 +56,7 @@ public class RecordedExpectationFileSystemPersistence implements MockServerLogLi
         if (configuration.persistRecordedExpectations()) {
             this.mockServerLogger = mockServerLogger;
             this.mockServerEventLog = mockServerEventLog;
-            this.objectWriter = createObjectMapper(true, false, new TimeToLiveDTOPersistenceSerializer());
+            this.objectWriter = createObjectMapper(true, false);
             this.filePath = Paths.get(configuration.persistedRecordedExpectationsPath());
             this.blobKey = BlobKeys.forPersistedFile(blobStore, filePath);
             this.blobStore = blobStore;

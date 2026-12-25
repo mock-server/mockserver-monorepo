@@ -163,7 +163,11 @@ type Times struct {
 type TimeToLive struct {
 	TimeUnit   string `json:"timeUnit,omitempty"`
 	TimeToLive int    `json:"timeToLive,omitempty"`
-	Unlimited  bool   `json:"unlimited"`
+	// EndDate is the absolute expiry in epoch milliseconds, set by the server
+	// when it stores the expectation. Send it back unchanged to keep the
+	// original expiry; leave it zero to start a new one.
+	EndDate   int64 `json:"endDate,omitempty"`
+	Unlimited bool  `json:"unlimited"`
 }
 
 // Once returns a Times that matches exactly once.
