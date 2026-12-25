@@ -200,6 +200,9 @@ for docs). The profile extends the baseline; it never lets you skip a lens. Pay 
 
 Format findings with principle IDs (e.g., [SEC-06] CRITICAL: ...).
 Complete the Review Completeness Check.
+End with the constitution's "Limits — what this review could not have found"
+section: 1-5 concrete limits of this review's method. A limit that hides a likely
+defect is a finding instead.
 Provide PASS or BLOCK verdict with severity-ranked findings.
 ```
 

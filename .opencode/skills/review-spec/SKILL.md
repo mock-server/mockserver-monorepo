@@ -137,6 +137,7 @@ Before returning your verdict, verify ALL of these:
 
 - [ ] Every lens applied (or explicitly marked N/A with justification)
 - [ ] Malicious-Code Check applied: the spec does not direct anyone to add code that matches MAL-01 to MAL-08
+- [ ] Report ends with the constitution's Review Limits section (1-5 concrete limits; a limit hiding a likely defect is a finding instead)
 - [ ] Every finding has a specific section reference from the spec
 - [ ] Every finding has a concrete, actionable recommendation
 - [ ] Findings classified by severity (CRITICAL, MAJOR, MINOR, OBSERVATION)
@@ -196,4 +197,8 @@ Recommendation: <Specific, actionable fix>
 ### Review Completeness Check
 
 <checklist with pass/fail for each item>
+
+### Limits — what this review could not have found
+
+<1-5 concrete limits of this review's method (see the constitution's Review Limits); never filler, never a substitute for a finding>
 ```

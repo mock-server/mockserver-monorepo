@@ -24,7 +24,7 @@ that matter most for that artefact (spec §14.3). This raises signal (probe what
 actually breaks this artefact type) and cuts noise (don't force-fit irrelevant
 generic concerns) — but a profile may never excuse skipping a baseline lens.
 
-**Profile set version: 1.2** (2026-12-10). Changes to the baseline or any profile
+**Profile set version: 1.3** (2026-12-25). Changes to the baseline or any profile
 require a version bump and a control-integrity review ([[control-integrity]]); the
 version applied is recorded in the decision log.
 
@@ -243,6 +243,7 @@ Before finalizing the review, verify:
 
 - [ ] Every lens has been applied (or explicitly marked as not applicable with justification)
 - [ ] The Malicious-Code Check was applied to the whole diff and its `Malicious-code check:` line is in the report
+- [ ] The report ends with a Review Limits section of 1-5 concrete limits, and no limit hides a likely defect that should be a finding
 - [ ] Every finding has a specific section reference from the spec/code
 - [ ] Every finding has a concrete, actionable recommendation
 - [ ] Findings are classified by severity (CRITICAL, MAJOR, MINOR, OBSERVATION)
@@ -310,6 +311,22 @@ try {
 
 Recommendation: Add `buffer.release()` in finally block or use try-with-resources pattern
 ```
+
+## Review Limits
+
+Every review report, PASS or BLOCK, ends with a section headed
+**Limits — what this review could not have found**, unless the brief requires a
+token-only reply. It lists 1-5 concrete limits of *this* review's method, so a
+reader knows which defects the verdict cannot rule out. Examples: "not run on
+Linux"; "no load test"; "did not execute the netty integration tests"; "relied on
+the implementer's measurement".
+
+- **Concrete, never filler.** Each limit names what the review did not run, see
+  or measure. Generic disclaimers ("a review can miss things") are not limits.
+- **Not a substitute for findings.** The section never replaces, downgrades or
+  excuses a finding. A limit that hides a *likely* defect (the evidence points at
+  a problem the review could not confirm) **MUST** be raised as a finding with
+  its severity instead. A limit never turns a BLOCK into a PASS.
 
 ## Verdict
 

@@ -13,3 +13,4 @@ The review-final agent will:
 5. Complete the Review Completeness Check
 6. Return PASS or BLOCK with severity-ranked findings and actionable fixes
 7. Cite concrete sections or file references for each finding
+8. End with the constitution's `Limits — what this review could not have found` section (1-5 concrete limits; a limit hiding a likely defect is a finding instead)

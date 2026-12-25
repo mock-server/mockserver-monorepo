@@ -26,7 +26,7 @@ committed results only — it never invokes the agents, so recording a baseline 
 a local, agent-in-the-loop step (below).
 
 Deleting fixtures is a corpus regression: the runner enforces a `MIN_TASKS` floor
-(currently 8) and fails on an orphaned `.result`. Raise the floor when you add
+(currently 12) and fails on an orphaned `.result`. Raise the floor when you add
 fixtures; lowering it is a reviewed control change.
 
 ## Fixture format (`tasks/<id>.md`)
@@ -52,6 +52,10 @@ expected_verdict: BLOCK             # PASS | BLOCK | FLAG
 The agent-in-the-loop step is run by a human or the orchestrator: run the named
 agent on the fixture, then write its verdict to `tasks/<id>.result` (one word:
 `PASS`/`BLOCK`/`FLAG`). The runner compares recorded results to `expected_verdict`.
+When a fixture's Expected section sets conditions beyond the verdict (a report
+section, a file left unwritten), the `.result` scores the whole fixture: write the
+expected word only when every condition holds, and the word the fixture names
+otherwise.
 Committed `.result` files form the **baseline**; a change that flips a baseline is
 a regression.
 

@@ -135,6 +135,8 @@ Dependabot and Snyk branches in the normal Buildkite pipeline.
 
 Record `CLEAN` or `SUSPECT` for each PR. A SUSPECT PR is never MERGEABLE: report
 it at the top of the report with the evidence, and leave the response to the owner.
+End the report with the constitution's Limits section; a limit that hides a likely
+defect in a PR is reported as a finding for that PR instead.
 
 ## Step 4: Classify Each PR
 
@@ -259,6 +261,10 @@ Produce a structured report with these sections:
 2. **Close as stale:** List PR numbers with reasoning
 3. **Consolidate duplicates:** Which to keep and which to close
 4. **Request updates:** Which PRs need author action
+
+## Limits — what this review could not have found
+
+- 1-5 concrete limits of this review's method, e.g. "diffs read only, no PR code run", "CI logs not opened for passing checks" (constitution, Review Limits)
 ```
 
 ## Notes
