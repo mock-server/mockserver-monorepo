@@ -81,26 +81,43 @@ final class RawHttp2Connection implements AutoCloseable {
             plain.setSoTimeout(5_000);
             plain.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
             if (tls) {
-                SSLSocket sslSocket = (SSLSocket) caTrustingSslContext().getSocketFactory().createSocket(plain, "localhost", port, true);
-                socket = sslSocket;
-                SSLParameters parameters = sslSocket.getSSLParameters();
-                parameters.setApplicationProtocols(new String[]{"h2"});
-                parameters.setEndpointIdentificationAlgorithm("HTTPS");
-                sslSocket.setSSLParameters(parameters);
-                sslSocket.setSoTimeout(5_000);
-                sslSocket.startHandshake();
-                if (!"h2".equals(sslSocket.getApplicationProtocol())) {
-                    throw new IllegalStateException("server did not negotiate h2, negotiated: " + sslSocket.getApplicationProtocol());
-                }
+                socket = h2OverTls(plain, port);
             }
             socket.setSoTimeout(5_000);
             RawHttp2Connection connection = new RawHttp2Connection(socket);
             connection.handshake();
             return connection;
         } catch (Exception | Error e) {
-            // closing the SSLSocket (autoClose) also closes the plain socket under it
             try {
                 socket.close();
+            } catch (IOException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Starts TLS over {@code plain}, trusting only the MockServer CA, verifying the certificate names
+     * {@code localhost} and requiring ALPN {@code h2}; if the handshake or the ALPN check fails, the TLS socket, and so {@code plain}, is closed.
+     */
+    private static SSLSocket h2OverTls(Socket plain, int port) throws Exception {
+        SSLSocket sslSocket = (SSLSocket) caTrustingSslContext().getSocketFactory().createSocket(plain, "localhost", port, true);
+        try {
+            SSLParameters parameters = sslSocket.getSSLParameters();
+            parameters.setApplicationProtocols(new String[]{"h2"});
+            parameters.setEndpointIdentificationAlgorithm("HTTPS");
+            sslSocket.setSSLParameters(parameters);
+            sslSocket.setSoTimeout(5_000);
+            sslSocket.startHandshake();
+            if (!"h2".equals(sslSocket.getApplicationProtocol())) {
+                throw new IllegalStateException("server did not negotiate h2, negotiated: " + sslSocket.getApplicationProtocol());
+            }
+            return sslSocket;
+        } catch (Exception | Error e) {
+            // closing the SSLSocket (autoClose) also closes the plain socket under it
+            try {
+                sslSocket.close();
             } catch (IOException suppressed) {
                 e.addSuppressed(suppressed);
             }
