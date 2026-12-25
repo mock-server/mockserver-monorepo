@@ -216,7 +216,7 @@ connection.setSSLSocketFactory(sslContext.getSocketFactory());</code></pre>
 
 <ul>
   <li>configuration for SAN hostnames or SAN IP addresses is specified</li>
-  <li>an expectation is added containing a Host header with a hostname not seen before</li>
+  <li>an expectation is added containing a Host header with a hostname not seen before, whether it was added over the REST API or loaded from an initialization file, an initialization class, an extension or persisted expectations</li>
   <li>a request is received containing a Host header with a hostname not seen before</li>
   <li>a TLS handshake using Server Name Indication (SNI) with a hostname not seen before</li>
 </ul>

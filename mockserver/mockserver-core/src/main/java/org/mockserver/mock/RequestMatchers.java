@@ -39,6 +39,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.log.model.LogEntry.LogMessageType.*;
@@ -463,6 +464,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     public Expectation add(Expectation expectation, Cause cause) {
         Expectation upsertedExpectation = null;
         if (expectation != null) {
+            validateSteps(expectation);
             validateRespondBeforeBody(expectation);
             prepareStructuredOutput(expectation);
             final String expectationId = expectation.getId();
@@ -584,14 +586,15 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             // (ExpectationFileSystemPersistence.updated) takes its own write lock and does
             // blocking disk I/O — it must never run under the mutator monitor.
             notifyListeners(this, cause);
+            addHostAsSubjectAlternativeName(expectation);
         }
         return upsertedExpectation;
     }
 
     /**
-     * Replaces the expectations from {@code cause} with {@code expectations}. An entry whose request matcher can't
-     * be built is skipped with a warning, keeping any stored expectation with its id; the skipped entries are
-     * returned, so a caller can refuse a load or protect the source it loaded from.
+     * Replaces the expectations from {@code cause} with {@code expectations}. An entry that is invalid (as REST would
+     * refuse it) or whose request matcher can't be built is skipped with a warning, keeping any stored expectation
+     * with its id; the skipped entries are returned, so a caller can refuse a load or protect the source it loaded from.
      */
     public List<Expectation> update(Expectation[] expectations, Cause cause) {
         return update(expectations, cause, Origin.CAUSE);
@@ -612,6 +615,32 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     private void prepareStructuredOutput(Expectation expectation) {
         if (expectation.getHttpLlmResponse() != null) {
             LlmCompletionGenerator.prepareStructuredOutput(expectation.getHttpLlmResponse().getCompletion(), configuration);
+        }
+    }
+
+    /**
+     * Refuses an expectation whose {@code steps} are not a legal combination. Run by {@link #add} and, for each
+     * entry, {@link #update}, so every route that stores an expectation refuses what REST refuses. Not run by
+     * {@link #reconcileClusteredScan}, which builds a peer's matchers directly: the node that stored them validated them.
+     */
+    private static void validateSteps(Expectation expectation) {
+        String stepsError = expectation.validateSteps();
+        if (stepsError != null) {
+            throw new IllegalArgumentException("invalid expectation steps: " + stepsError);
+        }
+    }
+
+    /**
+     * Adds the {@code Host} header of a stored expectation to the generated certificate's Subject Alternative Names,
+     * so its HTTPS certificate is the same whichever route stored it. Only on the node that stored it:
+     * {@link #reconcileClusteredScan} does not, so a peer adds that host on its first TLS handshake or request.
+     */
+    private void addHostAsSubjectAlternativeName(Expectation expectation) {
+        if (expectation.getHttpRequest() instanceof HttpRequest) {
+            String hostHeader = ((HttpRequest) expectation.getHttpRequest()).getFirstHeader(HOST.toString());
+            if (isNotBlank(hostHeader)) {
+                scheduler.submit(() -> configuration.addSubjectAlternativeName(hostHeader));
+            }
         }
     }
 
@@ -668,6 +697,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                     for (Expectation expectation : distinct.values()) {
                         HttpRequestMatcher existing = httpRequestMatchersByKey.get(expectation.getId());
                         try {
+                            validateSteps(expectation);
                             if (existing != null) {
                                 if (existing.getExpectation() != null) {
                                     // propagate created time from previous entry to avoid re-ordering on update
@@ -684,7 +714,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                             mockServerLogger.logEvent(
                                 new LogEntry()
                                     .setLogLevel(Level.WARN)
-                                    .setMessageFormat("skipped expectation:{}from:{}as its request matcher could not be built, " + (existing != null ? "kept the stored version" : "nothing was added") + ", because:{}")
+                                    .setMessageFormat("skipped expectation:{}from:{}as it is invalid or its request matcher could not be built, " + (existing != null ? "kept the stored version" : "nothing was added") + ", because:{}")
                                     .setArguments(expectation.getId(), cause.getSource(), rejected.getMessage())
                                     .setThrowable(rejected)
                             );
@@ -769,6 +799,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                 }
             }
 
+            applied.forEach(this::addHostAsSubjectAlternativeName);
             if (numberOfChanges.get() > 0) {
                 // Invalidate the candidate index after a batch of adds/updates/removes.
                 markMatchersModified();
@@ -786,8 +817,8 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     }
 
     /**
-     * Whether the last {@link #update(Expectation[], Cause)} from {@code source} skipped an expectation whose request
-     * matcher could not be built; asking clears the answer, so it is true once per such load.
+     * Whether the last {@link #update(Expectation[], Cause)} from {@code source} skipped an expectation that was invalid
+     * or whose request matcher could not be built; asking clears the answer, so it is true once per such load.
      */
     public boolean takeSkippedUnbuildableExpectations(String source) {
         return source != null && sourcesWithSkippedExpectations.remove(source);

@@ -175,8 +175,9 @@ registry.isStartedNotified())`, so `/mockserver/ready` stays 503 until every `on
 
 After the configured initialisers, `HttpState` calls `registry.initializeExpectations(requestMatchers)`. Each
 started extension that implements `ExpectationInitializer` (and whose hook is enabled) has its expectations
-applied with `requestMatchers.update(..., new Cause("extension:<name>", CLASS_INITIALISER))`. A throw refuses
-start-up.
+applied with `requestMatchers.update(..., new Cause("extension:<name>", CLASS_INITIALISER))`, which validates and
+prepares each one as REST does (see request-processing.md, "One gate for every route that stores an expectation").
+A throw refuses start-up, and so does an expectation `update` skipped as invalid or unbuildable; the others stay added.
 
 ### Admin routes (H5)
 

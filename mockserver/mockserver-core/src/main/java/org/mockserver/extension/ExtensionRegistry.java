@@ -140,7 +140,7 @@ public final class ExtensionRegistry {
                 }
                 List<Expectation> unbuildable = requestMatchers.update(expectations != null ? expectations : new Expectation[0], new Cause("extension:" + extension.name(), Cause.Type.CLASS_INITIALISER));
                 if (!unbuildable.isEmpty()) {
-                    throw new ExtensionException("extension " + extension.name() + " initialised " + unbuildable.size() + " expectation(s) whose request matcher could not be built");
+                    throw new ExtensionException("extension " + extension.name() + " initialised " + unbuildable.size() + " expectation(s) that are invalid or whose request matcher could not be built");
                 }
             }
         }

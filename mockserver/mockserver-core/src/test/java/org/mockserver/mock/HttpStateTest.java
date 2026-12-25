@@ -4792,6 +4792,17 @@ public class HttpStateTest {
     }
 
     @Test
+    public void shouldRejectAnExpectationWithInvalidSteps() {
+        Expectation expectation = new Expectation(request("/steps"))
+            .withSteps(org.mockserver.model.ExpectationStep.step().withHttpRequest(request("/webhook")));
+
+        IllegalArgumentException refused = org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> httpState.add(expectation));
+
+        assertThat(refused.getMessage(), is("invalid expectation steps: steps must contain exactly one step with responder=true, but none found"));
+        assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null), is(empty()));
+    }
+
+    @Test
     public void shouldRejectRespondBeforeBodyWithNullAction() {
         // given an Expectation with respondBeforeBody=true but no configured action
         Expectation expectation = new Expectation(

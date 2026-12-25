@@ -372,7 +372,7 @@ public class ExpectationFileSystemPersistence implements MockServerMatcherListen
             if (!unbuildable.isEmpty()) {
                 restoredDocumentWithSkippedEntries = blob.get().getData();
                 logEvent(WARN, "skipped " + unbuildable.size() + " persisted expectation(s) at blob store key " + blobKey
-                    + " whose request matcher could not be built; the other expectations are restored", null);
+                    + " that are invalid or whose request matcher could not be built; the other expectations are restored", null);
             }
             logEvent(INFO, "restored " + (expectations.length - unbuildable.size()) + " persisted expectation(s) from blob store key " + blobKey, null);
         } catch (Throwable throwable) {

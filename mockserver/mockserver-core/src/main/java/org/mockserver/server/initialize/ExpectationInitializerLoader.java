@@ -322,10 +322,10 @@ public class ExpectationInitializerLoader {
         }
     }
 
-    // requestMatchers.update has already skipped each unbuildable expectation with a WARN naming it
+    // requestMatchers.update has already skipped each invalid or unbuildable expectation with a WARN naming it
     private void failOnUnbuildable(String sourceType, String source, List<Expectation> unbuildable) {
         if (!unbuildable.isEmpty() && configuration.failOnInitializationError()) {
-            throw new ExpectationInitializerException("could not build the request matcher of " + unbuildable.size() + " expectation(s) from " + sourceType
+            throw new ExpectationInitializerException("could not add " + unbuildable.size() + " expectation(s), as they are invalid or their request matcher could not be built, from " + sourceType
                 + " expectation initializer (failOnInitializationError=true), failing startup for:" + source, null);
         }
     }

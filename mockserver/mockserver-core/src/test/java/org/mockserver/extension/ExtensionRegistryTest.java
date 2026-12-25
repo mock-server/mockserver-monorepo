@@ -193,6 +193,21 @@ public class ExtensionRegistryTest {
         }
     }
 
+    public static class InvalidStepsInitializer extends Recording implements ExpectationInitializer {
+        @Override
+        public String name() {
+            return "invalid-steps-initializer";
+        }
+
+        @Override
+        public Expectation[] initializeExpectations() {
+            return new Expectation[]{
+                new Expectation(request("/from-extension").withHeader("Host", "extension.example.com")).withId("valid").thenRespond(response("hello")),
+                new Expectation(request("/steps")).withId("no-responder").withSteps(org.mockserver.model.ExpectationStep.step().withHttpRequest(request("/webhook")))
+            };
+        }
+    }
+
     public static class ContextCapturing extends Recording {
         static volatile ExtensionContext captured;
 
@@ -486,6 +501,24 @@ public class ExtensionRegistryTest {
     }
 
     @Test
+    public void shouldRefuseStartupWhenAnExtensionExpectationHasInvalidSteps() {
+        Configuration configuration = configuration().extensions(InvalidStepsInitializer.class).sslSubjectAlternativeNameDomains("localhost");
+        ExtensionRegistry registry = ExtensionRegistry.start(configuration, logger);
+        try {
+            org.mockserver.mock.RequestMatchers requestMatchers = new org.mockserver.mock.RequestMatchers(configuration, logger, new Scheduler(configuration, logger, true), mock(org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.class));
+
+            ExtensionException failure = assertThrows(ExtensionException.class, () -> registry.initializeExpectations(requestMatchers));
+
+            assertThat(failure.getMessage(), is("extension invalid-steps-initializer initialised 1 expectation(s) that are invalid or whose request matcher could not be built"));
+            assertThat(logger.messages(Level.WARN), hasItem(org.hamcrest.Matchers.allOf(containsString("no-responder"), containsString("invalid expectation steps: steps must contain exactly one step with responder=true"))));
+            assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(Collectors.toList()), contains("valid"));
+            assertThat(configuration.sslSubjectAlternativeNameDomains(), hasItem("extension.example.com"));
+        } finally {
+            registry.stop();
+        }
+    }
+
+    @Test
     public void shouldRefuseStartupWhenTheMatcherOfAnExtensionExpectationCannotBeBuilt() {
         Configuration configuration = configuration().extensions(UnbuildableInitializer.class);
         ExtensionRegistry registry = ExtensionRegistry.start(configuration, logger);
@@ -494,7 +527,7 @@ public class ExtensionRegistryTest {
 
             ExtensionException failure = assertThrows(ExtensionException.class, () -> registry.initializeExpectations(requestMatchers));
 
-            assertThat(failure.getMessage(), is("extension unbuildable-initializer initialised 1 expectation(s) whose request matcher could not be built"));
+            assertThat(failure.getMessage(), is("extension unbuildable-initializer initialised 1 expectation(s) that are invalid or whose request matcher could not be built"));
             assertThat(logger.messages(Level.WARN), hasItem(org.hamcrest.Matchers.allOf(containsString("skipped expectation"), containsString("unbuildable"), containsString("nothing was added"))));
             assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(Collectors.toList()), contains("buildable"));
         } finally {

@@ -821,7 +821,112 @@ public class ExpectationInitializerLoaderTest {
             ExpectationInitializerException.class,
             () -> new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), realRequestMatchers(configuration))
         );
-        assertThat(exception.getMessage(), is("could not build the request matcher of 1 expectation(s) from file expectation initializer (failOnInitializationError=true), failing startup for:" + file.getAbsolutePath()));
+        assertThat(exception.getMessage(), is("could not add 1 expectation(s), as they are invalid or their request matcher could not be built, from file expectation initializer (failOnInitializationError=true), failing startup for:" + file.getAbsolutePath()));
+    }
+
+    // --- the same validation and preparation as an expectation added over REST ------------------
+
+    private static final String ONE_WITH_INVALID_STEPS_OF_THREE = "[" +
+        " { \"id\" : \"good-one\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+        " { \"id\" : \"no-responder\", \"httpRequest\" : { \"path\" : \"/steps\" }, \"steps\" : [ { \"httpRequest\" : { \"path\" : \"/webhook\" } } ] }," +
+        " { \"id\" : \"good-two\", \"httpRequest\" : { \"path\" : \"/two\" }, \"httpResponse\" : { \"statusCode\" : 201 } }" +
+        " ]";
+
+    private static RequestMatchers synchronousRequestMatchers(Configuration configuration, MockServerLogger logger) {
+        return new RequestMatchers(configuration, logger, new org.mockserver.scheduler.Scheduler(configuration, logger, true), new org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry(configuration, logger));
+    }
+
+    @Test
+    public void shouldSkipAnExpectationWithInvalidStepsFromAJsonFileWithAWarningNamingIt() throws Exception {
+        File file = initializerFile(ONE_WITH_INVALID_STEPS_OF_THREE);
+        Configuration configuration = configuration().initializationJsonPath(file.getAbsolutePath());
+        java.util.List<org.mockserver.log.model.LogEntry> logged = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        RequestMatchers requestMatchers = synchronousRequestMatchers(configuration, capturingLogger(logged));
+
+        new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), requestMatchers);
+
+        assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(java.util.stream.Collectors.toList()), is(java.util.Arrays.asList("good-one", "good-two")));
+        assertThat(logged.stream()
+            .filter(entry -> entry.getLogLevel() == org.slf4j.event.Level.WARN)
+            .map(org.mockserver.log.model.LogEntry::getMessage)
+            .anyMatch(message -> message.contains("no-responder") && message.contains(file.getAbsolutePath())
+                && message.contains("invalid expectation steps: steps must contain exactly one step with responder=true")), is(true));
+    }
+
+    @Test
+    public void shouldFailStartupOnAnExpectationWithInvalidStepsFromAJsonFileWhenFailOnInitializationErrorEnabled() throws Exception {
+        File file = initializerFile(ONE_WITH_INVALID_STEPS_OF_THREE);
+        Configuration configuration = configuration()
+            .initializationJsonPath(file.getAbsolutePath())
+            .failOnInitializationError(true);
+
+        ExpectationInitializerException exception = org.junit.Assert.assertThrows(
+            ExpectationInitializerException.class,
+            () -> new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), realRequestMatchers(configuration))
+        );
+        assertThat(exception.getMessage(), is("could not add 1 expectation(s), as they are invalid or their request matcher could not be built, from file expectation initializer (failOnInitializationError=true), failing startup for:" + file.getAbsolutePath()));
+    }
+
+    public static class InitializerWithInvalidSteps implements ExpectationInitializer {
+        @Override
+        public Expectation[] initializeExpectations() {
+            return new Expectation[]{
+                new Expectation(request("/c1")).withId("c1").thenRespond(response("c1")),
+                new Expectation(request("/steps")).withId("no-responder").withSteps(org.mockserver.model.ExpectationStep.step().withHttpRequest(request("/webhook"))),
+                new Expectation(request("/c2")).withId("c2").thenRespond(response("c2"))
+            };
+        }
+    }
+
+    @Test
+    public void shouldSkipAnExpectationWithInvalidStepsFromAClassInitializer() {
+        Configuration configuration = configuration().initializationClass(InitializerWithInvalidSteps.class.getName());
+        RequestMatchers requestMatchers = realRequestMatchers(configuration);
+
+        new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), requestMatchers);
+
+        assertThat(requestMatchers.retrieveActiveExpectations(null).stream().map(Expectation::getId).collect(java.util.stream.Collectors.toList()), is(java.util.Arrays.asList("c1", "c2")));
+    }
+
+    @Test
+    public void shouldFailStartupOnAnExpectationWithInvalidStepsFromAClassInitializerWhenFailOnInitializationErrorEnabled() {
+        Configuration configuration = configuration()
+            .initializationClass(InitializerWithInvalidSteps.class.getName())
+            .failOnInitializationError(true);
+
+        ExpectationInitializerException exception = org.junit.Assert.assertThrows(
+            ExpectationInitializerException.class,
+            () -> new ExpectationInitializerLoader(configuration, new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class), realRequestMatchers(configuration))
+        );
+        assertThat(exception.getCause().getMessage(), is("could not add 1 expectation(s), as they are invalid or their request matcher could not be built, from class expectation initializer (failOnInitializationError=true), failing startup for:" + InitializerWithInvalidSteps.class.getName()));
+    }
+
+    public static class InitializerWithHostHeader implements ExpectationInitializer {
+        @Override
+        public Expectation[] initializeExpectations() {
+            return new Expectation[]{new Expectation(request("/").withHeader("Host", "class-initializer.example.com")).thenRespond(response())};
+        }
+    }
+
+    @Test
+    public void shouldAddTheHostOfAnExpectationFromAJsonFileAsASubjectAlternativeName() throws Exception {
+        File file = initializerFile("[ { \"httpRequest\" : { \"path\" : \"/\", \"headers\" : { \"Host\" : [ \"json-initializer.example.com:1080\" ] } }, \"httpResponse\" : { \"statusCode\" : 200 } } ]");
+        Configuration configuration = configuration().initializationJsonPath(file.getAbsolutePath()).sslSubjectAlternativeNameDomains("localhost");
+        MockServerLogger logger = new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class);
+
+        new ExpectationInitializerLoader(configuration, logger, synchronousRequestMatchers(configuration, logger));
+
+        assertThat(configuration.sslSubjectAlternativeNameDomains().contains("json-initializer.example.com"), is(true));
+    }
+
+    @Test
+    public void shouldAddTheHostOfAnExpectationFromAClassInitializerAsASubjectAlternativeName() {
+        Configuration configuration = configuration().initializationClass(InitializerWithHostHeader.class.getName()).sslSubjectAlternativeNameDomains("localhost");
+        MockServerLogger logger = new MockServerLogger(configuration, ExpectationInitializerLoaderTest.class);
+
+        new ExpectationInitializerLoader(configuration, logger, synchronousRequestMatchers(configuration, logger));
+
+        assertThat(configuration.sslSubjectAlternativeNameDomains().contains("class-initializer.example.com"), is(true));
     }
 
     @Test
