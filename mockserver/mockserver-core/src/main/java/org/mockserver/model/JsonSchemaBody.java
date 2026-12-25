@@ -33,6 +33,7 @@ public class JsonSchemaBody extends Body<String> {
 
     public JsonSchemaBody withParameterStyles(Map<String, ParameterStyle> parameterStyles) {
         this.parameterStyles = parameterStyles;
+        this.hashCode = 0;
         return this;
     }
 
@@ -60,13 +61,14 @@ public class JsonSchemaBody extends Body<String> {
             return false;
         }
         JsonSchemaBody that = (JsonSchemaBody) o;
-        return Objects.equals(jsonSchema, that.jsonSchema);
+        return Objects.equals(jsonSchema, that.jsonSchema) &&
+            Objects.equals(parameterStyles, that.parameterStyles);
     }
 
     @Override
     public int hashCode() {
         if (hashCode == 0) {
-            hashCode = Objects.hash(super.hashCode(), jsonSchema);
+            hashCode = Objects.hash(super.hashCode(), jsonSchema, parameterStyles);
         }
         return hashCode;
     }

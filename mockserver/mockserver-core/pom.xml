@@ -753,6 +753,7 @@
                         <exclude>**/HttpActionHandlerChaosTest.java</exclude>
                         <exclude>**/HttpActionHandlerRateLimitTest.java</exclude>
                         <exclude>**/InProcessMockServerGeneratedRateLimitResponseTest.java</exclude>
+                        <exclude>**/InProcessMockServerRateLimitUpsertTest.java</exclude>
                         <exclude>**/RateLimitRegistryTest.java</exclude>
                         <exclude>**/HttpActionHandlerForwardChaosTest.java</exclude>
                         <exclude>**/HttpActionHandlerRecoverAfterTest.java</exclude>
@@ -1042,6 +1043,7 @@
                                 <include>**/HttpActionHandlerChaosTest.java</include>
                                 <include>**/HttpActionHandlerRateLimitTest.java</include>
                                 <include>**/InProcessMockServerGeneratedRateLimitResponseTest.java</include>
+                                <include>**/InProcessMockServerRateLimitUpsertTest.java</include>
                                 <include>**/RateLimitRegistryTest.java</include>
                                 <include>**/HttpActionHandlerForwardChaosTest.java</include>
                                 <include>**/HttpActionHandlerRecoverAfterTest.java</include>

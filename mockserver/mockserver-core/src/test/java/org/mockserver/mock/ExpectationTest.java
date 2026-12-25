@@ -429,6 +429,20 @@ public class ExpectationTest {
     }
 
     @Test
+    public void shouldIncludeRateLimitInEqualsAndHashCode() {
+        Expectation a = new Expectation(request()).withRateLimit(RateLimit.rateLimit().withName("n").withLimit(1).withWindowMillis(1_000L));
+        Expectation b = new Expectation(request()).withRateLimit(RateLimit.rateLimit().withName("n").withLimit(1).withWindowMillis(1_000L));
+        Expectation differentLimit = new Expectation(request()).withRateLimit(RateLimit.rateLimit().withName("n").withLimit(2).withWindowMillis(1_000L));
+        Expectation noLimit = new Expectation(request());
+        assertThat(b, is(a));
+        assertThat(b.hashCode(), is(a.hashCode()));
+        assertThat(a.equals(differentLimit), is(false));
+        assertThat(a.hashCode() == differentLimit.hashCode(), is(false));
+        assertThat(a.equals(noLimit), is(false));
+        assertThat(noLimit.equals(a), is(false));
+    }
+
+    @Test
     public void shouldIncludePercentageInHashCode() {
         Expectation a = new Expectation(request(), Times.unlimited(), TimeToLive.unlimited(), 0).withPercentage(50);
         Expectation b = new Expectation(request(), Times.unlimited(), TimeToLive.unlimited(), 0).withPercentage(50);
