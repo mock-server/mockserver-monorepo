@@ -158,8 +158,9 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
                             } catch (IllegalArgumentException ignored) {
                             }
                         }
-                        if (graphQLMap.containsKey("fields") && graphQLMap.get("fields") instanceof List) {
-                            graphQLFields = ((List<?>) graphQLMap.get("fields")).stream()
+                        List<?> nestedFields = BodyFieldArrays.asList(graphQLMap.get("fields"));
+                        if (nestedFields != null) {
+                            graphQLFields = nestedFields.stream()
                                 .map(String::valueOf)
                                 .collect(java.util.stream.Collectors.toList());
                         }
@@ -363,10 +364,13 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
                         } catch (IllegalArgumentException ignored) {
                         }
                     }
-                    if (key.equalsIgnoreCase("fields") && entry.getValue() instanceof List) {
-                        fieldsFieldValue = ((List<?>) entry.getValue()).stream()
-                            .map(String::valueOf)
-                            .collect(java.util.stream.Collectors.toList());
+                    if (key.equalsIgnoreCase("fields")) {
+                        // a GraphQL body's fields is an array of strings, a multipart body's an object or an array of objects
+                        fieldsFieldValue = BodyFieldArrays.asStringList(entry.getValue());
+                        if (fieldsFieldValue == null) {
+                            type = Body.Type.MULTIPART;
+                            multipartFields = objectMapper.readValue(objectWriter.writeValueAsString(entry.getValue()), Parameters.class);
+                        }
                     }
                     if (key.equalsIgnoreCase("schema")) {
                         if (entry.getValue() instanceof String) {
@@ -378,10 +382,6 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
                     if (key.equalsIgnoreCase("parameters")) {
                         parameters = objectMapper.readValue(objectWriter.writeValueAsString(entry.getValue()), Parameters.class);
                     }
-                    if (key.equalsIgnoreCase("fields") && !(entry.getValue() instanceof List)) {
-                        type = Body.Type.MULTIPART;
-                        multipartFields = objectMapper.readValue(objectWriter.writeValueAsString(entry.getValue()), Parameters.class);
-                    }
                     if (key.equalsIgnoreCase("filenames")) {
                         type = Body.Type.MULTIPART;
                         multipartFilenames = objectMapper.readValue(objectWriter.writeValueAsString(entry.getValue()), Parameters.class);
@@ -390,14 +390,11 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
                         type = Body.Type.MULTIPART;
                         multipartPartContentTypes = objectMapper.readValue(objectWriter.writeValueAsString(entry.getValue()), Parameters.class);
                     }
-                    if (key.equalsIgnoreCase("bodyAllOf") && (entry.getValue() instanceof List || entry.getValue() instanceof Object[])) {
+                    List<?> allOfElements = key.equalsIgnoreCase("bodyAllOf") ? BodyFieldArrays.asList(entry.getValue()) : null;
+                    if (allOfElements != null) {
                         type = Body.Type.ALL_OF;
                         allOfBodies = new java.util.ArrayList<>();
-                        // the configured ObjectMapper deserialises JSON arrays as Object[] (not List)
-                        List<?> elements = entry.getValue() instanceof Object[]
-                            ? java.util.Arrays.asList((Object[]) entry.getValue())
-                            : (List<?>) entry.getValue();
-                        for (Object element : elements) {
+                        for (Object element : allOfElements) {
                             BodyDTO childBody = objectMapper.readValue(objectWriter.writeValueAsString(element), BodyDTO.class);
                             if (childBody != null) {
                                 allOfBodies.add(childBody);
@@ -405,6 +402,12 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
                         }
                     }
                 }
+            }
+            if (fieldsFieldValue != null && type != Body.Type.GRAPHQL && !(explicitType && type != Body.Type.MULTIPART)) {
+                // checked once every key is read, as "type" may follow "fields"; an explicit type other than MULTIPART wins
+                type = Body.Type.MULTIPART;
+                multipartFields = objectMapper.readValue(objectWriter.writeValueAsString(fieldsFieldValue), Parameters.class);
+                fieldsFieldValue = null;
             }
             NottableDateTimeString dateTime = BodyDateTimeField.forBody(objectMapper, dateTimeValue, type, explicitType);
             if (type != null) {

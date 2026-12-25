@@ -2270,4 +2270,67 @@ public class StrictBodyDTODeserializerTest {
             )));
     }
 
+    @Test
+    public void shouldParseGraphQLBodyWithFieldsAfterType() throws IOException {
+        // a fields array arrives as Object[] and must still be read as a GraphQL body's fields
+        String json = "{\"httpRequest\":{\"body\":{\"type\":\"GRAPHQL\",\"query\":\"{ user { name } }\",\"selectionSetMatchType\":\"AST_SUBSET\",\"fields\":[\"user\",\"profile\"]}}}";
+
+        ExpectationDTO expectationDTO = objectMapper.readValue(json, ExpectationDTO.class);
+
+        assertThat(expectationDTO, is(new ExpectationDTO()
+            .setHttpRequest(new HttpRequestDTO().setBody(new GraphQLBodyDTO(
+                GraphQLBody.graphQL("{ user { name } }").withSelectionSetMatchType(SelectionSetMatchType.AST_SUBSET).withFields("user", "profile")
+            )))));
+    }
+
+    @Test
+    public void shouldParseGraphQLBodyWithFieldsBeforeType() throws IOException {
+        String json = "{\"httpRequest\":{\"body\":{\"fields\":[\"user\"],\"query\":\"{ user { name } }\",\"type\":\"GRAPHQL\"}}}";
+
+        ExpectationDTO expectationDTO = objectMapper.readValue(json, ExpectationDTO.class);
+
+        assertThat(expectationDTO, is(new ExpectationDTO()
+            .setHttpRequest(new HttpRequestDTO().setBody(new GraphQLBodyDTO(GraphQLBody.graphQL("{ user { name } }").withFields("user"))))));
+    }
+
+    @Test
+    public void shouldParseNestedGraphQLBodyWithFields() throws IOException {
+        String json = "{\"httpRequest\":{\"body\":{\"graphQL\":{\"query\":\"{ user { name } }\",\"fields\":[\"user\"]}}}}";
+
+        ExpectationDTO expectationDTO = objectMapper.readValue(json, ExpectationDTO.class);
+
+        assertThat(expectationDTO, is(new ExpectationDTO()
+            .setHttpRequest(new HttpRequestDTO().setBody(new GraphQLBodyDTO(GraphQLBody.graphQL("{ user { name } }").withFields("user"))))));
+    }
+
+    @Test
+    public void shouldParseMultipartBodyWithFieldsAsObject() throws IOException {
+        String json = "{\"httpRequest\":{\"body\":{\"type\":\"MULTIPART\",\"fields\":{\"name\":[\"value\"]}}}}";
+
+        ExpectationDTO expectationDTO = objectMapper.readValue(json, ExpectationDTO.class);
+
+        assertThat(expectationDTO, is(new ExpectationDTO()
+            .setHttpRequest(new HttpRequestDTO().setBody(new MultipartBodyDTO(MultipartBody.multipart(Parameter.param("name", "value")))))));
+    }
+
+    @Test
+    public void shouldParseMultipartBodyWithFieldsAsArrayOfObjects() throws IOException {
+        String json = "{\"httpRequest\":{\"body\":{\"type\":\"MULTIPART\",\"fields\":[{\"name\":\"name\",\"values\":[\"value\"]}]}}}";
+
+        ExpectationDTO expectationDTO = objectMapper.readValue(json, ExpectationDTO.class);
+
+        assertThat(expectationDTO, is(new ExpectationDTO()
+            .setHttpRequest(new HttpRequestDTO().setBody(new MultipartBodyDTO(MultipartBody.multipart(Parameter.param("name", "value")))))));
+    }
+
+    @Test
+    public void shouldKeepExplicitNonMultipartTypeWhenFieldsIsAnArrayOfStrings() throws IOException {
+        String json = "{\"httpRequest\":{\"body\":{\"type\":\"STRING\",\"string\":\"some_value\",\"fields\":[\"user\"]}}}";
+
+        ExpectationDTO expectationDTO = objectMapper.readValue(json, ExpectationDTO.class);
+
+        assertThat(expectationDTO, is(new ExpectationDTO()
+            .setHttpRequest(new HttpRequestDTO().setBody(new StringBodyDTO(exact("some_value"))))));
+    }
+
 }

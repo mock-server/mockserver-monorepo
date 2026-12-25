@@ -5,7 +5,13 @@ import org.junit.Test;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
+import org.mockserver.model.SelectionSetMatchType;
 import org.mockserver.scheduler.Scheduler;
+import org.mockserver.serialization.ExpectationSerializer;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -54,6 +60,25 @@ public class RequestMatcherGraphQLAndNumericComparisonIntegrationTest {
         HttpRequest nonMatching = request().withPath("/graphql").withBody("{\"query\":\"{ villain { name } }\"}");
         assertThat(requestMatchers.firstMatchingExpectation(matching), is(expectation));
         assertThat(requestMatchers.firstMatchingExpectation(nonMatching), is(nullValue()));
+    }
+
+    @Test
+    public void graphQLExpectationWithFieldsFromJsonMatchesOnlyGraphQLRequests() throws Exception {
+        // given - the shared client fixture; its fields array must keep it a GraphQL matcher, not an empty multipart one
+        String json = new String(Files.readAllBytes(Paths.get("../../test-fixtures/expectations/matcher_body_graphql.json")), StandardCharsets.UTF_8);
+        Expectation expectation = new ExpectationSerializer(new MockServerLogger()).deserialize(json);
+        requestMatchers.add(expectation, API);
+
+        // then
+        assertThat(requestMatchers.firstMatchingExpectation(request().withMethod("POST").withPath("/graphql").withBody("{\"x\":1}")), is(nullValue()));
+        assertThat(requestMatchers.firstMatchingExpectation(request().withMethod("POST").withPath("/graphql")
+            .withBody("{\"query\":\"query GetUser($id: ID!) { account(id: $id) { name } }\",\"operationName\":\"GetUser\",\"variables\":{\"id\":\"1\"}}")), is(nullValue()));
+        HttpRequest matching = request().withMethod("POST").withPath("/graphql")
+            .withBody("{\"query\":\"query GetUser($id: ID!) { user(id: $id) { name email } }\",\"operationName\":\"GetUser\",\"variables\":{\"id\":\"1\"}}");
+        assertThat(requestMatchers.firstMatchingExpectation(matching), is(expectation));
+        assertThat(((HttpRequest) expectation.getHttpRequest()).getBody(), is(graphQL("query GetUser($id: ID!) { user(id: $id) { name email } }", "GetUser", "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}}}")
+            .withSelectionSetMatchType(SelectionSetMatchType.AST_SUBSET)
+            .withFields("user")));
     }
 
     @Test

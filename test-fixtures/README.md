@@ -34,6 +34,7 @@ flowchart LR
     PH["php phpunit"]
   end
   FX --> M["mockserver-ui vitest meta-test\n(coverage gate: every action / body-matcher / top-level key)"]
+  FX --> J["mockserver-core ExpectationFixtureCorpusRoundTripTest\n(schema-valid + lossless through the Java model)"]
 ```
 
 Each client test: parse fixture → client-deserialize → client-serialize → compare (null==absent normalized;
@@ -60,3 +61,11 @@ diff (i.e. the model was fixed) — forcing the stale entry to be removed.
 Every fixture is a single Expectation object and is validated against a live MockServer (201 on PUT). Adding a
 new server feature should add a fixture; the meta-test fails CI until every action type, body-matcher type and
 top-level Expectation key is exercised.
+
+`ExpectationFixtureCorpusRoundTripTest` (mockserver-core) puts every fixture through the schema validator and
+`ExpectationSerializer`, as `PUT /mockserver/expectation` then `retrieve` does, and requires the re-serialised JSON to
+equal the fixture. The only differences allowed are the representation-only ones in
+`ExpectationFixtureRepresentationLedger` (defaults left out, legacy field names, the `!X` form of a nottable value).
+Each entry must still occur, and must leave the Java model unchanged when applied to the fixture alone (or, for a
+JSON body given as a string, write the same JSON). A field the
+server loses fails the test; fix the server rather than ledgering it.
