@@ -54,6 +54,7 @@ import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.mock.Expectation.when;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
+import static org.mockserver.netty.http3.DistinctPorts.openWithDistinctPorts;
 import static org.mockserver.netty.http3.Http3TestServer.startWithHttp3;
 
 /**
@@ -63,6 +64,9 @@ import static org.mockserver.netty.http3.Http3TestServer.startWithHttp3;
  * <p>
  * DATA boundaries are as Netty's HTTP/3 codec delivers them, and it can split a frame that spans QUIC packets, so keep
  * each scenario's DATA frames well under one packet (about 1 KB).
+ * <p>
+ * Ports are masked by number, so the server's TCP port, its HTTP/3 UDP port and the client's UDP port are kept distinct
+ * ({@link DistinctPorts}).
  * <p>
  * Needs the native QUIC transport and skips without it; CI fails closed on a skip (assert-suite-ran.sh).
  */
@@ -80,7 +84,7 @@ public class Http3DataPlaneDifferentialCorpusIntegrationTest {
     private GrpcProtoDescriptorStore descriptorStore;
 
     @Before
-    public void startServer() {
+    public void startServer() throws Exception {
         boolean available;
         try {
             available = Http3Server.isQuicAvailable();
@@ -90,12 +94,12 @@ public class Http3DataPlaneDifferentialCorpusIntegrationTest {
         Assume.assumeTrue("native QUIC transport not available on this platform -- skipping HTTP/3 corpus", available);
         descriptorStore = new GrpcProtoDescriptorStore(new MockServerLogger());
         descriptorStore.loadDescriptorSetFromPath(DESCRIPTOR_DIR.resolve("greeting.dsc"));
-        mockServer = startWithHttp3(udpPort -> new MockServer(withDataPlaneHooks(configuration()
+        mockServer = openWithDistinctPorts(() -> startWithHttp3(udpPort -> new MockServer(withDataPlaneHooks(configuration()
             .logLevel("INFO")
             .grpcDescriptorDirectory(DESCRIPTOR_DIR.toString())
             .attemptToProxyIfNoMatchingExpectation(false)
             .http3Port(udpPort)
-            .http3MaxIdleTimeout(30000L)), 0));
+            .http3MaxIdleTimeout(30000L)), 0)), server -> server.getLocalPort() != server.getHttp3Port(), MockServer::stop);
         mockServerClient = new MockServerClient("127.0.0.1", mockServer.getLocalPort());
         log = CorpusLogEntries.window(CorpusLogEntries.overHttp("http://127.0.0.1:" + mockServer.getLocalPort()));
         clientGroup = new NioEventLoopGroup(1);
@@ -201,7 +205,7 @@ public class Http3DataPlaneDifferentialCorpusIntegrationTest {
     }
 
     private void record(String scenario, Http3Headers requestHeaders, byte[] requestBody) throws Exception {
-        try (RecordingConnection connection = RecordingConnection.open(clientGroup, mockServer.getHttp3Port())) {
+        try (RecordingConnection connection = RecordingConnection.open(clientGroup, mockServer.getLocalPort(), mockServer.getHttp3Port())) {
             WireTranscript transcript = new WireTranscript().section("HTTP/3 response frames");
             for (String frame : connection.exchange(requestHeaders, requestBody)) {
                 transcript.line(frame);
@@ -249,12 +253,12 @@ public class Http3DataPlaneDifferentialCorpusIntegrationTest {
             this.quicChannel = quicChannel;
         }
 
-        static RecordingConnection open(NioEventLoopGroup group, int http3Port) throws Exception {
+        static RecordingConnection open(NioEventLoopGroup group, int serverPort, int http3Port) throws Exception {
             QuicSslContext sslContext = QuicSslContextBuilder.forClient()
                 .trustManager(InsecureTrustManagerFactory.INSTANCE)
                 .applicationProtocols(Http3.supportedApplicationProtocols())
                 .build();
-            Channel datagramChannel = new Bootstrap()
+            Bootstrap bootstrap = new Bootstrap()
                 .group(group)
                 .channelFactory(Ipv4DatagramChannelFactory.INSTANCE)
                 .handler(Http3.newQuicClientCodecBuilder()
@@ -263,10 +267,10 @@ public class Http3DataPlaneDifferentialCorpusIntegrationTest {
                     .initialMaxData(10000000)
                     .initialMaxStreamDataBidirectionalLocal(1000000)
                     .initialMaxStreamsBidirectional(100)
-                    .build())
-                .bind(0)
-                .sync()
-                .channel();
+                    .build());
+            Channel datagramChannel = openWithDistinctPorts(() -> bootstrap.bind(0).sync().channel(),
+                channel -> localPort(channel) != serverPort && localPort(channel) != http3Port,
+                channel -> channel.close().awaitUninterruptibly(5, TimeUnit.SECONDS));
             try {
                 QuicChannel quicChannel = QuicChannel.newBootstrap(datagramChannel)
                     .handler(new ChannelInitializer<QuicChannel>() {
@@ -286,7 +290,11 @@ public class Http3DataPlaneDifferentialCorpusIntegrationTest {
         }
 
         int localPort() {
-            return ((InetSocketAddress) datagramChannel.localAddress()).getPort();
+            return localPort(datagramChannel);
+        }
+
+        private static int localPort(Channel channel) {
+            return ((InetSocketAddress) channel.localAddress()).getPort();
         }
 
         List<String> exchange(Http3Headers requestHeaders, byte[] requestBody) throws Exception {

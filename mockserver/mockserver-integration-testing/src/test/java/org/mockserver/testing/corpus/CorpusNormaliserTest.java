@@ -3,7 +3,9 @@ package org.mockserver.testing.corpus;
 import org.junit.Test;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.junit.Assert.assertThrows;
 
 public class CorpusNormaliserTest {
 
@@ -64,6 +66,22 @@ public class CorpusNormaliserTest {
             + "\"remoteAddress\" : \"127.0.0.1:<server-port>\"\n"
             + "authority localhost:<server-port> and [::1]:<server-port>\n"
             + "body 51234 and length 151234 and 512345\n"));
+    }
+
+    @Test
+    public void refusesOnePortNumberForTwoPlaceholders() {
+        CorpusNormaliser normaliser = new CorpusNormaliser().ephemeralPort(51234, "<server-port>");
+
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> normaliser.ephemeralPort(51234, "<http3-port>"));
+
+        assertThat(refused.getMessage(), containsString("port 51234 is both <server-port> and <http3-port>"));
+        assertThat(normaliser.normalise("\"port\" : 51234,\n"), is("\"port\" : <server-port>,\n"));
+    }
+
+    @Test
+    public void acceptsTheSamePortAndPlaceholderTwice() {
+        assertThat(new CorpusNormaliser().ephemeralPort(51234, "<server-port>").ephemeralPort(51234, "<server-port>").normalise("\"port\" : 51234,\n"),
+            is("\"port\" : <server-port>,\n"));
     }
 
     @Test

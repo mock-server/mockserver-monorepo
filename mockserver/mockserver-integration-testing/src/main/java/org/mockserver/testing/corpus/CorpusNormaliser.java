@@ -38,12 +38,20 @@ public final class CorpusNormaliser {
     private final Map<Integer, String> ephemeralPorts = new LinkedHashMap<>();
 
     /**
+     * A port is masked by its number, so two roles given the same number cannot be told apart: the caller must make
+     * the ports distinct (TCP and UDP number their ports separately, so a TCP listener and a UDP socket can share one).
+     *
      * @param port        a port chosen at run time (a listener bound to port 0, a client's local port)
      * @param placeholder what to write instead, e.g. {@code <server-port>}
+     * @throws IllegalArgumentException if {@code port} already has a different placeholder
      */
     public CorpusNormaliser ephemeralPort(int port, String placeholder) {
         if (port > 0) {
-            ephemeralPorts.put(port, placeholder);
+            String existing = ephemeralPorts.putIfAbsent(port, placeholder);
+            if (existing != null && !existing.equals(placeholder)) {
+                throw new IllegalArgumentException("port " + port + " is both " + existing + " and " + placeholder
+                    + ", so masking it by number would write one role's placeholder for the other");
+            }
         }
         return this;
     }
