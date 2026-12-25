@@ -1,11 +1,17 @@
 package org.mockserver.openapi;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.parameters.Parameter.StyleEnum;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -19,7 +25,9 @@ import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import static org.slf4j.event.Level.WARN;
@@ -38,6 +46,11 @@ import static org.slf4j.event.Level.WARN;
  *     <li>a value generated from the schema via {@link ExampleBuilder#fromSchema};</li>
  *     <li>for required parameters only, the literal {@code "example"} so the request is well-formed.</li>
  * </ol>
+ * An {@code array} or {@code object} value is written into the request with the parameter's
+ * {@code style} and {@code explode}, as {@link OpenApiStyleParameterDeserializer} reads it back: for
+ * example {@code ids=1&ids=2} for an exploded {@code form} array and {@code filter[min]=1} for a
+ * {@code deepObject}. {@link #getParameterExampleValue} still gives such a value as JSON.
+ * <p>
  * Used by {@link OpenApiContractTest}, {@link OpenApiResiliencyTest} (indirectly via the contract
  * test), and {@link OpenAPIConverter} so the logic lives in exactly one place.
  */
@@ -46,7 +59,22 @@ public final class OpenApiParameterExamples {
     private static final ObjectWriter OBJECT_WRITER = ObjectMapperFactory
         .createObjectMapper(new JsonNodeExampleSerializer())
         .writerWithDefaultPrettyPrinter();
+    // reads back a generated example with each number as written, such as 1.50
+    private static final ObjectMapper EXACT_READER = JsonMapper.builder()
+        .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+        .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+        .nodeFactory(JsonNodeFactory.withExactBigDecimals(true))
+        .build();
     private static final MockServerLogger MOCK_SERVER_LOGGER = new MockServerLogger(OpenApiParameterExamples.class);
+
+    /**
+     * An example value as text, and as a JSON tree when it is an array or object.
+     */
+    private record ParameterExample(String text, JsonNode value) {
+        static ParameterExample of(String text) {
+            return text != null ? new ParameterExample(text, null) : null;
+        }
+    }
 
     private OpenApiParameterExamples() {
     }
@@ -68,20 +96,25 @@ public final class OpenApiParameterExamples {
      * {@code generateRealisticExampleValues} default from a caller-supplied {@link Configuration}
      * instance. A {@code null} {@code configuration} keeps the static-store behaviour.
      */
-    @SuppressWarnings("rawtypes")
     public static String getParameterExampleValue(Parameter param, OpenAPI openAPI, GenerationOptions generationOptions, Configuration configuration) {
+        ParameterExample example = parameterExample(param, openAPI, generationOptions, configuration);
+        return example != null ? example.text() : null;
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static ParameterExample parameterExample(Parameter param, OpenAPI openAPI, GenerationOptions generationOptions, Configuration configuration) {
         if (param == null) {
             return null;
         }
         // 1. explicit example on the parameter
         if (param.getExample() != null) {
-            return GenerationOptions.keep(generationOptions, String.valueOf(param.getExample()));
+            return authored(param.getSchema(), param.getExample(), generationOptions);
         }
         // 2. examples map
         if (param.getExamples() != null && !param.getExamples().isEmpty()) {
             io.swagger.v3.oas.models.examples.Example example = param.getExamples().values().iterator().next();
             if (example != null && example.getValue() != null) {
-                return GenerationOptions.keep(generationOptions, String.valueOf(example.getValue()));
+                return authored(param.getSchema(), example.getValue(), generationOptions);
             }
         }
         // 3. generate from schema
@@ -89,17 +122,17 @@ public final class OpenApiParameterExamples {
             Schema schema = param.getSchema();
             // OpenAPI 3.1 const: the only value the schema allows; a null const leaves the parameter out
             if (schema.getConst() != null) {
-                return schema.getConst() instanceof JsonNode node && node.isNull() ? null : GenerationOptions.keep(generationOptions, parameterText(schema, schema.getConst()));
+                return schema.getConst() instanceof JsonNode node && node.isNull() ? null : authored(schema, schema.getConst(), generationOptions);
             }
             // schema default
             if (schema.getDefault() != null) {
-                return GenerationOptions.keep(generationOptions, parameterText(schema, schema.getDefault()));
+                return authored(schema, schema.getDefault(), generationOptions);
             }
             // schema enum: its first non-null member; a parameter whose members are all null is left out
             List<?> enumMembers = ExampleBuilder.enumMembers(schema);
             if (enumMembers != null && !enumMembers.isEmpty()) {
                 Object member = enumMembers.stream().filter(Objects::nonNull).findFirst().orElse(null);
-                return member != null ? GenerationOptions.keep(generationOptions, parameterText(schema, member)) : null;
+                return member != null ? authored(schema, member, generationOptions) : null;
             }
             // generate from type; an example over its own limit is left unset, as elsewhere
             try {
@@ -111,9 +144,10 @@ public final class OpenApiParameterExamples {
                     configuration
                 );
                 if (generatedExample instanceof StringExample) {
-                    return GenerationOptions.keep(generationOptions, ((StringExample) generatedExample).getValue());
+                    return ParameterExample.of(GenerationOptions.keep(generationOptions, ((StringExample) generatedExample).getValue()));
                 } else if (generatedExample != null) {
-                    return serialise(generatedExample, generationOptions);
+                    String json = serialise(generatedExample, generationOptions);
+                    return new ParameterExample(json, containerOrNull(json));
                 }
             } catch (GeneratedExampleTooLargeException tooLarge) {
                 if (tooLarge.isImportTotalExceeded()) {
@@ -131,7 +165,7 @@ public final class OpenApiParameterExamples {
         }
         // 4. only emit a value for required parameters
         if (Boolean.TRUE.equals(param.getRequired())) {
-            return "example";
+            return ParameterExample.of("example");
         }
         return null;
     }
@@ -154,7 +188,7 @@ public final class OpenApiParameterExamples {
         if (operation != null && operation.getParameters() != null) {
             for (Parameter param : operation.getParameters()) {
                 if ("path".equals(param.getIn())) {
-                    String exampleValue = getParameterExampleValue(param, openAPI, generationOptions, configuration);
+                    String exampleValue = pathValue(param, parameterExample(param, openAPI, generationOptions, configuration));
                     if (exampleValue == null) {
                         exampleValue = "example";
                     }
@@ -185,30 +219,23 @@ public final class OpenApiParameterExamples {
             if (in == null) {
                 continue;
             }
+            if (!"query".equals(in) && !"header".equals(in) && !"cookie".equals(in)) {
+                // "path" handled by resolvePath; ignore any unknown location
+                continue;
+            }
+            ParameterExample example = parameterExample(param, openAPI, generationOptions, configuration);
+            if (example == null || isOptionalAndEmpty(param, example)) {
+                continue;
+            }
             switch (in) {
-                case "query": {
-                    String exampleValue = getParameterExampleValue(param, openAPI, generationOptions, configuration);
-                    if (exampleValue != null) {
-                        request.withQueryStringParameter(param.getName(), exampleValue);
-                    }
+                case "query":
+                    applyQueryParameter(request, param, example);
                     break;
-                }
-                case "header": {
-                    String exampleValue = getParameterExampleValue(param, openAPI, generationOptions, configuration);
-                    if (exampleValue != null) {
-                        request.withHeader(param.getName(), exampleValue);
-                    }
+                case "header":
+                    request.withHeader(param.getName(), headerOrCookieValue(param, example));
                     break;
-                }
-                case "cookie": {
-                    String exampleValue = getParameterExampleValue(param, openAPI, generationOptions, configuration);
-                    if (exampleValue != null) {
-                        request.withCookie(param.getName(), exampleValue);
-                    }
-                    break;
-                }
                 default:
-                    // "path" handled by resolvePath; ignore any unknown location
+                    request.withCookie(param.getName(), headerOrCookieValue(param, example));
                     break;
             }
         }
@@ -216,15 +243,155 @@ public final class OpenApiParameterExamples {
     }
 
     /**
-     * @return a default or enum member as the text it was written as: a date, date-time or byte string
-     * as its text, an object or array as JSON
+     * @return the value that replaces {@code {name}} in the path: an array or object with its {@code simple},
+     * {@code label} or {@code matrix} style, any other value as its text
      */
-    private static String parameterText(Schema<?> schema, Object value) {
+    private static String pathValue(Parameter param, ParameterExample example) {
+        if (example == null) {
+            return null;
+        }
+        JsonNode value = styledValue(param, example);
+        if (value == null) {
+            return example.text();
+        }
+        StyleEnum style = OpenApiStyleParameterDeserializer.effectiveStyle(param, "path");
+        boolean explode = OpenApiStyleParameterDeserializer.effectiveExplode(param, style);
+        List<String> tokens = tokens(value, explode);
+        if (tokens.isEmpty()) {
+            // the specification's empty forms: ";name", "." and, for simple, nothing
+            return style == StyleEnum.MATRIX ? ";" + param.getName() : style == StyleEnum.LABEL ? "." : "";
+        }
+        switch (style) {
+            case LABEL:
+                return "." + String.join(explode ? "." : ",", tokens);
+            case MATRIX:
+                if (explode) {
+                    StringBuilder matrix = new StringBuilder();
+                    for (String token : tokens) {
+                        matrix.append(';').append(value.isArray() ? param.getName() + "=" + token : token);
+                    }
+                    return matrix.toString();
+                }
+                return ";" + param.getName() + "=" + String.join(",", tokens);
+            default:
+                return String.join(",", tokens);
+        }
+    }
+
+    /**
+     * @return the value of the header or cookie: an array or object as {@code simple} style, comma-separated, any other
+     * value as its text
+     */
+    private static String headerOrCookieValue(Parameter param, ParameterExample example) {
+        JsonNode value = styledValue(param, example);
+        if (value == null) {
+            return example.text();
+        }
+        StyleEnum style = OpenApiStyleParameterDeserializer.effectiveStyle(param, param.getIn());
+        return String.join(",", tokens(value, OpenApiStyleParameterDeserializer.effectiveExplode(param, style)));
+    }
+
+    /**
+     * Adds an array or object query parameter with its {@code form}, {@code spaceDelimited}, {@code pipeDelimited} or
+     * {@code deepObject} style, and any other value as its text.
+     */
+    private static void applyQueryParameter(HttpRequest request, Parameter param, ParameterExample example) {
+        JsonNode value = styledValue(param, example);
+        String name = param.getName();
+        if (value == null) {
+            request.withQueryStringParameter(name, example.text());
+            return;
+        }
+        StyleEnum style = OpenApiStyleParameterDeserializer.effectiveStyle(param, "query");
+        boolean explode = OpenApiStyleParameterDeserializer.effectiveExplode(param, style);
+        if (value.isEmpty()) {
+            request.withQueryStringParameter(name, "");
+        } else if (value.isObject() && style == StyleEnum.DEEPOBJECT) {
+            value.properties().forEach(field -> request.withQueryStringParameter(name + "[" + field.getKey() + "]", token(field.getValue())));
+        } else if (value.isObject() && style == StyleEnum.FORM && explode) {
+            value.properties().forEach(field -> request.withQueryStringParameter(field.getKey(), token(field.getValue())));
+        } else if (value.isArray() && (explode || style == StyleEnum.DEEPOBJECT)) {
+            request.withQueryStringParameter(name, tokens(value, true).toArray(new String[0]));
+        } else {
+            String delimiter = style == StyleEnum.SPACEDELIMITED ? " " : style == StyleEnum.PIPEDELIMITED ? "|" : ",";
+            request.withQueryStringParameter(name, String.join(delimiter, tokens(value, false)));
+        }
+    }
+
+    /**
+     * @return whether the parameter is optional and its example is an empty array or object, such as {@code default: []},
+     * so the request leaves it out
+     */
+    private static boolean isOptionalAndEmpty(Parameter param, ParameterExample example) {
+        JsonNode value = styledValue(param, example);
+        return value != null && value.isEmpty() && !Boolean.TRUE.equals(param.getRequired());
+    }
+
+    /**
+     * @return the example as a JSON array or object when the parameter's schema is of that type, so the value is written
+     * with the parameter's style; {@code null} for any other value, and for a parameter described by {@code content},
+     * whose value is written as its text
+     */
+    private static JsonNode styledValue(Parameter param, ParameterExample example) {
+        JsonNode value = example.value();
+        if (value == null || param.getSchema() == null) {
+            return null;
+        }
+        String type = OpenApiStyleParameterDeserializer.primaryType(param.getSchema());
+        return "array".equals(type) && value.isArray() || "object".equals(type) && value.isObject() ? value : null;
+    }
+
+    /**
+     * @return the items of an array; for an object, its {@code name=value} pairs when exploded, else its names and values
+     * in turn
+     */
+    private static List<String> tokens(JsonNode value, boolean explode) {
+        List<String> tokens = new ArrayList<>();
+        if (value.isArray()) {
+            value.forEach(item -> tokens.add(token(item)));
+        } else {
+            for (Map.Entry<String, JsonNode> field : value.properties()) {
+                if (explode) {
+                    tokens.add(field.getKey() + "=" + token(field.getValue()));
+                } else {
+                    tokens.add(field.getKey());
+                    tokens.add(token(field.getValue()));
+                }
+            }
+        }
+        return tokens;
+    }
+
+    /**
+     * @return a scalar as its text, null as empty, and a nested array or object, which no style defines, as JSON
+     */
+    private static String token(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return "";
+        }
+        return node.isValueNode() ? node.asText() : node.toString();
+    }
+
+    /**
+     * @return an example written in the spec, or a schema default, const or enum member: a string, number or boolean as
+     * its text, a date, date-time or byte string as its text, and an array or object as JSON with the tree kept
+     */
+    private static ParameterExample authored(Schema<?> schema, Object value, GenerationOptions generationOptions) {
         if (value instanceof String || value instanceof Number || value instanceof Boolean) {
-            return String.valueOf(value);
+            return ParameterExample.of(GenerationOptions.keep(generationOptions, String.valueOf(value)));
         }
         JsonNode node = ExampleBuilder.enumMemberNode(schema, value);
-        return node.isTextual() ? node.textValue() : node.toString();
+        String text = GenerationOptions.keep(generationOptions, node.isTextual() ? node.textValue() : node.toString());
+        return new ParameterExample(text, node.isContainerNode() ? node : null);
+    }
+
+    private static JsonNode containerOrNull(String json) {
+        try {
+            JsonNode node = EXACT_READER.readTree(json);
+            return node != null && node.isContainerNode() ? node : null;
+        } catch (Exception notJson) {
+            return null;
+        }
     }
 
     @SuppressWarnings("rawtypes")

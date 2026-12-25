@@ -74,7 +74,7 @@ public class OpenAPIConverter {
     }
 
     /**
-     * Builds a concrete example {@link org.mockserver.model.HttpRequest} for each path operation in
+     * Builds a concrete example {@link org.mockserver.model.HttpRequest} for each operation in
      * the spec, populating example {@code path}, {@code query}, {@code header}, and {@code cookie}
      * parameter values (and a request body where the operation declares one) via the shared
      * {@link OpenApiParameterExamples} helper.
@@ -82,8 +82,8 @@ public class OpenAPIConverter {
      * This is additive and independent of {@link #buildExpectations}: that method emits an
      * {@link OpenAPIDefinition} matcher (which carries no concrete parameter values), whereas this
      * method produces realised example requests for documentation, preview, replay seeding, and
-     * client/contract-test scaffolding. Webhook operations are excluded because they are not directly
-     * callable as path requests.
+     * client/contract-test scaffolding. It covers the same operations, webhooks included: a webhook
+     * operation's request has the path {@code /webhook:<name>}, which its expectation matches.
      *
      * @return a map of {@code operationId} to its example {@link org.mockserver.model.HttpRequest}
      */
@@ -96,11 +96,18 @@ public class OpenAPIConverter {
         // one total for every example of this call, so many operations cannot add up without limit
         GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), null, configuration);
         Map<String, org.mockserver.model.HttpRequest> exampleRequests = new LinkedHashMap<>();
-        if (openAPI.getPaths() == null) {
-            return exampleRequests;
+        Map<String, io.swagger.v3.oas.models.PathItem> pathItems = new LinkedHashMap<>();
+        if (openAPI.getPaths() != null) {
+            pathItems.putAll(openAPI.getPaths());
         }
-        for (Map.Entry<String, io.swagger.v3.oas.models.PathItem> pathEntry : openAPI.getPaths().entrySet()) {
+        if (openAPI.getWebhooks() != null) {
+            openAPI.getWebhooks().forEach((name, pathItem) -> pathItems.putIfAbsent("/webhook:" + name, pathItem));
+        }
+        for (Map.Entry<String, io.swagger.v3.oas.models.PathItem> pathEntry : pathItems.entrySet()) {
             String pathTemplate = pathEntry.getKey();
+            if (pathEntry.getValue() == null) {
+                continue;
+            }
             for (org.apache.commons.lang3.tuple.Pair<String, io.swagger.v3.oas.models.Operation> methodOp : org.mockserver.openapi.OpenAPIParser.mapOperations(pathEntry.getValue())) {
                 String method = methodOp.getLeft();
                 io.swagger.v3.oas.models.Operation operation = methodOp.getRight();

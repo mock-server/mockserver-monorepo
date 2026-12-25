@@ -113,10 +113,6 @@ public class ExampleValidityCorpusTest {
      * A cause whose errors are schema-validation messages without generated values has its entries fingerprinted.
      */
     enum Cause {
-        /** D U4 (D-05): an array or object parameter is written as JSON, not with its style and explode */
-        PARAMETER_STYLE(true),
-        /** D U4 (D-19): buildExampleRequests skips webhook operations */
-        WEBHOOK_REQUEST_MISSING(false),
         /** D U5 (D-07): the validator parses an XML, text or other non-JSON body as JSON */
         VALIDATOR_NON_JSON_BODY(false),
         /** D U5 (D-07): the validator cannot resolve a $ref the parser left in a recursive schema */

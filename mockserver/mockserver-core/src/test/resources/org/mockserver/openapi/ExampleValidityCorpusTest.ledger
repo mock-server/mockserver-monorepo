@@ -87,12 +87,6 @@ VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/main/resources/org/mocks
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/main/resources/org/mockserver/openapi/mock-server-openapi-embedded-model.yaml	realistic	response	mockOidcProvider
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/main/resources/org/mockserver/openapi/mock-server-openapi-embedded-model.yaml	realistic	response	mockSamlProvider
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/main/resources/org/mockserver/openapi/mock-server-openapi-embedded-model.yaml	realistic	response	mockScimProvider
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_31_features.yaml	default	request	onItemCreated
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_31_features.yaml	default	request	onItemDeleted
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_31_features.yaml	realistic	request	onItemCreated
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_31_features.yaml	realistic	request	onItemDeleted
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_31_webhooks_only.yaml	default	request	onNewPet
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_31_webhooks_only.yaml	realistic	request	onNewPet
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_circular_reference_example.json	default	request	createPets
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_circular_reference_example.json	default	response	listPets
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_circular_reference_example.json	default	response	showPetById
@@ -102,7 +96,6 @@ VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mocks
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_circular_reference_example.json	realistic	response	showPetById
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_circular_reference_example.json	realistic	response	somePath
 VALIDATOR_READ_WRITE_ONLY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	request	objectReadOnly	request body $.id required
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	request	parameterArrayMinItems	query parameter 'ids' $ minItems; query parameter 'ids' $[#] type string->integer
 CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	request	parameterHeaderMinLength	header parameter 'X-Token' $ minLength
 CONSTRAINT_ARRAY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	arrayMinItemsAboveFive	response body $ minItems
 CONSTRAINT_ARRAY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	arrayUniqueItems	response body $ uniqueItems
@@ -114,7 +107,6 @@ CONSTRAINT_FORMAT	mockserver/mockserver-core/src/test/resources/org/mockserver/o
 CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	stringMaxLength	response body $ maxLength
 CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	stringMinLength	response body $ minLength
 VALIDATOR_READ_WRITE_ONLY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	request	objectReadOnly	request body $.id required
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	request	parameterArrayMinItems	query parameter 'ids' $ minItems; query parameter 'ids' $[#] type string->integer
 CONSTRAINT_ARRAY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	arrayMinItemsAboveFive	response body $ minItems
 CONSTRAINT_NUMBER	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	integerMultipleOf	response body $ multipleOf
 CONSTRAINT_NUMBER	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	integerNegativeMaximum	response body $ maximum
@@ -123,20 +115,12 @@ CONSTRAINT_OBJECT	mockserver/mockserver-core/src/test/resources/org/mockserver/o
 VALIDATOR_READ_WRITE_ONLY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	objectReadOnly	response body $.password required
 CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	stringDateTimePattern	response body $ pattern
 CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	stringEmailMaxLength	response body $ maxLength
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_operationid_collision.yaml	default	request	POST webhook:itemEvent (2)
-WEBHOOK_REQUEST_MISSING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_operationid_collision.yaml	realistic	request	POST webhook:itemEvent (2)
 SPEC_EXAMPLE_INVALID	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_petstore_example_with_reusable_examples.yaml	default	response	getTaskUnresolvable	response body $.data[#] type null->object
 SPEC_EXAMPLE_INVALID	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_petstore_example_with_reusable_examples.yaml	realistic	response	getTaskUnresolvable	response body $.data[#] type null->object
 VALIDATOR_NON_JSON_BODY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_recursive_xml.yaml	default	response	getNode
 VALIDATOR_NON_JSON_BODY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_recursive_xml.yaml	realistic	response	getNode
 VALIDATOR_NON_JSON_BODY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_recursive_xml_ref.yaml	default	response	getTree
 VALIDATOR_NON_JSON_BODY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_recursive_xml_ref.yaml	realistic	response	getTree
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_styled_parameters_example.yaml	default	request	formArray	query parameter 'ids' $[#] type string->integer
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_styled_parameters_example.yaml	default	request	headerArray	header parameter 'X-Ids' $[#] type string->integer
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_styled_parameters_example.yaml	default	request	pathArray	path parameter 'ids' $[#] type string->integer
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_styled_parameters_example.yaml	realistic	request	formArray	query parameter 'ids' $[#] type string->integer
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_styled_parameters_example.yaml	realistic	request	headerArray	header parameter 'X-Ids' $[#] type string->integer
-PARAMETER_STYLE	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_styled_parameters_example.yaml	realistic	request	pathArray	path parameter 'ids' $[#] type string->integer
 SPEC_EXAMPLE_INVALID	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_unresolvable_ref_example.yaml	default	response	getThing	response body $.nested type null->object
 SPEC_EXAMPLE_INVALID	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_unresolvable_ref_example.yaml	realistic	response	getThing	response body $.nested type null->object
 VALIDATOR_NON_JSON_BODY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_xml_arrays.yaml	default	response	getZoo

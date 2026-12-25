@@ -97,6 +97,22 @@ public class OpenApiParameterExamplesTest {
     }
 
     @Test
+    public void shouldGiveAListExampleAsJsonNotAsJavaText() {
+        Parameter param = new Parameter().name("ids").in("query").example(Arrays.asList(3, 4)).schema(new ArraySchema().items(new IntegerSchema()));
+        assertThat(OpenApiParameterExamples.getParameterExampleValue(param, openAPI), is("[3,4]"));
+    }
+
+    @Test
+    public void shouldApplyAListExampleWithTheParameterStyle() {
+        Operation operation = new Operation().parameters(Collections.singletonList(
+            new Parameter().name("ids").in("header").required(true).example(Arrays.asList(3, 4)).schema(new ArraySchema().items(new IntegerSchema()))
+        ));
+        HttpRequest httpRequest = request().withMethod("GET").withPath("/items");
+        OpenApiParameterExamples.applyExampleParameters(httpRequest, operation, openAPI, null);
+        assertThat(httpRequest.getFirstHeader("ids"), is("3,4"));
+    }
+
+    @Test
     public void shouldGiveScalarEnumValuesAsWritten() throws Exception {
         IntegerSchema integer = new IntegerSchema();
         integer.setEnum(Arrays.asList(3000000000L, 1L));

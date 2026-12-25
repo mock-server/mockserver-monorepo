@@ -1518,6 +1518,8 @@ curl_close($ch);</code></pre>
 
 <p>MockServer can run an OpenAPI specification as a set of contract tests against a real, running service. For each operation in the spec, MockServer builds a representative example request (using path, query, header, and body examples from the spec), sends it to the target service, and validates the response against the spec. This is useful for confirming that a deployed service still conforms to the contract its consumers rely on.</p>
 
+<p>An array or object parameter is sent the way the spec says it is serialised, with its <span class="inline_code">style</span> and <span class="inline_code">explode</span>. For example, a query parameter <span class="inline_code">ids</span> holding <span class="inline_code">[1, 2]</span> is sent as <span class="inline_code">?ids=1&amp;ids=2</span> by default (<span class="inline_code">form</span>, exploded), as <span class="inline_code">?ids=1,2</span> with <span class="inline_code">explode: false</span>, and as <span class="inline_code">?ids=1|2</span> with <span class="inline_code">style: pipeDelimited</span>. A <span class="inline_code">deepObject</span> query parameter <span class="inline_code">filter</span> holding <span class="inline_code">{"min": 1}</span> is sent as <span class="inline_code">?filter[min]=1</span>, and an array header or path parameter as <span class="inline_code">1,2</span>, with a <span class="inline_code">.</span> or <span class="inline_code">;ids=</span> prefix for the <span class="inline_code">label</span> and <span class="inline_code">matrix</span> path styles.</p>
+
 <p>Submit the request to the <span class="inline_code">PUT /mockserver/contractTest</span> endpoint with a JSON body containing:</p>
 
 <ul>
