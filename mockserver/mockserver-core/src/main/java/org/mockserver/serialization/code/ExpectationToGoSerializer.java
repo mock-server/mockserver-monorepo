@@ -26,7 +26,8 @@ import java.util.List;
  * <p>
  * The JSON is embedded in a Go raw string literal (backticks) which needs no
  * escaping. If the JSON happens to contain a backtick (impossible for Jackson
- * structural output but possible inside a string value), the generator falls
+ * structural output but possible inside a string value) or a byte order mark
+ * (which Go rejects anywhere but the start of a file), the generator falls
  * back to a double-quoted interpreted string with the minimal Go escapes.
  * Example output for a single expectation:
  * <pre>
@@ -53,6 +54,7 @@ public class ExpectationToGoSerializer {
 
     private static final String NEW_LINE = "\n";
     private static final String TAB = "\t";
+    private static final char BYTE_ORDER_MARK = (char) 0xFEFF;
 
     private final ExpectationSerializer expectationSerializer;
 
@@ -77,13 +79,16 @@ public class ExpectationToGoSerializer {
         output.append("func main() {").append(NEW_LINE);
         output.append(TAB).append("client := mockserver.New(\"localhost\", 1080)").append(NEW_LINE);
         if (expectations != null) {
+            boolean declared = false;
             for (Expectation expectation : expectations) {
                 GeneratedCode.flush(output, writer);
                 if (expectation == null) {
                     continue;
                 }
                 output.append(NEW_LINE);
-                output.append(TAB).append("var e mockserver.Expectation").append(NEW_LINE);
+                // Go rejects a second declaration of e in the same block, and Unmarshal would merge into the last value
+                output.append(TAB).append(declared ? "e = mockserver.Expectation{}" : "var e mockserver.Expectation").append(NEW_LINE);
+                declared = true;
                 output.append(TAB).append("_ = json.Unmarshal([]byte(");
                 writeGoStringLiteral(expectation, output, writer);
                 output.append("), &e)").append(NEW_LINE);
@@ -98,21 +103,22 @@ public class ExpectationToGoSerializer {
      * Emit the expectation's JSON as a Go string literal. Prefer a raw string literal
      * (backticks) which preserves the JSON verbatim with no escaping; fall back
      * to a double-quoted interpreted string (with Go escapes) only if the JSON
-     * contains a backtick, which cannot be represented inside a raw literal. The JSON
-     * is written once to look for a backtick and once to {@code writer}, never held whole.
+     * contains a backtick, which cannot be represented inside a raw literal, or a byte
+     * order mark, which Go source cannot hold there. The JSON is written once to look
+     * for either and once to {@code writer}, never held whole.
      */
     private void writeGoStringLiteral(Expectation expectation, StringBuilder output, Writer writer) {
-        boolean[] backtick = new boolean[1];
+        boolean[] interpreted = new boolean[1];
         expectationSerializer.serialize(expectation, new GeneratedCode.CharWriter() {
             @Override
             public void write(int c) {
-                backtick[0] |= c == '`';
+                interpreted[0] |= c == '`' || c == BYTE_ORDER_MARK;
             }
         });
-        String quote = backtick[0] ? "\"" : "`";
+        String quote = interpreted[0] ? "\"" : "`";
         output.append(quote);
         GeneratedCode.flush(output, writer);
-        expectationSerializer.serialize(expectation, backtick[0] ? goEscaped(writer) : writer);
+        expectationSerializer.serialize(expectation, interpreted[0] ? goEscaped(writer) : writer);
         output.append(quote);
     }
 
@@ -135,6 +141,9 @@ public class ExpectationToGoSerializer {
                         break;
                     case '\t':
                         writer.write("\\t");
+                        break;
+                    case BYTE_ORDER_MARK:
+                        writer.write("\\uFEFF");
                         break;
                     default:
                         writer.write(c);

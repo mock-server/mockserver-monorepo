@@ -3,6 +3,7 @@ package org.mockserver.serialization.code;
 import org.mockserver.mock.Expectation;
 import org.mockserver.serialization.ExpectationSerializer;
 
+import java.io.IOException;
 import java.io.Writer;
 import java.util.List;
 
@@ -27,7 +28,9 @@ import java.util.List;
  * literal opened with N {@code #} hashes is terminated by a double-quote
  * followed by N hashes, so the generator chooses the smallest N such that the
  * JSON never contains {@code "} followed by N {@code #} characters, guaranteeing
- * the literal cannot be terminated early by expectation content.
+ * the literal cannot be terminated early by expectation content. JSON that holds
+ * a text direction control character, which rustc rejects in a literal as it is,
+ * is written instead as an escaped string literal.
  * Example output:
  * <pre>
  * use mockserver_client::{ClientBuilder, Expectation};
@@ -73,15 +76,21 @@ public class ExpectationToRustSerializer {
                 if (expectation == null) {
                     continue;
                 }
-                String hashes = rawStringHashes(expectation);
                 output.append(NEW_LINE);
-                output.append(INDENT)
-                    .append("client.upsert(&[serde_json::from_str::<Expectation>(r")
-                    .append(hashes).append("\"");
-                GeneratedCode.flush(output, writer);
-                expectationSerializer.serialize(expectation, writer);
-                output.append("\"").append(hashes)
-                    .append(")?])?;").append(NEW_LINE);
+                output.append(INDENT).append("client.upsert(&[serde_json::from_str::<Expectation>(");
+                if (holdsTextDirectionControl(expectation)) {
+                    output.append("\"");
+                    GeneratedCode.flush(output, writer);
+                    expectationSerializer.serialize(expectation, rustEscaped(writer));
+                    output.append("\"");
+                } else {
+                    String hashes = rawStringHashes(expectation);
+                    output.append("r").append(hashes).append("\"");
+                    GeneratedCode.flush(output, writer);
+                    expectationSerializer.serialize(expectation, writer);
+                    output.append("\"").append(hashes);
+                }
+                output.append(")?])?;").append(NEW_LINE);
             }
         }
         output.append(NEW_LINE);
@@ -119,5 +128,49 @@ public class ExpectationToRustSerializer {
             sb.append('#');
         }
         return sb.toString();
+    }
+
+    /**
+     * Whether the JSON holds a character that changes the visible direction of text, which rustc rejects in a
+     * raw string literal; such JSON is written as an escaped string literal instead.
+     */
+    private boolean holdsTextDirectionControl(Expectation expectation) {
+        boolean[] found = new boolean[1];
+        expectationSerializer.serialize(expectation, new GeneratedCode.CharWriter() {
+            @Override
+            public void write(int c) {
+                found[0] |= isTextDirectionControl(c);
+            }
+        });
+        return found[0];
+    }
+
+    private static boolean isTextDirectionControl(int c) {
+        return (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+    }
+
+    /**
+     * Escapes what is written for a Rust string literal, writing each text direction control as a unicode escape.
+     */
+    private static Writer rustEscaped(Writer writer) {
+        return new GeneratedCode.CharWriter() {
+            @Override
+            public void write(int c) throws IOException {
+                if (c == '"' || c == '\\') {
+                    writer.write('\\');
+                    writer.write(c);
+                } else if (c == '\n') {
+                    writer.write("\\n");
+                } else if (c == '\r') {
+                    writer.write("\\r");
+                } else if (c == '\t') {
+                    writer.write("\\t");
+                } else if (isTextDirectionControl(c)) {
+                    writer.write(String.format("\\u{%x}", c));
+                } else {
+                    writer.write(c);
+                }
+            }
+        };
     }
 }

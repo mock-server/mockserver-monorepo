@@ -1,6 +1,9 @@
 package org.mockserver.serialization.serializers.body;
 
+import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +27,7 @@ public class JsonBodySerializer extends StdSerializer<JsonBody> {
         .copy()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
         .setNodeFactory(JsonNodeFactory.withExactBigDecimals(true));
+    private static final JsonFactory STRICT_JSON = new JsonFactory();
     private final boolean serialiseDefaultValues;
 
     public JsonBodySerializer(boolean serialiseDefaultValues) {
@@ -62,7 +66,7 @@ public class JsonBodySerializer extends StdSerializer<JsonBody> {
             jgen.writeStringField("type", jsonBody.getType().name());
             if (jsonNode.isValueNode()) {
                 jgen.writeFieldName("json");
-                jgen.writeRawValue(jsonBody.getValue());
+                writeScalar(jsonBody.getValue(), jsonNode, jgen);
             } else {
                 jgen.writeObjectField("json", jsonNode);
             }
@@ -78,10 +82,32 @@ public class JsonBodySerializer extends StdSerializer<JsonBody> {
             jgen.writeEndObject();
         } else {
             if (jsonNode.isValueNode()) {
-                jgen.writeRawValue(jsonBody.getValue());
+                writeScalar(jsonBody.getValue(), jsonNode, jgen);
             } else {
                 jgen.writeObject(jsonNode);
             }
+        }
+    }
+
+    /**
+     * Writes a scalar body as the text it was given only when that text is exactly one standard JSON value,
+     * and otherwise as the value it was parsed to: the lenient parser accepts text that is not JSON, such as
+     * content after the value, which would make the serialised expectation, and code that embeds it, invalid.
+     */
+    static void writeScalar(String json, JsonNode jsonNode, JsonGenerator jgen) throws IOException {
+        if (isOneStandardJsonValue(json)) {
+            jgen.writeRawValue(json.trim());
+        } else {
+            jgen.writeObject(jsonNode);
+        }
+    }
+
+    private static boolean isOneStandardJsonValue(String json) {
+        try (JsonParser parser = STRICT_JSON.createParser(json)) {
+            JsonToken token = parser.nextToken();
+            return token != null && token.isScalarValue() && parser.nextToken() == null;
+        } catch (IOException e) {
+            return false;
         }
     }
 }

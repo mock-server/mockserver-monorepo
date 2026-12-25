@@ -23,7 +23,9 @@ import java.util.List;
  *   <li>{@code MockServer::Expectation.from_hash(data)} (accepts a parsed JSON hash)</li>
  * </ul>
  * <p>
- * The JSON is embedded in a heredoc opened with {@code <<JSON}. The closing
+ * The JSON is embedded in a single-quoted heredoc opened with {@code <<'JSON'}, which
+ * Ruby takes verbatim: it neither interpolates {@code #{...}}, {@code #@} or {@code #$}
+ * nor processes backslash escapes, so no expectation content is evaluated. The closing
  * delimiter is the literal token {@code JSON} alone on a line; Jackson's
  * serialized JSON can never produce such a line (every line is part of
  * structural JSON whose string values are escaped and quoted), so the heredoc
@@ -35,7 +37,7 @@ import java.util.List;
  *
  * client = MockServer::Client.new('localhost', 1080)
  *
- * client.upsert(MockServer::Expectation.from_hash(JSON.parse(&lt;&lt;JSON)))
+ * client.upsert(MockServer::Expectation.from_hash(JSON.parse(&lt;&lt;'JSON')))
  * { ... }
  * JSON
  * </pre>
@@ -73,7 +75,7 @@ public class ExpectationToRubySerializer {
                     continue;
                 }
                 output.append(NEW_LINE);
-                output.append("client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<").append(HEREDOC_DELIMITER).append(")))").append(NEW_LINE);
+                output.append("client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<'").append(HEREDOC_DELIMITER).append("')))").append(NEW_LINE);
                 GeneratedCode.flush(output, writer);
                 expectationSerializer.serialize(expectation, writer);
                 output.append(NEW_LINE);

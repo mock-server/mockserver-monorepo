@@ -73,6 +73,16 @@ public class JsonBodySerializerTest {
     }
 
     @Test
+    public void shouldSerializeScalarJsonBodyAsItsParsedValueWhenItIsNotStandardJson() throws JsonProcessingException {
+        assertThat(ObjectMapperFactory.createObjectMapper().writeValueAsString(json("0\nmore text")), is("0"));
+        assertThat(ObjectMapperFactory.createObjectMapper().writeValueAsString(json("'single quoted'")), is("\"single quoted\""));
+        assertThat(ObjectMapperFactory.createObjectMapper().writeValueAsString(json("1", MatchType.STRICT)),
+            is("{\"type\":\"JSON\",\"json\":1,\"matchType\":\"STRICT\"}"));
+        assertThat(ObjectMapperFactory.createObjectMapper().writeValueAsString(json("1 more text", MatchType.STRICT)),
+            is("{\"type\":\"JSON\",\"json\":1,\"matchType\":\"STRICT\"}"));
+    }
+
+    @Test
     public void shouldSerializeJsonBodyWithDefaultMatchType() throws JsonProcessingException {
         assertThat(ObjectMapperFactory.createObjectMapper().writeValueAsString(json("{fieldOne: \"valueOne\", \"fieldTwo\": \"valueTwo\"}", MatchType.ONLY_MATCHING_FIELDS)),
             is("{\"fieldOne\":\"valueOne\",\"fieldTwo\":\"valueTwo\"}"));

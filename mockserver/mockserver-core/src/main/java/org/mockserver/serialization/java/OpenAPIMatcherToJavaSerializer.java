@@ -1,6 +1,7 @@
 package org.mockserver.serialization.java;
 
 import com.google.common.base.Strings;
+import org.apache.commons.text.StringEscapeUtils;
 import org.mockserver.model.OpenAPIDefinition;
 
 import static org.mockserver.character.Character.NEW_LINE;
@@ -14,10 +15,10 @@ public class OpenAPIMatcherToJavaSerializer implements ToJavaSerializer<OpenAPID
         if (OpenAPIMatcher != null) {
             appendNewLineAndIndent(numberOfSpacesToIndent * INDENT_SIZE, output).append("openAPIMatcher()");
             if (OpenAPIMatcher.getSpecUrlOrPayload() != null) {
-                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withSpecUrlOrPayload(\"").append(OpenAPIMatcher.getSpecUrlOrPayload()).append("\")");
+                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withSpecUrlOrPayload(\"").append(StringEscapeUtils.escapeJava(OpenAPIMatcher.getSpecUrlOrPayload())).append("\")");
             }
             if (OpenAPIMatcher.getOperationId() != null) {
-                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withOperationId(").append(OpenAPIMatcher.getOperationId()).append(")");
+                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withOperationId(\"").append(StringEscapeUtils.escapeJava(OpenAPIMatcher.getOperationId())).append("\")");
             }
         }
         return output.toString();

@@ -89,13 +89,13 @@ public class HttpResponseModifierToJavaSerializer implements ToJavaSerializer<Ht
             appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withStatusCode(").append(condition.getStatusCode()).append(")");
         }
         if (condition.getStatusCodeRange() != null) {
-            appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withStatusCodeRange(\"").append(condition.getStatusCodeRange()).append("\")");
+            appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withStatusCodeRange(\"").append(StringEscapeUtils.escapeJava(condition.getStatusCodeRange())).append("\")");
         }
         if (condition.getResponseHasHeader() != null) {
-            appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withResponseHasHeader(\"").append(condition.getResponseHasHeader()).append("\")");
+            appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withResponseHasHeader(\"").append(StringEscapeUtils.escapeJava(condition.getResponseHasHeader())).append("\")");
         }
         if (condition.getRequestHasHeader() != null) {
-            appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withRequestHasHeader(\"").append(condition.getRequestHasHeader()).append("\")");
+            appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withRequestHasHeader(\"").append(StringEscapeUtils.escapeJava(condition.getRequestHasHeader())).append("\")");
         }
     }
 
@@ -121,7 +121,7 @@ public class HttpResponseModifierToJavaSerializer implements ToJavaSerializer<Ht
 
     private void outputList(int numberOfSpacesToIndent, StringBuffer output, List<String> add) {
         if (add != null && !add.isEmpty()) {
-            appendNewLineAndIndent((numberOfSpacesToIndent + 2) * INDENT_SIZE, output).append("ImmutableList.of(").append(Joiner.on(",").join(add.stream().map(s -> "\"" + s + "\"").collect(Collectors.toList()))).append(")");
+            appendNewLineAndIndent((numberOfSpacesToIndent + 2) * INDENT_SIZE, output).append("ImmutableList.of(").append(Joiner.on(",").join(add.stream().map(s -> "\"" + StringEscapeUtils.escapeJava(s) + "\"").collect(Collectors.toList()))).append(")");
         } else {
             appendNewLineAndIndent((numberOfSpacesToIndent + 2) * INDENT_SIZE, output).append("null");
         }

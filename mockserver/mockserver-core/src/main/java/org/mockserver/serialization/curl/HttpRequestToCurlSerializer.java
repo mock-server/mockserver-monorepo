@@ -16,6 +16,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.COOKIE;
 import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
@@ -28,6 +29,8 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 public class HttpRequestToCurlSerializer {
 
     private static final char[] HEX_DIGITS = "0123456789ABCDEF".toCharArray();
+    private static final Pattern SHELL_SAFE_WORD = Pattern.compile("[A-Za-z0-9_.-]+");
+    private static final Pattern URL_GLOB = Pattern.compile("[\\[\\]{}]");
 
     private final MockServerLogger mockServerLogger;
 
@@ -44,13 +47,23 @@ public class HttpRequestToCurlSerializer {
         if (request != null) {
             if (isNotBlank(request.getFirstHeader(HOST.toString())) || remoteAddress != null) {
                 boolean isSsl = request.isSecure() != null && request.isSecure();
-                curlString.append("curl -v");
-                curlString.append(" ");
-                curlString.append(singleQuote((isSsl ? "https" : "http") + "://" + getHostAndPort(request, remoteAddress) + getUri(request)));
-                if (!hasDefaultMethod(request)) {
-                    curlString.append(" -X ").append(request.getMethod().getValue());
+                String url = (isSsl ? "https" : "http") + "://" + getHostAndPort(request, remoteAddress) + getUri(request);
+                curlString.append("curl -v ");
+                // curl expands [] and {} in a URL into several requests unless globbing is off
+                if (URL_GLOB.matcher(url).find()) {
+                    curlString.append("--globoff ");
                 }
+                curlString.append(singleQuote(url));
+                if (!hasDefaultMethod(request)) {
+                    curlString.append(" -X ").append(shellWord(request.getMethod().getValue()));
+                }
+                int omittedHeaders = 0;
                 for (Header header : request.getHeaderList()) {
+                    // curl reads headers from a file for "-H @name", and a header name cannot start with @
+                    if (header.getName().getValue().startsWith("@")) {
+                        omittedHeaders += header.getValues().size();
+                        continue;
+                    }
                     for (NottableString headerValue : header.getValues()) {
                         curlString.append(" -H ").append(singleQuote(header.getName().getValue() + ": " + headerValue.getValue()));
                         if (header.getName().getValue().toLowerCase().contains("Accept-Encoding".toLowerCase())) {
@@ -68,7 +81,11 @@ public class HttpRequestToCurlSerializer {
                 String body = request.getBody() instanceof BinaryBody ? request.getBodyAsText()
                     : request.getBody() != null ? request.getBody().toStringWithoutCaching() : null;
                 if (isNotBlank(body)) {
-                    curlString.append(" --data ").append(singleQuote(body));
+                    // curl reads a file for "--data @name", so a body that starts with @ is sent with --data-raw
+                    curlString.append(body.startsWith("@") ? " --data-raw " : " --data ").append(singleQuote(body));
+                }
+                if (omittedHeaders > 0) {
+                    curlString.append(" # omitted ").append(omittedHeaders).append(" header(s) whose name starts with @, which curl reads as a file");
                 }
             } else {
                 curlString.append("no host header or remote address specified");
@@ -147,6 +164,14 @@ public class HttpRequestToCurlSerializer {
         } else {
             return "";
         }
+    }
+
+    /**
+     * A value written as it is when it holds only characters no POSIX shell treats specially, and otherwise
+     * single-quoted, so an ordinary method such as {@code POST} reads as before.
+     */
+    private static String shellWord(String value) {
+        return SHELL_SAFE_WORD.matcher(value).matches() ? value : singleQuote(value);
     }
 
     /**

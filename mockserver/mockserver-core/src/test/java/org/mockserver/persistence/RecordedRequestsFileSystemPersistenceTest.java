@@ -236,15 +236,14 @@ public class RecordedRequestsFileSystemPersistenceTest {
 
     @Test
     public void shouldKeepOneRecordPerLineWhenScalarJsonBodyTextContainsRealLineBreaks() throws Exception {
-        // given — a scalar JSON body is written verbatim (writeRawValue), so its text's line breaks (a
-        // newline, and a lone carriage return that some readers also split on) reach the compact output;
-        // prove the fixture really exercises that path
+        // given — scalar JSON bodies whose text has line breaks (a newline, and a lone carriage return that
+        // some readers also split on); the serializer writes them as one trimmed JSON value
         HttpRequestAndHttpResponse exchange = new HttpRequestAndHttpResponse()
             .withHttpRequest(request("/api/scalar").withMethod("POST").withBody(json("\n  42\n", MediaType.APPLICATION_JSON)))
             .withHttpResponse(response().withStatusCode(200).withBody(json("\"done\"  \r\t ", MediaType.APPLICATION_JSON)));
         String compactOutput = ObjectMapperFactory.createObjectMapper(false, false).writeValueAsString(new HttpRequestAndHttpResponseDTO(exchange));
-        assertThat(compactOutput, containsString("\n"));
-        assertThat(compactOutput, containsString("\r"));
+        assertThat(compactOutput, not(containsString("\n")));
+        assertThat(compactOutput, not(containsString("\r")));
         File persistedFile = File.createTempFile("persistedRecordedRequestsScalarNewline", ".ndjson");
         persistedFile.deleteOnExit();
         Configuration configuration = capturingTo(persistedFile);

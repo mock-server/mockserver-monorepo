@@ -10,6 +10,7 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.Body;
+import org.mockserver.model.Cookie;
 import org.mockserver.model.Header;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -28,6 +29,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -72,6 +74,14 @@ public class ExpectationExportSerializer {
     private static final String POSTMAN_SCHEMA =
         "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
     private static final String COLLECTION_NAME = "MockServer Exported Expectations";
+    private static final String PATH_SAFE = "/!$&'()*+,;=:@";
+    private static final String QUERY_SAFE = "/?!$'()*,;:@";
+    private static final Set<String> BRUNO_METHODS = new HashSet<>(Arrays.asList(
+        "get", "post", "put", "delete", "patch", "options", "head", "connect", "trace"));
+    private static final Pattern BRUNO_BARE_KEY = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|-][A-Za-z0-9!#$%&'*+.^_`|~-]*");
+    private static final String BRUNO_TRIPLE_QUOTE = "'''";
+    // Bruno and Postman fill in {{name}} from their variables, and the Bruno CLI from the whole environment
+    private static final String VARIABLE_MARKER = "{{";
     private static final String COLLECTION_DESCRIPTION =
         "Generated from MockServer's active expectations via the /mockserver/retrieve endpoint. " +
             "Matcher semantics (NottableString.not, regex bodies, etc.) are not exported.";
@@ -510,27 +520,42 @@ public class ExpectationExportSerializer {
             : new HttpRequest();
         String method = stringValue(req.getMethod(), "GET");
         String path = stringValue(req.getPath(), "/");
-        item.put("name", method.toUpperCase() + " " + path);
+        List<String> notes = new ArrayList<>();
+        String writtenMethod = method.toUpperCase();
+        if (method.contains(VARIABLE_MARKER)) {
+            notes.add("The method is written as GET, because Postman would replace the variable reference it holds with a variable's value.");
+            writtenMethod = "GET";
+        } else if (!writtenMethod.equals(method)) {
+            notes.add("The method is written in upper case.");
+        }
+        String name = writtenMethod + " " + path;
+        if (name.contains(VARIABLE_MARKER)) {
+            name = writtenMethod + " request";
+            notes.add("The item name is written as \"" + name + "\", because Postman would replace the variable reference the path holds with a variable's value.");
+        }
+        item.put("name", name);
 
         ObjectNode request = item.putObject("request");
-        request.put("method", method.toUpperCase());
+        request.put("method", writtenMethod);
 
         // Headers
         ArrayNode headerArr = request.putArray("header");
-        if (req.getHeaders() != null) {
-            for (Header header : req.getHeaders().getEntries()) {
-                String name = header.getName().getValue();
-                String value = header.getValues() != null && !header.getValues().isEmpty()
-                    ? header.getValues().get(0).getValue() : "";
+        int position = 0;
+        for (String[] header : requestHeaderLines(req)) {
+            position++;
+            if (header[0].contains(VARIABLE_MARKER) || header[1].contains(VARIABLE_MARKER)) {
+                notes.add("Header " + position + " is left out, because Postman would replace the variable reference it holds with a variable's value.");
+            } else {
                 ObjectNode h = headerArr.addObject();
-                h.put("key", name);
-                h.put("value", value);
+                h.put("key", header[0]);
+                h.put("value", header[1]);
             }
         }
 
         // URL
         ObjectNode url = request.putObject("url");
-        String pathSlash = path.startsWith("/") ? path : "/" + path;
+        // percent-encoded, so no character of the path is read as a variable, query or fragment
+        String pathSlash = encodeUrlComponent(path.startsWith("/") ? path : "/" + path, PATH_SAFE, true);
         url.put("raw", "{{baseUrl}}" + pathSlash);
         ArrayNode hostArr = url.putArray("host");
         hostArr.add("{{baseUrl}}");
@@ -540,20 +565,24 @@ public class ExpectationExportSerializer {
                 pathSegments.add(segment);
             }
         }
-        if (req.getQueryStringParameters() != null
-            && !req.getQueryStringParameters().getEntries().isEmpty()) {
+        if (!req.getQueryStringParameterList().isEmpty()) {
             ArrayNode queryArr = url.putArray("query");
-            for (Parameter p : req.getQueryStringParameters().getEntries()) {
-                ObjectNode q = queryArr.addObject();
-                q.put("key", p.getName().getValue());
-                q.put("value", p.getValues() != null && !p.getValues().isEmpty()
-                    ? p.getValues().get(0).getValue() : "");
+            for (Parameter p : req.getQueryStringParameterList()) {
+                List<NottableString> values = p.getValues() == null || p.getValues().isEmpty()
+                    ? Collections.singletonList(NottableString.string("")) : p.getValues();
+                for (NottableString value : values) {
+                    ObjectNode q = queryArr.addObject();
+                    q.put("key", encodeUrlComponent(p.getName().getValue(), QUERY_SAFE, false));
+                    q.put("value", encodeUrlComponent(value.getValue(), QUERY_SAFE, false));
+                }
             }
         }
 
         // Body
         String requestBody = req.getBodyAsText();
-        if (requestBody != null && !requestBody.isEmpty()) {
+        if (requestBody != null && requestBody.contains(VARIABLE_MARKER)) {
+            notes.add("The request body is left out, because Postman would replace the variable reference it holds with a variable's value.");
+        } else if (requestBody != null && !requestBody.isEmpty()) {
             ObjectNode body = request.putObject("body");
             body.put("mode", "raw");
             body.put("raw", requestBody);
@@ -569,27 +598,48 @@ public class ExpectationExportSerializer {
             ObjectNode resp = responseArr.addObject();
             int code = response.getStatusCode() != null ? response.getStatusCode() : 200;
             resp.put("name", "Example response");
-            resp.put("status", response.getReasonPhrase() != null ? response.getReasonPhrase() : HttpResponseStatus.valueOf(code).reasonPhrase());
+            String reasonPhrase = response.getReasonPhrase() != null ? response.getReasonPhrase() : HttpResponseStatus.valueOf(code).reasonPhrase();
+            if (reasonPhrase.contains(VARIABLE_MARKER)) {
+                reasonPhrase = HttpResponseStatus.valueOf(code).reasonPhrase();
+                notes.add("The example response reason phrase is written as \"" + reasonPhrase + "\", because Postman would replace the variable reference it holds with a variable's value.");
+            }
+            resp.put("status", reasonPhrase);
             resp.put("code", code);
             String bodyString = response.getBodyAsText();
-            if (bodyString != null) {
+            if (bodyString != null && bodyString.contains(VARIABLE_MARKER)) {
+                notes.add("The example response body is left out, because Postman would replace the variable reference it holds with a variable's value.");
+            } else if (bodyString != null) {
                 resp.put("body", bodyString);
             }
             ArrayNode respHeaders = resp.putArray("header");
-            if (response.getHeaders() != null) {
-                for (Header h : response.getHeaders().getEntries()) {
-                    ObjectNode hn = respHeaders.addObject();
-                    hn.put("key", h.getName().getValue());
-                    hn.put("value", h.getValues() != null && !h.getValues().isEmpty()
-                        ? h.getValues().get(0).getValue() : "");
+            int responsePosition = 0;
+            for (Header h : response.getHeaderList()) {
+                List<NottableString> values = h.getValues() == null || h.getValues().isEmpty()
+                    ? Collections.singletonList(NottableString.string("")) : h.getValues();
+                for (NottableString value : values) {
+                    responsePosition++;
+                    if (h.getName().getValue().contains(VARIABLE_MARKER) || value.getValue().contains(VARIABLE_MARKER)) {
+                        notes.add("Example response header " + responsePosition + " is left out, because Postman would replace the variable reference it holds with a variable's value.");
+                    } else {
+                        ObjectNode hn = respHeaders.addObject();
+                        hn.put("key", h.getName().getValue());
+                        hn.put("value", value.getValue());
+                    }
                 }
             }
             // The body's content type is served as Content-Type when no header sets one, so the example carries it.
             if (!response.containsHeader("Content-Type") && response.getBody() != null && isNotBlank(response.getBody().getContentType())) {
-                ObjectNode hn = respHeaders.addObject();
-                hn.put("key", "Content-Type");
-                hn.put("value", response.getBody().getContentType());
+                if (response.getBody().getContentType().contains(VARIABLE_MARKER)) {
+                    notes.add("The example response Content-Type is left out, because Postman would replace the variable reference it holds with a variable's value.");
+                } else {
+                    ObjectNode hn = respHeaders.addObject();
+                    hn.put("key", "Content-Type");
+                    hn.put("value", response.getBody().getContentType());
+                }
             }
+        }
+        if (!notes.isEmpty()) {
+            request.put("description", String.join("\n", notes));
         }
     }
 
@@ -686,77 +736,213 @@ public class ExpectationExportSerializer {
         HttpRequest req = expectation.getHttpRequest() instanceof HttpRequest
             ? (HttpRequest) expectation.getHttpRequest()
             : new HttpRequest();
-        String method = stringValue(req.getMethod(), "GET").toLowerCase();
+        List<String> notes = new ArrayList<>();
+        String method = stringValue(req.getMethod(), "GET");
         if (method.isEmpty()) {
-            method = "get";
+            method = "GET";
+        }
+        // a standard method has a block of its own; any other is written in an http block, as Bruno does
+        boolean standardMethod = method.equals(method.toUpperCase()) && BRUNO_METHODS.contains(method.toLowerCase());
+        String customMethod = standardMethod ? null : brunoValue(method);
+        if (!standardMethod && (customMethod == null || method.contains(VARIABLE_MARKER))) {
+            notes.add("the method is written as GET, because it cannot be written as a Bruno value");
+            method = "GET";
+            standardMethod = true;
         }
         String path = stringValue(req.getPath(), "/");
-        String pathSlash = path.startsWith("/") ? path : "/" + path;
+        String pathSlash = encodeUrlComponent(path.startsWith("/") ? path : "/" + path, PATH_SAFE, true);
 
         StringBuilder out = new StringBuilder();
         out.append("meta {\n");
-        out.append("  name: ").append(method.toUpperCase()).append(' ').append(path).append('\n');
+        String name = brunoValue(method + ' ' + path);
+        if (name == null) {
+            name = method + " request " + seq;
+            notes.add("the request name is written as \"" + name + "\", because the path cannot be written as a Bruno value");
+        }
+        out.append("  name: ").append(name).append('\n');
         out.append("  type: http\n");
         out.append("  seq: ").append(seq).append('\n');
         out.append("}\n\n");
 
-        out.append(method).append(" {\n");
+        if (standardMethod) {
+            out.append(method.toLowerCase()).append(" {\n");
+        } else {
+            out.append("http {\n  method: ").append(customMethod).append('\n');
+        }
         out.append("  url: {{baseUrl}}").append(pathSlash);
-        if (req.getQueryStringParameters() != null
-            && !req.getQueryStringParameters().getEntries().isEmpty()) {
-            out.append('?');
-            boolean first = true;
-            for (Parameter p : req.getQueryStringParameters().getEntries()) {
-                if (!first) {
-                    out.append('&');
-                }
-                first = false;
-                out.append(p.getName().getValue()).append('=');
-                if (p.getValues() != null && !p.getValues().isEmpty()) {
-                    out.append(p.getValues().get(0).getValue());
-                }
+        String separator = "?";
+        for (Parameter p : req.getQueryStringParameterList()) {
+            List<NottableString> values = p.getValues() == null || p.getValues().isEmpty()
+                ? Collections.singletonList(NottableString.string("")) : p.getValues();
+            for (NottableString value : values) {
+                out.append(separator).append(encodeUrlComponent(p.getName().getValue(), QUERY_SAFE, false))
+                    .append('=').append(encodeUrlComponent(value.getValue(), QUERY_SAFE, false));
+                separator = "&";
             }
         }
         out.append('\n');
         out.append("}\n");
 
-        if (req.getHeaders() != null && !req.getHeaders().getEntries().isEmpty()) {
-            out.append("\nheaders {\n");
-            for (Header h : req.getHeaders().getEntries()) {
-                String name = h.getName().getValue();
-                String value = h.getValues() != null && !h.getValues().isEmpty()
-                    ? h.getValues().get(0).getValue() : "";
-                out.append("  ").append(name).append(": ").append(value).append('\n');
+        StringBuilder headers = new StringBuilder();
+        int position = 0;
+        for (String[] header : requestHeaderLines(req)) {
+            position++;
+            String key = brunoKey(header[0]);
+            String value = brunoValue(header[1]);
+            if (header[0].contains(VARIABLE_MARKER) || header[1].contains(VARIABLE_MARKER)) {
+                notes.add("header " + position + " is left out, because Bruno would replace the variable reference it holds with a variable's value");
+            } else if (key == null) {
+                notes.add("header " + position + " is left out, because its name cannot be written as a Bruno key");
+            } else if (value == null) {
+                notes.add("header " + position + " is left out, because its value cannot be written as a Bruno value");
+            } else {
+                headers.append("  ").append(key).append(": ").append(value).append('\n');
             }
-            out.append("}\n");
+        }
+        if (headers.length() > 0) {
+            out.append("\nheaders {\n").append(headers).append("}\n");
         }
 
         String requestBody = req.getBodyAsText();
         if (requestBody != null && !requestBody.isEmpty()) {
-            String mode = detectContentType(requestBody).contains("json") ? "json" : "text";
-            out.append("\nbody:").append(mode).append(" {\n");
-            for (String line : requestBody.split("\n", -1)) {
-                out.append("  ").append(line).append('\n');
+            if (requestBody.contains(VARIABLE_MARKER)) {
+                notes.add("the request body is left out, because Bruno would replace the variable reference it holds with a variable's value");
+            } else {
+                if (requestBody.indexOf('\r') >= 0) {
+                    notes.add("Bruno reads each carriage return in the request body as a line break");
+                }
+                String mode = detectContentType(requestBody).contains("json") ? "json" : "text";
+                out.append("\nbody:").append(mode).append(" {\n");
+                appendIndentedLines(out, "  ", requestBody);
+                out.append("}\n");
             }
-            out.append("}\n");
         }
 
-        // Documentation block — captures the response example so the user has
-        // it next to the request even though Bruno doesn't surface examples
-        // as a first-class concept in the .bru format.
+        // the docs block carries the response example, which .bru has no block for, and a note for each
+        // part of the request that is left out or changed
+        StringBuilder docs = new StringBuilder();
         HttpResponse response = expectation.getHttpResponse();
         if (response != null) {
-            out.append("\ndocs {\n  Expected response: ")
+            docs.append("  Expected response: ")
                 .append(response.getStatusCode() != null ? response.getStatusCode() : 200)
                 .append('\n');
             String bodyString = response.getBodyAsText();
             if (bodyString != null && !bodyString.isEmpty()) {
-                out.append("  Body: ").append(bodyString.replace("\n", " ")).append('\n');
+                if (bodyString.contains(VARIABLE_MARKER)) {
+                    notes.add("the response body is left out, because Bruno would replace the variable reference it holds with a variable's value");
+                } else if (bodyString.indexOf('\n') < 0 && bodyString.indexOf('\r') < 0) {
+                    docs.append("  Body: ").append(bodyString).append('\n');
+                } else {
+                    if (bodyString.indexOf('\r') >= 0) {
+                        notes.add("Bruno reads each carriage return in the response body as a line break");
+                    }
+                    docs.append("  Body:\n");
+                    appendIndentedLines(docs, "    ", bodyString);
+                }
             }
-            out.append("}\n");
+        }
+        for (String note : notes) {
+            docs.append("  Note: ").append(note).append('\n');
+        }
+        if (docs.length() > 0) {
+            out.append("\ndocs {\n").append(docs).append("}\n");
         }
 
         return out.toString();
+    }
+
+    /**
+     * Each line of {@code text}, split as Bruno splits a text block, after {@code indent}, so that no line
+     * starts with the } that ends a block.
+     */
+    private static void appendIndentedLines(StringBuilder out, String indent, String text) {
+        for (String line : text.split("\r\n|\r|\n", -1)) {
+            out.append(indent).append(line).append('\n');
+        }
+    }
+
+    /**
+     * Each value of each request header as a name and value, with the cookies as one Cookie header when no
+     * header sets them.
+     */
+    private static List<String[]> requestHeaderLines(HttpRequest req) {
+        List<String[]> lines = new ArrayList<>();
+        for (Header header : req.getHeaderList()) {
+            List<NottableString> values = header.getValues() == null || header.getValues().isEmpty()
+                ? Collections.singletonList(NottableString.string("")) : header.getValues();
+            for (NottableString value : values) {
+                lines.add(new String[]{header.getName().getValue(), value.getValue()});
+            }
+        }
+        if (!req.getCookieList().isEmpty() && !req.containsHeader("Cookie")) {
+            StringBuilder cookies = new StringBuilder();
+            for (Cookie cookie : req.getCookieList()) {
+                cookies.append(cookies.length() > 0 ? "; " : "").append(cookie.getName().getValue()).append('=').append(cookie.getValue().getValue());
+            }
+            lines.add(new String[]{"Cookie", cookies.toString()});
+        }
+        return lines;
+    }
+
+    /**
+     * {@code name} as a .bru key: as it is when it holds only HTTP token characters and does not start with
+     * the ~ that disables a pair, otherwise as a quoted key, or null when neither reads back as {@code name}.
+     */
+    static String brunoKey(String name) {
+        if (name.equals("__proto__")) {
+            // Bruno reads each pair into a JavaScript object, where this key sets the prototype and is lost
+            return null;
+        }
+        if (BRUNO_BARE_KEY.matcher(name).matches()) {
+            return name;
+        }
+        if (name.isEmpty() || name.startsWith("~") || name.indexOf('\\') >= 0 || name.indexOf('\n') >= 0 || name.indexOf('\r') >= 0) {
+            return null;
+        }
+        return '"' + name.replace("\"", "\\\"") + '"';
+    }
+
+    /**
+     * {@code value} as a .bru pair value: as it is on one line, or, when it has line breaks, as a block between
+     * triple quotes with its lines indented by four spaces, as Bruno writes it; or null when neither reads back as
+     * {@code value}, because Bruno trims a value and starts a block at a leading triple quote.
+     */
+    static String brunoValue(String value) {
+        if (!value.equals(trimAsJavaScript(value)) || value.startsWith(BRUNO_TRIPLE_QUOTE) || value.equals("[")) {
+            return null;
+        }
+        if (value.indexOf('\n') < 0 && value.indexOf('\r') < 0) {
+            return value;
+        }
+        if (value.contains(BRUNO_TRIPLE_QUOTE)) {
+            // a block ends at the next triple quote
+            return null;
+        }
+        StringBuilder block = new StringBuilder(BRUNO_TRIPLE_QUOTE).append('\n');
+        for (String line : value.split("\n", -1)) {
+            block.append("    ").append(line).append('\n');
+        }
+        return block.append("  ").append(BRUNO_TRIPLE_QUOTE).toString();
+    }
+
+    /**
+     * {@code value} without the leading and trailing characters JavaScript's String.trim removes.
+     */
+    private static String trimAsJavaScript(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && isJavaScriptTrimmed(value.charAt(start))) {
+            start++;
+        }
+        while (end > start && isJavaScriptTrimmed(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static boolean isJavaScriptTrimmed(char c) {
+        return c == '\t' || c == '\n' || c == 0x0B || c == '\f' || c == '\r' || c == ' ' || c == 0xA0 || c == 0xFEFF
+            || c == 0x2028 || c == 0x2029 || Character.getType(c) == Character.SPACE_SEPARATOR;
     }
 
     private void writeZipEntry(ZipOutputStream zip, String name, String content) throws IOException {
@@ -769,6 +955,30 @@ public class ExpectationExportSerializer {
     // -----------------------------------------------------------------------
     // Shared helpers
     // -----------------------------------------------------------------------
+
+    /**
+     * Percent-encodes, as UTF-8, every character of {@code value} that is not unreserved and not in {@code safe}.
+     * With {@code keepEscapes}, for a request path, which is held as it was received, an existing {@code %XX}
+     * escape is kept rather than encoded again.
+     */
+    static String encodeUrlComponent(String value, String safe, boolean keepEscapes) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        StringBuilder encoded = new StringBuilder(bytes.length);
+        for (int i = 0; i < bytes.length; i++) {
+            char c = (char) (bytes[i] & 0xFF);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || "-._~".indexOf(c) >= 0 || safe.indexOf(c) >= 0
+                || (keepEscapes && c == '%' && i + 2 < bytes.length && isHexDigit(bytes[i + 1]) && isHexDigit(bytes[i + 2]))) {
+                encoded.append(c);
+            } else {
+                encoded.append('%').append(Character.toUpperCase(Character.forDigit((c >> 4) & 0xF, 16))).append(Character.toUpperCase(Character.forDigit(c & 0xF, 16)));
+            }
+        }
+        return encoded.toString();
+    }
+
+    private static boolean isHexDigit(byte b) {
+        return Character.digit((char) (b & 0xFF), 16) >= 0 && b < 0x7F;
+    }
 
     private String stringValue(NottableString s, String fallback) {
         if (s == null) {

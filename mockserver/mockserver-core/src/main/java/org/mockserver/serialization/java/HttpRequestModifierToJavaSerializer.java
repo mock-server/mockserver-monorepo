@@ -2,6 +2,7 @@ package org.mockserver.serialization.java;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
+import org.apache.commons.text.StringEscapeUtils;
 import org.mockserver.model.*;
 import org.mockserver.serialization.Base64Converter;
 
@@ -36,7 +37,7 @@ public class HttpRequestModifierToJavaSerializer implements ToJavaSerializer<Htt
             output.append("requestModifier()");
             if (request.getPath() != null) {
                 appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output);
-                output.append(".withPath(\"").append(request.getPath().getRegex()).append("\",\"").append(request.getPath().getSubstitution()).append("\")");
+                output.append(".withPath(\"").append(StringEscapeUtils.escapeJava(request.getPath().getRegex())).append("\",\"").append(StringEscapeUtils.escapeJava(request.getPath().getSubstitution())).append("\")");
             }
             if (request.getQueryStringParameters() != null) {
                 appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withQueryStringParameters(");
@@ -96,7 +97,7 @@ public class HttpRequestModifierToJavaSerializer implements ToJavaSerializer<Htt
 
     private void outputList(int numberOfSpacesToIndent, StringBuffer output, List<String> add) {
         if (add != null && !add.isEmpty()) {
-            appendNewLineAndIndent((numberOfSpacesToIndent + 2) * INDENT_SIZE, output).append("ImmutableList.of(").append(Joiner.on(",").join(add.stream().map(s -> "\"" + s + "\"").collect(Collectors.toList()))).append(")");
+            appendNewLineAndIndent((numberOfSpacesToIndent + 2) * INDENT_SIZE, output).append("ImmutableList.of(").append(Joiner.on(",").join(add.stream().map(s -> "\"" + StringEscapeUtils.escapeJava(s) + "\"").collect(Collectors.toList()))).append(")");
         } else {
             appendNewLineAndIndent((numberOfSpacesToIndent + 2) * INDENT_SIZE, output).append("null");
         }

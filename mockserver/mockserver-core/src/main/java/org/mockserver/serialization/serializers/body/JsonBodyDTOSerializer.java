@@ -63,7 +63,7 @@ public class JsonBodyDTOSerializer extends StdSerializer<JsonBodyDTO> {
             jgen.writeStringField("type", jsonBodyDTO.getType().name());
             if (jsonNode.isValueNode()) {
                 jgen.writeFieldName("json");
-                jgen.writeRawValue(jsonBodyDTO.getJson());
+                JsonBodySerializer.writeScalar(jsonBodyDTO.getJson(), jsonNode, jgen);
             } else {
                 jgen.writeObjectField("json", jsonNode);
             }
@@ -79,7 +79,7 @@ public class JsonBodyDTOSerializer extends StdSerializer<JsonBodyDTO> {
             jgen.writeEndObject();
         } else {
             if (jsonNode.isValueNode()) {
-                jgen.writeRawValue(jsonBodyDTO.getJson());
+                JsonBodySerializer.writeScalar(jsonBodyDTO.getJson(), jsonNode, jgen);
             } else {
                 jgen.writeObject(jsonNode);
             }

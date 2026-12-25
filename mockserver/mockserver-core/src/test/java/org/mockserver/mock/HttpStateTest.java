@@ -3093,7 +3093,7 @@ public class HttpStateTest {
         String body = responseWriter.response.getBodyAsString();
         assertThat(body, containsString("require 'mockserver-client'"));
         assertThat(body, containsString("MockServer::Client.new('localhost', 1080)"));
-        assertThat(body, containsString("client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<JSON)))"));
+        assertThat(body, containsString("client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<'JSON')))"));
         assertThat(body, containsString("/somePath"));
     }
 

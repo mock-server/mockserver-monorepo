@@ -14,8 +14,9 @@ import java.util.List;
  * {@code Expectation.from_dict(...)} passed to {@code client.upsert(...)}. To
  * keep the embedded payload byte-identical to {@code format=JSON} (and avoid
  * fragile JSON-token-to-Python-literal translation of {@code true}/{@code false}/
- * {@code null}), each expectation's JSON is embedded as a triple-quoted string
- * parsed at runtime with {@code json.loads(...)}.
+ * {@code null}), each expectation's JSON is embedded as a raw (prefix {@code r})
+ * triple-quoted string parsed at runtime with {@code json.loads(...)}. The raw
+ * prefix keeps every backslash escape in the JSON for {@code json.loads} to decode.
  * <p>
  * Example output for a single expectation:
  * <pre>
@@ -24,7 +25,7 @@ import java.util.List;
  *
  * client = MockServerClient("localhost", 1080)
  *
- * client.upsert(Expectation.from_dict(json.loads(JSON)))
+ * client.upsert(Expectation.from_dict(json.loads(r&quot;&quot;&quot;{ ... }&quot;&quot;&quot;)))
  * </pre>
  * One {@code client.upsert(...)} call is emitted per expectation.
  *
@@ -64,12 +65,10 @@ public class ExpectationToPythonSerializer {
                     continue;
                 }
                 output.append(NEW_LINE);
-                output.append("client.upsert(Expectation.from_dict(json.loads(").append(TRIPLE_QUOTE);
-                // Safe to embed the JSON verbatim inside the Python triple-quoted literal: Jackson
-                // escapes every value double-quote, so the serialized JSON can never contain three
-                // consecutive double-quotes (a structural colon, comma, brace or bracket always
-                // separates quotes), and the last character is always a closing brace or bracket, so
-                // the triple-quoted literal can never be terminated early by any expectation content.
+                output.append("client.upsert(Expectation.from_dict(json.loads(r").append(TRIPLE_QUOTE);
+                // The raw literal holds the JSON verbatim: Jackson escapes every value double-quote, so
+                // the JSON never contains three consecutive double-quotes, and it ends with a closing
+                // brace, so the literal can be neither terminated early nor end in a backslash.
                 GeneratedCode.flush(output, writer);
                 expectationSerializer.serialize(expectation, writer);
                 output.append(TRIPLE_QUOTE).append(")))").append(NEW_LINE);

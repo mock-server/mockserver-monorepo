@@ -81,7 +81,7 @@ public class ExpectationToCodeSerializerTest {
         assertThat(code, containsString("import json"));
         assertThat(code, containsString("from mockserver import MockServerClient, Expectation"));
         assertThat(code, containsString("client = MockServerClient(\"localhost\", 1080)"));
-        assertThat(code, containsString("client.upsert(Expectation.from_dict(json.loads(\"\"\""));
+        assertThat(code, containsString("client.upsert(Expectation.from_dict(json.loads(r\"\"\""));
         assertThat(code, containsString("\"/somePath\""));
     }
 
@@ -120,7 +120,7 @@ public class ExpectationToCodeSerializerTest {
         Expectation expectation = sampleExpectation("/roundtrip", "body");
         String code = pythonSerializer.serialize(Collections.singletonList(expectation));
 
-        String start = "json.loads(\"\"\"";
+        String start = "json.loads(r\"\"\"";
         String embedded = code.substring(
             code.indexOf(start) + start.length(),
             code.indexOf("\"\"\")))")
@@ -150,9 +150,9 @@ public class ExpectationToCodeSerializerTest {
         assertThat(jsEmbedded, is(expectedJson));
         assertThat(objectMapper.readTree(jsEmbedded), is(objectMapper.readTree(expectedJson)));
 
-        // Python: the embedded text between the """ open and the """))) close must equal the JSON
+        // Python: the embedded text between the r""" open and the """))) close must equal the JSON
         String py = pythonSerializer.serialize(Collections.singletonList(expectation));
-        String pyStart = "json.loads(\"\"\"";
+        String pyStart = "json.loads(r\"\"\"";
         String pyEmbedded = py.substring(
             py.indexOf(pyStart) + pyStart.length(),
             py.indexOf("\"\"\")))")
@@ -274,7 +274,7 @@ public class ExpectationToCodeSerializerTest {
         assertThat(code, containsString("require 'mockserver-client'"));
         assertThat(code, containsString("require 'json'"));
         assertThat(code, containsString("client = MockServer::Client.new('localhost', 1080)"));
-        assertThat(code, containsString("client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<JSON)))"));
+        assertThat(code, containsString("client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<'JSON')))"));
         assertThat(code, containsString("/somePath"));
     }
 
@@ -284,8 +284,8 @@ public class ExpectationToCodeSerializerTest {
         String expectedJson = expectationSerializer.serialize(expectation);
         String code = rubySerializer.serialize(Collections.singletonList(expectation));
 
-        // heredoc body is between the line opening <<JSON)) and the closing delimiter line
-        String openMarker = "<<JSON)))\n";
+        // heredoc body is between the line opening <<'JSON') and the closing delimiter line
+        String openMarker = "<<'JSON')))\n";
         int bodyStart = code.indexOf(openMarker) + openMarker.length();
         // closing delimiter is a line containing only JSON
         int bodyEnd = code.indexOf("\nJSON\n", bodyStart);

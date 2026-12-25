@@ -595,20 +595,29 @@ call per expectation. The embedded JSON is byte-identical to `format=json`, so t
 round-trips through the real clients.
 
 - **JavaScript**: `const { mockServerClient } = require('mockserver-client');` then one
-  `mockServerClient("localhost", 1080).mockAnyResponse(<expectation JSON>);` per expectation.
+  `mockServerClient("localhost", 1080).mockAnyResponse(<expectation JSON>);` per expectation. An
+  expectation whose JSON holds a `"__proto__"` key (a header, query parameter or cookie can have that
+  name) is embedded as `JSON.parse("<escaped JSON>")` instead, because an object literal would treat
+  that key as the prototype and drop it.
 - **Python**: `import json` / `from mockserver import MockServerClient, Expectation` then one
-  `client.upsert(Expectation.from_dict(json.loads("""<expectation JSON>""")));` per expectation.
+  `client.upsert(Expectation.from_dict(json.loads(r"""<expectation JSON>""")));` per expectation.
+  The raw (`r`) prefix leaves the JSON's backslash escapes for `json.loads` to decode.
 - **Go**: `mockserver.New("localhost", 1080)` then `json.Unmarshal([]byte(`​`<JSON>`​`), &e); client.Upsert(e)`.
   A Go raw-string (backtick) literal carries the JSON; it falls back to a double-quoted interpreted
-  string if the JSON contains a backtick.
+  string if the JSON contains a backtick or a byte order mark (U+FEFF, which Go rejects in a source
+  file except at its start). The first expectation declares `var e`; later ones reset it with
+  `e = mockserver.Expectation{}`.
 - **C#**: `new MockServerClient("localhost", 1080)` then
   `client.Upsert(JsonSerializer.Deserialize<Expectation>(@"<JSON>", jsonOptions));`. The JSON sits in a
   C# verbatim string (`@"..."`, double-quotes doubled).
 - **Ruby**: `require 'mockserver-client'` then
-  `client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<JSON)));` with the JSON in a heredoc.
+  `client.upsert(MockServer::Expectation.from_hash(JSON.parse(<<'JSON')));` with the JSON in a
+  single-quoted heredoc, which Ruby takes verbatim: no `#{}` interpolation and no escape processing.
 - **Rust**: `ClientBuilder::new("localhost", 1080).build()?` then
   `client.upsert(&[serde_json::from_str::<Expectation>(r#"<JSON>"#)?])?;`. The hash count of the raw
-  string is bumped if the JSON contains a quote-followed-by-hashes terminator.
+  string is bumped if the JSON contains a quote-followed-by-hashes terminator. JSON that holds a
+  text direction control character (U+202A–U+202E, U+2066–U+2069), which rustc rejects in a literal
+  as written, is embedded instead as an escaped string with `\u{..}` escapes.
 - **PHP**: `new MockServerClient('localhost', 1080)` then
   `$client->upsertExpectation(Expectation::fromArray($decode(<<<'JSON' ... JSON)));`. The JSON
   sits in a nowdoc (no interpolation). The PHP client's `Expectation::fromArray()` factory stores the
@@ -618,7 +627,58 @@ round-trips through the real clients.
   `json_decode(..., true)` turns a match-all `httpRequest` into `[]`, which the server rejects.
 
 Each generator escapes the embedded JSON for its language's string literal, so hostile values (quotes,
-backslashes, newlines, and the language's own raw-string/heredoc terminator) copy-paste cleanly. These
+backslashes, newlines, and the language's own raw-string/heredoc terminator) copy-paste cleanly. The
+embedding relies on the JSON being well-formed Jackson output, whose lines never equal a heredoc
+terminator: a scalar JSON body is written as its original text only when that text is exactly one
+standard JSON value (`JsonBodySerializer.writeScalar`), and otherwise as its parsed value, so content
+after the value cannot reach the generated code. `GeneratedCodeLiteralSafetyTest` runs a corpus of
+quotes, backslashes, newlines, `$`, backticks, interpolation markers and unicode in every field through
+every generator (including Java and curl), and parses or runs the output with each language's own
+toolchain where it is on the PATH (`node`, `python3`, `ruby`, `go`, `rustc`, `dotnet`, `php`, `sh`,
+and the in-process Java parser), skipping a language whose toolchain is missing. The same test checks
+the curl command's argv under `sh`, and that each Bruno and Postman export reads back as the same
+request, with a note for each part left out or changed and no `{{` that the tool would fill in. The
+`BRUNO` case reads each `.bru` file with `BrunoFileReader`. That reader reimplements Bruno's grammar
+(from `bruToJson` in `@usebruno/lang`) for the blocks an export writes, and fails on any annotation,
+disabled pair, list value or extra block. The `BRUNO_LANG` case runs Bruno's own parser instead. It
+runs only where `node` is installed and `MOCKSERVER_BRUNO_LANG_MODULES` names a `node_modules` folder
+that holds `@usebruno/lang`. The CI build image has a JDK, `sh` and `ruby`, so in CI these cases run:
+Java, curl, Ruby, Bruno and Postman. The JavaScript, Python, Go, C#, Rust, PHP and `BRUNO_LANG` cases
+skip in CI.
+`GeneratedCodeLiteralStructureTest` covers those languages everywhere, with no toolchain: it reads
+each embedded literal back by the language's own literal rules (heredoc and nowdoc terminator lines,
+raw-string hash counts, verbatim quote doubling, the Python raw literal's closing quotes, the Go
+byte-order-mark fallback, the Rust escape fallback, and the JavaScript `JSON.parse` route for a
+`"__proto__"` key) over the same corpus and compares the result with the expectation JSON.
+
+The curl command quotes the URL, each header and the body in single quotes, quotes a method that is
+not a plain word, sends a body that starts with `@` with `--data-raw`, adds `--globoff` when the URL
+holds `[`, `]`, `{` or `}`, and leaves out a header whose name starts with `@` (which curl reads as a
+file), noting the omission in a trailing shell comment.
+
+The Bruno and Postman exports percent-encode the path and the query names and values in the request
+URL. They write every header value, every query value, and the cookies as one `Cookie` header. They
+leave out any header or body that holds `{{`, because both tools fill in `{{name}}` from their
+variables, and the Bruno CLI from the whole environment. Postman writes a method that holds `{{` as
+`GET`. The Postman item name, and the example response's body, headers, reason phrase and
+body content type, follow the same rule. No note names the variable reference it describes.
+
+A Bruno request file follows Bruno's own writer (`jsonToBru`):
+
+- A key that is not an HTTP token is written as a quoted key.
+- A value with line breaks is written as a `'''` block, indented four spaces.
+- A method other than the nine standard ones is written in an `http { method: ... }` block.
+
+Anything Bruno would read back differently is left out or changed, and a `Note:` line in the `docs`
+block says what (`brunoKey`, `brunoValue`):
+
+- A key starting with `~`, which Bruno reads as disabled.
+- A key holding a backslash or a line break, or the key `__proto__`, which Bruno's parser loses.
+- A value Bruno would trim, start a `'''` block at, or read as a list.
+- A method Bruno cannot write, which becomes `GET`.
+- A carriage return in a body, which Bruno reads as a line break.
+
+A Postman export notes what it leaves out in the request `description`. These
 are all expectation-scope formats; for `REQUESTS`/`REQUEST_RESPONSES` they return a clear "not
 supported" message, exactly as `JAVA` does for `REQUEST_RESPONSES`. The dashboard surfaces these via
 Library → Export (format dropdown + "Copy as code" button). The same Export tab also offers

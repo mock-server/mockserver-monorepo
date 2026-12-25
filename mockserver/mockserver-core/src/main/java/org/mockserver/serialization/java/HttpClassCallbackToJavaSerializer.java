@@ -1,6 +1,7 @@
 package org.mockserver.serialization.java;
 
 import com.google.common.base.Strings;
+import org.apache.commons.text.StringEscapeUtils;
 import org.mockserver.model.HttpClassCallback;
 
 import static org.mockserver.character.Character.NEW_LINE;
@@ -17,7 +18,7 @@ public class HttpClassCallbackToJavaSerializer implements ToJavaSerializer<HttpC
         if (httpClassCallback != null) {
             appendNewLineAndIndent(numberOfSpacesToIndent * INDENT_SIZE, output).append("callback()");
             if (httpClassCallback.getCallbackClass() != null) {
-                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withCallbackClass(\"").append(httpClassCallback.getCallbackClass()).append("\")");
+                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withCallbackClass(\"").append(StringEscapeUtils.escapeJava(httpClassCallback.getCallbackClass())).append("\")");
             }
             if (httpClassCallback.getDelay() != null) {
                 appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output).append(".withDelay(").append(new DelayToJavaSerializer().serialize(0, httpClassCallback.getDelay())).append(")");

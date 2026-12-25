@@ -302,7 +302,14 @@ asyncio.run(main())</code></pre>
 
 <h3>Download HAR and Export</h3>
 
-<p>To export captured traffic, open the <strong>Library</strong> view and click the <strong>Export</strong> sub-tab. Pick what to export from the dropdown &mdash; either the registered <strong>expectations</strong> or the captured <strong>requests</strong> &mdash; in one of five formats: MockServer JSON, HAR, OpenAPI 3, Postman v2.1 collection, or Bruno collection (.zip). Click <strong>Download</strong>. OpenAPI / Postman / Bruno round-trip into Swagger UI, Postman, and <a href="https://www.usebruno.com/">Bruno</a> respectively. Streamed LLM responses are included as readable text in every format.</p>
+<p>To export captured traffic, open the <strong>Library</strong> view and click the <strong>Export</strong> sub-tab. Pick what to export from the dropdown &mdash; either the registered <strong>expectations</strong> or the captured <strong>requests</strong> &mdash; in one of five formats: MockServer JSON, HAR, OpenAPI 3, Postman v2.1 collection, or Bruno collection (.zip). Click <strong>Download</strong>. The OpenAPI, Postman and Bruno files open in Swagger UI, Postman and <a href="https://www.usebruno.com/">Bruno</a>. Streamed LLM responses are included as readable text in every format.</p>
+<p>Postman and Bruno exports keep each value as plain data, so nothing in a recorded request can change the collection or run when you send it. Some values cannot be kept that way, and the export leaves them out or changes them. Each such change is noted in the exported request (the Postman request description, or the Bruno <strong>Docs</strong> tab):</p>
+<ul>
+  <li>A header or body that contains <code class="code inline">&#123;&#123;</code> is left out, because Postman and Bruno would replace <code class="code inline">&#123;&#123;name&#125;&#125;</code> with one of their variables. Postman writes a method that contains <code class="code inline">&#123;&#123;</code> as <code class="code inline">GET</code>. The Bruno CLI can also read environment variables this way, which could send one of your secrets.</li>
+  <li>A Bruno header is left out when its name starts with <code class="code inline">~</code>, holds a backslash or a line break, or is <code class="code inline">__proto__</code>. It is also left out when its value starts or ends with whitespace, starts with three single quotes, is a single <code class="code inline">[</code>, or has line breaks and three single quotes. Any other unusual header name is written as a quoted key, and a value with line breaks is written as a multi-line block.</li>
+  <li>A method Bruno cannot write, even in its custom-method form, is written as <code class="code inline">GET</code>.</li>
+  <li>Bruno reads each carriage return in a body as a line break.</li>
+</ul>
 
 <p>The same exports are also available via the <a href="/mock_server/mockserver_clients.html">retrieve API</a>.</p>
 
