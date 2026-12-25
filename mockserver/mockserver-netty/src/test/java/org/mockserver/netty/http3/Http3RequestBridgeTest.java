@@ -5,6 +5,7 @@ import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http3.DefaultHttp3DataFrame;
 import io.netty.handler.codec.http3.DefaultHttp3HeadersFrame;
+import io.netty.handler.codec.http3.Http3HeadersValidationException;
 import org.junit.Test;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -20,6 +21,7 @@ import java.util.Map;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Unit tests for {@link Http3RequestBridge} conversion helpers.
@@ -478,16 +480,75 @@ public class Http3RequestBridgeTest {
     }
 
     @Test
-    public void shouldHandleHeadersFrameWithNoPseudoHeaders() {
+    public void shouldRefuseAHeaderSectionWithNoMethod() {
         DefaultHttp3HeadersFrame headersFrame = new DefaultHttp3HeadersFrame();
-        // HTTP/3 doesn't require all pseudo-headers in every frame
         headersFrame.headers().add("x-custom", "value");
+
+        assertThrows(Http3HeadersValidationException.class, () -> Http3RequestBridge.parseHeaders(headersFrame));
+    }
+
+    @Test
+    public void shouldRefuseAMethodThatIsNotAToken() {
+        for (String method : new String[]{"", "G ET", "GET\u0000", "GET\r\nX: y", "G(ET", "GÉT"}) {
+            DefaultHttp3HeadersFrame headersFrame = new DefaultHttp3HeadersFrame();
+            headersFrame.headers().method(method);
+            headersFrame.headers().path("/");
+
+            assertThrows("method " + method, Http3HeadersValidationException.class, () -> Http3RequestBridge.parseHeaders(headersFrame));
+        }
+    }
+
+    @Test
+    public void shouldAcceptAnyMethodThatIsAToken() {
+        for (String method : new String[]{"GET", "PROPFIND", "custom-method", "M!#$%&'*+.^_`|~1"}) {
+            DefaultHttp3HeadersFrame headersFrame = new DefaultHttp3HeadersFrame();
+            headersFrame.headers().method(method);
+            headersFrame.headers().path("/");
+
+            assertThat(Http3RequestBridge.parseHeaders(headersFrame).method(), is(method));
+        }
+    }
+
+    @Test
+    public void shouldTakeTheExpectationOutOfTheHeaders() {
+        DefaultHttp3HeadersFrame headersFrame = new DefaultHttp3HeadersFrame();
+        headersFrame.headers().method("POST");
+        headersFrame.headers().path("/upload");
+        headersFrame.headers().add("expect", "100-continue");
+        headersFrame.headers().add("content-length", "5");
+        headersFrame.headers().add("expect", "foo");
 
         Http3RequestBridge.ParsedHeaders parsed = Http3RequestBridge.parseHeaders(headersFrame);
 
-        assertThat(parsed.method(), is(nullValue()));
-        assertThat(parsed.path(), is(nullValue()));
+        assertThat(parsed.expectation(), is("100-continue"));
         assertThat(parsed.headers(), hasSize(1));
+        assertThat(parsed.headers().get(0).getKey(), is("content-length"));
+    }
+
+    @Test
+    public void shouldDropSpacesAroundTheExpectation() {
+        DefaultHttp3HeadersFrame headersFrame = new DefaultHttp3HeadersFrame();
+        headersFrame.headers().method("POST");
+        headersFrame.headers().path("/upload");
+        headersFrame.headers().add("expect", " 100-continue \t");
+
+        assertThat(Http3RequestBridge.parseHeaders(headersFrame).expectation(), is("100-continue"));
+    }
+
+    @Test
+    public void shouldHaveNoExpectationWithoutAnExpectHeader() {
+        DefaultHttp3HeadersFrame headersFrame = new DefaultHttp3HeadersFrame();
+        headersFrame.headers().method("GET");
+        headersFrame.headers().path("/");
+
+        assertThat(Http3RequestBridge.parseHeaders(headersFrame).expectation(), is(nullValue()));
+    }
+
+    @Test
+    public void shouldReadTheDeclaredContentLength() {
+        assertThat(Http3RequestBridge.contentLength(List.of(new AbstractMap.SimpleImmutableEntry<>("content-length", " 42 "))), is(42L));
+        assertThat(Http3RequestBridge.contentLength(List.of(new AbstractMap.SimpleImmutableEntry<>("content-length", "lots"))), is(-1L));
+        assertThat(Http3RequestBridge.contentLength(List.of(new AbstractMap.SimpleImmutableEntry<>("x-other", "1"))), is(-1L));
     }
 
     // ---- toHttp3HeadersFrame tests ----

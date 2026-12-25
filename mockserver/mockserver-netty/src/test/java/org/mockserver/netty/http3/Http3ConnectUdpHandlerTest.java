@@ -31,6 +31,12 @@ import java.nio.channels.DatagramChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertFalse;
@@ -227,7 +233,8 @@ public class Http3ConnectUdpHandlerTest {
 
     @Test
     public void shouldRejectUnresolvableConnectUdpTarget() {
-        EmbeddedChannel channel = new EmbeddedChannel(new Http3ConnectUdpHandler(configuration(), new CapturingLogger(Level.INFO)));
+        // looked up on the calling thread, so the answer is written before writeInbound returns
+        EmbeddedChannel channel = new EmbeddedChannel(new Http3ConnectUdpHandler(configuration(), new CapturingLogger(Level.INFO), InetAddress::getByName, Runnable::run));
 
         DefaultHttp3HeadersFrame connectHeaders = new DefaultHttp3HeadersFrame();
         connectHeaders.headers().method("CONNECT");
@@ -280,6 +287,134 @@ public class Http3ConnectUdpHandlerTest {
         responseBody.release();
 
         channel.finish();
+    }
+
+    // ---- target lookup ----
+
+    @Test
+    public void shouldLookUpATargetNameOffTheEventLoop() throws Exception {
+        CountDownLatch lookupMayReturn = new CountDownLatch(1);
+        AtomicInteger lookups = new AtomicInteger();
+        ExecutorService lookupThread = Executors.newSingleThreadExecutor();
+        Http3ConnectUdpHandler.TargetLookup slowLookup = host -> {
+            lookups.incrementAndGet();
+            try {
+                lookupMayReturn.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return InetAddress.getByAddress(host, new byte[]{127, 0, 0, 1});
+        };
+        Configuration config = configuration().forwardProxyBlockPrivateNetworks(true);
+        EmbeddedChannel channel = new EmbeddedChannel(new Http3ConnectUdpHandler(config, new CapturingLogger(Level.INFO), slowLookup, lookupThread));
+        try {
+            long started = System.nanoTime();
+            channel.writeInbound(connectUdp("slow-to-resolve.example.com:443"));
+            long heldMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+            assertThat("the event loop is not held by the lookup", heldMillis, lessThan(1000L));
+            assertNull("no answer before the target is resolved", channel.readOutbound());
+        } finally {
+            lookupMayReturn.countDown();
+            lookupThread.shutdown();
+            assertTrue(lookupThread.awaitTermination(10, TimeUnit.SECONDS));
+        }
+
+        // the address the lookup gave is the one checked: loopback is refused
+        Http3HeadersFrame responseHeaders = channel.readOutbound();
+        assertNotNull("answered once the lookup returned", responseHeaders);
+        assertThat(responseHeaders.headers().status().toString(), is("403"));
+        assertThat("looked up once", lookups.get(), is(1));
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    public void shouldNotLookUpAnIpLiteralTarget() {
+        AtomicInteger lookups = new AtomicInteger();
+        Http3ConnectUdpHandler.TargetLookup countingLookup = host -> {
+            lookups.incrementAndGet();
+            return InetAddress.getByName(host);
+        };
+        EmbeddedChannel channel = new EmbeddedChannel(new Http3ConnectUdpHandler(configuration().forwardProxyBlockPrivateNetworks(true), new CapturingLogger(Level.INFO), countingLookup, Runnable::run));
+
+        channel.writeInbound(connectUdp("127.0.0.1:53"));
+
+        Http3HeadersFrame responseHeaders = channel.readOutbound();
+        assertThat(responseHeaders.headers().status().toString(), is("403"));
+        assertThat(lookups.get(), is(0));
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    public void shouldAnswerNothingWhenTheStreamClosesDuringTheLookup() throws Exception {
+        CountDownLatch lookupMayReturn = new CountDownLatch(1);
+        ExecutorService lookupThread = Executors.newSingleThreadExecutor();
+        Http3ConnectUdpHandler.TargetLookup slowLookup = host -> {
+            try {
+                lookupMayReturn.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return InetAddress.getByAddress(host, new byte[]{127, 0, 0, 1});
+        };
+        EmbeddedChannel channel = new EmbeddedChannel(new Http3ConnectUdpHandler(configuration().forwardProxyBlockPrivateNetworks(true), new CapturingLogger(Level.INFO), slowLookup, lookupThread));
+        channel.writeInbound(connectUdp("slow-to-resolve.example.com:443"));
+
+        channel.close();
+        lookupMayReturn.countDown();
+        lookupThread.shutdown();
+        assertTrue(lookupThread.awaitTermination(10, TimeUnit.SECONDS));
+
+        assertNull(channel.readOutbound());
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    public void shouldRefuseATargetNameWhenTheLookupQueueIsFull() {
+        AtomicInteger lookups = new AtomicInteger();
+        Http3ConnectUdpHandler.TargetLookup lookup = host -> {
+            lookups.incrementAndGet();
+            return InetAddress.getByAddress(host, new byte[]{127, 0, 0, 1});
+        };
+        Executor full = task -> {
+            throw new RejectedExecutionException("full");
+        };
+        EmbeddedChannel channel = new EmbeddedChannel(new Http3ConnectUdpHandler(configuration(), new CapturingLogger(Level.INFO), lookup, full));
+
+        channel.writeInbound(connectUdp("queued.example.com:443"));
+
+        Http3HeadersFrame responseHeaders = channel.readOutbound();
+        assertThat(responseHeaders.headers().status().toString(), is("403"));
+        assertThat(lookups.get(), is(0));
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    public void shouldNotLookUpATargetNameOnceTheStreamHasClosed() {
+        AtomicInteger lookups = new AtomicInteger();
+        Http3ConnectUdpHandler.TargetLookup lookup = host -> {
+            lookups.incrementAndGet();
+            return InetAddress.getByAddress(host, new byte[]{127, 0, 0, 1});
+        };
+        List<Runnable> queued = new CopyOnWriteArrayList<>();
+        EmbeddedChannel channel = new EmbeddedChannel(new Http3ConnectUdpHandler(configuration(), new CapturingLogger(Level.INFO), lookup, queued::add));
+        channel.writeInbound(connectUdp("queued.example.com:443"));
+
+        channel.close();
+        assertThat(queued.size(), is(1));
+        queued.get(0).run();
+
+        assertThat(lookups.get(), is(0));
+        assertNull(channel.readOutbound());
+        channel.finishAndReleaseAll();
+    }
+
+    private static DefaultHttp3HeadersFrame connectUdp(String authority) {
+        DefaultHttp3HeadersFrame connectHeaders = new DefaultHttp3HeadersFrame();
+        connectHeaders.headers().method("CONNECT");
+        connectHeaders.headers().protocol("connect-udp");
+        connectHeaders.headers().authority(authority);
+        return connectHeaders;
     }
 
     // ---- proxy authentication ----
@@ -445,6 +580,7 @@ public class Http3ConnectUdpHandlerTest {
         assertNotNull("should parse IPv4 authority", addr);
         assertThat("host", addr.getHostString(), is("127.0.0.1"));
         assertThat("port", addr.getPort(), is(8080));
+        assertFalse("an IP literal needs no lookup", addr.isUnresolved());
     }
 
     @Test
@@ -453,6 +589,7 @@ public class Http3ConnectUdpHandlerTest {
         assertNotNull("should parse hostname authority", addr);
         assertThat("host", addr.getHostString(), is("example.com"));
         assertThat("port", addr.getPort(), is(443));
+        assertTrue("left to be looked up off the event loop", addr.isUnresolved());
     }
 
     @Test

@@ -22,6 +22,7 @@ import io.netty.handler.codec.http3.Http3DataFrame;
 import io.netty.handler.codec.http3.Http3HeadersFrame;
 import io.netty.handler.codec.quic.QuicStreamChannel;
 import io.netty.handler.codec.quic.QuicStreamResetException;
+import io.netty.util.concurrent.DefaultThreadFactory;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.text.StringEscapeUtils;
 import org.mockserver.authentication.ProxyAuthenticationValidator;
@@ -32,16 +33,24 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.proxyconfiguration.InetAddressValidator;
 import org.mockserver.socket.NettyAllocator;
 import org.mockserver.socket.NettyTransport;
+import org.mockserver.socket.SocketAddresses;
 import org.slf4j.event.Level;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
+import java.net.UnknownHostException;
 import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.PROXY_AUTHENTICATE;
 import static io.netty.handler.codec.http.HttpHeaderNames.PROXY_AUTHORIZATION;
@@ -146,14 +155,43 @@ public class Http3ConnectUdpHandler extends ChannelInboundHandlerAdapter {
     private boolean connectUdpRequested;
 
     /**
+     * Looks up target names off the QUIC event loop, which every HTTP/3 connection shares. Daemon threads, created
+     * only when a CONNECT-UDP target is a name, so nothing runs while CONNECT-UDP is off.
+     */
+    private static final ExecutorService TARGET_LOOKUP_EXECUTOR = new ThreadPoolExecutor(
+        4, 4, 0L, TimeUnit.MILLISECONDS,
+        // bounded, so a flood of slow lookups is refused rather than queued without limit
+        new ArrayBlockingQueue<>(256),
+        new DefaultThreadFactory("mockserver-connect-udp-lookup", true)
+    );
+
+    private final TargetLookup targetLookup;
+    private final Executor targetLookupExecutor;
+
+    /**
      * @param configuration    the MockServer configuration used to resolve the
      *                         CONNECT-UDP allowlist, the SSRF private-network block and
      *                         the proxy credentials; must not be null
      * @param mockServerLogger the server's logger, so the relay's entries reach its log and event log
      */
     public Http3ConnectUdpHandler(Configuration configuration, MockServerLogger mockServerLogger) {
+        this(configuration, mockServerLogger, InetAddress::getByName, TARGET_LOOKUP_EXECUTOR);
+    }
+
+    // a seam: tests give a lookup that blocks, or run it on the calling thread
+    Http3ConnectUdpHandler(Configuration configuration, MockServerLogger mockServerLogger, TargetLookup targetLookup, Executor targetLookupExecutor) {
         this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.mockServerLogger = mockServerLogger;
+        this.targetLookup = targetLookup;
+        this.targetLookupExecutor = targetLookupExecutor;
+    }
+
+    /**
+     * How a CONNECT-UDP target's name is resolved to the one address that is both checked and connected to.
+     */
+    @FunctionalInterface
+    interface TargetLookup {
+        InetAddress lookup(String host) throws UnknownHostException;
     }
 
     @Override
@@ -221,15 +259,65 @@ public class Http3ConnectUdpHandler extends ChannelInboundHandlerAdapter {
             return;
         }
 
-        // Resolve the authority host EXACTLY ONCE. parseAuthority already resolved it
-        // when constructing the InetSocketAddress; if it could not be resolved we must
-        // reject rather than proceed, otherwise we could validate one address and
-        // connect to another. Never re-resolve the host string after this point.
-        if (targetAddress.isUnresolved() || targetAddress.getAddress() == null) {
-            sendTargetNotPermitted(ctx, "unresolved CONNECT-UDP target: " + authority);
+        if (!targetAddress.isUnresolved()) {
+            // an IP literal: nothing to look up
+            relayTo(ctx, authority, targetAddress.getAddress(), targetPort);
             return;
         }
-        InetAddress resolvedTarget = targetAddress.getAddress();
+        // a name is looked up off the event loop, and the rest of the setup continues back on it
+        String requestedAuthority = authority.toString();
+        try {
+            targetLookupExecutor.execute(() -> lookUpAndRelay(ctx, requestedAuthority, targetHost, targetPort));
+        } catch (RejectedExecutionException busy) {
+            sendTargetNotPermitted(ctx, "CONNECT-UDP target lookup queue full: " + requestedAuthority);
+        }
+    }
+
+    private void lookUpAndRelay(ChannelHandlerContext ctx, String requestedAuthority, String targetHost, int targetPort) {
+        if (!ctx.channel().isActive()) {
+            return;
+        }
+        InetAddress resolved = lookUp(targetHost);
+        onStreamEventLoop(ctx, () -> {
+            if (!ctx.channel().isActive()) {
+                return;
+            }
+            if (resolved == null) {
+                sendTargetNotPermitted(ctx, "unresolved CONNECT-UDP target: " + requestedAuthority);
+            } else {
+                relayTo(ctx, requestedAuthority, resolved, targetPort);
+            }
+        });
+    }
+
+    /**
+     * @return the target's address, or null when it does not resolve; looked up EXACTLY ONCE, so the address checked
+     * is the one connected to
+     */
+    private InetAddress lookUp(String host) {
+        try {
+            return targetLookup.lookup(host);
+        } catch (UnknownHostException | RuntimeException unresolved) {
+            return null;
+        }
+    }
+
+    private static void onStreamEventLoop(ChannelHandlerContext ctx, Runnable task) {
+        if (ctx.executor().inEventLoop()) {
+            task.run();
+            return;
+        }
+        try {
+            ctx.executor().execute(task);
+        } catch (RejectedExecutionException shutDown) {
+            // the connection's event loop has stopped, so there is no stream left to answer
+        }
+    }
+
+    /**
+     * Checks the resolved target and opens the relay to it.
+     */
+    private void relayTo(ChannelHandlerContext ctx, CharSequence authority, InetAddress resolvedTarget, int targetPort) {
 
         // (2) SSRF private-network block: reuse the forward-proxy policy on the SAME
         // resolved address we will connect to, so a target resolving to loopback /
@@ -573,7 +661,8 @@ public class Http3ConnectUdpHandler extends ChannelInboundHandlerAdapter {
             return null;
         }
 
-        return new InetSocketAddress(host, port);
+        // a name is left unresolved, to be looked up off the event loop
+        return SocketAddresses.unresolvedUnlessIpLiteral(host, port);
     }
 
     @Override

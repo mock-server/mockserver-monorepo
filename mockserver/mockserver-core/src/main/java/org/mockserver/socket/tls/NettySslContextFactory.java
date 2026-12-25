@@ -18,7 +18,6 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
-import java.io.File;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
@@ -83,26 +82,13 @@ public class NettySslContextFactory {
      */
     static final AtomicBoolean BUNDLED_CA_WARNING_LOGGED = new AtomicBoolean(false);
 
-    // ---- cheap, time-bounded re-check of a user-supplied FIXED server certificate ----
-    // Self-generated leaves self-renew via KeyAndCertificateFactory#certificateNeedsRenewal(); fixed
-    // certificates are validated once at build and then pinned into the cached SslContext, so a
-    // long-running server would silently keep serving one that expired (or ignore a rotated replacement
-    // file) until a config change forced a rebuild. Re-validating on every handshake was rejected as a
-    // perf regression, so the check is throttled to at most once per interval and only stats the file
-    // (no parse) — a change in mtime/length forces a rebuild (which re-runs CertificateConfigurationValidator
-    // and picks up the replacement, failing loudly if it too is expired), while an unchanged-but-expired
-    // cert is surfaced with a single WARN.
-    private static final long FIXED_CERTIFICATE_RECHECK_INTERVAL_MS = 60_000L;
+    // ---- cheap, time-bounded re-check of a user-supplied FIXED server certificate (see FixedServerCertificateWatch) ----
     /**
      * Time source consulted only by the fixed-certificate re-check; overridable so tests can advance past a
      * fixed certificate's expiry without waiting wall-clock time. Never used for issuance.
      */
     static volatile LongSupplier fixedCertificateClock = System::currentTimeMillis;
-    private volatile long fixedServerCertificateLastModified = -1L;
-    private volatile long fixedServerCertificateLength = -1L;
-    private volatile long fixedServerCertificateNotAfterEpochMs = -1L;
-    private volatile long lastFixedServerCertificateCheckMs = 0L;
-    private volatile boolean fixedServerCertificateExpiryWarned;
+    private final FixedServerCertificateWatch fixedServerCertificateWatch = new FixedServerCertificateWatch(() -> fixedCertificateClock.getAsLong());
 
     /**
      * @deprecated use constructor that specifies configuration explicitly
@@ -669,16 +655,24 @@ public class NettySslContextFactory {
      *                                another build
      */
     private static String serverContextSignature(ServerTlsSettings settings, ServerTlsSettings afterBuild, String subjectAlternativeNames) {
+        return serverContextSignature(settings, afterBuild, subjectAlternativeNames, true);
+    }
+
+    private static String serverContextSignature(ServerTlsSettings settings, ServerTlsSettings afterBuild, String subjectAlternativeNames, boolean tcpInputs) {
         boolean dynamicCA = Boolean.TRUE.equals(settings.dynamicallyCreateCertificateAuthorityCertificate());
         ServerTlsSettings caPaths = dynamicCA ? afterBuild : settings;
         boolean generatedLeaf = isBlank(settings.privateKeyPath()) || isBlank(settings.x509CertificatePath());
         ServerTlsSettings leafPaths = generatedLeaf ? afterBuild : settings;
-        return new StringBuilder()
+        StringBuilder signature = new StringBuilder()
             .append("mtls=").append(settings.tlsMutualAuthenticationRequired())
-            .append("|mtlsChain=").append(settings.tlsMutualAuthenticationCertificateChain())
-            .append("|protocols=").append(settings.tlsProtocols())
-            .append("|insecureProtocols=").append(settings.tlsAllowInsecureProtocols())
-            .append("|http2=").append(settings.http2Enabled())
+            .append("|mtlsChain=").append(settings.tlsMutualAuthenticationCertificateChain());
+        if (tcpInputs) {
+            signature
+                .append("|protocols=").append(settings.tlsProtocols())
+                .append("|insecureProtocols=").append(settings.tlsAllowInsecureProtocols())
+                .append("|http2=").append(settings.http2Enabled());
+        }
+        return signature
             .append("|caCert=").append(caPaths.certificateAuthorityCertificate())
             .append("|caKey=").append(caPaths.certificateAuthorityPrivateKey())
             .append("|dynamicCA=").append(settings.dynamicallyCreateCertificateAuthorityCertificate())
@@ -690,11 +684,31 @@ public class NettySslContextFactory {
     }
 
     private String subjectAlternativeNameSignature(ServerTlsSettings settings) {
+        return subjectAlternativeNameSignature(configuration, settings);
+    }
+
+    /**
+     * The Subject Alternative Names a server context's certificate is built for, as one comparable value.
+     */
+    public static String subjectAlternativeNameSignature(Configuration configuration, ServerTlsSettings settings) {
         if (Boolean.TRUE.equals(settings.preventCertificateDynamicUpdate())) {
             return "";
         }
         return "|sanDomains=" + new TreeSet<>(nullSafeSet(configuration.sslSubjectAlternativeNameDomains()))
             + "|sanIps=" + new TreeSet<>(nullSafeSet(configuration.sslSubjectAlternativeNameIps()));
+    }
+
+    /**
+     * The inputs of a QUIC server context other than its Subject Alternative Names, as one comparable value: what the
+     * TCP server context is rebuilt for, less the TLS protocol versions and HTTP/2 ALPN, which QUIC does not use
+     * (it is TLS 1.3 with the {@code h3} protocol only).
+     *
+     * @param settings   the snapshot the context is, or was, built from
+     * @param afterBuild the snapshot read after the build, for the certificate paths the build derives; pass
+     *                   {@code settings} again to compare with a context already built
+     */
+    public static String quicServerContextInputsSignature(ServerTlsSettings settings, ServerTlsSettings afterBuild) {
+        return serverContextSignature(settings, afterBuild.updatedSince(settings) ? settings : afterBuild, "", false);
     }
 
     /**
@@ -1132,92 +1146,15 @@ public class NettySslContextFactory {
     }
 
     private boolean fixedServerCertificateRecheckDue() {
-        return isNotBlank(configuration.x509CertificatePath())
-            && isNotBlank(configuration.privateKeyPath())
-            && fixedCertificateClock.getAsLong() - lastFixedServerCertificateCheckMs >= FIXED_CERTIFICATE_RECHECK_INTERVAL_MS;
+        return fixedServerCertificateWatch.recheckDue(configuration.x509CertificatePath(), configuration.privateKeyPath());
     }
 
-    /**
-     * True when a user-supplied FIXED server certificate has changed on disk (mtime or length) since the
-     * cached context was built, so the caller should rebuild — which re-runs
-     * {@link CertificateConfigurationValidator} and picks up the replacement (failing loudly if it too is
-     * expired). Never true for self-generated certificates (they self-renew via
-     * {@link KeyAndCertificateFactory#certificateNeedsRenewal()}). Has a warn-once side effect: when the
-     * fixed certificate is unchanged on disk but has passed its {@code notAfter}, a single WARN is emitted
-     * so a long-running server surfaces the expiry instead of silently serving it.
-     * <p>
-     * Throttled to at most one filesystem stat per {@link #FIXED_CERTIFICATE_RECHECK_INTERVAL_MS}, and only
-     * ever stats the file — it never re-parses the PEM — so it is not the per-handshake perf regression that
-     * re-validation was rejected for.
-     */
     private boolean fixedServerCertificateChangedOnDisk() {
-        String x509CertificatePath = configuration.x509CertificatePath();
-        if (isBlank(x509CertificatePath) || isBlank(configuration.privateKeyPath())) {
-            return false;
-        }
-        long now = fixedCertificateClock.getAsLong();
-        if (now - lastFixedServerCertificateCheckMs < FIXED_CERTIFICATE_RECHECK_INTERVAL_MS) {
-            return false;
-        }
-        lastFixedServerCertificateCheckMs = now;
-        File certificateFile = new File(x509CertificatePath);
-        if (certificateFile.isFile()) {
-            long lastModified = certificateFile.lastModified();
-            long length = certificateFile.length();
-            if (fixedServerCertificateLastModified != -1L
-                && (lastModified != fixedServerCertificateLastModified || length != fixedServerCertificateLength)) {
-                // rotated in place on disk — force a rebuild to pick up (and re-validate) the replacement
-                return true;
-            }
-        }
-        // unchanged (or a classpath resource we cannot stat) — surface expiry of the served certificate
-        if (fixedServerCertificateNotAfterEpochMs != -1L
-            && now >= fixedServerCertificateNotAfterEpochMs
-            && !fixedServerCertificateExpiryWarned) {
-            fixedServerCertificateExpiryWarned = true;
-            if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
-                mockServerLogger.logEvent(
-                    new LogEntry()
-                        .setLogLevel(Level.WARN)
-                        .setMessageFormat("the configured fixed server certificate at {} has expired (notAfter {}) but is still being served; MockServer does not renew user-supplied certificates — replace the file at x509CertificatePath (and privateKeyPath) with a valid certificate")
-                        .setArguments(x509CertificatePath, new Date(fixedServerCertificateNotAfterEpochMs))
-                );
-            }
-        }
-        return false;
+        return fixedServerCertificateWatch.changedOnDisk(configuration.x509CertificatePath(), configuration.privateKeyPath(), mockServerLogger);
     }
 
-    /**
-     * Snapshot the on-disk state (mtime, length) and the served leaf's {@code notAfter} of a user-supplied
-     * FIXED server certificate, right after a successful build, so {@link #fixedServerCertificateChangedOnDisk()}
-     * can later detect a rotation or surface an expiry. A no-op for self-generated certificates.
-     */
     private void recordFixedServerCertificateState() {
-        String x509CertificatePath = configuration.x509CertificatePath();
-        if (isBlank(x509CertificatePath) || isBlank(configuration.privateKeyPath())) {
-            fixedServerCertificateLastModified = -1L;
-            fixedServerCertificateLength = -1L;
-            fixedServerCertificateNotAfterEpochMs = -1L;
-            return;
-        }
-        fixedServerCertificateExpiryWarned = false;
-        lastFixedServerCertificateCheckMs = fixedCertificateClock.getAsLong();
-        File certificateFile = new File(x509CertificatePath);
-        if (certificateFile.isFile()) {
-            fixedServerCertificateLastModified = certificateFile.lastModified();
-            fixedServerCertificateLength = certificateFile.length();
-        } else {
-            fixedServerCertificateLastModified = -1L;
-            fixedServerCertificateLength = -1L;
-        }
-        try {
-            X509Certificate leaf = keyAndCertificateFactory.x509Certificate();
-            fixedServerCertificateNotAfterEpochMs = leaf != null && leaf.getNotAfter() != null
-                ? leaf.getNotAfter().getTime()
-                : -1L;
-        } catch (RuntimeException ignore) {
-            fixedServerCertificateNotAfterEpochMs = -1L;
-        }
+        fixedServerCertificateWatch.record(configuration.x509CertificatePath(), configuration.privateKeyPath(), keyAndCertificateFactory);
     }
 
     private void logUsedCertificateData() {

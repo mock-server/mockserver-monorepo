@@ -143,6 +143,21 @@ sequenceDiagram
     W->>C: Http3HeadersFrame + Http3DataFrame
 ```
 
+### Request header checks shared with HTTP/1.1 and HTTP/2
+
+`Http3MockServerHandler` checks a request's header section before its body, as Netty's decoders and
+`HttpObjectAggregator` do on HTTP/1.1 and HTTP/2:
+
+| Request | Answer |
+|---|---|
+| `:method` missing, empty or not a token (`Http3RequestBridge.parseHeaders`, the check Netty's `HttpMethod` makes) | Malformed (RFC 9114 section 4.1.2): the stream is reset with `H3_MESSAGE_ERROR` and the request is not processed |
+| `expect: 100-continue`, with no `content-length` or one up to `maxRequestBodySize` | An interim `100`, then the request as usual; the `expect` header is not passed on |
+| `expect: 100-continue` with a larger `content-length` | `413`, no body; the client is sent `STOP_SENDING` with `H3_NO_ERROR` and the request is not processed |
+| any other `expect` value (the first one decides) | `417`, handled as the `413` is |
+
+Each refusal ends only the request's stream, not the connection. `Http3RequestHeaderParityIntegrationTest` covers
+every row.
+
 ### Threading: nothing waits on the QUIC event loop
 
 **A delayed HTTP/3 response waits on the `Scheduler`, not on the QUIC event loop, so one slow stream never
@@ -162,6 +177,8 @@ local callbacks and template renders inline. Now, as on HTTP/1.1 and HTTP/2:
 | Forward family | The upstream response is consumed by a scheduler continuation, never a blocking `get` |
 | Template actions, local callbacks | The template pool and the local-callback pool |
 | MCP `POST` | The MCP session executor, as `McpStreamableHttpHandler` does on TCP; a full executor answers `503` |
+| TLS context rebuild for a runtime TLS change | The `Scheduler` ([TLS](#tls)); a server built without an `HttpState`, which only tests use, rebuilds inline |
+| CONNECT-UDP target name lookup | A bounded lookup pool ([Risks](#risks)); a full queue answers `403` |
 
 Request and response breakpoints, which `HttpActionHandler` skips in synchronous mode, now apply to HTTP/3
 requests too; with no breakpoint registered they cost one empty-list check. Extension template helpers (`$ext`)
@@ -523,6 +540,28 @@ the `privateKeyPath`, `x509CertificatePath`, and other TLS configuration propert
 The `QuicSslContext` is built once at start from the shared certificate, so unlike the
 TCP listener HTTP/3 does not serve per-host certificates chosen by SNI (see
 [tls-and-security.md](tls-and-security.md#per-host-certificates-maxperhostcertificates)).
+
+**A runtime TLS change reaches new HTTP/3 connections as it reaches new TCP ones.** `Http3ServerTlsContext`
+gives each new QUIC connection its engine (the codec's `sslEngineProvider`), so the context is chosen per
+handshake, not once at bind. It is rebuilt for the inputs the TCP context is rebuilt for: the check is a
+generation compare against `Configuration.serverTLSContextGeneration()`, a renewal check and a throttled
+fixed-certificate check, then the same input signature
+(`NettySslContextFactory.quicServerContextInputsSignature`, built by the same code as the TCP signature, so the
+two cannot read different inputs). Every rebuild runs on the `Scheduler`, never on the QUIC event loop, and re-runs
+`CertificateConfigurationValidator` as the TCP build does. The rules:
+
+| Change | When a new HTTP/3 connection sees it |
+|---|---|
+| `tlsMutualAuthenticationRequired`, `tlsMutualAuthenticationCertificateChain`, `certificateAuthorityCertificate`, `certificateAuthorityPrivateKey`, `dynamicallyCreateCertificateAuthorityCertificate`, `directoryToSaveDynamicSSLCertificate`, `privateKeyPath`, `x509CertificatePath` | Once the rebuild is done. Connections are refused until then, so none is accepted under the old settings; a client's QUIC retransmission usually lands after it. A failed rebuild logs one WARN per failing set of inputs, keeps refusing, and is retried no more than once a second until the settings change |
+| A new Subject Alternative Name, or a generated leaf past its renewal threshold | Once the rebuild is done; connections made meanwhile get the current certificate |
+| `tlsProtocols`, `tlsAllowInsecureProtocols`, `http2Enabled` | Never: QUIC is TLS 1.3 with the `h3` protocol only, so these are left out of the HTTP/3 input signature (`NettySslContextFactory.quicServerContextInputsSignature`) and nothing is rebuilt |
+| A fixed certificate (`x509CertificatePath`) replaced on disk | Checked at most once a minute by `FixedServerCertificateWatch`, the same check the TCP context uses. A changed file is rebuilt and validated; connections meanwhile, and after an invalid replacement, get the current certificate |
+
+The SANs are the configured ones and those MockServer adds at runtime (a TCP handshake's SNI, a CONNECT or SOCKS
+target, an expectation's `Host` header). An HTTP/3 handshake's own SNI is not added as a SAN.
+
+`Http3RuntimeTlsChangeIntegrationTest` turns mutual TLS on and off with `PUT /mockserver/configuration` and checks
+HTTP/3 and TCP side by side, and checks that a new SAN reaches the HTTP/3 certificate.
 
 If no configuration is provided (legacy/echo mode), the server falls back to
 generating a self-signed EC certificate using BouncyCastle. This certificate is
@@ -1103,6 +1142,11 @@ bidi-streaming) work over HTTP/3, matching the TCP (HTTP/1.1 and HTTP/2) path.
     exactly **once**; the *same* resolved `InetAddress` is both validated and connected
     (and an unresolvable target is refused), so there is no DNS-rebinding / TOCTOU
     window where the checked address and the connected address could differ.
+    A host name is looked up on the `mockserver-connect-udp-lookup` pool (4 daemon threads, at most 256
+    lookups queued, beyond which the request gets the same generic `403`), never on the QUIC event loop every
+    HTTP/3 connection shares, and the tunnel's setup then continues on the stream's event loop; a stream closed
+    before its lookup starts is not looked up, and an IP literal needs no lookup. `Http3ConnectUdpHandlerTest` checks that a lookup that does not return
+    leaves the event loop free.
 
   Refusals return a **generic** `403` body (`"CONNECT-UDP target not permitted"`) —
   identical for allowlist misses, private-network blocks, and unresolvable targets — so

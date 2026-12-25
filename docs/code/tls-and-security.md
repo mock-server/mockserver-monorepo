@@ -87,6 +87,14 @@ another build rather than being recorded as already present. SAN sets must be ch
 `Configuration`'s methods — a direct mutation of the set returned by `sslSubjectAlternativeNameDomains()` is
 not seen.
 
+**HTTP/3 rebuilds for the same inputs.** The QUIC listener builds its own context (`Http3ServerTlsContext`) from
+the same generation and the same input signature, less the protocol and HTTP/2 inputs QUIC does not use
+(`NettySslContextFactory.quicServerContextInputsSignature` and
+`subjectAlternativeNameSignature`), chosen per connection, so a runtime TLS change reaches HTTP/3 too. It shares
+the throttled on-disk re-check of a fixed certificate (`FixedServerCertificateWatch`) and runs
+`CertificateConfigurationValidator` on every rebuild, so a certificate rotated in a mounted secret reaches HTTP/3 as
+it reaches TCP. HTTP/3 rebuilds on the `Scheduler`, never on the QUIC event loop. See [http3.md → TLS](http3.md#tls).
+
 **The held ClientHello.** While a lookup runs, Netty's `SslClientHelloHandler` holds a retained slice of
 the ClientHello and releases it only when the lookup future notifies its listeners on the channel's event
 loop. Two paths could leave it unreleased: a stop during certificate generation (a terminated event loop

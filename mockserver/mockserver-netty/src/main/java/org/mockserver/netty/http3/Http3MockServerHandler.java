@@ -13,6 +13,7 @@ import io.netty.handler.codec.http3.Http3DataFrame;
 import io.netty.handler.codec.http3.Http3ErrorCode;
 import io.netty.handler.codec.http3.Http3Exception;
 import io.netty.handler.codec.http3.Http3HeadersFrame;
+import io.netty.handler.codec.http3.Http3HeadersValidationException;
 import io.netty.handler.codec.http3.Http3RequestStreamInboundHandler;
 import io.netty.handler.codec.quic.QuicChannel;
 import io.netty.handler.codec.quic.QuicStreamChannel;
@@ -100,6 +101,8 @@ public class Http3MockServerHandler extends Http3RequestStreamInboundHandler {
     // Set once a header or trailer section over maxHeaderSize has closed the connection: the request is not
     // dispatched when the stream's input then closes.
     private boolean sectionRefused;
+    // Set once the request is refused at its header section (a malformed :method, or an expectation not met).
+    private boolean requestRefused;
 
     public Http3MockServerHandler(
         Configuration configuration,
@@ -130,11 +133,19 @@ public class Http3MockServerHandler extends Http3RequestStreamInboundHandler {
 
     @Override
     protected void channelRead(ChannelHandlerContext ctx, Http3HeadersFrame headersFrame) {
-        if (parsedHeaders != null) {
+        if (parsedHeaders != null || requestRefused) {
             // a second HEADERS frame on a request stream is its trailers: keep the request and body already started
             return;
         }
-        parsedHeaders = Http3RequestBridge.parseHeaders(headersFrame);
+        try {
+            parsedHeaders = Http3RequestBridge.parseHeaders(headersFrame);
+        } catch (Http3HeadersValidationException malformed) {
+            refuseMalformedRequest(ctx, malformed);
+            return;
+        }
+        if (parsedHeaders.expectation() != null && !meetExpectation(ctx)) {
+            return;
+        }
         // the component limit is enforced by Http3RequestBridge.limitComponents, not by the buffer's own consolidation
         bodyAccumulator = ctx.alloc().compositeBuffer(Integer.MAX_VALUE);
         bodyComponentLimit = HttpObjectAggregators.streamComponentLimit(configuration.maxRequestBodySize());
@@ -156,7 +167,7 @@ public class Http3MockServerHandler extends Http3RequestStreamInboundHandler {
     @Override
     protected void channelRead(ChannelHandlerContext ctx, Http3DataFrame dataFrame) {
         try {
-            if (bodyExceeded) {
+            if (bodyExceeded || requestRefused) {
                 // Already rejected -- discard further data frames silently.
                 return;
             }
@@ -228,8 +239,8 @@ public class Http3MockServerHandler extends Http3RequestStreamInboundHandler {
     @Override
     protected void channelInputClosed(ChannelHandlerContext ctx) {
         try {
-            if (bodyExceeded || sectionRefused) {
-                // Already rejected with 413, or refused for its trailers -- do not process.
+            if (bodyExceeded || sectionRefused || requestRefused) {
+                // Already rejected with 413, refused for its trailers, or refused before its body -- do not process.
                 return;
             }
 
@@ -1007,6 +1018,58 @@ public class Http3MockServerHandler extends Http3RequestStreamInboundHandler {
             sb.append(UUIDService.getNonSecureUUID().replace("-", ""));
         }
         return sb.substring(0, length);
+    }
+
+    /**
+     * A request with a {@code :method} that is not a token is malformed (RFC 9114 section 4.1.2): its stream is reset
+     * with {@code H3_MESSAGE_ERROR}, as Netty resets one whose header section fails its own validation.
+     */
+    private void refuseMalformedRequest(ChannelHandlerContext ctx, Http3HeadersValidationException malformed) {
+        requestRefused = true;
+        if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("resetting HTTP/3 request stream from:{}because its request is malformed:{}")
+                    .setArguments(peerAddress(ctx.channel()), malformed.getMessage())
+            );
+        }
+        if (ctx.channel() instanceof QuicStreamChannel) {
+            ((QuicStreamChannel) ctx.channel()).shutdownOutput(Http3ErrorCode.H3_MESSAGE_ERROR.code()).addListener(future -> ctx.close());
+        } else {
+            ctx.close();
+        }
+    }
+
+    /**
+     * Meets an {@code expect} header before the body, as {@code HttpObjectAggregator} does on HTTP/1.1 and HTTP/2:
+     * {@code 100-continue} with a {@code content-length} no larger than {@code maxRequestBodySize} gets an interim
+     * {@code 100}; a larger one gets {@code 413}, and any other expectation {@code 417}, and neither is processed.
+     *
+     * @return false when the request was refused
+     */
+    private boolean meetExpectation(ChannelHandlerContext ctx) {
+        String rejection = null;
+        if (!"100-continue".equalsIgnoreCase(parsedHeaders.expectation())) {
+            rejection = "417";
+        } else if (Http3RequestBridge.contentLength(parsedHeaders.headers()) > configuration.maxRequestBodySize()) {
+            rejection = "413";
+        }
+        DefaultHttp3HeadersFrame response = new DefaultHttp3HeadersFrame();
+        if (rejection == null) {
+            response.headers().status("100");
+            ctx.writeAndFlush(response);
+            return true;
+        }
+        requestRefused = true;
+        response.headers().status(rejection);
+        response.headers().addInt("content-length", 0);
+        ctx.writeAndFlush(response).addListener(QuicStreamChannel.SHUTDOWN_OUTPUT);
+        if (ctx.channel() instanceof QuicStreamChannel) {
+            // the body is not wanted: STOP_SENDING with H3_NO_ERROR, as RFC 9114 section 4.1 advises
+            ((QuicStreamChannel) ctx.channel()).shutdownInput(Http3ErrorCode.H3_NO_ERROR.code());
+        }
+        return false;
     }
 
     /**

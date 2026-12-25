@@ -3,11 +3,14 @@ package org.mockserver.netty.http3;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.http.HttpHeaderValidationUtil;
 import io.netty.handler.codec.http3.DefaultHttp3DataFrame;
 import io.netty.handler.codec.http3.DefaultHttp3HeadersFrame;
 import io.netty.handler.codec.http3.Http3DataFrame;
 import io.netty.handler.codec.http3.Http3Headers;
 import io.netty.handler.codec.http3.Http3HeadersFrame;
+import io.netty.handler.codec.http3.Http3HeadersValidationException;
+import org.apache.commons.lang3.StringUtils;
 import org.mockserver.codec.BodyDecoderEncoder;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -233,26 +236,68 @@ public final class Http3RequestBridge {
 
     /**
      * Extract pseudo-headers and regular headers from an HTTP/3 headers frame.
+     * <p>
+     * The {@code expect} header is not kept with the regular headers: the server answers it before the body, as
+     * HTTP/1.1 and HTTP/2 do, so it is returned as {@link ParsedHeaders#expectation()}.
+     *
+     * @throws Http3HeadersValidationException when {@code :method} is not a token, which HTTP/1.1 and HTTP/2 refuse
+     *                                         as Netty's {@code HttpMethod} does
      */
     public static ParsedHeaders parseHeaders(Http3HeadersFrame headersFrame) {
         Http3Headers h3Headers = headersFrame.headers();
-        String method = charSeqToString(h3Headers.method());
+        String method = validMethod(charSeqToString(h3Headers.method()));
         String path = charSeqToString(h3Headers.path());
         String scheme = charSeqToString(h3Headers.scheme());
         String authority = charSeqToString(h3Headers.authority());
 
         List<Map.Entry<String, String>> regularHeaders = new ArrayList<>();
         boolean contentEncoded = false;
+        String expectation = null;
         for (Map.Entry<CharSequence, CharSequence> entry : h3Headers) {
             String name = entry.getKey().toString();
             // skip pseudo-headers (they start with ':')
-            if (!name.startsWith(":")) {
-                regularHeaders.add(new AbstractMap.SimpleImmutableEntry<>(name, entry.getValue().toString()));
-                contentEncoded |= CONTENT_ENCODING.equalsIgnoreCase(name);
+            if (name.startsWith(":")) {
+                continue;
             }
+            if (EXPECT.equalsIgnoreCase(name)) {
+                // as Netty's HttpUtil: the first value decides; spaces and tabs around it are dropped, as HTTP/1.1 does
+                if (expectation == null) {
+                    expectation = StringUtils.strip(entry.getValue().toString(), " \t");
+                }
+                continue;
+            }
+            regularHeaders.add(new AbstractMap.SimpleImmutableEntry<>(name, entry.getValue().toString()));
+            contentEncoded |= CONTENT_ENCODING.equalsIgnoreCase(name);
         }
 
-        return new ParsedHeaders(method, path, scheme, authority, regularHeaders, contentEncoded);
+        return new ParsedHeaders(method, path, scheme, authority, regularHeaders, contentEncoded, expectation);
+    }
+
+    /**
+     * @return the {@code content-length} the request declares, or -1 when it declares none or one that is not a number
+     */
+    static long contentLength(List<Map.Entry<String, String>> headers) {
+        for (Map.Entry<String, String> header : headers) {
+            if (CONTENT_LENGTH.equalsIgnoreCase(header.getKey())) {
+                try {
+                    return Long.parseLong(header.getValue().trim());
+                } catch (NumberFormatException notANumber) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static String validMethod(String method) {
+        if (method == null || method.isEmpty()) {
+            throw new Http3HeadersValidationException(":method is missing or empty");
+        }
+        int invalid = HttpHeaderValidationUtil.validateToken(method);
+        if (invalid != -1) {
+            throw new Http3HeadersValidationException("Illegal character in :method: 0x" + Integer.toHexString(method.charAt(invalid)));
+        }
+        return method;
     }
 
     /**
@@ -293,6 +338,7 @@ public final class Http3RequestBridge {
 
     private static final String CONTENT_LENGTH = "content-length";
     private static final String CONTENT_ENCODING = "content-encoding";
+    private static final String EXPECT = "expect";
 
     /**
      * Whether a header field is one HTTP/3 forbids on a response.
@@ -463,14 +509,27 @@ public final class Http3RequestBridge {
         private final String authority;
         private final List<Map.Entry<String, String>> headers;
         private final boolean contentEncoded;
+        private final String expectation;
 
         public ParsedHeaders(String method, String path, String scheme, String authority, List<Map.Entry<String, String>> headers, boolean contentEncoded) {
+            this(method, path, scheme, authority, headers, contentEncoded, null);
+        }
+
+        public ParsedHeaders(String method, String path, String scheme, String authority, List<Map.Entry<String, String>> headers, boolean contentEncoded, String expectation) {
             this.method = method;
             this.path = path;
             this.scheme = scheme;
             this.authority = authority;
             this.headers = headers;
             this.contentEncoded = contentEncoded;
+            this.expectation = expectation;
+        }
+
+        /**
+         * The request's first {@code expect} value, or null when it has none.
+         */
+        public String expectation() {
+            return expectation;
         }
 
         /**

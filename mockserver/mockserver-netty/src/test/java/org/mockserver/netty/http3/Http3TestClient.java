@@ -33,6 +33,8 @@ import org.mockserver.testing.socket.Ipv4DatagramChannelFactory;
 import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -82,11 +84,27 @@ public final class Http3TestClient implements AutoCloseable {
         return open(group, server, waitMillis, IDLE_TIMEOUT_MILLIS);
     }
 
+    /**
+     * Connects presenting a client certificate.
+     *
+     * @throws java.util.concurrent.TimeoutException if no handshake with {@code server} completes within {@code waitMillis}
+     */
+    public static Http3TestClient open(EventLoopGroup group, InetSocketAddress server, long waitMillis, PrivateKey clientKey, X509Certificate... clientCertificateChain) throws Exception {
+        return open(group, server, waitMillis, IDLE_TIMEOUT_MILLIS, clientKey, clientCertificateChain);
+    }
+
     private static Http3TestClient open(EventLoopGroup group, InetSocketAddress server, long waitMillis, long idleTimeoutMillis) throws Exception {
-        QuicSslContext sslContext = QuicSslContextBuilder.forClient()
+        return open(group, server, waitMillis, idleTimeoutMillis, (PrivateKey) null);
+    }
+
+    private static Http3TestClient open(EventLoopGroup group, InetSocketAddress server, long waitMillis, long idleTimeoutMillis, PrivateKey clientKey, X509Certificate... clientCertificateChain) throws Exception {
+        QuicSslContextBuilder sslContextBuilder = QuicSslContextBuilder.forClient()
             .trustManager(InsecureTrustManagerFactory.INSTANCE)
-            .applicationProtocols(Http3.supportedApplicationProtocols())
-            .build();
+            .applicationProtocols(Http3.supportedApplicationProtocols());
+        if (clientKey != null) {
+            sslContextBuilder.keyManager(clientKey, null, clientCertificateChain);
+        }
+        QuicSslContext sslContext = sslContextBuilder.build();
         Channel datagramChannel = new Bootstrap()
             .group(group)
             .channelFactory(Ipv4DatagramChannelFactory.INSTANCE)
@@ -204,8 +222,12 @@ public final class Http3TestClient implements AutoCloseable {
             @Override
             protected void channelRead(ChannelHandlerContext ctx, Http3HeadersFrame frame) {
                 if (frame.headers().status() != null) {
+                    int status = Integer.parseInt(frame.headers().status().toString());
                     exchange.headers.complete(frame.headers());
-                    exchange.status.complete(Integer.parseInt(frame.headers().status().toString()));
+                    exchange.status.complete(status);
+                    if (status >= 200) {
+                        exchange.finalStatus.complete(status);
+                    }
                 } else {
                     exchange.trailers.complete(frame.headers());
                 }
@@ -230,6 +252,7 @@ public final class Http3TestClient implements AutoCloseable {
                 IllegalStateException closed = new IllegalStateException("stream closed without a response");
                 exchange.headers.completeExceptionally(closed);
                 exchange.status.completeExceptionally(closed);
+                exchange.finalStatus.completeExceptionally(closed);
                 exchange.body.completeExceptionally(closed);
                 exchange.trailers.completeExceptionally(closed);
                 exchange.resetCode.completeExceptionally(closed);
@@ -242,6 +265,7 @@ public final class Http3TestClient implements AutoCloseable {
                 }
                 exchange.headers.completeExceptionally(cause);
                 exchange.status.completeExceptionally(cause);
+                exchange.finalStatus.completeExceptionally(cause);
                 exchange.body.completeExceptionally(cause);
             }
         }).sync().getNow();
@@ -270,6 +294,7 @@ public final class Http3TestClient implements AutoCloseable {
     public static final class Exchange {
         private final CompletableFuture<Http3Headers> headers = new CompletableFuture<>();
         private final CompletableFuture<Integer> status = new CompletableFuture<>();
+        private final CompletableFuture<Integer> finalStatus = new CompletableFuture<>();
         private final CompletableFuture<String> body = new CompletableFuture<>();
         private final CompletableFuture<Http3Headers> trailers = new CompletableFuture<>();
         private final CompletableFuture<Long> resetCode = new CompletableFuture<>();
@@ -376,8 +401,18 @@ public final class Http3TestClient implements AutoCloseable {
             return resetCode.get(WAIT_SECONDS, TimeUnit.SECONDS);
         }
 
+        /**
+         * @return the status of the first header section received, an interim {@code 1xx} included
+         */
         public int status() throws Exception {
             return status.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        }
+
+        /**
+         * @return the status of the first header section that is not an interim {@code 1xx}
+         */
+        public int finalStatus() throws Exception {
+            return finalStatus.get(WAIT_SECONDS, TimeUnit.SECONDS);
         }
 
         public String body() throws Exception {

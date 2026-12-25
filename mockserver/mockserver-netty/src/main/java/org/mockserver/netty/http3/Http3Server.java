@@ -23,13 +23,10 @@ import io.netty.handler.codec.quic.QuicSslContext;
 import io.netty.handler.codec.quic.QuicSslContextBuilder;
 import io.netty.handler.codec.quic.QuicStreamChannel;
 import io.netty.handler.codec.quic.SegmentedDatagramPacketAllocator;
-import io.netty.handler.ssl.ClientAuth;
-import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
 import io.netty.util.concurrent.DefaultThreadFactory;
 import io.netty.util.concurrent.Promise;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.configuration.ConfigurationProperties;
-import org.mockserver.configuration.ServerTlsSettings;
 import org.mockserver.lifecycle.Ipv4UdpPortProbe;
 import org.mockserver.lifecycle.LifeCycle;
 import org.mockserver.netty.unification.ClientTlsHandshakeFailureLog;
@@ -42,7 +39,6 @@ import org.mockserver.netty.mcp.McpRequestProcessor;
 import org.mockserver.netty.mcp.McpSessionManager;
 import org.mockserver.socket.NettyAllocator;
 import org.mockserver.socket.NettyTransport;
-import org.mockserver.socket.tls.DataPlaneMutualTlsTrust;
 import org.mockserver.socket.tls.KeyAndCertificateFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,13 +47,11 @@ import java.io.IOException;
 import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
-import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
-import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.socket.tls.KeyAndCertificateFactoryFactory.createKeyAndCertificateFactory;
 
 /**
@@ -184,7 +178,12 @@ public class Http3Server {
             // create a shared Metrics instance for all QUIC streams (avoids per-stream allocation)
             Metrics sharedMetrics = configuration != null ? new Metrics(configuration) : null;
 
-            QuicSslContext sslContext = buildQuicSslContext();
+            Http3ServerTlsContext tlsContext = configuration != null && mockServerLogger != null
+                ? new Http3ServerTlsContext(configuration, mockServerLogger, createKeyAndCertificateFactory(configuration, mockServerLogger), certificateRefreshExecutor())
+                : null;
+            if (tlsContext != null) {
+                LOG.info("HTTP/3 server using MockServer's configured TLS certificate");
+            }
 
             // resolve transport parameters from configuration (or use defaults
             // that match the original hardcoded values for backward compat)
@@ -214,8 +213,14 @@ public class Http3Server {
             MockServerLogger handlerLogger = mockServerLogger != null ? mockServerLogger : new MockServerLogger(Http3Server.class);
             Http3ExceptionHandler exceptionHandler = Http3ExceptionHandler.forConnection(handlerLogger, configuration, clientTlsHandshakeFailureLog);
 
-            QuicServerCodecBuilder codecBuilder = Http3.newQuicServerCodecBuilder()
-                .sslContext(sslContext)
+            QuicServerCodecBuilder codecBuilder = Http3.newQuicServerCodecBuilder();
+            if (tlsContext != null) {
+                // per connection, so a runtime TLS change applies to the next handshake, as on TCP
+                codecBuilder.sslEngineProvider(tlsContext::newEngine);
+            } else {
+                codecBuilder.sslContext(selfSignedQuicSslContext());
+            }
+            codecBuilder
                 .maxIdleTimeout(maxIdleTimeout, TimeUnit.MILLISECONDS)
                 .initialMaxData(initialMaxData)
                 .initialMaxStreamDataBidirectionalLocal(initialMaxStreamDataBidi)
@@ -447,64 +452,21 @@ public class Http3Server {
         return group.shutdownGracefully(0, STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS).awaitUninterruptibly(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
+    // the transport-only test constructors have no scheduler
+    private Executor certificateRefreshExecutor() {
+        return httpState != null ? httpState.getScheduler()::submit : Runnable::run;
+    }
+
     /**
-     * Build the QUIC SSL context using MockServer's configured TLS material when
-     * available, falling back to a self-signed certificate when no configuration
-     * is provided (legacy/echo mode).
+     * The legacy echo mode's context: a self-signed certificate, with no client authentication.
      */
-    private QuicSslContext buildQuicSslContext() throws Exception {
-        PrivateKey privateKey;
-        X509Certificate[] certChain;
-        KeyAndCertificateFactory keyAndCertFactory = null;
-
-        if (configuration != null && mockServerLogger != null) {
-            // use MockServer's TLS certificate infrastructure
-            keyAndCertFactory = createKeyAndCertificateFactory(configuration, mockServerLogger);
-            if (keyAndCertFactory.certificateNotYetCreated()) {
-                keyAndCertFactory.buildAndSavePrivateKeyAndX509Certificate();
-            }
-            privateKey = keyAndCertFactory.privateKey();
-            List<X509Certificate> chain = keyAndCertFactory.certificateChain();
-            certChain = chain.toArray(new X509Certificate[0]);
-            LOG.info("HTTP/3 server using MockServer's configured TLS certificate");
-        } else {
-            // legacy self-signed fallback
-            java.security.KeyPair keyPair = generateKeyPair();
-            privateKey = keyPair.getPrivate();
-            certChain = new X509Certificate[]{generateSelfSignedCert(keyPair)};
-            LOG.info("HTTP/3 server using self-signed certificate (no configuration provided)");
-        }
-
-        QuicSslContextBuilder quicSslBuilder = QuicSslContextBuilder
-            .forServer(privateKey, null, certChain)
-            .applicationProtocols(Http3.supportedApplicationProtocols());
-
-        // mTLS (client authentication) for QUIC -- mirrors the TCP path's
-        // NettySslContextFactory logic:
-        // - clientAuth is REQUIRE when tlsMutualAuthenticationRequired is true,
-        //   OPTIONAL otherwise (OPTIONAL is the safe default: it will request
-        //   a client cert but not reject connections that don't present one)
-        // - trustManager is DataPlaneMutualTlsTrust's client-certificate trust when mTLS is on,
-        //   or an insecure trust-all factory when it is not
-        //   (same as the TCP path's InsecureTrustManagerFactory fallback)
-        if (configuration != null && keyAndCertFactory != null) {
-            // one snapshot, so the client-auth mode and trust chain come from the same configuration update
-            ServerTlsSettings tlsSettings = ServerTlsSettings.of(configuration);
-            boolean mutualAuthenticationRequired = Boolean.TRUE.equals(tlsSettings.tlsMutualAuthenticationRequired());
-            quicSslBuilder.clientAuth(mutualAuthenticationRequired ? ClientAuth.REQUIRE : ClientAuth.OPTIONAL);
-            if (isNotBlank(tlsSettings.tlsMutualAuthenticationCertificateChain()) || mutualAuthenticationRequired) {
-                quicSslBuilder.trustManager(DataPlaneMutualTlsTrust.clientCertificateTrust(
-                    tlsSettings.tlsMutualAuthenticationCertificateChain(),
-                    keyAndCertFactory.certificateAuthorityX509Certificate(),
-                    Boolean.TRUE.equals(configuration.tlsMutualAuthenticationAllowBundledCa()),
-                    mockServerLogger
-                ));
-            } else {
-                quicSslBuilder.trustManager(InsecureTrustManagerFactory.INSTANCE);
-            }
-        }
-
-        return quicSslBuilder.build();
+    private static QuicSslContext selfSignedQuicSslContext() throws Exception {
+        java.security.KeyPair keyPair = generateKeyPair();
+        LOG.info("HTTP/3 server using self-signed certificate (no configuration provided)");
+        return QuicSslContextBuilder
+            .forServer(keyPair.getPrivate(), null, generateSelfSignedCert(keyPair))
+            .applicationProtocols(Http3.supportedApplicationProtocols())
+            .build();
     }
 
     /**

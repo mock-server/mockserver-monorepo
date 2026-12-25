@@ -787,6 +787,36 @@ public class Http3MockServerHandlerTest {
      * Create a mock ChannelHandlerContext that supports write/writeAndFlush
      * (needed for tests that trigger the 413 response path).
      */
+    @Test
+    public void shouldDispatchNothingForARequestRefusedAtItsExpectationWhenItsBodyAndEndStillArrive() throws Exception {
+        HttpState httpState = mock(HttpState.class);
+        HttpActionHandler httpActionHandler = mock(HttpActionHandler.class);
+        Http3MockServerHandler handler = new Http3MockServerHandler(CONFIGURATION, LOGGER, httpState, httpActionHandler, new Metrics(CONFIGURATION));
+        ChannelHandlerContext ctx = mockChannelHandlerContextWithWrite();
+        Channel stream = new io.netty.channel.embedded.EmbeddedChannel();
+        when(ctx.channel()).thenReturn(stream);
+
+        DefaultHttp3HeadersFrame headersFrame = new DefaultHttp3HeadersFrame();
+        headersFrame.headers().method("POST");
+        headersFrame.headers().path("/upload");
+        headersFrame.headers().scheme("https");
+        headersFrame.headers().add("expect", "foo");
+        headersFrame.headers().addInt("content-length", 5);
+        handler.channelRead(ctx, headersFrame);
+        DefaultHttp3DataFrame dataFrame = new DefaultHttp3DataFrame(Unpooled.copiedBuffer("hello", StandardCharsets.UTF_8));
+        handler.channelRead(ctx, dataFrame);
+        handler.channelInputClosed(ctx);
+
+        ArgumentCaptor<Object> written = ArgumentCaptor.forClass(Object.class);
+        verify(ctx, atLeast(0)).write(written.capture());
+        verify(ctx, atLeast(0)).writeAndFlush(written.capture());
+        assertThat(statusesOf(written.getAllValues()), contains("417"));
+        assertThat("the refused request's body is released", dataFrame.refCnt(), is(0));
+        verify(httpState, never()).handle(any(), any(), anyBoolean());
+        verify(httpActionHandler, never()).processAction(any(), any(), any(), any(), anyBoolean(), anyBoolean());
+        stream.close();
+    }
+
     private ChannelHandlerContext mockChannelHandlerContextWithWrite() {
         ChannelHandlerContext ctx = mock(ChannelHandlerContext.class);
         when(ctx.executor()).thenReturn(io.netty.util.concurrent.ImmediateEventExecutor.INSTANCE);
