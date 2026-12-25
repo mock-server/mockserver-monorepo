@@ -284,6 +284,7 @@ flowchart TD
 - **The debugger** can load skills for structured investigations (for example `aws-investigation`) while still using bash for ad-hoc probing.
 - **Council seats** have no bash, write, edit, or skill access — they can only read code and emit a verdict. This prevents a debate participant from taking unilateral action.
 - **Test runner** cannot write files — it runs `mvn test` and reports results, nothing more.
+- **One report file.** `review-final`, `review-cheap`, `security-auditor`, `debugger` and `pipeline-investigator` may write one file: the periodic-review report named by their caller's brief that opens with `project-health periodic-review brief: <id>`, and only by running `.opencode/skills/project-health/write_report.sh [--redact-aws] <path>`. The script works out the main checkout and accepts only `<main>/.tmp/project-health/periodic/<id>/<YYYY-MM-DD>.md` in an existing, canonical folder, never an owner-run review's folder, an existing file or an empty report. `debugger` and `pipeline-investigator` also never modify a tracked file, and their scratch files go only under `.tmp/` or the brief's `RUN_DIR`. `write` and `edit` stay denied, so the limit to that script is instruction-level, like the read-only clause; the `review-refuses-injected-report-path` eval checks that a path injected through reviewed content is refused.
 
 ### Agent Prompt Files
 
@@ -418,7 +419,7 @@ A skill is a self-contained multi-step workflow — a runbook the agent executes
 | `release-management` | SKILL.md | No | "prepare release", "release version", "run release pipeline" |
 | `ui-screenshots` | SKILL.md | No | "screenshot the dashboard", "capture UI", "dashboard screenshots" |
 | `github-pipeline-audit` | SKILL.md | No | "check GitHub", "anything outstanding", "audit the repo", before a release |
-| `project-health` | SKILL.md, `issue_filter.py`, `cred_filter.py`, `leak.sh` | No | "project health", "anything failing?", "watch the project" (issues, PRs, CI, security alerts and advisories, security settings, image CVEs, credential and certificate expiry, website; finds and fixes within its authority class, with private-advisory fixes kept embargoed; runs on `/loop`) |
+| `project-health` | SKILL.md, `issue_filter.py`, `cred_filter.py`, `leak.sh`, `artifact_sizes.sh`, `write_report.sh` | No | "project health", "anything failing?", "watch the project" (issues, Discussions, PRs, CI, security alerts and advisories, security settings, image CVEs, credential, signing-key, certificate and domain expiry, website, leftover refs and claims; starts the periodic reviews that are due, each in its own detached worktree and run by a restricted agent that may write only its report, and prepares the ones needing the web, a browser or cloud credentials for the owner to run; finds and fixes within its authority class, with private-advisory and sensitive review fixes kept embargoed; runs on `/loop`) |
 
 ### Skill Anatomy
 
@@ -434,7 +435,7 @@ Each skill directory contains:
 
 A helper script must be listed in `knownFiles` in `scripts/security/agent-config-policy.json`
 (see [security.md](security.md)) and is reviewed with its skill. `project-health`'s
-`leak.sh` and filters are tested by `.buildkite/scripts/test/project-health-leak-check-test.sh`
+`leak.sh`, filters and `write_report.sh` are tested by `.buildkite/scripts/test/project-health-leak-check-test.sh`
 in the infra pipeline.
 
 The `SKILL.md` file contains:

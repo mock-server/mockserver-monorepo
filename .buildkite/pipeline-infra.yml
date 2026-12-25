@@ -152,7 +152,7 @@ steps:
           limit: 2
 
   # The project-health skill's helper scripts: the embargo leak check against throwaway
-  # git repos, and the issue and credential-log filters.
+  # git repos, the issue and credential-log filters, and the report writer.
   - label: ":lock: project-health helper script checks"
     if: "build.source != 'schedule'"
     command: ".buildkite/scripts/test/project-health-leak-check-test.sh"
