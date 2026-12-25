@@ -1,5 +1,26 @@
 # Client API & Test Integrations
 
+## Thin clients
+
+Every client library must be a thin wrapper over the REST API: it builds the request JSON and decodes the response. The server owns behaviour, so every client behaves the same and a fix lands once. The rule covers the eight clients, the Kotlin DSL, the VS Code and JetBrains extensions, and the dashboard.
+
+| Belongs in the server | Belongs in a client |
+|---|---|
+| Defaults for omitted fields (for example verify `times`); document each one in the REST spec | Leaving an unset field out of the request |
+| Checking values: ranges, regex and schema syntax, normalisation | Rejecting a call it cannot turn into a request, such as a null where an object is required |
+| Outcomes: whether a verification passed, which expectation matched, failure messages | Turning a non-2xx response into the language's error type, using the server's message |
+| Retries or waits that change a verdict, such as verifying within a time window | Transport: base URL, TLS, auth, connect and request timeouts, reconnecting a dropped connection |
+| | Builders that set several fields at once, where each field is the documented effect of the call the user made |
+| | Running the user's callback and breakpoint code over the WebSocket |
+| | Local conveniences: launching or stopping a local server, waiting until it is ready, test-framework fixtures |
+| | Dashboard presentation: layout, sorting and filtering what the server returned, charts, generated code |
+
+The Java client reuses mockserver-core's model and serialisers, so a default set in a core model class counts as a default the client sends.
+
+Some client logic breaks this rule today and is being migrated, for example Java's client-side `verify` polling and `verifyNever`/`verifyAll` (see [event-system.md](event-system.md)), Node's default `times` on callback expectations, the dashboard's match preview, and the Java model's `atLeast(1)` default for verification `times`, which differs from the server's `once()` default when `times` is left out. Do not extend it or copy it to another client. Remove it only after the server provides the behaviour, in its own unit, keeping the public API by delegating to the server.
+
+The round-trip fidelity tests ([`test-fixtures/README.md`](../../test-fixtures/README.md)) deserialise each shared fixture with a client's model and serialise it again, so they catch a model that drops or changes a field (`known-gaps.json` lists drops not yet fixed). They do not yet exercise builders or API calls, so they do not catch a client adding a field the user did not set; that guard is planned.
+
 ## MockServerClient
 
 `MockServerClient` (`mockserver-client-java`) is the primary Java API for interacting with a running MockServer. All operations are performed via HTTP requests to the MockServer REST API.

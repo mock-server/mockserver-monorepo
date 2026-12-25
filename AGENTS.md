@@ -359,6 +359,12 @@ All MockServer components — Java modules, client libraries, Docker images, and
 
 Always fix bugs and add features at the architecturally correct layer. If a bug surfaces in `mockserver/mockserver-netty` but the root cause is in `mockserver/mockserver-core`, fix it in `mockserver/mockserver-core`.
 
+## Thin Clients — Behaviour Lives in the Server
+
+Put behaviour in the server, never in a client library. This covers the eight clients (Java, Node, Python, Ruby, PHP, Go, Rust, .NET), the Kotlin DSL, the VS Code and JetBrains extensions, and the dashboard. A client builds requests and decodes responses. It MUST NOT fill in a field the user left unset, check values the server checks, or decide an outcome such as whether a verification passed. When a value is not given, the client leaves it out and the server applies its default. That default belongs in the REST spec (`mockserver/mockserver-core/src/main/resources/org/mockserver/openapi/mock-server-openapi-embedded-model.yaml`); if the spec does not document it yet, add it there, not in a client.
+
+A client may still handle transport (base URL, TLS, auth, timeouts, reconnecting), run the user's callback and breakpoint code, launch or stop a local server and wait until it is ready, provide test-framework fixtures, and lay out what the server returned. Some client logic breaks this rule today and is being migrated: do not extend it or copy it to another client, and put new behaviour in the server. Remove it only after the server provides it, in its own unit, keeping the public API by delegating to the server. See [docs/code/client-and-integrations.md → Thin clients](docs/code/client-and-integrations.md#thin-clients).
+
 ## Temporary Files
 
 Use `.tmp/` at the repo root for scratch files — never `/tmp/`. See `.opencode/rules/tmp-directory.md`.
