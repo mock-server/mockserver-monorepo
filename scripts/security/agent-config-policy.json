@@ -83,6 +83,7 @@
     ".opencode/skills/project-health/cred_filter.py": "Filter that the project-health skill tells the agent to run on a release-gate job log; reviewed together with the skill",
     ".opencode/skills/project-health/issue_filter.py": "Filter that the project-health skill tells the agent to run on issue and PR listings; reviewed together with the skill",
     ".opencode/skills/project-health/write_report.sh": "The only way the read-only agents may write a periodic-review report; validates the path itself; reviewed with the skill and tested in CI",
+    ".opencode/skills/project-health/plan_check.py": "Read-only plan integrity and Landed/Held commit check that the project-health skill tells the agent to run; reviewed together with the skill and tested in CI",
     ".opencode/skills/project-health/leak.sh": "Embargo leak check that the project-health skill tells the agent to run; reviewed together with the skill and tested in CI"
   },
   "linkExceptions": {},

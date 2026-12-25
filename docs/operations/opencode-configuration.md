@@ -423,7 +423,7 @@ A skill is a self-contained multi-step workflow — a runbook the agent executes
 | `release-management` | SKILL.md | No | "prepare release", "release version", "run release pipeline" |
 | `ui-screenshots` | SKILL.md | No | "screenshot the dashboard", "capture UI", "dashboard screenshots" |
 | `github-pipeline-audit` | SKILL.md | No | "check GitHub", "anything outstanding", "audit the repo", before a release |
-| `project-health` | SKILL.md, `issue_filter.py`, `cred_filter.py`, `leak.sh`, `artifact_sizes.sh`, `write_report.sh` | No | "project health", "anything failing?", "watch the project" (issues, Discussions, PRs, CI, security alerts and advisories, security settings, image CVEs, credential, signing-key, certificate and domain expiry, website, leftover refs and claims; starts the periodic reviews that are due, each in its own detached worktree and run by a restricted agent that may write only its report, and prepares the ones needing the web, a browser or cloud credentials for the owner to run; finds and fixes within its authority class, with private-advisory and sensitive review fixes kept embargoed; runs on `/loop`) |
+| `project-health` | SKILL.md, `issue_filter.py`, `cred_filter.py`, `leak.sh`, `artifact_sizes.sh`, `write_report.sh`, `plan_check.py` | No | "project health", "anything failing?", "watch the project" (issues, Discussions, PRs, CI, security alerts and advisories, security settings, image CVEs, credential, signing-key, certificate and domain expiry, website, leftover refs and claims; reads the outstanding plans every sweep and agent hand-back, reconciles the ones it owns (the programme plan and `*.local.md`) against landed commits, held commits, hidden refs, worktrees and running agents, and checks the programme plan is whole; reads committed plans from `origin/master` as read-only queues; fills free agent slots with unblocked in-flight units, fixes, plan units and due reviews within the caps, starting a hidden-ref build only when a unit's verification needs one; starts the periodic reviews that are due, each in its own detached worktree and run by a restricted agent that may write only its report, and prepares the ones needing the web, a browser or cloud credentials for the owner to run; finds and fixes within its authority class, with private-advisory and sensitive review fixes kept embargoed; runs on `/loop`) |
 
 ### Skill Anatomy
 
@@ -439,7 +439,7 @@ Each skill directory contains:
 
 A helper script must be listed in `knownFiles` in `scripts/security/agent-config-policy.json`
 (see [security.md](security.md)) and is reviewed with its skill. `project-health`'s
-`leak.sh`, filters and `write_report.sh` are tested by `.buildkite/scripts/test/project-health-leak-check-test.sh`
+`leak.sh`, filters, `write_report.sh` and `plan_check.py` are tested by `.buildkite/scripts/test/project-health-leak-check-test.sh`
 in the infra pipeline.
 
 The `SKILL.md` file contains:
@@ -734,9 +734,12 @@ mockserver/
     │   │   └── SKILL.md
     │   ├── project-health/
     │   │   ├── SKILL.md
+    │   │   ├── artifact_sizes.sh
     │   │   ├── cred_filter.py
     │   │   ├── issue_filter.py
-    │   │   └── leak.sh
+    │   │   ├── leak.sh
+    │   │   ├── plan_check.py
+    │   │   └── write_report.sh
     │   ├── release-management/
     │   │   └── SKILL.md
     │   ├── renew-test-certs/

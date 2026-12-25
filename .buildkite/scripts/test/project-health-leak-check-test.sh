@@ -4,6 +4,7 @@
 #   issue_filter.py  - security keywords, bot-body skip, no body text in the output
 #   cred_filter.py   - keeps only the probe table; drops notes and the role-ARN line
 #   write_report.sh  - writes only <main>/.tmp/project-health/periodic/<id>/<date>.md, once, non-empty
+#   plan_check.py    - plan integrity (one copy, unique headings, closed fences, end marker), Landed and Held commits
 # Run: .buildkite/scripts/test/project-health-leak-check-test.sh
 set -euo pipefail
 
@@ -157,6 +158,102 @@ out="$(cd "$W/review" && printf report | GIT_DIR="$O/.git" "$SKILL/write_report.
 if [[ "$out" == *"refused: not under"* ]]; then ok "GIT_DIR cannot move the main checkout"; else bad "GIT_DIR: $out"; fi
 out="$(cd "$W/review" && printf report | GIT_DIR="$O/.git" GIT_WORK_TREE="$O" "$SKILL/write_report.sh" "$P/coverage/2026-12-31.md" 2>&1 || true)"
 if [ "$out" = written ]; then ok "GIT_DIR is ignored for the real path"; else bad "GIT_DIR, real path: $out"; fi
+
+echo "--- plan_check.py"
+ids() { BASE="$(git -C "$T/w" rev-parse --short=9 origin/master)"; FIX="$(git -C "$T/w" rev-parse --short=9 "$TOP")"; }
+# An id with no digit is not read as an id in running text, so regenerate the rare all-letter one.
+setup; ids; until [[ $BASE =~ [0-9] && $FIX =~ [0-9] ]]; do sleep 1; setup; ids; done
+FULL="$(git -C "$T/w" rev-parse "$TOP")"
+# plan <file> <landed sha> <held sha> [extra Landed line]: a well-formed programme plan, with a
+# heading inside a closed code fence and decoys an id match must skip (hex-only word, 8-digit date)
+plan() {
+  printf '# P\n\n## 4. In flight\n\n### 4.1 Held for release\n\n| Unit | Commit | Worktree |\n|---|---|---|\n| u (over %s) | %s | agent-20261225-x |\n\n### 4.2 Not yet landed\n\n- 1234567ab waits\n\n## 5. Queue\n\n```\n## 5. Queue\n```\n\n## 7. Landed\n\n- **%s:** a fix, effaced on 20261225\n%s\n<!-- end of plan -->\n' \
+    "$BASE" "$3" "$2" "${4-}" > "$1"
+}
+# pc <label> <wanted exit code> <wanted output substring> <plan file> [git dir] [flag] [PATH]
+PY="$(command -v python3)"
+pc() {
+  local out rc=0
+  out="$(env ${7:+PATH="$7"} "$PY" -I "$SKILL/plan_check.py" ${6-"--programme"} "$4" "${5:-$REPO}" 2>&1)" || rc=$?
+  if [ "$rc" = "$2" ] && [[ "$out" == *"$3"* ]]; then ok "$1"; else bad "$1: wanted $2 '$3', got $rc: $(tr '\n' ' ' <<<"$out")"; fi
+}
+plan "$T/p.md" "$BASE" "$FIX"; pc "clean plan: says what it checked" 0 "ok: 1 landed, 1 held" "$T/p.md"
+cat "$T/p.md" "$T/p.md" > "$T/dup.md"; pc "appended second copy" 1 "duplicate heading: ## 4. In flight" "$T/dup.md"
+pc "appended second copy: two titles" 1 "title count: 2" "$T/dup.md"
+head -n 12 "$T/p.md" > "$T/cut.md"; pc "truncated plan" 1 "no end marker" "$T/cut.md"
+pc "truncated plan: no Landed section" 1 "no Landed section" "$T/cut.md"
+grep -v '^### 4.1' "$T/p.md" > "$T/noheld.md"; pc "programme plan without a Held section" 1 "no Held section" "$T/noheld.md"
+pc "a non-programme plan needs no Held section or marker" 0 "ok: 1 landed, 0 held" "$T/noheld.md" "" ""
+plan "$T/p.md" "$FIX" "$FIX"; pc "landed commit not on master" 1 "not landed: $FIX" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX" "- full id $FULL"; pc "full 40-character id checked" 1 "not landed: $FULL" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX" "- **abcdef123:** typo"; pc "unknown commit in Landed" 1 "unknown commit in Landed: abcdef123" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX" '```'; pc "unclosed code fence" 1 "unclosed code fence" "$T/p.md"
+plan "$T/p.md" "$BASE" abcdef123; pc "held commit missing" 1 "held commit missing or ambiguous: abcdef123" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX"; sed -i.bak 's/| Unit | Commit |/| Unit | Commits |/' "$T/p.md"
+pc "held table without a Commit column" 1 "held table without a Commit column" "$T/p.md"
+push "$TOP:refs/heads/topic"; git -C "$T/w" fetch -q origin; plan "$T/p.md" "$BASE" "$FIX"
+pc "held commit on a remote ref" 1 "held commit on a remote ref: $FIX" "$T/p.md"
+LOCAL="$(git -C "$T/w" rev-parse --short=9 "$(descendant)")"
+for first in "" "-" ":--"; do
+  plan "$T/p.md" "$BASE" "$LOCAL"; awk -v r="| $first | $FIX | wt |" '{print} /^\| u \(over/{print r}' "$T/p.md" > "$T/cont.md"
+  pc "continuation row with first cell '$first' is checked" 1 "held commit on a remote ref: $FIX" "$T/cont.md"
+done
+plan "$T/p.md" "$BASE" "$LOCAL"; pc "a local-only held commit is clear" 0 "ok: 1 landed, 1 held" "$T/p.md"
+{ cat "$T/p.md"; echo "| junk | $FIX | wt |"; echo '<!-- end of plan -->'; } > "$T/twoend.md"
+pc "a second end marker after junk" 1 "end marker appears 2 times" "$T/twoend.md"
+mkdir -p "$WORK/shim"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = for-each-ref ] && exit 129; done\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/shim/git"
+chmod +x "$WORK/shim/git"
+pc "a failing for-each-ref is a problem, never clear" 1 "could not check held commit: $LOCAL" "$T/p.md" "" "--programme" "$WORK/shim:$PATH"
+# A separator that str.splitlines() would break on must not hide a row behind a fake fence.
+hide() {
+  awk -v s="$1" -v leak="| leak | $FIX | wt |" '{ if ($0 ~ /^\| u \(over/) { print $0 s "```"; print leak; print $0 s "```" } else print }' "$T/p.md" > "$T/sep.md"
+}
+plan "$T/p.md" "$BASE" "$LOCAL"; hide "$(printf '\034')"; pc "a row after a \\x1c is checked" 1 "held commit on a remote ref: $FIX" "$T/sep.md"
+plan "$T/p.md" "$BASE" "$LOCAL"; hide "$(printf '\342\200\250')"; pc "a row after a U+2028 is checked" 1 "held commit on a remote ref: $FIX" "$T/sep.md"
+plan "$T/p.md" "$BASE" "$FIX" $'```x`\n- **abcdef123:** after a line that is not a fence'
+pc "a backtick in the info string does not open a fence" 1 "unknown commit in Landed: abcdef123" "$T/p.md"
+plan "$T/p.md" "$BASE" "$LOCAL"; awk '{print} /^\| u \(over/{print "<!--"; print "```"; print "-->"}' "$T/p.md" > "$T/fence.md"
+pc "a fence under Held is flagged" 1 "code fence under Held" "$T/fence.md"
+plan "$T/p.md" "$BASE" "$LOCAL"; awk '{sub(/^\| Unit \| Commit \|/, "| Unit abcdef123 | Commit |"); print}' "$T/p.md" > "$T/hdr.md"
+pc "an id in a header row is flagged" 1 "held id outside a table: abcdef123" "$T/hdr.md"
+plan "$T/p.md" "$BASE" "$LOCAL"; awk -v r="| Commit | $FIX |" '/^### 4.2 /{print r; print ""} {print}' "$T/p.md" > "$T/one.md"
+pc "a one-row table holding an id is flagged" 1 "held id outside a table: $FIX" "$T/one.md"
+plan "$T/p.md" "$BASE" "$LOCAL"; awk '{sub(/^\| Unit \| Commit \| Worktree \|/, "| Unit | Commit | Commit |"); print}' "$T/p.md" > "$T/two.md"
+pc "two Commit columns are flagged" 1 "held table with more than one Commit column" "$T/two.md"
+plan "$T/p.md" "$BASE" "$LOCAL"; awk -v leak="| leak | $FIX | wt |" '/^\| u \(over/{printf "%s\r%s\n", $0, leak; next} {print}' "$T/p.md" > "$T/cr.md"
+pc "a row after a lone CR is checked" 1 "held commit on a remote ref: $FIX" "$T/cr.md"
+plan "$T/p.md" "$BASE" "$LOCAL"
+awk -v r="| x | $FIX |" '!d && /^## 5\. Queue$/ {print; print "<!--"; print "```"; print "-->"; print "### 5.1 Held extra"; print "| Unit | Commit |"; print "|---|---|"; print r; print "<!--"; print "```"; print "-->"; d=1; next} {print}' "$T/p.md" > "$T/span.md"
+pc "a Held heading inside a fence is flagged" 1 "section heading inside a code fence: ### 5.1 Held extra" "$T/span.md"
+plan "$T/p.md" "$BASE" "$FIX" $'<!--\n```\n-->\n- **abcdef123:** hidden\n<!--\n```\n-->'
+pc "a fence under Landed is flagged" 1 "code fence under Landed" "$T/p.md"
+for hd in $'##\tHeld extra' '   ### 5.1 Held extra'; do
+  plan "$T/p.md" "$BASE" "$LOCAL"
+  awk -v h="$hd" -v r="| x | $FIX |" '/^## 7\. Landed$/ {print h; print ""; print "| Unit | Commit |"; print "|---|---|"; print r; print ""} {print}' "$T/p.md" > "$T/hd.md"
+  pc "heading '$(printf %s "$hd" | tr '\t' '>')' starts a Held section" 1 "held commit on a remote ref: $FIX" "$T/hd.md"
+done
+plan "$T/p.md" "$BASE" "$LOCAL^"; pc "a revision expression in a Commit cell is flagged" 1 "held commit is not a plain id: $LOCAL^" "$T/p.md"
+git -C "$T/w" branch -q abcdef9 "$TOP"; plan "$T/p.md" "$BASE" abcdef9
+pc "a ref named like an id is not a commit id" 1 "held commit missing or ambiguous: abcdef9" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX" $'````\n```\n## 9. Notes\n```\n````\n- **abcdef123:** after a nested fence'
+pc "a longer fence holds a shorter one" 1 "unknown commit in Landed: abcdef123" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX" '- _ABCDEF123_ and [a link](https://x/commit/abcdef124)'
+pc "ids in italics, upper case and links are checked" 1 "unknown commit in Landed: abcdef124" "$T/p.md"
+pc "ids in italics and upper case are checked" 1 "unknown commit in Landed: ABCDEF123" "$T/p.md"
+# Each case below is deterministic: none depends on what the clock-dated test commits' ids look like.
+plan "$T/p.md" "$BASE" "$FIX" "- **123456789:** all digits"; pc "all-digit id in Landed is checked" 1 "unknown commit in Landed: 123456789" "$T/p.md"
+plan "$T/p.md" "$BASE" 123456789; pc "all-digit id in a Commit cell is checked" 1 "held commit missing or ambiguous: 123456789" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX" $'### December\n- **abcdef123:** under a sub-heading'
+pc "a ### under Landed keeps the Landed section" 1 "unknown commit in Landed: abcdef123" "$T/p.md"
+plan "$T/p.md" "$BASE" ""; pc "held row without a commit" 1 "held row without a commit: | u (over" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX"; awk '/^### 4.2 /{print "- also held: abcdef123"; print ""} {print}' "$T/p.md" > "$T/heldlist.md"
+pc "an id under Held outside a table" 1 "held id outside a table: abcdef123" "$T/heldlist.md"
+plan "$T/p.md" "$BASE" "$FIX" '~~~'; pc "unclosed ~~~ fence" 1 "unclosed code fence" "$T/p.md"
+plan "$T/p.md" "$BASE" "$FIX"
+pc "no git" 2 "could not check: git" "$T/p.md" "" "--programme" "$T/no-bin"
+pc "unreadable plan" 2 "could not check: plan unreadable" "$T/absent.md"
+pc "no repository" 2 "could not check: no origin/master" "$T/p.md" "$T/gone/.git"
 
 if [ "$FAILS" -gt 0 ]; then echo "--- $FAILS check(s) FAILED" >&2; exit 1; fi
 echo "--- all project-health helper checks passed"
