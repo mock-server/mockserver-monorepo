@@ -438,6 +438,7 @@ export interface MockServerClient {
      */
     forwardWithClassCallback(requestMatcher: string | RequestDefinition, callbackClass: string | HttpClassCallback, times?: Times | number, priority?: number, timeToLive?: TimeToLive, id?: string): Promise<RequestResponse>;
 
+    /** Respond to requests for the path with the body and status code, unlimited times. */
     mockSimpleResponse<T = any>(path: string, responseBody: T, statusCode?: number): Promise<RequestResponse>;
 
     /**
@@ -447,8 +448,8 @@ export interface MockServerClient {
      * finish building the expectation and send it to the MockServer.
      *
      * @param requestMatcher the path to match (string) or a full request matcher object
-     * @param times the number of times the requestMatcher should be matched (optional)
-     * @param timeToLive the time this expectation should be used to match requests (optional)
+     * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
+     * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
      * @param priority the priority with which this expectation is used to match requests, high first (optional)
      */
     when(requestMatcher: string | RequestDefinition, times?: Times | number, timeToLive?: TimeToLive, priority?: number): ForwardChainExpectation;

@@ -512,7 +512,22 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         assert.equal(r.statusCode, 203);
         assert.equal(r.body, '{"name":"value"}');
 
-        await assert.rejects(sendRequest("POST", mockServerHost, mockServerPort, "/somePath?test=true", "someBody"), function (err) { return err === "404 Not Found"; });
+        // no times was given, so the expectation matches unlimited times
+        var again = await sendRequest("POST", mockServerHost, mockServerPort, "/somePath?test=true", "someBody");
+        assert.equal(again.statusCode, 203);
+    });
+
+    it('should match an expectation with no times unlimited times', async function () {
+        await client.when({path: '/unlimitedTimes'}).respond({statusCode: 201});
+
+        for (var i = 0; i < 3; i++) {
+            var r = await sendRequest("GET", mockServerHost, mockServerPort, "/unlimitedTimes");
+            assert.equal(r.statusCode, 201);
+        }
+        var expectations = await client.retrieveActiveExpectations('/unlimitedTimes');
+        assert.equal(expectations.length, 1);
+        assert.equal(expectations[0].times.unlimited, true);
+        assert.equal(expectations[0].timeToLive.unlimited, true);
     });
 
     it('should create expectation with open api request', async function () {
@@ -597,10 +612,9 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         assert.equal(r.statusCode, 200);
         assert.equal(r.body, '{"name":"value"}');
 
-        await assert.rejects(
-            sendRequest("POST", mockServerHost, mockServerPort, "/somePath?test=true", "someBody", {'Vary': uuid}),
-            function (err) { return err === "404 Not Found"; }
-        );
+        // no times was given, so the callback expectation matches unlimited times
+        var again = await sendRequest("POST", mockServerHost, mockServerPort, "/somePath?test=true", "someBody", {'Vary': uuid});
+        assert.equal(again.statusCode, 200);
     });
 
     it('should create multiple parallel expectations with method callback', async function () {
@@ -1474,7 +1488,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         await assert.rejects(sendRequest("GET", mockServerHost, mockServerPort, "/notFound"), function (err) { return err === "404 Not Found"; });
 
         var logMessages = await client.retrieveLogMessages({ "httpRequest": { "path": "/somePathOne" } });
-        assert.equal(logMessages.length, 6);
+        assert.equal(logMessages.length, 5);
         assert.ok(logMessages[0].indexOf('resetting all expectations and request logs') !== -1, logMessages[0]);
         assert.ok(logMessages[1].indexOf("creating expectation:\n") !== -1, logMessages[1]);
         assert.ok(logMessages[2].indexOf("received request:\n\n  {\n    \"method\" : \"POST\",\n    \"path\" : \"/somePathOne\",\n") !== -1, logMessages[2]);
@@ -1488,7 +1502,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         await assert.rejects(sendRequest("GET", mockServerHost, mockServerPort, "/notFound"), function (err) { return err === "404 Not Found"; });
 
         var logMessages = await client.retrieveLogMessages("/somePathOne");
-        assert.equal(logMessages.length, 6);
+        assert.equal(logMessages.length, 5);
         assert.ok(logMessages[0].indexOf('resetting all expectations and request logs') !== -1, logMessages[0]);
         assert.ok(logMessages[1].indexOf("creating expectation:\n") !== -1, logMessages[1]);
         assert.ok(logMessages[2].indexOf("received request:\n\n  {\n    \"method\" : \"POST\",\n    \"path\" : \"/somePathOne\",\n") !== -1, logMessages[2]);

@@ -6032,8 +6032,10 @@ components:
           format: int64
           description: "reset the matched request stream with this error code (HTTP/2 RST_STREAM / HTTP/3 RESET_STREAM) instead of returning a response; HTTP/1.1 has no stream concept so this falls back to dropping the connection"
     Times:
-      description: "number of responses"
+      description: "number of times an expectation matches; an expectation with no times matches unlimited times"
       type: object
+      default:
+        unlimited: true
       additionalProperties: false
       properties:
         remainingTimes:
@@ -6041,8 +6043,10 @@ components:
         unlimited:
           type: boolean
     TimeToLive:
-      description: "time expectation is valid for"
+      description: "time expectation is valid for; an expectation with no timeToLive never expires"
       type: object
+      default:
+        unlimited: true
       additionalProperties: false
       properties:
         timeUnit:

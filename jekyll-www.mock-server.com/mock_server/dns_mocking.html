@@ -66,7 +66,6 @@ mockServerClient("localhost", 1080).respondWithDns(
     function (error) { console.log(error); }
 );</code></pre>
         <p>See <a href="https://app.swaggerhub.com/apis/jamesdbloom/mock-server-openapi/{{ site.mockserver_api_version }}#/expectation/put_expectation" target="_blank" rel="noopener noreferrer">REST API</a> for full JSON specification</p>
-        <p><strong>Unlike the other tabs on this page, this JavaScript example only answers the first matching DNS query.</strong> <span class="inline_code">respondWithDns</span> (and every other <span class="inline_code">respondWith...</span> convenience method in the JS client) defaults its own <span class="inline_code">times</span> argument to <span class="inline_code">{ remainingTimes: 1, unlimited: false }</span> when omitted — unlike the server's own default (unlimited) that the REST tab, Java, Python, Ruby, Go and .NET examples all get by leaving <span class="inline_code">times</span> out of the request entirely. Pass an explicit <span class="inline_code">times</span> argument (a number, or <span class="inline_code">{ unlimited: true }</span>) as the third argument to match more than once: <span class="inline_code">respondWithDns(requestMatcher, dnsResponse, { unlimited: true })</span>.</p>
     </div>
     <button class="accordion inner">Python</button>
     <div class="panel">

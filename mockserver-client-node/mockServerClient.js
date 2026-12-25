@@ -609,23 +609,23 @@ var mockServerClient;
                         timeUnit: "MICROSECONDS",
                         value: 0
                     }
-                },
-                times: {
-                    remainingTimes: 1,
-                    unlimited: false
                 }
             };
         };
-        var createExpectationWithCallback = function (requestMatcher, clientId, times, priority, timeToLive, id, metadata) {
-            var timesObject;
-            if (typeof times === 'number') {
-                timesObject = {
+        // Unset times or timeToLive are left out so the server's default (unlimited) applies.
+        var timesFor = function (times) {
+            if (typeof times === "number") {
+                return {
                     remainingTimes: times,
                     unlimited: false
                 };
-            } else if (typeof times === 'object') {
-                timesObject = times;
             }
+            return (typeof times === "object" && times !== null) ? times : undefined;
+        };
+        var timeToLiveFor = function (timeToLive) {
+            return (typeof timeToLive === "object" && timeToLive !== null) ? timeToLive : undefined;
+        };
+        var createExpectationWithCallback = function (requestMatcher, clientId, times, priority, timeToLive, id, metadata) {
             requestMatcher.headers = headersUniqueConcatenate(requestMatcher.headers, defaultRequestHeaders);
             return _withExpectationMetadata({
                 id: typeof id === 'string' ? id : undefined,
@@ -634,26 +634,12 @@ var mockServerClient;
                 httpResponseObjectCallback: {
                     clientId: clientId
                 },
-                times: timesObject || {
-                    remainingTimes: 1,
-                    unlimited: false
-                },
-                timeToLive: typeof timeToLive === 'object' ? timeToLive : {
-                    unlimited: true
-                }
+                times: timesFor(times),
+                timeToLive: timeToLiveFor(timeToLive)
             }, metadata);
         };
 
         var createExpectationWithForwardCallback = function (requestMatcher, clientId, times, priority, timeToLive, id, metadata) {
-            var timesObject;
-            if (typeof times === 'number') {
-                timesObject = {
-                    remainingTimes: times,
-                    unlimited: false
-                };
-            } else if (typeof times === 'object') {
-                timesObject = times;
-            }
             requestMatcher.headers = headersUniqueConcatenate(requestMatcher.headers, defaultRequestHeaders);
             return _withExpectationMetadata({
                 id: typeof id === 'string' ? id : undefined,
@@ -662,25 +648,11 @@ var mockServerClient;
                 httpForwardObjectCallback: {
                     clientId: clientId
                 },
-                times: timesObject || {
-                    remainingTimes: 1,
-                    unlimited: false
-                },
-                timeToLive: typeof timeToLive === 'object' ? timeToLive : {
-                    unlimited: true
-                }
+                times: timesFor(times),
+                timeToLive: timeToLiveFor(timeToLive)
             }, metadata);
         };
         var createExpectationWithForwardAndResponseCallback = function (requestMatcher, clientId, times, priority, timeToLive, id) {
-            var timesObject;
-            if (typeof times === 'number') {
-                timesObject = {
-                    remainingTimes: times,
-                    unlimited: false
-                };
-            } else if (typeof times === 'object') {
-                timesObject = times;
-            }
             requestMatcher.headers = headersUniqueConcatenate(requestMatcher.headers, defaultRequestHeaders);
             return {
                 id: typeof id === 'string' ? id : undefined,
@@ -690,13 +662,8 @@ var mockServerClient;
                     clientId: clientId,
                     responseCallback: true
                 },
-                times: timesObject || {
-                    remainingTimes: 1,
-                    unlimited: false
-                },
-                timeToLive: typeof timeToLive === 'object' ? timeToLive : {
-                    unlimited: true
-                }
+                times: timesFor(times),
+                timeToLive: timeToLiveFor(timeToLive)
             };
         };
 
@@ -1158,9 +1125,9 @@ var mockServerClient;
          *
          * @param requestMatcher the request matcher for the expectation
          * @param requestHandler the function to be called back when the request is matched
-         * @param times the number of times the requestMatcher should be matched
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests compared to other expectations (high first)
-         * @param timeToLive the time this expectation should be used to match requests
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id
          */
         var mockWithCallback = function (requestMatcher, requestHandler, times, priority, timeToLive, id, metadata) {
@@ -1295,26 +1262,12 @@ var mockServerClient;
          */
         var createAdvancedResponseExpectation = function (responseActionProperty, requestMatcher, responseAction, times, priority, timeToLive, id) {
             var request = (typeof requestMatcher === "string") ? createRequestMatcher(requestMatcher) : requestMatcher;
-            var timesObject;
-            if (typeof times === "number") {
-                timesObject = {
-                    remainingTimes: times,
-                    unlimited: false
-                };
-            } else if (typeof times === "object" && times !== null) {
-                timesObject = times;
-            } else {
-                timesObject = {
-                    remainingTimes: 1,
-                    unlimited: false
-                };
-            }
             var expectation = {
                 id: typeof id === "string" ? id : undefined,
                 priority: typeof priority === "number" ? priority : undefined,
                 httpRequest: request,
-                times: timesObject,
-                timeToLive: (typeof timeToLive === "object" && timeToLive !== null) ? timeToLive : undefined
+                times: timesFor(times),
+                timeToLive: timeToLiveFor(timeToLive)
             };
             expectation[responseActionProperty] = responseAction;
             return expectation;
@@ -1339,9 +1292,9 @@ var mockServerClient;
          * @param requestMatcher the path to match (string) or a full request matcher object
          * @param callbackClass  the fully-qualified server-side callback class name, or a full
          *                       httpResponseClassCallback action object ({ callbackClass, delay?, primary? })
-         * @param times the number of times the requestMatcher should be matched (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id (optional)
          */
         var respondWithClassCallback = function (requestMatcher, callbackClass, times, priority, timeToLive, id) {
@@ -1360,16 +1313,17 @@ var mockServerClient;
          * @param requestMatcher the path to match (string) or a full request matcher object
          * @param callbackClass  the fully-qualified server-side callback class name, or a full
          *                       httpForwardClassCallback action object ({ callbackClass, delay?, primary? })
-         * @param times the number of times the requestMatcher should be matched (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id (optional)
          */
         var forwardWithClassCallback = function (requestMatcher, callbackClass, times, priority, timeToLive, id) {
             return mockAnyResponse(createAdvancedResponseExpectation("httpForwardClassCallback", requestMatcher, createClassCallbackAction(callbackClass), times, priority, timeToLive, id));
         };
         /**
-         * Setup an expectation without having to specify the full expectation object
+         * Setup an expectation without having to specify the full expectation object.
+         * It matches unlimited times; use when(...) with times to limit it
          *, for example:
          *
          *   client.mockSimpleResponse('/somePath', { name: 'value' }, 203);
@@ -1419,8 +1373,8 @@ var mockServerClient;
          * existing builders, so it can be awaited or used with `.then(...)`.
          *
          * @param requestMatcher the path to match (string) or a full request matcher object
-         * @param times the number of times the requestMatcher should be matched (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param priority the priority with which this expectation is used to match requests, high first (optional)
          */
         var when = function (requestMatcher, times, timeToLive, priority) {
@@ -1555,9 +1509,9 @@ var mockServerClient;
          *
          * @param requestMatcher the path to match (string) or a full request matcher object
          * @param sseResponse the SSE response action (httpSseResponse), with events/headers/statusCode/closeConnection
-         * @param times the number of times the requestMatcher should be matched (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id (optional)
          */
         var respondWithSse = function (requestMatcher, sseResponse, times, priority, timeToLive, id) {
@@ -1576,9 +1530,9 @@ var mockServerClient;
          *
          * @param requestMatcher the path to match (string) or a full request matcher object
          * @param webSocketResponse the WebSocket response action (httpWebSocketResponse), with messages/matchers/subprotocol/closeConnection
-         * @param times the number of times the requestMatcher should be matched (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id (optional)
          */
         var respondWithWebSocket = function (requestMatcher, webSocketResponse, times, priority, timeToLive, id) {
@@ -1597,9 +1551,9 @@ var mockServerClient;
          *
          * @param requestMatcher the path to match (string) or a full request matcher object
          * @param dnsResponse the DNS response action (dnsResponse), with answerRecords/authorityRecords/additionalRecords/responseCode
-         * @param times the number of times the requestMatcher should be matched (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id (optional)
          */
         var respondWithDns = function (requestMatcher, dnsResponse, times, priority, timeToLive, id) {
@@ -1615,9 +1569,9 @@ var mockServerClient;
          *
          * @param requestMatcher the path to match (string) or a full request matcher object
          * @param binaryResponse the binary response action (binaryResponse), with binaryData (base64-encoded) and optional delay
-         * @param times the number of times the requestMatcher should be matched (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id (optional)
          */
         var respondWithBinary = function (requestMatcher, binaryResponse, times, priority, timeToLive, id) {
@@ -1638,9 +1592,9 @@ var mockServerClient;
          *
          * @param requestMatcher the path to match (string) or a full request matcher object
          * @param grpcStreamResponse the gRPC stream response action (grpcStreamResponse), with messages/statusName/statusMessage/headers/closeConnection
-         * @param times the number of times the requestMatcher should be matched (optional)
+         * @param times the number of times the requestMatcher should be matched (optional; unlimited when left out)
          * @param priority the priority with which this expectation is used to match requests (optional)
-         * @param timeToLive the time this expectation should be used to match requests (optional)
+         * @param timeToLive the time this expectation should be used to match requests (optional; no expiry when left out)
          * @param id the unique expectation id (optional)
          */
         var respondWithGrpcStream = function (requestMatcher, grpcStreamResponse, times, priority, timeToLive, id) {

@@ -549,7 +549,7 @@ test.describe('mockServerClient browser client', () => {
                 results.push({ step: 'match', status: this.status, body: this.responseText });
                 var xhr3 = new XMLHttpRequest();
                 xhr3.onload = function () {
-                  results.push({ step: 'exhausted', status: this.status });
+                  results.push({ step: 'again', status: this.status });
                   resolve(results);
                 };
                 xhr3.open("POST", "http://" + host + ":" + port + "/somePath?test=true");
@@ -570,7 +570,7 @@ test.describe('mockServerClient browser client', () => {
       expect(result[0].status).toBe(404);
       expect(result[1].status).toBe(203);
       expect(result[1].body).toBe('{"name":"value"}');
-      expect(result[2].status).toBe(404);
+      expect(result[2].status).toBe(203);
     } finally {
       await context.close();
     }
@@ -605,7 +605,7 @@ test.describe('mockServerClient browser client', () => {
                 results.push({ step: 'match', status: this.status, body: this.responseText });
                 var xhr3 = new XMLHttpRequest();
                 xhr3.onload = function () {
-                  results.push({ step: 'exhausted', status: this.status });
+                  results.push({ step: 'again', status: this.status });
                   resolve(results);
                 };
                 xhr3.open("POST", "http://" + host + ":" + port + "/somePath?test=true");
@@ -626,7 +626,7 @@ test.describe('mockServerClient browser client', () => {
       expect(result[0].status).toBe(404);
       expect(result[1].status).toBe(200);
       expect(result[1].body).toBe('{"name":"value"}');
-      expect(result[2].status).toBe(404);
+      expect(result[2].status).toBe(200);
     } finally {
       await context.close();
     }
@@ -723,7 +723,7 @@ test.describe('mockServerClient browser client', () => {
                 results.push({ step: 'match', status: this.status, body: this.responseText });
                 var xhr3 = new XMLHttpRequest();
                 xhr3.onload = function () {
-                  results.push({ step: 'exhausted', status: this.status });
+                  results.push({ step: 'again', status: this.status });
                   resolve(results);
                 };
                 xhr3.open("POST", "https://" + host + ":" + port + "/somePath?test=true");
@@ -744,7 +744,7 @@ test.describe('mockServerClient browser client', () => {
       expect(result[0].status).toBe(404);
       expect(result[1].status).toBe(200);
       expect(result[1].body).toBe('{"name":"value"}');
-      expect(result[2].status).toBe(404);
+      expect(result[2].status).toBe(200);
     } finally {
       await context.close();
     }

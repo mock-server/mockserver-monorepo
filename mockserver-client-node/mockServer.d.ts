@@ -414,11 +414,17 @@ export interface HttpError {
   streamError?: number;
 }
 
+/**
+ * number of times an expectation matches; an expectation with no times matches unlimited times
+ */
 export interface Times {
   remainingTimes?: number;
   unlimited?: boolean;
 }
 
+/**
+ * time expectation is valid for; an expectation with no timeToLive never expires
+ */
 export interface TimeToLive {
   timeUnit?: "DAYS" | "HOURS" | "MINUTES" | "SECONDS" | "MILLISECONDS" | "MICROSECONDS" | "NANOSECONDS";
   timeToLive?: number;

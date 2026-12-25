@@ -53,6 +53,8 @@ mockServerClient("localhost", 1080)
     );
 ```
 
+An expectation with no `times` matches unlimited times, and one with no `timeToLive` never expires, as on the server and in the other clients. The client leaves both out unless you set them, so the server applies its default. To limit an expectation, give `times`, for example `{ 'remainingTimes': 1, 'unlimited': false }` as below, or `.withTimes(1)` on `when(...)`.
+
 A more complex expectation can be set up like this:
 
 ```js
@@ -156,7 +158,7 @@ mockServerClient("localhost", 1080)
 > **⚠️ Positional argument order differs from the procedural methods.** `when(...)`
 > takes its optional arguments as `when(request, times, timeToLive, priority)` to
 > match the **Java** client. This is **not** the order used by the Node procedural
-> methods (`mockSimpleResponse`, `respondWith*`, etc.), which take
+> methods (`mockWithCallback`, `respondWith*`, etc.), which take
 > `(…, times, priority, timeToLive, id)`. In particular `when(req, 2, 5)` sets
 > `timeToLive = 5` (which expects an object, so it is ignored) and leaves the
 > priority unset — it does **not** set the priority to `5`. To avoid this footgun,

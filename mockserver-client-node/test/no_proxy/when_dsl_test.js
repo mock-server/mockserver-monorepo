@@ -80,10 +80,10 @@ describe('client.when(request).respond(response)', function () {
         assert.deepEqual(captured[0].body.httpResponse, {statusCode: 200, body: 'some_response_body'});
     });
 
-    it('defaults times to a single non-unlimited match when not supplied', async function () {
+    it('leaves times out when not supplied, so the server matches unlimited times', async function () {
         await client().when({path: '/p'}).respond({statusCode: 200});
 
-        assert.deepEqual(captured[0].body.times, {remainingTimes: 1, unlimited: false});
+        assert.equal('times' in captured[0].body, false);
         // unset positional args must not leak into the JSON
         assert.equal(captured[0].body.priority, undefined);
         assert.equal(captured[0].body.timeToLive, undefined);

@@ -5,8 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.introspect.BeanPropertyDefinition;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.junit.Test;
+import org.mockserver.mock.Expectation;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.model.ExpectationDTO;
+import org.mockserver.serialization.model.HttpRequestDTO;
+import org.mockserver.serialization.model.TimeToLiveDTO;
+import org.mockserver.serialization.model.TimesDTO;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -18,6 +22,7 @@ import java.util.TreeSet;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.mockserver.model.HttpRequest.request;
 
 /**
  * Drift guard between the published OpenAPI specification's {@code Expectation} schema and the Java
@@ -124,6 +129,21 @@ public class OpenApiSpecExpectationSchemaTest {
             unimplemented, is(java.util.Collections.<String>emptySet()));
     }
 
+    @Test
+    public void theTimesAndTimeToLiveDefaultsInTheOpenApiSpecAreWhatTheServerAppliesWhenTheyAreLeftOut() throws Exception {
+        JsonNode schemas = specRoot().path("components").path("schemas");
+        ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
+        Expectation leftOut = new ExpectationDTO().setHttpRequest(new HttpRequestDTO(request())).buildObject();
+
+        JsonNode timesDefault = schemas.path("Times").path("default");
+        assertThat("components.schemas.Times.default is missing from " + WEBSITE_SPEC, timesDefault.isObject(), is(true));
+        assertThat(objectMapper.treeToValue(timesDefault, TimesDTO.class).buildObject(), is(leftOut.getTimes()));
+
+        JsonNode timeToLiveDefault = schemas.path("TimeToLive").path("default");
+        assertThat("components.schemas.TimeToLive.default is missing from " + WEBSITE_SPEC, timeToLiveDefault.isObject(), is(true));
+        assertThat(objectMapper.treeToValue(timeToLiveDefault, TimeToLiveDTO.class).buildObject(), is(leftOut.getTimeToLive()));
+    }
+
     /**
      * The property names Jackson will read and write for the given type, taken from the very
      * {@link ObjectMapper} MockServer serialises expectations with, so annotations that rename or
@@ -142,11 +162,15 @@ public class OpenApiSpecExpectationSchemaTest {
         return names;
     }
 
-    private static Set<String> expectationSchemaProperties() throws Exception {
+    private static JsonNode specRoot() throws Exception {
         Path spec = locateRepositoryRoot().toPath().resolve(WEBSITE_SPEC);
         assertThat("OpenAPI spec is missing - expected at " + spec, Files.exists(spec), is(true));
+        return new ObjectMapper(new YAMLFactory()).readTree(Files.readAllBytes(spec));
+    }
 
-        JsonNode root = new ObjectMapper(new YAMLFactory()).readTree(Files.readAllBytes(spec));
+    private static Set<String> expectationSchemaProperties() throws Exception {
+        Path spec = locateRepositoryRoot().toPath().resolve(WEBSITE_SPEC);
+        JsonNode root = specRoot();
         JsonNode properties = root.path("components").path("schemas").path("Expectation").path("properties");
         assertThat(
             "components.schemas.Expectation.properties is missing from " + spec

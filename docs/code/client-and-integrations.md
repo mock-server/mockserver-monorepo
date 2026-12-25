@@ -6,7 +6,7 @@ Every client library must be a thin wrapper over the REST API: it builds the req
 
 | Belongs in the server | Belongs in a client |
 |---|---|
-| Defaults for omitted fields (for example verify `times`); document each one in the REST spec | Leaving an unset field out of the request |
+| Defaults for omitted fields (for example verify `times`, and expectation `times` and `timeToLive`); document each one in the REST spec | Leaving an unset field out of the request |
 | Checking values: ranges, regex and schema syntax, normalisation | Rejecting a call it cannot turn into a request, such as a null where an object is required |
 | Outcomes: whether a verification passed, which expectation matched, failure messages | Turning a non-2xx response into the language's error type, using the server's message |
 | Retries or waits that change a verdict, such as verifying within a time window | Transport: base URL, TLS, auth, connect and request timeouts, reconnecting a dropped connection |
@@ -17,7 +17,7 @@ Every client library must be a thin wrapper over the REST API: it builds the req
 
 The Java client reuses mockserver-core's model and serialisers, so a default set in a core model class counts as a default the client sends.
 
-Some client logic breaks this rule today and is being migrated, for example Java's client-side `verify` polling and `verifyNever`/`verifyAll` (see [event-system.md](event-system.md)), Node's default `times` on callback expectations, and the dashboard's match preview. (A verification with no `times` checks at least once on the server, and the Java model's `getTimes()` reports the same default, so that is no longer a divergence.) Do not extend it or copy it to another client. Remove it only after the server provides the behaviour, in its own unit, keeping the public API by delegating to the server.
+Some client logic breaks this rule today and is being migrated, for example Java's client-side `verify` polling and `verifyNever`/`verifyAll` (see [event-system.md](event-system.md)), and the dashboard's match preview. (A verification with no `times` checks at least once on the server, and the Java model's `getTimes()` reports the same default, so that is no longer a divergence.) Do not extend it or copy it to another client. Remove it only after the server provides the behaviour, in its own unit, keeping the public API by delegating to the server.
 
 The round-trip fidelity tests ([`test-fixtures/README.md`](../../test-fixtures/README.md)) deserialise each shared fixture with a client's model and serialise it again, so they catch a model that drops or changes a field (`known-gaps.json` lists drops not yet fixed). They do not yet exercise builders or API calls, so they do not catch a client adding a field the user did not set; that guard is planned.
 
@@ -109,6 +109,8 @@ constructor always targets `localhost` with an empty context path). The `Builder
 | `when(RequestDefinition, Times, TimeToLive, Integer)` | Create with priority |
 | `upsert(Expectation...)` | Create or update expectations (by ID) |
 | `upsert(OpenAPIExpectation...)` | Create expectations from OpenAPI specs |
+
+**Default times and time to live.** The server owns these defaults: an expectation with no `times` matches unlimited times, and one with no `timeToLive` never expires (`ExpectationDTO.buildObject`; documented as the `default` of the `Times` and `TimeToLive` schemas in the REST spec). A client leaves both out when the caller does not set them. Java's `when(request)` uses `Times.unlimited()` and `TimeToLive.unlimited()`, the same values.
 
 #### Verification
 
@@ -855,8 +857,8 @@ await client.mockSimpleResponse('/api/health', 'OK', 200);
 
 | Builder method | Effect |
 |----------------|--------|
-| `.withTimes(times)` | Accepts a `Times` object or a plain number (treated as `remainingTimes`) |
-| `.withTimeToLive(ttl)` | Accepts a `TimeToLive` object |
+| `.withTimes(times)` | Accepts a `Times` object or a plain number (treated as `remainingTimes`); left unset, no `times` is sent and the expectation matches unlimited times |
+| `.withTimeToLive(ttl)` | Accepts a `TimeToLive` object; left unset, no `timeToLive` is sent and the expectation never expires |
 | `.withPriority(n)` | Higher number wins on ties |
 | `.withId(id)` | Set a stable expectation ID (enables upsert) |
 
