@@ -18,6 +18,7 @@ import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
 import org.mockserver.templates.engine.TemplateFunctions;
 import org.mockserver.templates.engine.TemplateWarning;
+import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.RequestBodyExtractionHelper;
 import org.mockserver.templates.engine.helpers.ScenarioTemplateHelper;
 import org.mockserver.templates.engine.helpers.SystemValueTemplateHelper;
@@ -148,6 +149,7 @@ public class MustacheTemplateEngine implements TemplateEngine {
             base.put("faker", seededFaker);
         }
         base.put("scenario", scenarioMustacheHelper);
+        base.put("regex", new RegexTemplateHelper(configuration::regexMatchingTimeoutMillis));
         base.put("systemValue", systemValueMustacheHelper(new SystemValueTemplateHelper(configuration.templateSystemValueAllowList(), configuration.forwardCredentialHeadersByHost(), mockServerLogger)));
         // null unless an extension offers template helpers, so with none the bindings are unchanged
         if (extensionHelpers != null) {

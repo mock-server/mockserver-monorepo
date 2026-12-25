@@ -402,6 +402,45 @@ public class MetricsTest {
     }
 
     @Test
+    public void countsUndecidedMatchingEvaluationsByReason() throws Exception {
+        new Metrics(configuration().metricsEnabled(true));
+        String timeout = org.mockserver.matchers.MatchingTimeoutExecutor.Undecided.TIMEOUT.metricLabel();
+        long before = Metrics.getMatchingEvaluationsUndecidedCount(timeout);
+
+        // every timeout is counted, including those whose WARN is coalesced with an earlier one
+        for (int i = 0; i < 3; i++) {
+            org.mockserver.matchers.MatchingTimeoutExecutor.callWithTimeout(() -> {
+                Thread.sleep(2_000L);
+                return Boolean.TRUE;
+            }, 1L, Boolean.FALSE, null);
+        }
+
+        assertThat(Metrics.getMatchingEvaluationsUndecidedCount(timeout), is(before + 3));
+        assertThat(Metrics.getMatchingEvaluationsUndecidedCount(org.mockserver.matchers.MatchingTimeoutExecutor.Undecided.STACK_OVERFLOW.metricLabel()), is(0L));
+    }
+
+    @Test
+    public void countsAMatchingEvaluationWhoseWaitIsInterrupted() throws Exception {
+        new Metrics(configuration().metricsEnabled(true));
+        String interrupted = org.mockserver.matchers.MatchingTimeoutExecutor.Undecided.INTERRUPTED.metricLabel();
+        long before = Metrics.getMatchingEvaluationsUndecidedCount(interrupted);
+
+        Thread.currentThread().interrupt();
+        try {
+            Boolean result = org.mockserver.matchers.MatchingTimeoutExecutor.callWithTimeout(() -> {
+                Thread.sleep(2_000L);
+                return Boolean.TRUE;
+            }, 10_000L, Boolean.FALSE, null);
+            assertThat(result, is(false));
+            assertThat("the interrupt is kept", Thread.currentThread().isInterrupted(), is(true));
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertThat(Metrics.getMatchingEvaluationsUndecidedCount(interrupted), is(before + 1));
+    }
+
+    @Test
     public void countsDroppedDriftAnalyses() {
         new Metrics(configuration().metricsEnabled(true));
 

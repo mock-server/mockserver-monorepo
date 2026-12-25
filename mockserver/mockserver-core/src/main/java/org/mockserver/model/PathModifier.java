@@ -1,6 +1,8 @@
 package org.mockserver.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.mockserver.configuration.Configuration;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -104,14 +106,32 @@ public class PathModifier extends ObjectWithJsonToString {
         return string(update(path.getValue()), path.isNot());
     }
 
+    public NottableString update(NottableString path, long timeoutMillis) {
+        return string(update(path.getValue(), timeoutMillis), path.isNot());
+    }
+
     public String update(String path) {
+        return update(path, (Configuration) null);
+    }
+
+    /**
+     * As {@link #update(String)}, under {@code configuration}'s regex matching timeout, or the static default
+     * when {@code configuration} is null.
+     */
+    public String update(String path, Configuration configuration) {
+        return update(path, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    /**
+     * As {@link #update(String)}, under the regex matching timeout {@code timeoutMillis}: a regex that
+     * exceeds it is stopped and the path is left unchanged.
+     */
+    public String update(String path, long timeoutMillis) {
         Pattern pattern = getPattern();
-        if (pattern != null) {
-            if (substitution != null) {
-                return pattern.matcher(path).replaceAll(substitution);
-            } else {
-                return pattern.matcher(path).replaceAll("");
-            }
+        if (pattern != null && path != null) {
+            String replacement = substitution != null ? substitution : "";
+            return MatchingTimeoutExecutor.applyRegexWithTimeout(timeoutMillis, "path modifier", pattern, path,
+                text -> pattern.matcher(text).replaceAll(replacement), path);
         }
         return path;
     }

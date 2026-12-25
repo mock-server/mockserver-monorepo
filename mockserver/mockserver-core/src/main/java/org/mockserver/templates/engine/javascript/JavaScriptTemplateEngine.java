@@ -11,6 +11,7 @@ import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.model.DTO;
 import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
+import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.SystemValueTemplateHelper;
 import org.mockserver.templates.engine.serializer.HttpTemplateOutputDeserializer;
 import org.slf4j.event.Level;
@@ -123,6 +124,8 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
             : null;
         Map<String, Object> overrides = new HashMap<>();
         overrides.put("systemValue", new SystemValueTemplateHelper(this.configuration.templateSystemValueAllowList(), this.configuration.forwardCredentialHeadersByHost(), mockServerLogger));
+        // a built-in helper, bound on every render, replaced so it reads this engine's regex matching timeout
+        overrides.put("regex", new RegexTemplateHelper(this.configuration::regexMatchingTimeoutMillis));
         if (this.configuration.templateFakerSeed() != 0L) {
             overrides.put("lists", org.mockserver.templates.engine.TemplateFunctions.resolveLists(this.configuration.templateFakerSeed()));
         }

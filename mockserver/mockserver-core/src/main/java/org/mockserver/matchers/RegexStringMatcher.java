@@ -13,7 +13,6 @@ import java.util.regex.PatternSyntaxException;
 
 import static org.mockserver.model.NottableString.string;
 import static org.slf4j.event.Level.DEBUG;
-import static org.slf4j.event.Level.WARN;
 
 /**
  * @author jamesdbloom
@@ -66,7 +65,12 @@ public class RegexStringMatcher extends BodyMatcher<NottableString> {
     }
 
     public boolean matches(final MatchDifference context, NottableString matched) {
+        // the mark is only read when a negation could turn an undecided match into a match
+        long mark = not ? MatchIndeterminacy.mark() : 0L;
         boolean result = matcher == null || matches(mockServerLogger, context, matcher, matched);
+        if (not && MatchIndeterminacy.since(mark)) {
+            return false;
+        }
         return not != result;
     }
 
@@ -92,14 +96,24 @@ public class RegexStringMatcher extends BodyMatcher<NottableString> {
         if (matcher.isNot() && matched.isNot()) {
             // mutual notted control plane match
             return matchesByStrings(mockServerLogger, context, matcher, matched);
+        } else if (matcher.isNot() || matched.isNot()) {
+            // a negated match that could not be decided is a non-match, not inverted into a match
+            long mark = MatchIndeterminacy.mark();
+            boolean result = matchesByStrings(mockServerLogger, context, matcher, matched);
+            return !result && !MatchIndeterminacy.since(mark);
         } else {
             // data plane & control plan match
-            return (matcher.isNot() || matched.isNot()) ^ matchesByStrings(mockServerLogger, context, matcher, matched);
+            return matchesByStrings(mockServerLogger, context, matcher, matched);
         }
     }
 
     private boolean matchesBySchemas(MockServerLogger mockServerLogger, MatchDifference context, NottableMatcherString schema, NottableString string) {
-        return string.isNot() != schema.matches(mockServerLogger, context, string.getValue());
+        if (!string.isNot()) {
+            return schema.matches(mockServerLogger, context, string.getValue());
+        }
+        long mark = MatchIndeterminacy.mark();
+        boolean result = schema.matches(mockServerLogger, context, string.getValue());
+        return !result && !MatchIndeterminacy.since(mark);
     }
 
     private boolean matchesByStrings(MockServerLogger mockServerLogger, MatchDifference context, NottableString matcher, NottableString matched) {
@@ -153,7 +167,7 @@ public class RegexStringMatcher extends BodyMatcher<NottableString> {
                     // folding can diverge from String.equalsIgnoreCase.
                     if (!isPureAsciiLiteral(matcherValue)) {
                         try {
-                            if (runRegexWithTimeout(mockServerLogger, matcher, matchedValue, caseSensitive, false)) {
+                            if (runRegexWithTimeout(mockServerLogger, matcher, matchedValue, caseSensitive, false, true)) {
                                 return true;
                             }
                         } catch (PatternSyntaxException pse) {
@@ -180,10 +194,10 @@ public class RegexStringMatcher extends BodyMatcher<NottableString> {
                             // single logical check submits a single task to the timeout-protected pool
                             // and cannot observe two divergent results under pool contention.
                             if (controlPlaneMatcher) {
-                                if (runRegexWithTimeout(mockServerLogger, matched, matcherValue, caseSensitive, true)) {
+                                if (runRegexWithTimeout(mockServerLogger, matched, matcherValue, caseSensitive, true, true)) {
                                     return true;
                                 }
-                            } else if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(DEBUG) && runRegexWithTimeout(mockServerLogger, matched, matcherValue, caseSensitive, true)) {
+                            } else if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(DEBUG) && runRegexWithTimeout(mockServerLogger, matched, matcherValue, caseSensitive, true, false)) {
                                 mockServerLogger.logEvent(
                                     new LogEntry()
                                         .setLogLevel(DEBUG)
@@ -219,7 +233,10 @@ public class RegexStringMatcher extends BodyMatcher<NottableString> {
         return matcher == null || StringUtils.isBlank(matcher.getValue());
     }
 
-    private static boolean runRegexWithTimeout(MockServerLogger mockServerLogger, NottableString pattern, String input, boolean caseSensitive, boolean patternIsMatchedValue) {
+    /**
+     * @param recordUndecided {@code false} for the DEBUG-only "would match" trace, which must never change the match
+     */
+    private static boolean runRegexWithTimeout(MockServerLogger mockServerLogger, NottableString pattern, String input, boolean caseSensitive, boolean patternIsMatchedValue, boolean recordUndecided) {
         // Prefer the live Configuration carried by the logger (the matcher graph's existing
         // configuration carrier) so a timeout set over PUT /mockserver/configuration takes effect;
         // fall back to the static store when no instance is available.
@@ -234,24 +251,24 @@ public class RegexStringMatcher extends BodyMatcher<NottableString> {
         // quantifier-alphabet disjointness. Any pattern it cannot prove safe keeps the pool.
         boolean inlineSafe = RegexComplexityClassifier.isAnchoredInlineSafe(pattern.getValue(), !caseSensitive);
         try {
-            return MatchingTimeoutExecutor.callWithTimeout(
-                () -> pattern.matches(input, caseSensitive),
+            return MatchingTimeoutExecutor.callRegexWithTimeout(
+                text -> pattern.matches(text, caseSensitive),
+                input,
                 timeoutMillis,
-                Boolean.FALSE,
                 fired -> {
-                    if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
-                        mockServerLogger.logEvent(
-                            new LogEntry()
-                                .setLogLevel(WARN)
-                                .setMessageFormat("regex evaluation timed out after {}ms for pattern:{}— treating as non-match (raise mockserver.regexMatchingTimeoutMillis or simplify the pattern to suppress this)")
-                                .setArguments(fired, patternIsMatchedValue ? SensitiveLogValue.of(pattern) : pattern)
-                        );
+                    if (mockServerLogger != null) {
+                        MatchingTimeoutExecutor.logRegexTimeout(mockServerLogger, "request matcher", fired, pattern.getValue(),
+                            patternIsMatchedValue ? SensitiveLogValue.of(pattern) : pattern);
                     }
                 },
-                inlineSafe);
+                inlineSafe,
+                recordUndecided);
         } catch (PatternSyntaxException pse) {
             throw pse;
         } catch (Exception e) {
+            if (recordUndecided) {
+                MatchIndeterminacy.record();
+            }
             return false;
         }
     }

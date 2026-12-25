@@ -484,6 +484,10 @@ final class PolyglotRunner {
             if (fakerOverride != null) {
                 jsBindings.putMember("faker", fakerOverride);
             }
+            Object regexOverride = onDemandOverrides.get("regex");
+            if (regexOverride != null) {
+                jsBindings.putMember("regex", regexOverride);
+            }
             // Reuse the cached, already-parsed Source so the shared ENGINE serves its code cache instead of
             // re-parsing this script (the expensive, interpreter-only step) on every request.
             CachedScript cachedScript = cacheSource ? sourceFor(script, fullScript) : uncachedScript(script, fullScript);

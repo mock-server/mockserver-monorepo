@@ -3,6 +3,8 @@ package org.mockserver.mock.action.http;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.websocketx.*;
 import org.junit.Test;
+import org.mockserver.configuration.Configuration;
+import org.mockserver.model.NottableString;
 import org.mockserver.model.WebSocketFrameType;
 import org.mockserver.model.WebSocketMessage;
 import org.mockserver.model.WebSocketMessageMatcher;
@@ -397,6 +399,42 @@ public class BidirectionalWebSocketFrameHandlerTest {
             // Verify responses are configured
             assertThat(matcher.getResponses().size(), is(1));
             assertThat(matcher.getResponses().get(0).getText(), is("pong"));
+        } finally {
+            frame.release();
+        }
+    }
+
+    @Test
+    public void shouldStopATextRegexThatExceedsTheMatchingTimeoutFromTheConfiguration() {
+        // a plain linear match over this many characters takes well over a millisecond
+        String longText = "a".repeat(1 << 24);
+        WebSocketMessageMatcher matcher = webSocketMessageMatcher().withText("(a+)");
+
+        assertThat("control: with no timeout the regex matches",
+            matchesWithTimeout(matcher, longText, 0L), is(true));
+        assertThat("a regex that exceeds the configured timeout is stopped and does not match",
+            matchesWithTimeout(matcher, longText, 1L), is(false));
+    }
+
+    @Test
+    public void shouldNotMatchANegatedTextRegexThatExceedsTheMatchingTimeout() {
+        // the regex does not match this text, so its negation matches when the regex is decided
+        String longText = "a".repeat(1 << 24) + "0";
+        WebSocketMessageMatcher matcher = webSocketMessageMatcher().withTextMatcher(NottableString.not("(a+)"));
+
+        assertThat("control: with no timeout the negated regex matches",
+            matchesWithTimeout(matcher, longText, 0L), is(true));
+        assertThat("a negated regex that exceeds the timeout is a non-match, not inverted into a match",
+            matchesWithTimeout(matcher, longText, 1L), is(false));
+    }
+
+    private static boolean matchesWithTimeout(WebSocketMessageMatcher matcher, String text, long regexMatchingTimeoutMillis) {
+        BidirectionalWebSocketFrameHandler handler = new BidirectionalWebSocketFrameHandler(
+            List.of(matcher), (ctx, msg) -> {
+        }, Configuration.configuration().regexMatchingTimeoutMillis(regexMatchingTimeoutMillis), null, null, null, null);
+        TextWebSocketFrame frame = new TextWebSocketFrame(text);
+        try {
+            return handler.matches(matcher, frame);
         } finally {
             frame.release();
         }

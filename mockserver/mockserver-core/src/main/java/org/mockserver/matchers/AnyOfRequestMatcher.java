@@ -132,6 +132,8 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
         boolean requestNot = requestDefinition != null && requestDefinition.isNot();
         boolean anyOfNot = compiled.anyOfRequestDefinition != null && compiled.anyOfRequestDefinition.isNot();
         final HttpRequestMatcher[] branchMatchers = compiled.branchMatchers;
+        // an undecided branch makes the anyOf a non-match, whatever its negation
+        long undecidedMark = MatchIndeterminacy.mark();
         boolean anyMatches = false;
         if (context != null && context.isDiagnosticOnly() && branchMatchers.length > 1) {
             anyMatches = matchesKeepingClosestBranch(branchMatchers, context, requestDefinition);
@@ -143,7 +145,7 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
                 }
             }
         }
-        return applyNotOperators(anyMatches, requestNot, anyOfNot, not);
+        return applyNotOperators(anyMatches, requestNot, anyOfNot, not) && !MatchIndeterminacy.since(undecidedMark);
     }
 
     private static boolean matchesKeepingClosestBranch(HttpRequestMatcher[] branchMatchers, MatchDifference context, RequestDefinition requestDefinition) {

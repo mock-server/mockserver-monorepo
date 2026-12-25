@@ -1,5 +1,7 @@
 package org.mockserver.load;
 
+import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.ObjectWithJsonToString;
 
@@ -76,7 +78,9 @@ public class LoadCheck extends ObjectWithJsonToString {
                         return false;
                     }
                     try {
-                        return Pattern.matches(expected, observed);
+                        Pattern compiled = Pattern.compile(expected);
+                        return MatchingTimeoutExecutor.applyRegexWithTimeout(ConfigurationProperties.regexMatchingTimeoutMillis(), "load check",
+                            compiled, observed, text -> compiled.matcher(text).matches(), Boolean.FALSE);
                     } catch (RuntimeException e) {
                         return false;
                     }

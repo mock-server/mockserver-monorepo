@@ -1,5 +1,7 @@
 package org.mockserver.load;
 
+import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpResponse;
 
 import java.util.Collection;
@@ -64,11 +66,13 @@ public final class LoadResponseExtractor {
         if (isBlank(body)) {
             return null;
         }
-        Matcher matcher = Pattern.compile(pattern).matcher(body);
-        if (matcher.find() && matcher.groupCount() >= 1) {
-            return matcher.group(1);
-        }
-        return null;
+        Pattern compiled = Pattern.compile(pattern);
+        // the body comes from the system under load, so the regex runs under the regex matching timeout
+        return MatchingTimeoutExecutor.applyRegexWithTimeout(ConfigurationProperties.regexMatchingTimeoutMillis(), "load response extractor", compiled, body,
+            text -> {
+                Matcher matcher = compiled.matcher(text);
+                return matcher.find() && matcher.groupCount() >= 1 ? matcher.group(1) : null;
+            }, null);
     }
 
     /** Return the response status code as a string, or {@code null} when absent. */

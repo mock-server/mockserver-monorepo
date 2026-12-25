@@ -1,5 +1,7 @@
 package org.mockserver.matchers;
 
+import org.mockserver.configuration.Configuration;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,38 +77,69 @@ public class PathGroupExtractor {
      * has no capturing groups, does not match, or fails to compile.
      */
     public static PathGroups extract(String patternValue, String actualPath, boolean caseSensitive) {
-        List<String> numberedGroups = new ArrayList<>();
-        Map<String, String> namedGroups = new LinkedHashMap<>();
+        return extract(patternValue, actualPath, caseSensitive, (Configuration) null);
+    }
+
+    /**
+     * As {@link #extract(String, String, boolean)}, under {@code configuration}'s regex matching timeout, or the
+     * static default when {@code configuration} is null.
+     */
+    public static PathGroups extract(String patternValue, String actualPath, boolean caseSensitive, Configuration configuration) {
+        return extract(patternValue, actualPath, caseSensitive, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    /**
+     * As {@link #extract(String, String, boolean)}, under the regex matching timeout {@code timeoutMillis}: a
+     * pattern the classifier cannot prove linear runs on the matching pool through a deadline guard, and one
+     * that passes the timeout yields no groups.
+     */
+    public static PathGroups extract(String patternValue, String actualPath, boolean caseSensitive, long timeoutMillis) {
         if (patternValue == null || patternValue.isEmpty() || actualPath == null) {
-            return new PathGroups(numberedGroups, namedGroups);
+            return noGroups();
         }
         try {
             int flags = caseSensitive
                 ? Pattern.DOTALL
                 : Pattern.DOTALL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
             Pattern pattern = Pattern.compile(patternValue, flags);
-            Matcher matcher = pattern.matcher(actualPath);
-            if (matcher.matches() && matcher.groupCount() > 0) {
-                // index 0 is the whole match; 1..groupCount are the capturing groups, so the list index
-                // lines up with java.util.regex group numbering for template authors.
-                for (int i = 0; i <= matcher.groupCount(); i++) {
-                    numberedGroups.add(matcher.group(i));
-                }
-                Matcher nameDeclaration = NAMED_GROUP_DECLARATION.matcher(patternValue);
-                while (nameDeclaration.find()) {
-                    String name = nameDeclaration.group(1);
-                    try {
-                        namedGroups.put(name, matcher.group(name));
-                    } catch (IllegalArgumentException unknownName) {
-                        // declared name not present in the compiled pattern's group set — skip it
-                    }
-                }
+            if (pattern.matcher("").groupCount() == 0) {
+                return noGroups();
             }
+            boolean inlineSafe = RegexComplexityClassifier.isAnchoredInlineSafe(patternValue, !caseSensitive);
+            PathGroups groups = MatchingTimeoutExecutor.applyRegexWithTimeout(inlineSafe ? 0L : timeoutMillis, "path group extraction",
+                pattern, actualPath, text -> groupsOf(pattern, patternValue, text), null);
+            return groups != null ? groups : noGroups();
         } catch (RuntimeException compileOrMatchFailure) {
             // an invalid pattern or a regex engine failure must never affect the response — return no groups
-            return new PathGroups(new ArrayList<>(), new LinkedHashMap<>());
+            return noGroups();
+        }
+    }
+
+    private static PathGroups groupsOf(Pattern pattern, String patternValue, CharSequence actualPath) {
+        List<String> numberedGroups = new ArrayList<>();
+        Map<String, String> namedGroups = new LinkedHashMap<>();
+        Matcher matcher = pattern.matcher(actualPath);
+        if (matcher.matches() && matcher.groupCount() > 0) {
+            // index 0 is the whole match; 1..groupCount are the capturing groups, so the list index
+            // lines up with java.util.regex group numbering for template authors.
+            for (int i = 0; i <= matcher.groupCount(); i++) {
+                numberedGroups.add(matcher.group(i));
+            }
+            Matcher nameDeclaration = NAMED_GROUP_DECLARATION.matcher(patternValue);
+            while (nameDeclaration.find()) {
+                String name = nameDeclaration.group(1);
+                try {
+                    namedGroups.put(name, matcher.group(name));
+                } catch (IllegalArgumentException unknownName) {
+                    // declared name not present in the compiled pattern's group set — skip it
+                }
+            }
         }
         return new PathGroups(numberedGroups, namedGroups);
+    }
+
+    private static PathGroups noGroups() {
+        return new PathGroups(new ArrayList<>(), new LinkedHashMap<>());
     }
 
     private PathGroupExtractor() {

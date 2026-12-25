@@ -271,8 +271,8 @@ public class RegexStringMatcherTest {
      * Before the fix, such a rejection was converted by {@code callWithTimeout} into the timeout
      * sentinel — a spurious NON-MATCH — so a regex that would have matched silently returned false
      * under legitimate concurrent load. The fix raises the cap so rejection is effectively
-     * unreachable and, on any residual rejection, runs the task inline returning the REAL result.
-     * This test asserts ZERO spurious non-matches across hundreds of thousands of evaluations.
+     * unreachable and, on any residual rejection, waits within the timeout for a free thread and
+     * returns the REAL result. This test asserts ZERO spurious non-matches across hundreds of thousands of evaluations.
      * <p>
      * Lives in the sequential Surefire phase (RegexStringMatcherTest is parallel=none) so no other
      * test contends for the shared pool while we deliberately saturate it.
@@ -321,14 +321,13 @@ public class RegexStringMatcherTest {
     }
 
     /**
-     * Deterministically saturates the executor pool by occupying every thread with a blocking task,
-     * then proves that a further submission — which the {@link java.util.concurrent.SynchronousQueue}
-     * MUST reject — runs inline and returns its REAL result, never the {@code onTimeout} sentinel.
-     * This directly exercises the correctness-preserving rejection fallback that the cap raise makes
-     * rare: even under extreme saturation a would-be match is never turned into a non-match.
+     * Deterministically saturates the shared pool by occupying every thread with a blocking task. A
+     * further call must still be bounded by its timeout: it waits for a free thread and, when none
+     * frees, is the {@code onTimeout} sentinel. It must never run on the calling thread, where no
+     * timeout could stop it. Once a thread frees, calls get their real result again.
      */
     @Test(timeout = 60_000)
-    public void rejectedSubmissionRunsInlineAndReturnsRealResultNotSentinel() throws Exception {
+    public void saturatedPoolStillEnforcesTheTimeoutAndNeverRunsTheMatchOnTheCaller() throws Exception {
         final int poolMax = Math.max(64, Runtime.getRuntime().availableProcessors() * 16);
         final java.util.concurrent.CountDownLatch occupy = new java.util.concurrent.CountDownLatch(poolMax);
         final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
@@ -346,20 +345,153 @@ public class RegexStringMatcherTest {
             assertThat("all pool threads should become occupied",
                 occupy.await(30, java.util.concurrent.TimeUnit.SECONDS), is(true));
 
-            // pool is now full with a SynchronousQueue (no backlog): this submission is rejected and
-            // must run inline. The sentinel is "WRONG"; the task's real result is "RIGHT".
-            final long submittedBefore = MatchingTimeoutExecutor.submittedTaskCount();
-            String result = MatchingTimeoutExecutor.callWithTimeout(() -> "RIGHT", 5_000L, "WRONG", null);
-            final long submittedAfter = MatchingTimeoutExecutor.submittedTaskCount();
+            final java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean();
+            long start = System.nanoTime();
+            String result = MatchingTimeoutExecutor.callWithTimeout(() -> {
+                ran.set(true);
+                Thread.sleep(1_000L);
+                return "RIGHT";
+            }, 200L, "WRONG", null);
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
 
-            assertThat("rejected-then-inline call must return the task's real result, never the sentinel",
-                result, is("RIGHT"));
-            assertThat("the inline call must NOT have been counted as a pool submission (i.e. it was rejected)",
-                submittedAfter, is(submittedBefore));
+            assertThat("a call that finds no free thread within its timeout is the sentinel", result, is("WRONG"));
+            assertThat("the caller is released at the timeout, not after the task (" + elapsedMs + "ms)", elapsedMs < 1_000L, is(true));
+            assertThat("the task never ran on the calling thread", ran.get(), is(false));
+
+            MockServerLogger shortTimeout = new MockServerLogger(org.mockserver.configuration.Configuration.configuration().regexMatchingTimeoutMillis(200L), RegexStringMatcherTest.class);
+            start = System.nanoTime();
+            boolean matched = new RegexStringMatcher(shortTimeout, false).matches(string("(some_[a-z]{5})"), string("some_value"));
+            elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+            assertThat("a regex that finds no free thread within its timeout is a non-match", matched, is(false));
+            assertThat("the regex caller is released at the timeout (" + elapsedMs + "ms)", elapsedMs < 1_000L, is(true));
         } finally {
             release.countDown();
             blockers.shutdownNow();
         }
+
+        final java.util.concurrent.atomic.AtomicReference<String> ranOn = new java.util.concurrent.atomic.AtomicReference<>();
+        String result = MatchingTimeoutExecutor.callWithTimeout(() -> {
+            ranOn.set(Thread.currentThread().getName());
+            return "RIGHT";
+        }, 5_000L, "WRONG", null);
+        assertThat("once threads free up, a call gets its real result", result, is("RIGHT"));
+        assertThat(ranOn.get().startsWith("mockserver-match-eval-"), is(true));
+    }
+
+    /**
+     * While every evaluator thread is busy, a negated matcher whose regex finds no free thread within
+     * its timeout is a non-match: its result is unknown, so it must not be inverted into a match.
+     */
+    @Test(timeout = 120_000)
+    public void negatedMatchersAreNonMatchesWhileThePoolIsSaturated() throws Exception {
+        final int poolMax = Math.max(64, Runtime.getRuntime().availableProcessors() * 16);
+        final java.util.concurrent.CountDownLatch occupy = new java.util.concurrent.CountDownLatch(poolMax);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.ExecutorService blockers = java.util.concurrent.Executors.newFixedThreadPool(poolMax);
+        org.mockserver.configuration.Configuration shortTimeout = org.mockserver.configuration.Configuration.configuration().regexMatchingTimeoutMillis(200L);
+        MockServerLogger shortTimeoutLogger = new MockServerLogger(shortTimeout, RegexStringMatcherTest.class);
+        // each regex below does not match its input, so each negation matches once the regex is decided
+        org.mockserver.model.HttpRequest notted = org.mockserver.model.HttpRequest.request().withPath(NottableString.not("/(some_[a-z]{5})"));
+        org.mockserver.model.HttpRequest actual = org.mockserver.model.HttpRequest.request().withPath("/other_value");
+        org.mockserver.model.GrpcBidiRule grpcRule = org.mockserver.model.GrpcBidiRule.grpcBidiRule().withMatchJson(NottableString.not("(some_[a-z]{5})"));
+        org.mockserver.model.WebSocketMessageMatcher webSocketMatcher = org.mockserver.model.WebSocketMessageMatcher.webSocketMessageMatcher().withTextMatcher(NottableString.not("(some_[a-z]{5})"));
+        try {
+            for (int i = 0; i < poolMax; i++) {
+                blockers.submit(() -> MatchingTimeoutExecutor.callWithTimeout(() -> {
+                    occupy.countDown();
+                    release.await();
+                    return Boolean.TRUE;
+                }, 60_000L, Boolean.FALSE, null));
+            }
+            assertThat("all pool threads should become occupied",
+                occupy.await(30, java.util.concurrent.TimeUnit.SECONDS), is(true));
+
+            assertThat("a negated regex string matcher", new RegexStringMatcher(shortTimeoutLogger, false).matches(NottableString.not("(some_[a-z]{5})"), string("other_value")), is(false));
+            assertThat("a request matcher with a negated path", requestMatcher(shortTimeout, notted).matches(null, actual), is(false));
+            assertThat("a negated request matcher", requestMatcher(shortTimeout, org.mockserver.model.Not.not(org.mockserver.model.HttpRequest.request().withPath("/(some_[a-z]{5})"))).matches(null, actual), is(false));
+            assertThat("a negated gRPC bidi rule", org.mockserver.grpc.GrpcBidiRuleMatcher.matches(grpcRule, "other_value", shortTimeout), is(false));
+            assertThat("a negated WebSocket text matcher", webSocketTextMatches(webSocketMatcher, "other_value", shortTimeout), is(false));
+        } finally {
+            release.countDown();
+            blockers.shutdownNow();
+        }
+
+        assertThat("control: once threads free up the negated path matches", requestMatcher(shortTimeout, notted).matches(null, actual), is(true));
+        assertThat("control: once threads free up the negated gRPC bidi rule matches", org.mockserver.grpc.GrpcBidiRuleMatcher.matches(grpcRule, "other_value", shortTimeout), is(true));
+        assertThat("control: once threads free up the negated WebSocket text matcher matches", webSocketTextMatches(webSocketMatcher, "other_value", shortTimeout), is(true));
+    }
+
+    private static HttpRequestPropertiesMatcher requestMatcher(org.mockserver.configuration.Configuration configuration, org.mockserver.model.HttpRequest expected) {
+        HttpRequestPropertiesMatcher matcher = new HttpRequestPropertiesMatcher(configuration, new MockServerLogger(configuration, RegexStringMatcherTest.class));
+        matcher.update(new org.mockserver.mock.Expectation(expected).thenRespond(org.mockserver.model.HttpResponse.response()));
+        return matcher;
+    }
+
+    // the frame handler's matches is package-private in another package
+    private static boolean webSocketTextMatches(org.mockserver.model.WebSocketMessageMatcher matcher, String text, org.mockserver.configuration.Configuration configuration) throws Exception {
+        org.mockserver.mock.action.http.BidirectionalWebSocketFrameHandler handler = new org.mockserver.mock.action.http.BidirectionalWebSocketFrameHandler(
+            java.util.List.of(matcher), (ctx, msg) -> {
+        }, configuration, null, null, null, null);
+        java.lang.reflect.Method matches = org.mockserver.mock.action.http.BidirectionalWebSocketFrameHandler.class
+            .getDeclaredMethod("matches", org.mockserver.model.WebSocketMessageMatcher.class, io.netty.handler.codec.http.websocketx.WebSocketFrame.class);
+        matches.setAccessible(true);
+        io.netty.handler.codec.http.websocketx.TextWebSocketFrame frame = new io.netty.handler.codec.http.websocketx.TextWebSocketFrame(text);
+        try {
+            return (Boolean) matches.invoke(handler, matcher, frame);
+        } finally {
+            frame.release();
+        }
+    }
+
+    /**
+     * End to end through {@link RegexStringMatcher} and the real regex engine: a regex that exceeds
+     * the matching timeout is stopped and its evaluator thread released, rather than running on after
+     * the caller has its non-match. The input is a plain, linear match made long enough that its full
+     * run is clearly visible next to a thread released at the timeout.
+     */
+    @Test(timeout = 120_000)
+    public void timedOutRegexIsStoppedAndItsEvaluatorThreadReleased() throws Exception {
+        NottableString pattern = string("([a-z]+)0");
+        RegexStringMatcher untimed = new RegexStringMatcher(new MockServerLogger(org.mockserver.configuration.Configuration.configuration().regexMatchingTimeoutMillis(0L), RegexStringMatcherTest.class), false);
+        String input = null;
+        long fullRunMs = 0;
+        for (int length = 1 << 20; length <= 1 << 26 && fullRunMs < 400L; length <<= 1) {
+            input = "a".repeat(length);
+            long start = System.nanoTime();
+            untimed.matches(pattern, string(input));
+            fullRunMs = (System.nanoTime() - start) / 1_000_000L;
+        }
+        org.junit.Assume.assumeTrue("this machine matches the longest input too fast to tell the two apart", fullRunMs >= 200L);
+
+        RegexStringMatcher timed = new RegexStringMatcher(new MockServerLogger(org.mockserver.configuration.Configuration.configuration().regexMatchingTimeoutMillis(5L), RegexStringMatcherTest.class), false);
+        boolean matched = timed.matches(pattern, string(input));
+        long returned = System.nanoTime();
+        long releasedMs = -1;
+        while ((System.nanoTime() - returned) < java.util.concurrent.TimeUnit.SECONDS.toNanos(10)) {
+            if (!anEvaluatorThreadIsInRegexCode()) {
+                releasedMs = (System.nanoTime() - returned) / 1_000_000L;
+                break;
+            }
+            Thread.sleep(2L);
+        }
+
+        assertThat(matched, is(false));
+        assertThat("the evaluator thread must leave the regex engine soon after the timeout, not after the "
+                + fullRunMs + "ms full run (released after " + releasedMs + "ms)",
+            releasedMs >= 0 && releasedMs < fullRunMs / 4, is(true));
+    }
+
+    private static boolean anEvaluatorThreadIsInRegexCode() {
+        for (java.util.Map.Entry<Thread, StackTraceElement[]> thread : Thread.getAllStackTraces().entrySet()) {
+            if (thread.getKey().getName().startsWith("mockserver-match-eval-")) {
+                for (StackTraceElement frame : thread.getValue()) {
+                    if (frame.getClassName().startsWith("java.util.regex.")) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     // RegexStringMatcherTest runs in the sequential (parallel=none, forkCount=1) Surefire phase, so

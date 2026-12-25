@@ -4791,9 +4791,10 @@ public class ConfigurationProperties {
 
     /**
      * Maximum time (in milliseconds) allowed for evaluating a single regular expression
-     * during request matching. A pathological pattern that exceeds this budget is treated
-     * as a non-match (and a WARN log entry is written) so the server cannot be wedged by
-     * exponential regex backtracking from an attacker-controlled expectation or input.
+     * against request data. A regular expression that exceeds it is stopped, its matching
+     * thread is released, and the match is a non-match, also under {@code not}, with a WARN
+     * log entry. A match that finds every matching thread busy waits at most this long for
+     * one, and is then also a non-match.
      * <p>
      * The default is 5000 milliseconds. The headroom over typical matching time keeps
      * normal patterns well clear of the cutoff while still bounding pathological

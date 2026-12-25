@@ -6,6 +6,8 @@ import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.http.websocketx.*;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.matchers.MatchIndeterminacy;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.mock.breakpoint.PausedStreamFrame;
 import org.mockserver.mock.breakpoint.StreamFrameBreakpointRegistry;
 import org.mockserver.model.WebSocketFrameType;
@@ -16,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
@@ -302,10 +305,17 @@ public class BidirectionalWebSocketFrameHandler extends SimpleChannelInboundHand
                 if (text.equals(pattern)) {
                     matched = true;
                 } else {
+                    long undecidedMark = MatchIndeterminacy.mark();
                     try {
-                        matched = text.matches(pattern);
+                        // the text matcher is a user-supplied regex on inbound frames: bound it with the shared regex matching timeout
+                        matched = MatchingTimeoutExecutor.matchesWithRegexTimeout(MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration),
+                            null, "websocket text", Pattern.compile(pattern), text, true);
                     } catch (PatternSyntaxException e) {
                         matched = false;
+                    }
+                    if (MatchIndeterminacy.since(undecidedMark)) {
+                        // a regex that could not be decided is a non-match, negated or not
+                        return false;
                     }
                 }
                 // honour the negation flag, as GrpcBidiRuleMatcher does for its equivalent rule

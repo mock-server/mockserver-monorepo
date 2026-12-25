@@ -22,15 +22,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       does <em>not</em> (it ran inline on the calling thread via the {@code timeoutMillis <= 0}
  *       short-circuit at the top of {@code MatchingTimeoutExecutor.callWithTimeout}). This is the exact
  *       distinction the benchmark's POOL vs INLINE arms rely on.</li>
- *   <li><b>Saturation reachability.</b> The executor caps live evaluator threads at
- *       {@code max(64, availableProcessors*16)} and, once saturated, runs the excess submissions
- *       <em>inline</em> without incrementing the counter. Launching {@code cap/2} simultaneous
- *       blocking submissions leaves the counter matching the submission count exactly (nothing ran
- *       inline); launching {@code cap + headroom} simultaneous blocking submissions leaves the
- *       counter <em>below</em> the submission count (the shortfall ran inline). That shortfall is
- *       the only direct, exposed observation that the AbortPolicy inline fallback fired — there is
- *       no rejection counter. It quantifies the "effectively unreachable under realistic
- *       concurrency" claim: reachable, but only above the (generous) cap.</li>
+ *   <li><b>Saturation keeps the timeout.</b> The executor caps live evaluator threads at
+ *       {@code max(64, availableProcessors*16)}. Launching {@code cap/2} simultaneous blocking
+ *       submissions leaves the counter matching the submission count exactly (every one got a
+ *       thread). With all {@code cap} threads blocked, further submissions wait for a free thread
+ *       only until their own timeout, then return the timeout sentinel: none of them runs, none is
+ *       counted, and none runs on the submitting thread.</li>
  * </ol>
  *
  * <p>Run it standalone (prints {@code PROOF: PASS} / {@code PROOF: FAIL} and exits non-zero on
@@ -54,7 +51,7 @@ public final class MatchingTimeoutHandoffProof {
     public static void main(String[] args) throws Exception {
         boolean ok = true;
         ok &= provePoolOnAndOffPath();
-        ok &= proveSaturationReachability();
+        ok &= proveSaturationKeepsTheTimeout();
         System.out.println(ok ? "PROOF: PASS" : "PROOF: FAIL");
         if (!ok) {
             System.exit(1);
@@ -87,90 +84,93 @@ public final class MatchingTimeoutHandoffProof {
     }
 
     /**
-     * Check 2: the inline-on-saturation fallback is reachable above the cap and unreached below it.
+     * Check 2: below the cap every submission gets a thread; above it the excess keeps its timeout
+     * and never runs.
      */
-    private static boolean proveSaturationReachability() throws Exception {
+    private static boolean proveSaturationKeepsTheTimeout() throws Exception {
         int cap = Math.max(64, Runtime.getRuntime().availableProcessors() * 16);
 
-        // Below the cap: every submission must get a pool thread — nothing runs inline.
-        SaturationResult below = runConcurrentBlockingSubmissions(cap / 2);
-        boolean belowPass = below.ranInline == 0;
-        System.out.println("[g6:sat] submitters=" + below.submitters + " cap=" + cap
-            + " submittedToPool=" + below.submittedToPool + " ranInline=" + below.ranInline
-            + " (expected 0 inline below cap) -> " + (belowPass ? "PASS" : "FAIL"));
+        // Below the cap: every submission must get a pool thread.
+        CountDownLatch belowRelease = new CountDownLatch(1);
+        long beforeBelow = MatchingTimeoutExecutor.submittedTaskCount();
+        Thread[] belowThreads = occupy(cap / 2, belowRelease);
+        long accepted = MatchingTimeoutExecutor.submittedTaskCount() - beforeBelow;
+        belowRelease.countDown();
+        join(belowThreads);
+        boolean belowPass = accepted == cap / 2;
+        System.out.println("[g6:sat] submitters=" + (cap / 2) + " cap=" + cap
+            + " submittedToPool=" + accepted + " (expected all below cap) -> " + (belowPass ? "PASS" : "FAIL"));
 
-        // Above the cap: the excess must be rejected and run inline (the AbortPolicy fallback).
-        int aboveCount = cap + Math.max(64, cap / 4);
-        SaturationResult above = runConcurrentBlockingSubmissions(aboveCount);
-        boolean abovePass = above.ranInline > 0;
-        System.out.println("[g6:sat] submitters=" + above.submitters + " cap=" + cap
-            + " submittedToPool=" + above.submittedToPool + " ranInline=" + above.ranInline
-            + " (expected >0 inline above cap) -> " + (abovePass ? "PASS" : "FAIL"));
+        // At the cap: every thread blocked, so further submissions must time out without running.
+        CountDownLatch release = new CountDownLatch(1);
+        Thread[] blockers = occupy(cap, release);
+        int extra = Math.max(16, cap / 4);
+        AtomicInteger ran = new AtomicInteger();
+        AtomicInteger timedOut = new AtomicInteger();
+        long beforeExtra = MatchingTimeoutExecutor.submittedTaskCount();
+        long start = System.nanoTime();
+        Thread[] extras = new Thread[extra];
+        for (int i = 0; i < extra; i++) {
+            extras[i] = new Thread(() -> {
+                try {
+                    Boolean result = MatchingTimeoutExecutor.callWithTimeout(() -> {
+                        ran.incrementAndGet();
+                        return Boolean.TRUE;
+                    }, 300L, Boolean.FALSE, null);
+                    if (!result) {
+                        timedOut.incrementAndGet();
+                    }
+                } catch (Exception e) {
+                    // counted as neither ran nor timed out, so the check fails
+                }
+            }, "g6-sat-extra-" + i);
+            extras[i].setDaemon(true);
+            extras[i].start();
+        }
+        join(extras);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        long extraAccepted = MatchingTimeoutExecutor.submittedTaskCount() - beforeExtra;
+        release.countDown();
+        join(blockers);
+        boolean abovePass = ran.get() == 0 && timedOut.get() == extra && extraAccepted == 0 && elapsedMs < 5_000L;
+        System.out.println("[g6:sat] extra submitters=" + extra + " cap=" + cap + " ran=" + ran.get()
+            + " timedOut=" + timedOut.get() + " submittedToPool=" + extraAccepted + " in " + elapsedMs + "ms"
+            + " (expected all timed out, none ran) -> " + (abovePass ? "PASS" : "FAIL"));
 
         return belowPass && abovePass;
     }
 
-    private static final class SaturationResult {
-        final int submitters;
-        final long submittedToPool;
-        final long ranInline;
-
-        SaturationResult(int submitters, long submittedToPool) {
-            this.submitters = submitters;
-            this.submittedToPool = submittedToPool;
-            this.ranInline = submitters - submittedToPool;
-        }
-    }
-
     /**
-     * Launch {@code submitters} threads that all call {@code callWithTimeout} simultaneously with a
-     * task that blocks until every task has started, then measure how many submissions the pool
-     * accepted (via the exposed counter). A submission the pool rejects runs the same task inline on
-     * the submitter thread — so all {@code submitters} tasks start regardless, but only the accepted
-     * ones increment the counter. {@code submitters - accepted} therefore ran inline.
+     * Start {@code submitters} threads that each call {@code callWithTimeout} with a task that blocks
+     * until {@code release}, and return once every task is running on a pool thread.
      */
-    private static SaturationResult runConcurrentBlockingSubmissions(int submitters) throws InterruptedException {
-        CountDownLatch startGate = new CountDownLatch(1);
+    private static Thread[] occupy(int submitters, CountDownLatch release) throws InterruptedException {
         CountDownLatch allStarted = new CountDownLatch(submitters);
-        CountDownLatch release = new CountDownLatch(1);
-        AtomicInteger failures = new AtomicInteger();
-
-        long before = MatchingTimeoutExecutor.submittedTaskCount();
-
         Thread[] threads = new Thread[submitters];
         for (int i = 0; i < submitters; i++) {
             threads[i] = new Thread(() -> {
                 try {
-                    startGate.await();
-                    // Large timeout so future.get never fires during the probe; the task blocks
-                    // (whether on a pool thread or inline on this thread) until released.
                     MatchingTimeoutExecutor.callWithTimeout(() -> {
                         allStarted.countDown();
                         release.await();
                         return Boolean.TRUE;
                     }, 60_000L, Boolean.FALSE, null);
-                } catch (Exception e) {
-                    failures.incrementAndGet();
+                } catch (Exception ignored) {
+                    // a blocker that cannot start leaves allStarted short, which fails the probe
                 }
             }, "g6-sat-submitter-" + i);
             threads[i].setDaemon(true);
             threads[i].start();
         }
-
-        startGate.countDown();
-        // Wait until every task (pool + inline) has entered its body, so all in-flight work is
-        // simultaneously live and the counter reflects the peak accepted-by-pool count.
         if (!allStarted.await(30, TimeUnit.SECONDS)) {
             throw new IllegalStateException("g6 saturation probe: not all " + submitters + " tasks started");
         }
-        long accepted = MatchingTimeoutExecutor.submittedTaskCount() - before;
-        release.countDown();
+        return threads;
+    }
+
+    private static void join(Thread[] threads) throws InterruptedException {
         for (Thread t : threads) {
             t.join(TimeUnit.SECONDS.toMillis(30));
         }
-        if (failures.get() != 0) {
-            throw new IllegalStateException("g6 saturation probe: " + failures.get() + " submitter(s) threw");
-        }
-        return new SaturationResult(submitters, accepted);
     }
 }

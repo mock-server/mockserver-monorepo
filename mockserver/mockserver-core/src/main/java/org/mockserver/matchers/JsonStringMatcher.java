@@ -35,7 +35,7 @@ public class JsonStringMatcher extends BodyMatcher<String> {
     // excluded by the sibling matchers (JsonPathMatcher's jsonPath, XmlSchemaMatcher's
     // xmlSchemaValidator, MultipartMatcher's decoder) — they must not take part in equality: two
     // matchers built from the same JSON are the same matcher whether or not either has matched yet.
-    private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "matcherJsonNode", "baseConfiguration", "baseConfigurationMatchers"};
+    private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "matcherJsonNode", "baseConfiguration", "baseConfigurationMatchers", "hasJsonUnitPlaceholder", "rawTextMayHaveJsonUnitPlaceholder"};
     private static final ObjectWriter PRETTY_PRINTER = ObjectMapperFactory.createObjectMapper(true, false);
     // Parsing both documents here and handing json-unit the resulting Jackson nodes avoids
     // re-parsing on every match, but it makes matching depend on which JSON provider json-unit
@@ -47,8 +47,13 @@ public class JsonStringMatcher extends BodyMatcher<String> {
     // ever matches (#2496). Probe once at class load; where the nodes are not accepted, fall back
     // to giving json-unit the raw JSON text, which every provider can parse.
     private static final boolean JSON_UNIT_ACCEPTS_JACKSON_NODES = jsonUnitAcceptsJacksonNodes();
+    private static final String JSON_UNIT_PLACEHOLDER_MARKER = "json-unit";
     private final MockServerLogger mockServerLogger;
     private final String matcher;
+    // json-unit applies its placeholders itself, a regex one with no timeout, so such a diff runs under the regex matching timeout
+    private final boolean hasJsonUnitPlaceholder;
+    // json-unit reads the raw text on the fallback path and may decode it differently from MockServer's mapper
+    private final boolean rawTextMayHaveJsonUnitPlaceholder;
     private volatile JsonNode matcherJsonNode;
     private final MatchType matchType;
     private final boolean matchNumbersAsStrings;
@@ -71,9 +76,59 @@ public class JsonStringMatcher extends BodyMatcher<String> {
     JsonStringMatcher(MockServerLogger mockServerLogger, String matcher, MatchType matchType, boolean matchNumbersAsStrings) {
         this.mockServerLogger = mockServerLogger;
         this.matcher = matcher;
+        this.hasJsonUnitPlaceholder = matcher != null && containsJsonUnitPlaceholder(matcher);
+        this.rawTextMayHaveJsonUnitPlaceholder = matcher != null && rawTextMayContainJsonUnitPlaceholder(matcher);
         this.matchType = matchType;
         this.matchNumbersAsStrings = matchNumbersAsStrings;
         this.options = optionsFor(matchType);
+    }
+
+    /**
+     * Whether the decoded text of {@code matcher} mentions a json-unit placeholder anywhere, whatever
+     * its exact spelling. Without a backslash the raw text is the decoded text; with one it is parsed
+     * once, as the matching path parses it, and a matcher that cannot be parsed counts as having one.
+     */
+    static boolean containsJsonUnitPlaceholder(String matcher) {
+        if (matcher.indexOf('\\') < 0) {
+            return matcher.contains(JSON_UNIT_PLACEHOLDER_MARKER);
+        }
+        try {
+            return anyDecodedTextContains(ObjectMapperFactory.createObjectMapper().readTree(matcher), JSON_UNIT_PLACEHOLDER_MARKER);
+        } catch (Throwable throwable) {
+            return true;
+        }
+    }
+
+    /**
+     * Whether json-unit might find a placeholder when it is handed {@code matcher} as raw text: any
+     * mention of json-unit, or any backslash, since its own decoding is not MockServer's.
+     */
+    static boolean rawTextMayContainJsonUnitPlaceholder(String matcher) {
+        return matcher.indexOf('\\') >= 0 || matcher.contains(JSON_UNIT_PLACEHOLDER_MARKER);
+    }
+
+    private static boolean anyDecodedTextContains(JsonNode node, String text) {
+        if (node == null) {
+            return false;
+        }
+        if (node.isTextual()) {
+            return node.textValue().contains(text);
+        }
+        Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            if (field.getKey().contains(text) || anyDecodedTextContains(field.getValue(), text)) {
+                return true;
+            }
+        }
+        if (node.isArray()) {
+            for (JsonNode element : node) {
+                if (anyDecodedTextContains(element, text)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -159,6 +214,8 @@ public class JsonStringMatcher extends BodyMatcher<String> {
 
     private boolean matches(final MatchDifference context, String matched, boolean useJacksonNodes, ParsedBodyCache parsedBodyCache) {
         boolean result = false;
+        boolean timed = useJacksonNodes ? hasJsonUnitPlaceholder : rawTextMayHaveJsonUnitPlaceholder;
+        long undecidedMark = timed ? MatchIndeterminacy.mark() : 0L;
 
         try {
             if (StringUtils.isBlank(matcher)) {
@@ -197,6 +254,8 @@ public class JsonStringMatcher extends BodyMatcher<String> {
                     // default configuration (detailedMatchFailures defaults to false).
                     if (useJacksonNodes && !detailedMatchFailures() && !canMatch((JsonNode) expected, (JsonNode) actual)) {
                         result = false;
+                    } else if (timed) {
+                        result = similarWithinRegexTimeout(expected, actual, diffConfig);
                     } else {
                         result = Diff
                             .create(
@@ -214,6 +273,13 @@ public class JsonStringMatcher extends BodyMatcher<String> {
                     }
                 }
 
+                if (timed && MatchIndeterminacy.since(undecidedMark)) {
+                    // the timed-out diff may still be writing to diffListener, so it is not read
+                    if (context != null) {
+                        context.addDifference(mockServerLogger, "json match failed expected:{}found:{}failed because:{}", this.matcher, matched, "json-unit placeholder exceeded the regex matching timeout");
+                    }
+                    return false;
+                }
                 if (!result) {
                     if (context != null) {
                         if (diffListener.differences.isEmpty()) {
@@ -230,7 +296,22 @@ public class JsonStringMatcher extends BodyMatcher<String> {
             }
         }
 
+        if (timed && MatchIndeterminacy.since(undecidedMark)) {
+            return false;
+        }
         return not != result;
+    }
+
+    private boolean similarWithinRegexTimeout(Object expected, Object actual, Configuration diffConfig) throws Exception {
+        return MatchingTimeoutExecutor.callWithTimeout(
+            () -> Diff.create(expected, actual, "", "", diffConfig).similar(),
+            MatchingTimeoutExecutor.regexMatchingTimeoutMillis(mockServerLogger != null ? mockServerLogger.getConfiguration() : null),
+            Boolean.FALSE,
+            fired -> {
+                String abbreviated = MatchingTimeoutExecutor.abbreviatePattern(this.matcher);
+                MatchingTimeoutExecutor.logRegexTimeout(mockServerLogger, "json body json-unit placeholder", fired, abbreviated, abbreviated);
+            }
+        );
     }
 
     /**

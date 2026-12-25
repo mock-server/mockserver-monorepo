@@ -481,7 +481,7 @@ public class Http3GrpcBidiStreamHandler {
             return null;
         }
         for (GrpcBidiRule rule : config.getRules()) {
-            if (GrpcBidiRuleMatcher.matches(rule, inboundJson)) {
+            if (GrpcBidiRuleMatcher.matches(rule, inboundJson, configuration)) {
                 return rule.getResponses(); // first match wins (may be null/empty -> no response)
             }
         }

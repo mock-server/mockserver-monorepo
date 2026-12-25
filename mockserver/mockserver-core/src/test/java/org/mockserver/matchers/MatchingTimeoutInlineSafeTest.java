@@ -41,7 +41,7 @@ public class MatchingTimeoutInlineSafeTest {
         Pattern safe = Pattern.compile("[0-9]+");
         long before = MatchingTimeoutExecutor.submittedTaskCount();
         boolean result = MatchingTimeoutExecutor.matchesWithRegexTimeout(null, "test", safe,
-            () -> safe.matcher("12345").matches(), true);
+            "12345", true);
         long submitted = MatchingTimeoutExecutor.submittedTaskCount() - before;
 
         assertThat("match result must be correct", result, is(true));
@@ -54,7 +54,7 @@ public class MatchingTimeoutInlineSafeTest {
         Pattern unsafe = Pattern.compile("(a+)+");
         long before = MatchingTimeoutExecutor.submittedTaskCount();
         MatchingTimeoutExecutor.matchesWithRegexTimeout(null, "test", unsafe,
-            () -> unsafe.matcher("aaaa").matches(), true);
+            "aaaa", true);
         long submitted = MatchingTimeoutExecutor.submittedTaskCount() - before;
 
         assertThat("a pattern with a quantified group must keep the pool's isolation",
@@ -62,8 +62,8 @@ public class MatchingTimeoutInlineSafeTest {
     }
 
     /**
-     * The {@code find()} path (LLM conversation matcher) uses the 4-arg overload, which never opts
-     * into inlining, because find()'s outer position scan can make even a linear pattern quadratic.
+     * The {@code find()} path (LLM conversation matcher) passes {@code anchoredFullMatch == false}, which never
+     * opts into inlining, because find()'s outer position scan can make even a linear pattern quadratic.
      * Even a structurally-safe pattern must stay pooled there.
      */
     @Test
@@ -71,7 +71,7 @@ public class MatchingTimeoutInlineSafeTest {
         Pattern safeButFind = Pattern.compile("[0-9]+");
         long before = MatchingTimeoutExecutor.submittedTaskCount();
         MatchingTimeoutExecutor.matchesWithRegexTimeout(null, "llm-style", safeButFind,
-            () -> safeButFind.matcher("abc123").find());
+            "abc123", false);
         long submitted = MatchingTimeoutExecutor.submittedTaskCount() - before;
 
         assertThat("find()-based callers must keep the pool regardless of pattern shape",

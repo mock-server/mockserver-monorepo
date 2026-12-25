@@ -573,7 +573,7 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
 
     /**
      * Matches the inbound message JSON against the rule's matchJson pattern.
-     * Delegates to {@link GrpcBidiRuleMatcher#matches(GrpcBidiRule, String)}: exact string
+     * Delegates to {@link GrpcBidiRuleMatcher#matches(GrpcBidiRule, String, org.mockserver.configuration.Configuration)}: exact string
      * match first, then a DOTALL regex match (so {@code '.'} matches the newlines that
      * protobuf's {@code JsonFormat.printer()} emits), with {@code NottableString} negation.
      * Retained as a package-private method so existing unit tests keep exercising it.
@@ -581,7 +581,7 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
     boolean matchesRule(GrpcBidiRule rule, String inboundJson) {
         // Delegate to the transport-neutral matcher so HTTP/2 and HTTP/3 bidi share
         // identical rule-matching semantics (exact, then DOTALL regex, with negation).
-        return GrpcBidiRuleMatcher.matches(rule, inboundJson);
+        return GrpcBidiRuleMatcher.matches(rule, inboundJson, configuration);
     }
 
     /**

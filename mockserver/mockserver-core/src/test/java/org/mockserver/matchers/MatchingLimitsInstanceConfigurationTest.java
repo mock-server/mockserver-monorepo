@@ -84,7 +84,7 @@ public class MatchingLimitsInstanceConfigurationTest {
 
         long before = MatchingTimeoutExecutor.submittedTaskCount();
         boolean matched = MatchingTimeoutExecutor.matchesWithRegexTimeout(
-            loggerWith(configuration), "test", pattern, () -> pattern.matcher("12345").matches());
+            loggerWith(configuration), "test", pattern, "12345", false);
 
         assertThat(matched, is(true));
         assertThat("a zero regexMatchingTimeoutMillis on the instance must run the match inline",
@@ -97,7 +97,39 @@ public class MatchingLimitsInstanceConfigurationTest {
 
         long before = MatchingTimeoutExecutor.submittedTaskCount();
         boolean matched = MatchingTimeoutExecutor.matchesWithRegexTimeout(
-            loggerWith(null), "test", pattern, () -> pattern.matcher("12345").matches());
+            loggerWith(null), "test", pattern, "12345", false);
+
+        assertThat(matched, is(true));
+        assertThat(MatchingTimeoutExecutor.submittedTaskCount() - before, is(1L));
+    }
+
+    // ----- LlmConversationMatcher latestMessageMatches -------------------------------------------
+
+    private static final org.mockserver.model.HttpRequest LLM_REQUEST = org.mockserver.model.HttpRequest.request()
+        .withBody("{\"messages\": [{\"role\": \"user\", \"content\": \"It is 18C today\"}]}");
+
+    private static LlmConversationMatcher latestMessageMatcher() {
+        return new LlmConversationMatcher()
+            .withProvider(org.mockserver.model.Provider.ANTHROPIC)
+            .withLatestMessageMatches(Pattern.compile("\\d+C"));
+    }
+
+    @Test
+    public void shouldDisableLlmConversationRegexTimeoutFromConfigurationInstance() {
+        Configuration configuration = Configuration.configuration().regexMatchingTimeoutMillis(0L);
+
+        long before = MatchingTimeoutExecutor.submittedTaskCount();
+        boolean matched = latestMessageMatcher().matches(LLM_REQUEST, configuration);
+
+        assertThat(matched, is(true));
+        assertThat("a zero regexMatchingTimeoutMillis on the instance must run the LLM conversation regex inline",
+            MatchingTimeoutExecutor.submittedTaskCount() - before, is(0L));
+    }
+
+    @Test
+    public void shouldUseLlmConversationRegexTimeoutPoolWhenInstanceLeavesTheTimeoutUnset() {
+        long before = MatchingTimeoutExecutor.submittedTaskCount();
+        boolean matched = latestMessageMatcher().matches(LLM_REQUEST, null);
 
         assertThat(matched, is(true));
         assertThat(MatchingTimeoutExecutor.submittedTaskCount() - before, is(1L));

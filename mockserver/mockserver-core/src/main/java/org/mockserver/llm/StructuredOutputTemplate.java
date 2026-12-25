@@ -25,6 +25,7 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.GuardedCharSequence;
 import org.mockserver.openapi.JsonSchemaResponseSynthesisException;
 import org.mockserver.openapi.JsonSchemaResponseSynthesizer;
 import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
@@ -445,7 +446,8 @@ public final class StructuredOutputTemplate {
             }
             budget.matchStarted = System.nanoTime();
             try {
-                return pattern.matcher(new BudgetedSequence(input, budget)).find();
+                // the regex engine reads every character through charAt, so each read is charged to the budget
+                return pattern.matcher(new GuardedCharSequence(input, 1, budget::charge)).find();
             } finally {
                 budget.matchEnded();
             }
@@ -493,38 +495,6 @@ public final class StructuredOutputTemplate {
     private static final class PatternTimeoutException extends RuntimeException {
         private PatternTimeoutException() {
             super("pattern matching passed its time limit", null, false, false);
-        }
-    }
-
-    /** {@code text} read through a budget: the regex engine reads every character through charAt. */
-    private static final class BudgetedSequence implements CharSequence {
-        private final String text;
-        private final PatternBudget budget;
-
-        private BudgetedSequence(String text, PatternBudget budget) {
-            this.text = text;
-            this.budget = budget;
-        }
-
-        @Override
-        public int length() {
-            return text.length();
-        }
-
-        @Override
-        public char charAt(int index) {
-            budget.charge();
-            return text.charAt(index);
-        }
-
-        @Override
-        public CharSequence subSequence(int start, int end) {
-            return new BudgetedSequence(text.substring(start, end), budget);
-        }
-
-        @Override
-        public String toString() {
-            return text;
         }
     }
 

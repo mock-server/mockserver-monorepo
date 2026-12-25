@@ -303,6 +303,14 @@ public class NottableString extends ObjectWithJsonToString implements Comparable
      * compiled patterns are cached independently so a value can be used both ways without recompiling.
      */
     public boolean matches(String input, boolean caseSensitive) {
+        return matches((CharSequence) input, caseSensitive);
+    }
+
+    /**
+     * As {@link #matches(String, boolean)}, against any {@link CharSequence}, so a caller can pass
+     * request data wrapped in a sequence that stops the regex once its timeout passes.
+     */
+    public boolean matches(CharSequence input, boolean caseSensitive) {
         if (caseSensitive) {
             if (caseSensitivePattern == null) {
                 String regex = getValue();

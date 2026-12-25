@@ -9,6 +9,24 @@ public class RegexTemplateHelperTest {
 
     private final RegexTemplateHelper helper = new RegexTemplateHelper();
 
+    // a plain linear search over this many characters takes well over a millisecond
+    private static final String LONG_INPUT = "a".repeat(1 << 24) + "z";
+
+    @Test
+    public void shouldStopARegexThatExceedsTheMatchingTimeout() {
+        RegexTemplateHelper untimed = new RegexTemplateHelper(() -> 0L);
+        RegexTemplateHelper timed = new RegexTemplateHelper(() -> 1L);
+
+        assertThat("control: matches", untimed.matches(LONG_INPUT, "[z]"), is(true));
+        assertThat("a regex that exceeds the timeout does not match", timed.matches(LONG_INPUT, "[z]"), is(false));
+
+        assertThat("control: replaceAll", untimed.replaceAll(LONG_INPUT, "[z]", "y").endsWith("ay"), is(true));
+        assertThat("a regex that exceeds the timeout replaces nothing", timed.replaceAll(LONG_INPUT, "[z]", "y"), sameInstance(LONG_INPUT));
+
+        assertThat("control: group", untimed.group(LONG_INPUT, "([z])", 1), is("z"));
+        assertThat("a regex that exceeds the timeout has no group", timed.group(LONG_INPUT, "([z])", 1), is(""));
+    }
+
     @Test
     public void shouldMatch() {
         assertThat(helper.matches("hello world", "wor.d"), is(true));

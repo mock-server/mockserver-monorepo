@@ -1116,6 +1116,26 @@ public class ExpandedParameterDecoderTest {
     }
 
     @Test
+    public void shouldStopAParameterNameRegexThatExceedsTheMatchingTimeout() {
+        // a plain linear match over this many characters takes well over a millisecond
+        String longName = "a".repeat(1 << 24);
+
+        assertThat("control: with no timeout the name regex matches and the values are split",
+            splitByNameRegex(longName, 0L).getValues(string(longName)), contains(string("a"), string("b")));
+        assertThat("a name regex that exceeds the timeout is stopped, so the values are left unsplit",
+            splitByNameRegex(longName, 1L).getValues(string(longName)), contains(string("a,b")));
+    }
+
+    private static Parameters splitByNameRegex(String requestParameterName, long regexMatchingTimeoutMillis) {
+        Configuration timeout = configuration().regexMatchingTimeoutMillis(regexMatchingTimeoutMillis);
+        Parameters matcher = new Parameters(param(string("([a-z]+)"), string("a")).withStyle(ParameterStyle.FORM));
+        Parameters matched = new Parameters(param(string(requestParameterName), string("a,b")));
+        // the logger carries no configuration, so the timeout must come from the decoder's own
+        new ExpandedParameterDecoder(timeout, new MockServerLogger(ExpandedParameterDecoderTest.class)).splitParameters(matcher, matched);
+        return matched;
+    }
+
+    @Test
     public void shouldPreserveDuplicateQueryParameterValues() {
         Parameters parameters = new ExpandedParameterDecoder(configuration, mockServerLogger)
             .retrieveQueryParameters("/?q=1&q=1&q=2", true);

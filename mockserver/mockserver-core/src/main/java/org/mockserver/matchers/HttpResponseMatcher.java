@@ -119,6 +119,8 @@ public class HttpResponseMatcher {
             return false;
         }
 
+        // an undecided field (such as a regex past its timeout) makes the response a non-match, whatever its negation
+        long undecidedMark = MatchIndeterminacy.mark();
         boolean matches = true;
 
         // statusCode: exact integer equality (default), class range ("2XX"), or numeric operator
@@ -188,6 +190,6 @@ public class HttpResponseMatcher {
             }
         }
 
-        return matches;
+        return matches && !MatchIndeterminacy.since(undecidedMark);
     }
 }

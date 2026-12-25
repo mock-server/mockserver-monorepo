@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.GuardedCharSequence;
 import org.mockserver.matchers.HttpRequestMatcher;
 import org.mockserver.matchers.LlmConversationMatcher;
 import org.mockserver.matchers.MatchType;
@@ -780,14 +781,21 @@ public final class ExpectationLinter {
                 exhausted = true;
                 return false;
             }
-            BoundedCharSequence text = new BoundedCharSequence(input, Math.min(remaining, MAX_REGEX_STEPS_PER_MATCH));
+            long limit = Math.min(remaining, MAX_REGEX_STEPS_PER_MATCH);
+            long[] steps = new long[1];
+            // the shared guarded sequence, not a class of its own: see GuardedCharSequence on why there is only one
+            GuardedCharSequence text = new GuardedCharSequence(input, 1, () -> {
+                if (++steps[0] > limit) {
+                    throw new BudgetExceeded();
+                }
+            });
             try {
                 return pattern.matcher(text).matches();
             } catch (BudgetExceeded | StackOverflowError cannotProve) {
                 // java.util.regex recurses per repetition, so a long input can overflow the stack before the budget ends
                 return false;
             } finally {
-                remaining -= text.steps[0];
+                remaining -= steps[0];
                 if (remaining <= 0) {
                     exhausted = true;
                 }
@@ -798,45 +806,6 @@ public final class ExpectationLinter {
     private static final class BudgetExceeded extends RuntimeException {
         BudgetExceeded() {
             super(null, null, false, false);
-        }
-    }
-
-    private static final class BoundedCharSequence implements CharSequence {
-        private final String text;
-        private final long limit;
-        private final long[] steps;
-
-        BoundedCharSequence(String text, long limit) {
-            this(text, limit, new long[1]);
-        }
-
-        private BoundedCharSequence(String text, long limit, long[] steps) {
-            this.text = text;
-            this.limit = limit;
-            this.steps = steps;
-        }
-
-        @Override
-        public char charAt(int index) {
-            if (++steps[0] > limit) {
-                throw new BudgetExceeded();
-            }
-            return text.charAt(index);
-        }
-
-        @Override
-        public int length() {
-            return text.length();
-        }
-
-        @Override
-        public CharSequence subSequence(int start, int end) {
-            return new BoundedCharSequence(text.substring(start, end), limit, steps);
-        }
-
-        @Override
-        public String toString() {
-            return text;
         }
     }
 

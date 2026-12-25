@@ -1973,6 +1973,22 @@ public class HttpRequest extends RequestDefinition implements HttpMessage<HttpRe
     }
 
     public HttpRequest update(HttpRequest requestOverride, HttpRequestModifier requestModifier) {
+        return update(requestOverride, requestModifier, (org.mockserver.configuration.Configuration) null);
+    }
+
+    /**
+     * As {@link #update(HttpRequest, HttpRequestModifier)}, with a path modifier's regex run under
+     * {@code configuration}'s regex matching timeout, or the static default when {@code configuration} is null.
+     */
+    public HttpRequest update(HttpRequest requestOverride, HttpRequestModifier requestModifier, org.mockserver.configuration.Configuration configuration) {
+        return update(requestOverride, requestModifier, org.mockserver.matchers.MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    /**
+     * As {@link #update(HttpRequest, HttpRequestModifier)}, with a path modifier's regex run under the
+     * regex matching timeout {@code regexMatchingTimeoutMillis}.
+     */
+    public HttpRequest update(HttpRequest requestOverride, HttpRequestModifier requestModifier, long regexMatchingTimeoutMillis) {
         if (requestOverride != null) {
             if (requestOverride.getMethod() != null && isNotBlank(requestOverride.getMethod().getValue())) {
                 withMethod(requestOverride.getMethod());
@@ -2017,7 +2033,7 @@ public class HttpRequest extends RequestDefinition implements HttpMessage<HttpRe
         }
         if (requestModifier != null) {
             if (requestModifier.getPath() != null) {
-                withPath(requestModifier.getPath().update(getPath()));
+                withPath(requestModifier.getPath().update(getPath(), regexMatchingTimeoutMillis));
             }
             if (requestModifier.getQueryStringParameters() != null) {
                 withQueryStringParameters(requestModifier.getQueryStringParameters().update(getQueryStringParameters()));

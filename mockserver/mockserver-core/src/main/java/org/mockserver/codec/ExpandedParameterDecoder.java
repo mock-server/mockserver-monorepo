@@ -6,6 +6,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.NottableString;
 import org.mockserver.model.Parameter;
 import org.mockserver.model.ParameterStyle;
@@ -117,6 +118,15 @@ public class ExpandedParameterDecoder {
         return parameters;
     }
 
+    /**
+     * The expectation's parameter name, as a regex, against a request parameter name, bounded by the
+     * shared regex matching timeout. An invalid regex throws {@link java.util.regex.PatternSyntaxException},
+     * as {@link String#matches(String)} did.
+     */
+    private boolean parameterNameMatches(String matcherName, String matchedName) {
+        return MatchingTimeoutExecutor.matchesWithRegexTimeout(MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration), mockServerLogger, "parameter name", Pattern.compile(matcherName), matchedName, true);
+    }
+
     public void splitParameters(Parameters matcher, Parameters matched) {
         if (matcher != null && matched != null) {
             for (Parameter matcherEntry : matcher.getEntries()) {
@@ -126,7 +136,7 @@ public class ExpandedParameterDecoder {
                     reconstructDeepObjectParameter(matcherEntry, matched);
                 } else if (style != null && style.isExploded()) {
                     for (Parameter matchedEntry : matched.getEntries()) {
-                        if (matcherEntry.getName().getValue().equals(matchedEntry.getName().getValue()) || matchedEntry.getName().getValue().matches(matcherEntry.getName().getValue())) {
+                        if (matcherEntry.getName().getValue().equals(matchedEntry.getName().getValue()) || parameterNameMatches(matcherEntry.getName().getValue(), matchedEntry.getName().getValue())) {
                             List<NottableString> splitValues = new ExpandedParameterDecoder(configuration, mockServerLogger).splitOnDelimiter(style, matcherEntry.getName().getValue(), matchedEntry.getValues());
                             if ("object".equals(schemaType)) {
                                 String json;

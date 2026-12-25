@@ -279,9 +279,10 @@ public class LlmConversationMatcher {
                 }
                 String subject = PromptNormalizer.normalize(text, normalization);
                 // latestMessageMatches is a user-supplied regex; bound its evaluation with the shared regex
-                // matching timeout so a pathological pattern cannot pin a worker thread (ReDoS)
-                if (!MatchingTimeoutExecutor.matchesWithRegexTimeout(null, "llm conversation latestMessageMatches", pattern,
-                    () -> pattern.matcher(subject).find())) {
+                // matching timeout, read from the live configuration, so a pathological pattern cannot pin a
+                // worker thread (ReDoS)
+                if (!MatchingTimeoutExecutor.matchesWithRegexTimeout(MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration),
+                    null, "llm conversation latestMessageMatches", pattern, subject, false)) {
                     return false;
                 }
             }

@@ -3,6 +3,7 @@ package org.mockserver.mock.action.http;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.httpclient.NettyHttpClient;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpOverrideForwardedRequest;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -29,7 +30,8 @@ public class HttpOverrideForwardedRequestActionHandler extends HttpForwardAction
 
     public HttpForwardActionResult handle(final HttpOverrideForwardedRequest httpOverrideForwardedRequest, final HttpRequest request) {
         if (httpOverrideForwardedRequest != null) {
-            HttpRequest requestToSend = request.clone().update(httpOverrideForwardedRequest.getRequestOverride(), httpOverrideForwardedRequest.getRequestModifier());
+            HttpRequest requestToSend = request.clone().update(httpOverrideForwardedRequest.getRequestOverride(), httpOverrideForwardedRequest.getRequestModifier(),
+                MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
             boolean hasExplicitHostOverride = httpOverrideForwardedRequest.getRequestOverride() != null
                 && httpOverrideForwardedRequest.getRequestOverride().containsHeader("Host");
             if (!hasExplicitHostOverride) {

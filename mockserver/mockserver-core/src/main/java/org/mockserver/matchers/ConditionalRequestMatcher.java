@@ -156,6 +156,8 @@ public class ConditionalRequestMatcher extends AbstractHttpRequestMatcher {
             // a conditional with no guard cannot be evaluated; treat as no-match
             return applyNotOperators(false, requestNot, conditionalNot, not);
         }
+        // an undecided guard or branch is a non-match, rather than a reason to take the other branch
+        long undecidedMark = MatchIndeterminacy.mark();
         boolean guardMatches = compiled.ifMatcher.matches(context, requestDefinition);
         boolean branchMatches;
         if (guardMatches) {
@@ -164,6 +166,6 @@ public class ConditionalRequestMatcher extends AbstractHttpRequestMatcher {
             // else branch absent => match whenever the guard is false
             branchMatches = compiled.elseMatcher == null || compiled.elseMatcher.matches(context, requestDefinition);
         }
-        return applyNotOperators(branchMatches, requestNot, conditionalNot, not);
+        return applyNotOperators(branchMatches, requestNot, conditionalNot, not) && !MatchIndeterminacy.since(undecidedMark);
     }
 }

@@ -150,6 +150,7 @@ public class BreakpointMatcherRegistry {
         HttpRequestMatcher prebuilt = new MatcherBuilder(configuration, logger).transformsToMatcher(matcher);
         BreakpointMatcher entry = new BreakpointMatcher(id, matcher, phases, prebuilt, clientId, skipCount,
             responseStatusCodeMin, responseStatusCodeMax, responseBodyContains, maxHits);
+        entry.setConfiguration(configuration);
         entries.add(entry);
         return id;
     }

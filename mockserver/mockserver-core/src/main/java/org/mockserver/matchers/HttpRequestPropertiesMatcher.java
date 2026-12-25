@@ -370,6 +370,9 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             } else if (httpRequest == null) {
                 return true;
             } else {
+                // an undecided field (such as a regex past its timeout) makes the whole match a non-match,
+                // whatever the not operators, so it is checked once all fields are evaluated
+                long undecidedMark = MatchIndeterminacy.mark();
                 MatchDifferenceCount matchDifferenceCount = new MatchDifferenceCount(request);
                 if (request != null) {
                     boolean methodMatches = StringUtils.isBlank(request.getMethod().getValue()) || matches(METHOD, context, compiled.methodMatcher, request.getMethod());
@@ -496,7 +499,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                         request.isNot(),
                         httpRequest.isNot(),
                         not
-                    );
+                    ) && !MatchIndeterminacy.since(undecidedMark);
                     if (!controlPlaneMatcher && finalMatchResult) {
                         // ensure actions have path parameters available to them
                         request.withPathParameters(pathParameters);
@@ -535,7 +538,8 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
         // reset first so a skipped earlier candidate's groups never leak onto the served request
         request.withPathGroups(null);
         request.withNamedPathGroups(null);
-        if (matcherRequest.getPath() == null || request.getPath() == null) {
+        // a negated path matched because the pattern did not, so it has no groups to expose
+        if (matcherRequest.getPath() == null || request.getPath() == null || matcherRequest.getPath().isNot()) {
             return;
         }
         String patternValue = matcherRequest.getPath().getValue();
@@ -543,7 +547,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             return;
         }
         boolean caseSensitive = configuration.matchExactCase();
-        PathGroupExtractor.PathGroups pathGroups = PathGroupExtractor.extract(patternValue, request.getPath().getValue(), caseSensitive);
+        PathGroupExtractor.PathGroups pathGroups = PathGroupExtractor.extract(patternValue, request.getPath().getValue(), caseSensitive, configuration.regexMatchingTimeoutMillis());
         if (pathGroups.hasGroups()) {
             request.withPathGroups(pathGroups.getNumberedGroups());
             if (!pathGroups.getNamedGroups().isEmpty()) {

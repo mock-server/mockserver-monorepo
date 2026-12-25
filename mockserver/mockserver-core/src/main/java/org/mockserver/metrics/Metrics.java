@@ -74,6 +74,8 @@ public class Metrics {
     private static volatile Counter evictedLogEntriesTotal;
     // Counter for drift analyses shed because too many were already queued (best-effort work).
     private static volatile Counter droppedDriftAnalysesTotal;
+    // Guarded regex/XPath evaluations that could not be decided, by reason (timeout, pool_saturated, stack_overflow, interrupted).
+    private static volatile Counter matchingEvaluationsUndecidedTotal;
     // labels: extension, reason (count, bytes, shutdown)
     private static volatile Counter extensionListenerDroppedTotal;
     // labels: extension, hook
@@ -312,6 +314,14 @@ public class Metrics {
                         .name("mock_server_dropped_drift_analyses")
                         .help("Number of forwarded responses not analysed for mock drift because the drift-analysis backlog was full")
                         .register();
+                    matchingEvaluationsUndecidedTotal = Counter.builder()
+                        .name("mock_server_matching_evaluations_undecided")
+                        .help("Regex and XPath evaluations treated as a non-match because they were not decided, by reason (timeout: passed the matching timeout; pool_saturated: no evaluator thread came free within the timeout; stack_overflow: the regex overflowed the thread stack; interrupted: the waiting thread was interrupted)")
+                        .labelNames("reason")
+                        .register();
+                    for (org.mockserver.matchers.MatchingTimeoutExecutor.Undecided reason : org.mockserver.matchers.MatchingTimeoutExecutor.Undecided.values()) {
+                        matchingEvaluationsUndecidedTotal.labelValues(reason.metricLabel());
+                    }
                     extensionListenerDroppedTotal = Counter.builder()
                         .name("mock_server_extension_listener_dropped")
                         .help("Events not delivered to an extension listener, by extension and reason (count: its queue was full; bytes: its share of extensionListenerMaxBytes was full; shutdown: still queued when the server stopped)")
@@ -754,6 +764,7 @@ public class Metrics {
             droppedLogEventsTotal = null;
             evictedLogEntriesTotal = null;
             droppedDriftAnalysesTotal = null;
+            matchingEvaluationsUndecidedTotal = null;
             extensionListenerDroppedTotal = null;
             extensionErrorsTotal = null;
             extensionDataPlaneFailuresTotal = null;
@@ -1008,6 +1019,25 @@ public class Metrics {
      */
     public static long getExtensionDataPlaneDroppedWritesCount(String reason) {
         Counter counter = extensionDataPlaneDroppedWritesTotal;
+        return counter != null ? (long) counter.labelValues(reason).get() : 0L;
+    }
+
+    /**
+     * Count a guarded regex or XPath evaluation treated as a non-match because it was not decided.
+     * No-op unless metrics are enabled.
+     */
+    public static void incrementMatchingEvaluationsUndecided(String reason) {
+        Counter counter = matchingEvaluationsUndecidedTotal;
+        if (counter != null) {
+            counter.labelValues(reason).inc();
+        }
+    }
+
+    /**
+     * Return the count of undecided evaluations for {@code reason}, or 0 if metrics are disabled.
+     */
+    public static long getMatchingEvaluationsUndecidedCount(String reason) {
+        Counter counter = matchingEvaluationsUndecidedTotal;
         return counter != null ? (long) counter.labelValues(reason).get() : 0L;
     }
 

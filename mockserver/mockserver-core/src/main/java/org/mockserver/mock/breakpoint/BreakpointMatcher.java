@@ -1,6 +1,8 @@
 package org.mockserver.mock.breakpoint;
 
+import org.mockserver.configuration.Configuration;
 import org.mockserver.matchers.HttpRequestMatcher;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.RequestDefinition;
 
@@ -70,6 +72,8 @@ public class BreakpointMatcher {
     private final String responseBodyContains;
     private final Integer maxHits;
     private final transient Pattern responseBodyPattern;
+    // the server configuration it was registered under, read for the live regex matching timeout
+    private transient volatile Configuration configuration;
     private final transient AtomicLong hitCount = new AtomicLong(0L);
     private final transient AtomicLong pauseCount = new AtomicLong(0L);
 
@@ -206,6 +210,19 @@ public class BreakpointMatcher {
      * @return {@code true} if the response satisfies all configured conditions
      */
     public boolean responseConditionMatches(HttpResponse response) {
+        return responseConditionMatches(response, MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
+    }
+
+    void setConfiguration(Configuration configuration) {
+        this.configuration = configuration;
+    }
+
+    /**
+     * As {@link #responseConditionMatches(HttpResponse)}, with the body pattern run under the regex
+     * matching timeout {@code timeoutMillis}: a body regex that exceeds it is stopped and the condition
+     * does not match, so the exchange is not paused.
+     */
+    public boolean responseConditionMatches(HttpResponse response, long timeoutMillis) {
         if (!hasResponseCondition()) {
             return true;
         }
@@ -226,7 +243,9 @@ public class BreakpointMatcher {
         }
         if (responseBodyPattern != null) {
             String body = response.getBodyAsText();
-            if (body == null || !responseBodyPattern.matcher(body).find()) {
+            Pattern bodyPattern = responseBodyPattern;
+            if (body == null || !MatchingTimeoutExecutor.applyRegexWithTimeout(timeoutMillis, "breakpoint responseBodyContains", bodyPattern, body,
+                text -> bodyPattern.matcher(text).find(), Boolean.FALSE)) {
                 return false;
             }
         }

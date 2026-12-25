@@ -31,6 +31,7 @@ import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
 import org.mockserver.templates.engine.TemplateFunctions;
 import org.mockserver.templates.engine.TemplateWarning;
+import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.RequestBodyExtractionHelper;
 import org.mockserver.templates.engine.helpers.SystemValueTemplateHelper;
 import org.mockserver.templates.engine.model.HttpRequestTemplateObject;
@@ -205,6 +206,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
             functionsAndHelpers.put("faker", TemplateFunctions.resolveFaker(configuration.templateFakerSeed()));
             functionsAndHelpers.put("lists", TemplateFunctions.resolveLists(configuration.templateFakerSeed()));
         }
+        functionsAndHelpers.put("regex", new RegexTemplateHelper(configuration::regexMatchingTimeoutMillis));
         functionsAndHelpers.put("systemValue", new SystemValueTemplateHelper(configuration.templateSystemValueAllowList(), configuration.forwardCredentialHeadersByHost(), mockServerLogger));
         // null unless an extension offers template helpers, so with none the bindings are unchanged
         if (extensionHelpers != null) {

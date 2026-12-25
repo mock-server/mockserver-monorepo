@@ -1,9 +1,11 @@
 package org.mockserver.llm.analysis;
 
+import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.llm.ParsedConversation;
 import org.mockserver.llm.ParsedMessage;
 import org.mockserver.llm.ProviderCodec;
 import org.mockserver.llm.ProviderCodecRegistry;
+import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.Provider;
 import org.mockserver.model.ToolUse;
@@ -131,7 +133,9 @@ public class AgentRunAnalyzer {
                     }
                     if (argsPattern != null) {
                         String args = toolCall.getArguments();
-                        if (args == null || !argsPattern.matcher(args).find()) {
+                        Pattern toolArgsPattern = argsPattern;
+                        if (args == null || !MatchingTimeoutExecutor.applyRegexWithTimeout(ConfigurationProperties.regexMatchingTimeoutMillis(),
+                            "agent run tool arguments", toolArgsPattern, args, text -> toolArgsPattern.matcher(text).find(), Boolean.FALSE)) {
                             continue;
                         }
                     }
