@@ -84,10 +84,10 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher, boolean rebuild) {
         AnyOfRequestDefinition anyOf = requestDefinition instanceof AnyOfRequestDefinition definition ? definition : null;
         Compiled current = this.compiled;
-        if (current.anyOfRequestDefinition == null || !current.anyOfRequestDefinition.equals(anyOf)) {
+        if (rebuild || current.anyOfRequestDefinition == null || !current.anyOfRequestDefinition.equals(anyOf)) {
             Compiled rebuilt;
             if (anyOf != null) {
                 List<HttpRequestMatcher> branchMatchers = new ArrayList<>();

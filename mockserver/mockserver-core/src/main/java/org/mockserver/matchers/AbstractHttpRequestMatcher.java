@@ -3,6 +3,7 @@ package org.mockserver.matchers;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
+import org.mockserver.mock.ExpectationDefinitionEquality;
 import org.mockserver.mock.listeners.MockServerMatcherNotifier;
 import org.mockserver.model.RequestDefinition;
 
@@ -69,11 +70,17 @@ public abstract class AbstractHttpRequestMatcher extends NotMatcher<RequestDefin
 
     @Override
     public Runnable prepareUpdate(Expectation expectation) {
-        if (this.expectation != null && this.expectation.equals(expectation)) {
-            return null;
+        boolean rebuild = false;
+        if (this.expectation != null) {
+            ExpectationDefinitionEquality.Comparison comparison = ExpectationDefinitionEquality.compare(this.expectation, expectation);
+            if (comparison.unchanged()) {
+                return null;
+            }
+            // compile skips a request that equals the published one, which a style-only change still does
+            rebuild = comparison.requestChanged();
         }
         // built before anything changes, so a rejected expectation (compile throws) leaves this matcher as it was
-        Runnable publishCriterion = compile(expectation.getHttpRequest(), expectation, false);
+        Runnable publishCriterion = compile(expectation.getHttpRequest(), expectation, false, rebuild);
         return () -> {
             this.controlPlaneMatcher = false;
             this.expectation = expectation;
@@ -106,7 +113,7 @@ public abstract class AbstractHttpRequestMatcher extends NotMatcher<RequestDefin
      * expectation and plane; returns {@code false} when it is already the published criterion.
      */
     public boolean apply(RequestDefinition requestDefinition) {
-        Runnable publishCriterion = compile(requestDefinition, expectation, controlPlaneMatcher);
+        Runnable publishCriterion = compile(requestDefinition, expectation, controlPlaneMatcher, false);
         if (publishCriterion == null) {
             return false;
         }
@@ -116,10 +123,10 @@ public abstract class AbstractHttpRequestMatcher extends NotMatcher<RequestDefin
 
     /**
      * Builds the criterion for {@code requestDefinition} without changing anything a concurrent {@link #matches} can
-     * see, and returns the step that publishes it, or {@code null} when it equals the published criterion. Throws
-     * when {@code requestDefinition} is rejected; nothing has changed by then.
+     * see, and returns the step that publishes it, or {@code null} when it equals the published criterion and
+     * {@code rebuild} is false. Throws when {@code requestDefinition} is rejected; nothing has changed by then.
      */
-    abstract Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher);
+    abstract Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher, boolean rebuild);
 
     @Override
     public boolean matches(RequestDefinition requestDefinition) {

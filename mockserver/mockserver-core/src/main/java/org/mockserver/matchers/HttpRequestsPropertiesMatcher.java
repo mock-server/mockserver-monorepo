@@ -65,13 +65,13 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
-        return compile(requestDefinition, controlPlaneMatcher, new ArrayList<>());
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher, boolean rebuild) {
+        return compile(requestDefinition, controlPlaneMatcher, rebuild, new ArrayList<>());
     }
 
     @VisibleForTesting
     public boolean apply(RequestDefinition requestDefinition, List<LogEntry> logEntries) {
-        Runnable publishCriterion = compile(requestDefinition, controlPlaneMatcher, logEntries);
+        Runnable publishCriterion = compile(requestDefinition, controlPlaneMatcher, false, logEntries);
         if (publishCriterion == null) {
             return false;
         }
@@ -84,9 +84,9 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
      * be loaded throws while this matcher still serves its previous definition. The lists are published as immutable
      * copies, whose final fields give a concurrent {@link #matches} a wholly-built list.
      */
-    private Runnable compile(RequestDefinition requestDefinition, boolean controlPlaneMatcher, List<LogEntry> logEntries) {
+    private Runnable compile(RequestDefinition requestDefinition, boolean controlPlaneMatcher, boolean rebuild, List<LogEntry> logEntries) {
         OpenAPIDefinition openAPIDefinition = requestDefinition instanceof OpenAPIDefinition ? (OpenAPIDefinition) requestDefinition : null;
-        if (this.openAPIDefinition == null || !this.openAPIDefinition.equals(openAPIDefinition)) {
+        if (rebuild || this.openAPIDefinition == null || !this.openAPIDefinition.equals(openAPIDefinition)) {
             List<HttpRequestPropertiesMatcher> builtMatchers = null;
             List<HttpRequest> builtRequests = null;
             if (openAPIDefinition != null && isNotBlank(openAPIDefinition.getSpecUrlOrPayload())) {

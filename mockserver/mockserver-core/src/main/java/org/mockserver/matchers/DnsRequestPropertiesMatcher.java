@@ -30,9 +30,9 @@ public class DnsRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher, boolean rebuild) {
         DnsRequestDefinition dnsRequest = requestDefinition instanceof DnsRequestDefinition ? (DnsRequestDefinition) requestDefinition : null;
-        if (this.dnsRequestDefinition == null || !this.dnsRequestDefinition.equals(dnsRequest)) {
+        if (rebuild || this.dnsRequestDefinition == null || !this.dnsRequestDefinition.equals(dnsRequest)) {
             return () -> {
                 this.hashCode = 0;
                 this.dnsRequestDefinition = dnsRequest;

@@ -30,9 +30,9 @@ public class BinaryRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher, boolean rebuild) {
         BinaryRequestDefinition binaryRequest = requestDefinition instanceof BinaryRequestDefinition ? (BinaryRequestDefinition) requestDefinition : null;
-        if (this.binaryRequestDefinition == null || !this.binaryRequestDefinition.equals(binaryRequest)) {
+        if (rebuild || this.binaryRequestDefinition == null || !this.binaryRequestDefinition.equals(binaryRequest)) {
             BinaryMatcher rebuiltMatcher = binaryRequest != null ? new BinaryMatcher(mockServerLogger, binaryRequest.getBinaryData()) : null;
             return () -> {
                 this.hashCode = 0;

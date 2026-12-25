@@ -92,10 +92,10 @@ public class ConditionalRequestMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher, boolean rebuild) {
         ConditionalRequestDefinition conditional = requestDefinition instanceof ConditionalRequestDefinition definition ? definition : null;
         Compiled current = this.compiled;
-        if (current.conditionalRequestDefinition == null || !current.conditionalRequestDefinition.equals(conditional)) {
+        if (rebuild || current.conditionalRequestDefinition == null || !current.conditionalRequestDefinition.equals(conditional)) {
             Compiled rebuilt;
             if (conditional != null) {
                 HttpRequestMatcher ifMatcher = buildBranchMatcher(conditional.getIf(), controlPlaneMatcher);

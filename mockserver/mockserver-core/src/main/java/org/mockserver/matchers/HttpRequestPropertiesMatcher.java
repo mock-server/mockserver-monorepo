@@ -202,10 +202,10 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
     }
 
     @Override
-    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher) {
+    Runnable compile(RequestDefinition requestDefinition, Expectation expectation, boolean controlPlaneMatcher, boolean rebuild) {
         HttpRequest httpRequest = requestDefinition instanceof HttpRequest httpReq ? httpReq : null;
         Compiled current = this.compiled;
-        if (current.httpRequest == null || !current.httpRequest.equals(httpRequest)) {
+        if (rebuild || current.httpRequest == null || !current.httpRequest.equals(httpRequest)) {
             Compiled rebuilt;
             if (httpRequest != null) {
                 // Build every per-criterion field matcher into a fully-populated immutable holder
