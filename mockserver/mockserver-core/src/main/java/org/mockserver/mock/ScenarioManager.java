@@ -1,19 +1,44 @@
 package org.mockserver.mock;
 
+import org.mockserver.log.model.LogEntry;
+import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.TimedScenarioTransition;
 import org.mockserver.scheduler.Scheduler;
 import org.mockserver.state.KeyValueStore;
 import org.mockserver.state.Versioned;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.slf4j.event.Level.WARN;
 
 public class ScenarioManager {
 
     public static final String STARTED = "Started";
+    private static final MockServerLogger MOCK_SERVER_LOGGER = new MockServerLogger(ScenarioManager.class);
+
+    /**
+     * The isolation values (sessions) one scenario keeps state for on this node, and the characters
+     * the keys of every scenario's sessions may hold together. Past either bound the least recently
+     * used session's state is removed, so that session starts again from {@link #STARTED}.
+     */
+    static final int MAX_ISOLATION_KEYS_PER_SCENARIO = 10_000;
+    static final long MAX_ISOLATION_KEY_CHARACTERS = 16L * 1024 * 1024;
+    static final int ISOLATION_KEY_OVERHEAD_CHARACTERS = 64;
+    /** The most earlier failed removals one use of an isolated state retries. */
+    static final int MAX_ISOLATION_REMOVALS_PER_USE = 8;
+    private static final long REMOVAL_WARNING_INTERVAL_MILLIS = 60_000;
 
     /**
      * The scenario states store — either the backend's replicated
@@ -48,6 +73,233 @@ public class ScenarioManager {
         this.scenarioStates = Objects.requireNonNull(scenarioStates, "scenarioStates");
     }
 
+    // The store keys of the isolated states this node has read or written.
+    private final IsolationKeys isolationKeys = new IsolationKeys();
+    private final AtomicLong nextRemovalWarningMillis = new AtomicLong();
+    private final AtomicLong suppressedRemovalWarnings = new AtomicLong();
+
+    /**
+     * Least recently used order of the tracked keys, overall for the shared character bound and per
+     * scenario for the count bound, plus the evicted keys whose removal failed, which later uses retry.
+     * Only bookkeeping happens under its monitor: the caller removes the evicted keys from the store
+     * after it is released. A key whose removal is in flight is not handed out again; evicting it again
+     * only asks the caller already removing it to repeat its removal.
+     */
+    private static final class IsolationKeys {
+        private final LinkedHashMap<String, String> scenarioByKey = new LinkedHashMap<>(16, 0.75f, true);
+        private final Map<String, LinkedHashMap<String, Boolean>> keysByScenario = new HashMap<>();
+        // evicted keys whose removal failed, oldest first; not charged, so live sessions are not evicted for them
+        private final LinkedHashMap<String, String> retry = new LinkedHashMap<>();
+        private final Set<String> removing = new HashSet<>();
+        private final Set<String> evictedAgain = new HashSet<>();
+        private long characters;
+
+        /**
+         * Records a use of {@code key} and returns the evicted keys the caller must now remove: the least
+         * recently used keys past either bound, then at most {@link #MAX_ISOLATION_REMOVALS_PER_USE}
+         * earlier failed removals, which a use of an already tracked key also retries.
+         */
+        synchronized List<String> use(String scenarioName, String key) {
+            if (scenarioByKey.get(key) != null) {
+                keysByScenario.get(scenarioName).get(key);
+                return retry.isEmpty() ? Collections.emptyList() : retries(new ArrayList<>(MAX_ISOLATION_REMOVALS_PER_USE));
+            }
+            retry.remove(key);
+            LinkedHashMap<String, Boolean> scenarioKeys = track(scenarioName, key);
+            if (retry.isEmpty() && scenarioKeys.size() <= MAX_ISOLATION_KEYS_PER_SCENARIO && characters <= MAX_ISOLATION_KEY_CHARACTERS) {
+                return Collections.emptyList();
+            }
+            List<String> evicted = new ArrayList<>(4);
+            if (scenarioKeys.size() > MAX_ISOLATION_KEYS_PER_SCENARIO) {
+                evict(scenarioKeys.keySet().iterator().next(), evicted);
+            }
+            while (characters > MAX_ISOLATION_KEY_CHARACTERS && scenarioByKey.size() > 1) {
+                evict(scenarioByKey.keySet().iterator().next(), evicted);
+            }
+            return retries(evicted);
+        }
+
+        private List<String> retries(List<String> evicted) {
+            Iterator<String> failed = retry.keySet().iterator();
+            for (int retried = 0; retried < MAX_ISOLATION_REMOVALS_PER_USE && failed.hasNext(); retried++) {
+                String retriedKey = failed.next();
+                failed.remove();
+                handOut(retriedKey, evicted);
+            }
+            return evicted;
+        }
+
+        private LinkedHashMap<String, Boolean> track(String scenarioName, String key) {
+            LinkedHashMap<String, Boolean> scenarioKeys = keysByScenario.computeIfAbsent(scenarioName, name -> new LinkedHashMap<>(16, 0.75f, true));
+            scenarioByKey.put(key, scenarioName);
+            scenarioKeys.put(key, Boolean.TRUE);
+            characters += weight(key);
+            return scenarioKeys;
+        }
+
+        private void evict(String key, List<String> evicted) {
+            untrack(key);
+            handOut(key, evicted);
+        }
+
+        private void handOut(String key, List<String> evicted) {
+            if (removing.add(key)) {
+                evicted.add(key);
+            } else {
+                evictedAgain.add(key);
+            }
+        }
+
+        /**
+         * Ends one removal attempt of {@code key}. Returns true, keeping the removal in flight, when
+         * the key was evicted again meanwhile and is still not tracked, so the caller must repeat it.
+         */
+        synchronized boolean removedOrRepeat(String key) {
+            if (evictedAgain.remove(key) && !scenarioByKey.containsKey(key)) {
+                return true;
+            }
+            removing.remove(key);
+            return false;
+        }
+
+        /** Ends a removal that failed or was not attempted: the key is queued for a later use to retry. */
+        synchronized void removalFailed(String key) {
+            boolean inFlight = removing.remove(key);
+            evictedAgain.remove(key);
+            if (inFlight && !scenarioByKey.containsKey(key) && !retry.containsKey(key)) {
+                retry.put(key, parseKey(key).getScenarioName());
+            }
+        }
+
+        synchronized int removalsInFlight() {
+            return removing.size();
+        }
+
+        synchronized int removalsToRetry() {
+            return retry.size();
+        }
+
+        synchronized boolean tracks(String key) {
+            return scenarioByKey.containsKey(key) || retry.containsKey(key);
+        }
+
+        private void untrack(String key) {
+            String scenarioName = scenarioByKey.remove(key);
+            LinkedHashMap<String, Boolean> scenarioKeys = keysByScenario.get(scenarioName);
+            scenarioKeys.remove(key);
+            if (scenarioKeys.isEmpty()) {
+                keysByScenario.remove(scenarioName);
+            }
+            characters -= weight(key);
+        }
+
+        synchronized void clear(String scenarioName) {
+            LinkedHashMap<String, Boolean> scenarioKeys = keysByScenario.get(scenarioName);
+            if (scenarioKeys != null) {
+                for (String key : new ArrayList<>(scenarioKeys.keySet())) {
+                    untrack(key);
+                }
+            }
+            retry.values().removeIf(scenarioName::equals);
+        }
+
+        // Keeps the removals in flight: each ends through its own caller, so a key still has at most one.
+        synchronized void clear() {
+            scenarioByKey.clear();
+            keysByScenario.clear();
+            retry.clear();
+            evictedAgain.clear();
+            characters = 0;
+        }
+
+        private static long weight(String key) {
+            return key.length() + ISOLATION_KEY_OVERHEAD_CHARACTERS;
+        }
+    }
+
+    /**
+     * Called after an isolated scenario state is read (and found) or written. An evicted state is removed
+     * with a version-checked remove, and this node runs at most one removal of a key at a time, so a
+     * change this node makes to that state after the eviction read it is kept, and that change's own
+     * call here tracks the key again. A key deleted and re-created in between by a clear or reset, or by
+     * another node, can still lose its new state. A failed removal never fails the caller: the call stops
+     * at its first failure, and later calls retry the keys it did not remove.
+     */
+    private void usedIsolationKey(String scenarioName, String isolation, String key) {
+        if (isolation == null) {
+            return;
+        }
+        List<String> evicted = isolationKeys.use(scenarioName, key);
+        if (evicted.isEmpty()) {
+            return;
+        }
+        KeyValueStore<String> store = scenarioStates;
+        int next = 0;
+        try {
+            // stops at the first failure; the finally ends that key and every key after it, each once
+            while (next < evicted.size() && removeEvicted(store, evicted.get(next))) {
+                next++;
+            }
+        } finally {
+            for (int i = next; i < evicted.size(); i++) {
+                isolationKeys.removalFailed(evicted.get(i));
+            }
+        }
+    }
+
+    private boolean removeEvicted(KeyValueStore<String> store, String evicted) {
+        try {
+            do {
+                store.get(evicted).ifPresent(state -> store.compareAndRemove(evicted, state.getVersion()));
+            } while (isolationKeys.removedOrRepeat(evicted));
+            return true;
+        } catch (RuntimeException e) {
+            warnRemovalFailed(e);
+            Runnable seam = afterFailedRemoval;
+            if (seam != null) {
+                seam.run();
+            }
+            return false;
+        }
+    }
+
+    // At most one warning per interval, counting the failures it did not log.
+    private void warnRemovalFailed(RuntimeException e) {
+        long now = System.currentTimeMillis();
+        long next = nextRemovalWarningMillis.get();
+        if (now < next || !nextRemovalWarningMillis.compareAndSet(next, now + REMOVAL_WARNING_INTERVAL_MILLIS)) {
+            suppressedRemovalWarnings.incrementAndGet();
+            return;
+        }
+        long suppressed = suppressedRemovalWarnings.getAndSet(0);
+        try {
+            if (MOCK_SERVER_LOGGER.isEnabledForInstance(WARN)) {
+                MOCK_SERVER_LOGGER.logEvent(new LogEntry()
+                    .setType(LogEntry.LogMessageType.WARN)
+                    .setLogLevel(WARN)
+                    .setMessageFormat("could not remove the state of an evicted isolated scenario session ({}); it is kept and later uses retry it; {} more failures since the last warning")
+                    .setArguments(e.getClass().getName(), suppressed));
+            }
+        } catch (RuntimeException logFailure) {
+            // the warning is best effort; the request must not fail because logging did
+        }
+    }
+
+    // Test seam: runs on the failure path only, after a failed removal and before its key is ended.
+    volatile Runnable afterFailedRemoval;
+
+    int isolationRemovalsInFlight() {
+        return isolationKeys.removalsInFlight();
+    }
+
+    int isolationRemovalsToRetry() {
+        return isolationKeys.removalsToRetry();
+    }
+
+    boolean tracksIsolationKey(String key) {
+        return isolationKeys.tracks(key);
+    }
+
     /**
      * Replaces the scenario states store. Called by
      * {@link RequestMatchers#setStateBackend} when a backend is wired
@@ -57,7 +309,9 @@ public class ScenarioManager {
      * @param scenarioStates the new KV store (must not be null)
      */
     public void setScenarioStates(KeyValueStore<String> scenarioStates) {
-        this.scenarioStates = Objects.requireNonNull(scenarioStates, "scenarioStates");
+        Objects.requireNonNull(scenarioStates, "scenarioStates");
+        isolationKeys.clear();
+        this.scenarioStates = scenarioStates;
     }
 
     // --- Composite key ---
@@ -154,9 +408,11 @@ public class ScenarioManager {
             return STARTED;
         }
         String key = new ScenarioKey(scenarioName, isolation).toString();
-        return scenarioStates.get(key)
-            .map(Versioned::getValue)
-            .orElse(STARTED);
+        Optional<Versioned<String>> state = scenarioStates.get(key);
+        if (state.isPresent()) {
+            usedIsolationKey(scenarioName, isolation, key);
+        }
+        return state.map(Versioned::getValue).orElse(STARTED);
     }
 
     public void setState(String scenarioName, String isolation, String state) {
@@ -165,6 +421,7 @@ public class ScenarioManager {
         }
         String key = new ScenarioKey(scenarioName, isolation).toString();
         scenarioStates.put(key, state);
+        usedIsolationKey(scenarioName, isolation, key);
     }
 
     public boolean matchesState(String scenarioName, String isolation, String requiredState) {
@@ -210,6 +467,7 @@ public class ScenarioManager {
             if (current.isPresent()) {
                 // Key exists in the store
                 String effectiveState = current.get().getValue();
+                usedIsolationKey(scenarioName, isolation, key);
                 if (!requiredState.equals(effectiveState)) {
                     return false;
                 }
@@ -218,6 +476,7 @@ public class ScenarioManager {
                     return true; // match-only, no transition
                 }
                 if (scenarioStates.compareAndSet(key, current.get().getVersion(), newState)) {
+                    usedIsolationKey(scenarioName, isolation, key);
                     return true;
                 }
                 // CAS failed: another writer changed the value — retry
@@ -239,6 +498,7 @@ public class ScenarioManager {
                 Optional<Versioned<String>> existing = scenarioStates.putIfAbsent(key, newState);
                 if (!existing.isPresent()) {
                     // We were the first creator — transition complete
+                    usedIsolationKey(scenarioName, isolation, key);
                     return true;
                 }
                 // Another thread created the key first. Re-read and
@@ -254,6 +514,7 @@ public class ScenarioManager {
         if (scenarioName != null && newState != null) {
             String key = new ScenarioKey(scenarioName, isolation).toString();
             scenarioStates.put(key, newState);
+            usedIsolationKey(scenarioName, isolation, key);
         }
     }
 
@@ -264,6 +525,7 @@ public class ScenarioManager {
      */
     public void clear(String scenarioName) {
         if (scenarioName != null) {
+            isolationKeys.clear(scenarioName);
             // Collect keys matching this scenario name, then remove them.
             // Uses parseKey to extract the scenario name from the length-prefixed
             // key format, ensuring exact match without prefix-collision ambiguity.
@@ -288,6 +550,7 @@ public class ScenarioManager {
     }
 
     public void reset() {
+        isolationKeys.clear();
         scenarioStates.clear();
     }
 

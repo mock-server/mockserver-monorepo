@@ -89,7 +89,7 @@ flowchart LR
 | Who can read it | Any data-plane caller that knows the `resp_` id. Retrieval is not a control-plane call, so control-plane authentication does not apply. It runs only when no expectation matched and the server is not proxying |
 | Guard | The id is `resp_` plus 24 hex characters of a `UUIDService.getUUID()` value (`SecureRandom`, 90 random bits). `getNonSecureUUID()` must not be used for it |
 | Not stored | A turn whose request sets `store:false` |
-| Lifetime | Until `reset`, or until evicted as least recently used once the store holds 10,000 entries or its byte budget (`maxOpenAiResponsesSizeInBytes`) is exceeded |
+| Lifetime | Until `reset`, or until evicted as least recently used once the store holds 10,000 entries or its byte budget (`maxOpenAiResponsesSizeInBytes`) is exceeded. A chained turn more than 1,000 turns deep, or whose whole history exceeds the byte budget, is not stored |
 
 The id is a bearer token for that one body: it is returned to the client that made the request and appears in the event log, so anyone who can read either can read the stored body. That matches the body the client already received. A chained request (`previous_response_id`) uses the stored conversation for matching only and never returns it.
 
@@ -204,6 +204,19 @@ In every run the server stayed up and answered `PUT /mockserver/status` afterwar
 - (LOW) Two Cohere embedding types for a full batch of 96 at 1,536 dimensions (294,912 values) is over the limit; one type, or two at 1,024 dimensions, fits.
 - (LOW, resolved 2026-10-12) A zero or negative `dimensions` on the expectation was not validated. The expectation schema now requires at least 1, and an expectation that reaches a codec without schema validation fails the request with a `502`.
 
+## LLM CPU and memory bounds (2026-12-25)
+
+**Outcome:** Each LLM-mocking structure that client input can grow has a bound, and redaction costs CPU linear in its input. Clients choose prompt bodies, chained turns, judge prompts and isolation values, so none of them can pin a thread or grow memory without limit.
+
+| Structure | Rule | Where |
+|-----------|------|-------|
+| Outbound prompt redaction | Cost is linear in the input length, whatever its content. Each free-text pattern is tried only from the start of a run of the characters it matches and never backtracks. What is redacted is unchanged: the JWT and URL-userinfo patterns give the same output as their straightforward forms. Bodies are redacted whole, then truncated, so a cut can never leave part of a secret unmasked. | `LlmPromptRedactor` |
+| OpenAI Responses store | The byte budget charges the history each stored turn retains. A chained turn shares its parent's messages and is charged only for the rest while the parent is stored. When the parent is evicted or replaced, the turn is re-charged for what it shared. A chained turn is answered but not stored when it would be more than 1,000 turns deep (`MAX_CHAIN_DEPTH`) or when its whole retained history exceeds a non-zero budget, so no chain holds more than the budget. A turn not kept is logged at `INFO`, and a request naming a turn that is not stored at `DEBUG`. | `OpenAiResponsesStore` |
+| Runtime LLM completion cache (semantic judge, drift, stub generation) | At most 10,000 entries and 16 MiB of estimated characters, least recently used evicted first. The bound counts each key, which holds the whole normalised prompt, as well as the completion. An entry larger than the byte bound is not cached. | `LlmCompletionService` |
+| Session isolation (`isolateBy`) | On each node, one scenario keeps state for at most 10,000 isolation values, and the keys of all scenarios' isolated states share a bound of 16 Mi characters, least recently used removed first. A removed session starts again from `Started`. | `ScenarioManager` |
+
+Evidence: `LlmPromptRedactorBoundsTest`, which checks the redaction time of large bodies and checks the output against the reference rules over a corpus of realistic prompts and generated text; `OpenAiResponsesStoreByteBudgetTest` (re-charge after eviction, the chain-depth cap); `LlmCompletionServiceTest` (`cacheIsBoundedByTheBytesOfTheCompletionsItHolds`, `cacheIsBoundedByTheBytesOfThePromptsItIsKeyedBy`); `ScenarioManagerIsolationBoundTest`.
+
 ## Outbound prompt redaction — `generateExpectation` and drift (2026-09-28)
 
 **Outcome:** Prompts built for an external LLM backend are redacted before they leave the process. This closes a gap where `PUT /mockserver/generateExpectation`, with an LLM backend configured, sent the unmatched request's `Authorization`, `Cookie` and API-key headers, up to 2,000 characters of body, and the paths of up to 10 existing expectations to a third-party service unredacted.
@@ -225,7 +238,7 @@ Redaction here is **always on** and **independent of `redactSecretsInLog`** — 
 | Non-JSON body | `key=value` credential pairs (same field set) masked in form / plain-text bodies. A field matches when it is not preceded by an ASCII letter or digit (so `my_password=` / `x-api_key=` match) and is a whole word (so `tokenizer=on` is not treated as `token`). |
 | Unparseable JSON | A body that declares or looks like JSON but cannot be parsed is **dropped** (`[body omitted: could not be parsed for redaction]`) — fail closed. |
 | Binary body | Omitted from the prompt. |
-| Body length | Redacted body then truncated to 2,000 characters. |
+| Body length | Redacted body then truncated to 2,000 characters. Redaction runs on the whole body, at a cost linear in its length (see [LLM CPU and memory bounds](#llm-cpu-and-memory-bounds-2026-12-25)). |
 
 Implemented in `org.mockserver.llm.LlmPromptRedactor`, applied by `StubGenerationPromptBuilder` (constructed with the configured data-plane API-key header name in `HttpState.handleGenerateExpectation`) and by `SemanticDriftExtension.buildPrompt` (constructed with the same header name in `DriftWiring.semanticExtension` (`org.mockserver.lifecycle`); drift analysis sends response bodies and drift record values; a header drift record's value is the response header's value, so its field name is checked against the sensitive header set). Header and query masking reuse `FixtureRedactor`; JSON-tree field masking, stringified-JSON descent, JWT, URL-userinfo and non-JSON `key=value` masking are done in `LlmPromptRedactor` because a prompt is free text rather than a structured expectation.
 

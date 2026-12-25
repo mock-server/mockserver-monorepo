@@ -3,8 +3,10 @@ package org.mockserver.state;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -163,5 +165,31 @@ public class InMemoryKeyValueStoreTest {
         store.put("b", "1");
         store.clear();
         assertThat(clearedCount.get(), is(1));
+    }
+
+    @Test
+    public void shouldKeepAPutThatRacesAVersionCheckedRemove() throws Exception {
+        store.put("key", "first");
+        Field mapField = InMemoryKeyValueStore.class.getDeclaredField("map");
+        mapField.setAccessible(true);
+        ConcurrentHashMap<?, ?> map = (ConcurrentHashMap<?, ?>) mapField.get(store);
+        Object entry = map.get("key");
+        Thread writer = new Thread(() -> store.put("key", "second"));
+
+        // what compareAndRemove does under the entry lock: check the version, then detach the entry
+        synchronized (entry) {
+            assertThat(store.get("key").get().getVersion(), is(1L));
+            writer.start();
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (writer.getState() != Thread.State.BLOCKED && writer.getState() != Thread.State.TERMINATED
+                && System.currentTimeMillis() < deadline) {
+                Thread.onSpinWait();
+            }
+            map.remove("key", entry);
+        }
+        writer.join(10_000);
+
+        assertThat(writer.isAlive(), is(false));
+        assertThat(store.get("key").map(Versioned::getValue), is(Optional.of("second")));
     }
 }

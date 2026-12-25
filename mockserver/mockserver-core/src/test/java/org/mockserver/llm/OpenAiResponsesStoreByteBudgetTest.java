@@ -4,10 +4,15 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 
@@ -159,5 +164,110 @@ public class OpenAiResponsesStoreByteBudgetTest {
 
         long chargedForSecond = store.getTotalBytes() - afterFirst;
         assertThat(chargedForSecond, lessThanOrEqualTo(2_000L));
+    }
+
+    /** Records one chained turn as the codec's decode would build it, adding a user message of {@code text}. */
+    private static void chainTurn(OpenAiResponsesStore store, String previousId, String id, String text) {
+        String requestBody = previousId == null
+            ? "{\"input\":\"turn\"}"
+            : "{\"input\":\"turn\",\"previous_response_id\":\"" + previousId + "\"}";
+        List<ParsedMessage> conversation = new ArrayList<>(store.priorMessagesFor(requestBody));
+        conversation.add(new ParsedMessage(ParsedMessage.Role.USER, text, null, null));
+        store.recordIfStored(requestBody, ParsedConversation.of(conversation), null, "{\"id\":\"" + id + "\"}");
+    }
+
+    /** The characters the stored responses actually retain: each distinct message object once, plus each body. */
+    private static long retainedCharacters(OpenAiResponsesStore store, List<String> ids) {
+        Set<ParsedMessage> distinct = Collections.newSetFromMap(new IdentityHashMap<>());
+        long characters = 0;
+        for (String id : ids) {
+            Optional<OpenAiResponsesStore.StoredResponse> stored = store.get(id);
+            if (stored.isPresent()) {
+                characters += stored.get().getResponseBodyJson().length();
+                distinct.addAll(stored.get().getConversation().getMessages());
+            }
+        }
+        for (ParsedMessage message : distinct) {
+            characters += message.getTextContent() != null ? message.getTextContent().length() : 0;
+        }
+        return characters;
+    }
+
+    @Test
+    public void budgetChargesTheHistoryAChainedTurnRetainsOnceItsParentIsEvicted() {
+        OpenAiResponsesStore store = new OpenAiResponsesStore(10_000);
+        store.setMaxSizeInBytes(60_000);
+        List<String> ids = new ArrayList<>();
+        String previousId = null;
+        for (int turn = 0; turn < 30; turn++) {
+            String id = "resp_" + turn;
+            chainTurn(store, previousId, id, repeat((char) ('a' + turn % 26), 10_000));
+            ids.add(id);
+            previousId = id;
+        }
+
+        assertThat(store.getTotalBytes(), greaterThanOrEqualTo(retainedCharacters(store, ids)));
+        assertThat(store.getTotalBytes(), lessThanOrEqualTo(store.getMaxSizeInBytes()));
+    }
+
+    @Test
+    public void evictingAMiddleTurnChargesItsChildForWhatItNoLongerShares() {
+        OpenAiResponsesStore store = new OpenAiResponsesStore(3);
+        chainTurn(store, null, "resp_a", repeat('a', 5_000));
+        chainTurn(store, "resp_a", "resp_b", repeat('b', 5_000));
+        chainTurn(store, "resp_b", "resp_c", repeat('c', 5_000));
+        OpenAiResponsesStore.StoredResponse first = store.get("resp_a").get();
+        OpenAiResponsesStore.StoredResponse last = store.get("resp_c").get();
+
+        store.put(response("resp_x", "{\"id\":\"resp_x\"}"));
+
+        assertThat(store.get("resp_b").isPresent(), is(false));
+        assertThat(store.getTotalBytes(), is(OpenAiResponsesStore.estimatedSize(first, null)
+            + OpenAiResponsesStore.estimatedSize(last, first)
+            + OpenAiResponsesStore.estimatedSize(response("resp_x", "{\"id\":\"resp_x\"}"), null)));
+        assertThat(store.getTotalBytes(), greaterThanOrEqualTo(retainedCharacters(store, List.of("resp_a", "resp_c", "resp_x"))));
+    }
+
+    @Test
+    public void aChainRetainsNoMoreThanTheByteBudgetHoweverLongItRuns() {
+        OpenAiResponsesStore store = new OpenAiResponsesStore(10_000);
+        store.setMaxSizeInBytes(50_000);
+        List<String> ids = new ArrayList<>();
+        String previousId = null;
+        for (int turn = 0; turn < 200; turn++) {
+            String id = "resp_" + turn;
+            chainTurn(store, previousId, id, repeat('m', 2_000));
+            ids.add(id);
+            previousId = id;
+
+            assertThat(store.getTotalBytes(), lessThanOrEqualTo(store.getMaxSizeInBytes()));
+        }
+        assertThat(retainedCharacters(store, ids), lessThanOrEqualTo(store.getMaxSizeInBytes()));
+    }
+
+    @Test
+    public void aChainedTurnWhoseHistoryExceedsTheBudgetIsAnsweredButNotStored() {
+        OpenAiResponsesStore store = new OpenAiResponsesStore(10_000);
+        store.setMaxSizeInBytes(30_000);
+        chainTurn(store, null, "resp_1", repeat('a', 20_000));
+
+        chainTurn(store, "resp_1", "resp_2", repeat('b', 20_000));
+
+        assertThat(store.get("resp_1").isPresent(), is(true));
+        assertThat(store.get("resp_2").isPresent(), is(false));
+    }
+
+    @Test
+    public void aChainIsStoredOnlyUpToTheMaximumDepth() {
+        OpenAiResponsesStore store = new OpenAiResponsesStore(10_000);
+        String previousId = null;
+        for (int turn = 0; turn <= OpenAiResponsesStore.MAX_CHAIN_DEPTH + 1; turn++) {
+            chainTurn(store, previousId, "resp_" + turn, "t");
+            previousId = "resp_" + turn;
+        }
+
+        assertThat(store.get("resp_" + OpenAiResponsesStore.MAX_CHAIN_DEPTH).isPresent(), is(true));
+        assertThat(store.get("resp_" + (OpenAiResponsesStore.MAX_CHAIN_DEPTH + 1)).isPresent(), is(false));
+        assertThat(store.size(), is(OpenAiResponsesStore.MAX_CHAIN_DEPTH + 1));
     }
 }

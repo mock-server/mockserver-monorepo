@@ -1466,15 +1466,25 @@ An expectation id must stay resolvable after the expectation is gone: verifying 
 | What drives its size | The body echoes the request's `tools`, `instructions` and `metadata`, so an entry is at least as large as the tool definitions the client sent with that turn; large tool outputs in the input add to it |
 | Count bound | 10,000 (`OpenAiResponsesStore.MAX_RESPONSES`), not configurable |
 | Byte bound | `maxOpenAiResponsesSizeInBytes`: default a twentieth of the heap ceiling budget (the share the event log keeps at `WARN`), `0` when the heap ceiling is undefined or when set to `0` (count bound only). Resized by `PUT /mockserver/configuration`; a lower value evicts at once |
-| Weigher | `OpenAiResponsesStore.estimatedSize`: 256 bytes per entry plus the body's characters, 8 bytes per conversation message, and for each message the entry adds (not ones shared with the turn it chains from) 128 bytes plus its text, tool-call and tool-result characters |
-| Oversized entry | The most recently stored response is kept even when it alone exceeds the budget, so the turn a client chains from next is never the one evicted |
+| Weigher | `OpenAiResponsesStore.estimatedSize`: 256 bytes per entry plus the body's characters, 8 bytes per conversation message, and for each message not shared with the stored turn it chains from, 128 bytes plus its text, tool-call and tool-result characters |
+| Chain depth | At most 1,000 chained turns (`OpenAiResponsesStore.MAX_CHAIN_DEPTH`); a deeper turn is answered but not stored. A turn not kept is logged at `INFO`; a request whose `previous_response_id` names no stored turn is logged at `DEBUG` and answered as a new conversation |
+| Oversized entry | A chained turn whose whole retained history exceeds a non-zero budget is answered but not stored. Otherwise the most recently stored response is kept even when it alone exceeds the budget, so the turn a client chains from next is never the one evicted; only an unchained turn, bounded by its request body, or a turn stored before the budget was lowered, can be that large |
 | Not stored | A turn whose request sets `store:false` |
 | Cleared by | `reset` |
 | Scope | One store per JVM; each `HttpState` applies its server's budget when it starts and on a configuration update, so with several servers in one JVM the last one applied wins |
 
-A chained turn's decoded conversation reuses the prior turn's message objects, so the weigher charges each message once, to the turn that added it. Once that turn is evicted, a later turn that still references its messages keeps them reachable without being charged for them: the budget can under-count by at most the conversation history of the chains still stored. The body, which carries the echoed tool definitions and usually dominates, is always charged in full.
+A chained turn's decoded conversation reuses the prior turn's message objects, so the weigher charges each message once, to the turn that added it. The store charges retained history: when a turn is evicted or replaced, each turn chained from it is re-charged against the evicted turn's own parent if that is still stored, or in full if not, so every message a stored turn keeps reachable is charged to some stored turn. A turn whose parent has already gone by the time it is stored is charged in full, and its depth is taken as its number of assistant messages, which is at least the number of turns it chains. Re-charging can cascade: once a chain's oldest turns go, the next oldest carries their history and is the next candidate for eviction, so under budget pressure a long chain shrinks to its most recent turn. A chained turn is stored only while its whole retained history fits the budget, so no chain holds more than the budget; with a budget of `0` the chain-depth cap is the bound.
 
 Before the byte bound, an agent that sends, say, 50 KB of tool definitions on every turn retained about 50 KB per stored turn, about 500 MB if the store filled to its count cap. With the default budget at `-Xmx1g` (about 50 MB) such an agent keeps roughly its last 1,000 turns.
+
+## Other Fixed LLM Bounds
+
+These bounds do not scale with the heap and are not configurable. Each evicts least recently used first.
+
+| Structure | Bound | Details |
+|-----------|-------|---------|
+| Scenario isolation-key tracker (`ScenarioManager`) | 16 Mi characters of isolated-state keys shared by every scenario (each key charged its length plus 64), and 10,000 isolated sessions per scenario, per node | An evicted session's state is removed and starts again from `Started`; state without an isolation value is not counted. Eviction runs to the bounds; one use retries at most 8 earlier failed removals, so while removals fail the store can exceed the bound until they succeed again. See [llm-mocking.md → Session Isolation](llm-mocking.md#session-isolation) |
+| LLM completion cache (`LlmCompletionService`) | 16 MiB of estimated key and completion characters, and 10,000 entries | An entry larger than the byte bound is not cached. See [llm-mocking.md → Semantic prompt matching](llm-mocking.md#semantic-prompt-matching-opt-in-exploratory) |
 
 ## How the Estimates Were Chosen
 

@@ -8,12 +8,13 @@ import org.mockserver.model.Completion;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.NormalizationOptions;
+import org.mockserver.model.ToolUse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -39,24 +40,29 @@ public class LlmCompletionService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LlmCompletionService.class);
 
-    // Bound the within-run reproducibility cache so a long-lived instance with
-    // many distinct prompts cannot grow without limit. An access-ordered
-    // LinkedHashMap with a removeEldestEntry cap gives bounded LRU eviction of a
-    // single oldest entry (reproducibility is best-effort), wrapped in a
-    // synchronized map so concurrent get/put are atomic — the previous
-    // size()-then-clear() was a non-atomic check-then-act that could drop entries
-    // under concurrency.
-    private static final int MAX_CACHE_ENTRIES = 10_000;
+    // The within-run reproducibility cache is bounded by count and by the estimated
+    // bytes its keys (which hold the whole normalised prompt) and completions take,
+    // least recently used evicted first (reproducibility is best-effort); an entry
+    // larger than the byte bound is not cached.
+    static final int MAX_CACHE_ENTRIES = 10_000;
+    static final long MAX_CACHE_BYTES = 16L * 1024 * 1024;
+    static final long CACHE_ENTRY_OVERHEAD_BYTES = 256;
 
     private final LlmTransport transport;
     private final LlmClientRegistry registry;
-    private final Map<String, Completion> cache = Collections.synchronizedMap(
-        new LinkedHashMap<String, Completion>(16, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Completion> eldest) {
-                return size() > MAX_CACHE_ENTRIES;
-            }
-        });
+    private final Object cacheLock = new Object();
+    private final LinkedHashMap<String, CachedCompletion> cache = new LinkedHashMap<>(16, 0.75f, true);
+    private long cacheBytes;
+
+    private static final class CachedCompletion {
+        private final Completion completion;
+        private final long weight;
+
+        private CachedCompletion(Completion completion, long weight) {
+            this.completion = completion;
+            this.weight = weight;
+        }
+    }
 
     /**
      * The live server {@link org.mockserver.configuration.Configuration}, or {@code null}. Preferred
@@ -100,7 +106,7 @@ public class LlmCompletionService {
         LlmClient client = clientOpt.get();
 
         String cacheKey = cacheKey(backend, prompt);
-        Completion cached = cache.get(cacheKey);
+        Completion cached = cachedCompletion(cacheKey);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -133,13 +139,69 @@ public class LlmCompletionService {
         }
     }
 
-    private void cacheCompletion(String cacheKey, Completion completion) {
-        // Bounded LRU eviction is handled atomically by the synchronized
-        // access-ordered LinkedHashMap (removeEldestEntry above).
-        cache.put(cacheKey, completion);
+    private Completion cachedCompletion(String cacheKey) {
+        synchronized (cacheLock) {
+            CachedCompletion cached = cache.get(cacheKey);
+            return cached != null ? cached.completion : null;
+        }
     }
 
-    private String cacheKey(LlmBackend backend, ParsedConversation prompt) {
+    private void cacheCompletion(String cacheKey, Completion completion) {
+        long weight = CACHE_ENTRY_OVERHEAD_BYTES + cacheKey.length() + weight(completion);
+        if (weight > MAX_CACHE_BYTES) {
+            return;
+        }
+        synchronized (cacheLock) {
+            CachedCompletion replaced = cache.put(cacheKey, new CachedCompletion(completion, weight));
+            if (replaced != null) {
+                cacheBytes -= replaced.weight;
+            }
+            cacheBytes += weight;
+            Iterator<CachedCompletion> leastRecentlyUsed = cache.values().iterator();
+            while (cache.size() > MAX_CACHE_ENTRIES || cacheBytes > MAX_CACHE_BYTES) {
+                cacheBytes -= leastRecentlyUsed.next().weight;
+                leastRecentlyUsed.remove();
+            }
+        }
+    }
+
+    /** The estimated bytes held by the completion cache, as charged against {@link #MAX_CACHE_BYTES}. */
+    long cachedBytes() {
+        synchronized (cacheLock) {
+            return cacheBytes;
+        }
+    }
+
+    int cachedCompletions() {
+        synchronized (cacheLock) {
+            return cache.size();
+        }
+    }
+
+    private static long weight(Completion completion) {
+        if (completion == null) {
+            return 0;
+        }
+        long weight = length(completion.getText()) + length(completion.getStopReason()) + length(completion.getModel())
+            + length(completion.getReasoningText()) + length(completion.getReasoningSignature())
+            + length(completion.getOutputSchema()) + length(completion.getToolChoice());
+        List<ToolUse> toolCalls = completion.getToolCalls();
+        if (toolCalls != null) {
+            for (ToolUse toolCall : toolCalls) {
+                weight += CACHE_ENTRY_OVERHEAD_BYTES;
+                if (toolCall != null) {
+                    weight += length(toolCall.getId()) + length(toolCall.getName()) + length(toolCall.getArguments());
+                }
+            }
+        }
+        return weight;
+    }
+
+    private static long length(String value) {
+        return value != null ? value.length() : 0;
+    }
+
+    private static String cacheKey(LlmBackend backend, ParsedConversation prompt) {
         StringBuilder conversation = new StringBuilder();
         for (ParsedMessage message : prompt.getMessages()) {
             conversation.append(message.getRole()).append(':')

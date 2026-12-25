@@ -67,11 +67,19 @@ public class LlmPromptRedactor {
     // A JWT is three base64url segments separated by dots. Anchoring on the "eyJ"
     // header prefix (base64url of the opening {" of a JSON header) matches real
     // tokens while avoiding false positives on ordinary dotted strings such as
-    // version numbers or hostnames.
-    private static final Pattern JWT = Pattern.compile("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*");
+    // version numbers or hostnames. A match is tried only from the start of a run of
+    // base64url characters and nothing backtracks, so the cost is linear in the input;
+    // group 1 keeps any characters of the run before the token (see JWT_REPLACEMENT).
+    private static final Pattern JWT = Pattern.compile(
+        "(?<![A-Za-z0-9_-])(?>([A-Za-z0-9_-]*?)eyJ)[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]*+");
+    private static final String JWT_REPLACEMENT = "$1" + Matcher.quoteReplacement(FixtureRedactor.REDACTED_PLACEHOLDER);
 
-    // scheme://user:pass@host (or scheme://user@host) — mask the whole userinfo.
-    private static final Pattern URL_USERINFO = Pattern.compile("(?i)([a-z][a-z0-9+.-]*://)([^/?#\\s@]+)@");
+    // scheme://user:pass@host (or scheme://user@host) — mask the whole userinfo. The
+    // scheme starts at the first letter of its run of scheme characters; as with JWT,
+    // a match is tried only from the start of the run and nothing backtracks.
+    private static final Pattern URL_USERINFO = Pattern.compile(
+        "(?i)(?<![a-z0-9+.-])([0-9+.-]*+[a-z][a-z0-9+.-]*+://)[^/?#\\s@]++@");
+    private static final String URL_USERINFO_REPLACEMENT = "$1" + Matcher.quoteReplacement(FixtureRedactor.REDACTED_PLACEHOLDER) + "@";
 
     private static final String DRIFT_HEADER_FIELD_PREFIX = "header.";
 
@@ -229,7 +237,7 @@ public class LlmPromptRedactor {
         if (value == null || value.isEmpty()) {
             return value;
         }
-        return URL_USERINFO.matcher(value).replaceAll("$1" + Matcher.quoteReplacement(FixtureRedactor.REDACTED_PLACEHOLDER) + "@");
+        return URL_USERINFO.matcher(value).replaceAll(URL_USERINFO_REPLACEMENT);
     }
 
     /**
@@ -399,8 +407,8 @@ public class LlmPromptRedactor {
         return keyValueCredential.matcher(value).replaceAll("$1" + Matcher.quoteReplacement(FixtureRedactor.REDACTED_PLACEHOLDER));
     }
 
-    private String maskJwts(String value) {
-        return JWT.matcher(value).replaceAll(Matcher.quoteReplacement(FixtureRedactor.REDACTED_PLACEHOLDER));
+    static String maskJwts(String value) {
+        return JWT.matcher(value).replaceAll(JWT_REPLACEMENT);
     }
 
     private String finishText(String value) {

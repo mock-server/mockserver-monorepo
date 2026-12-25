@@ -8,6 +8,7 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.Provider;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -82,6 +83,60 @@ public class LlmCompletionServiceTest {
         service.complete(ollama(), prompt());
         service.complete(ollama(), prompt());
         assertThat(calls.get(), is(1));
+    }
+
+    private static ParsedConversation prompt(String text) {
+        return ParsedConversation.of(Collections.singletonList(
+            new ParsedMessage(ParsedMessage.Role.USER, text, null, null)));
+    }
+
+    private static String repeat(char c, int times) {
+        char[] chars = new char[times];
+        Arrays.fill(chars, c);
+        return new String(chars);
+    }
+
+    @Test
+    public void cacheIsBoundedByTheBytesOfTheCompletionsItHolds() {
+        AtomicInteger calls = new AtomicInteger();
+        String largeAnswer = repeat('a', 1024 * 1024);
+        LlmTransport transport = (request, timeout) -> {
+            calls.incrementAndGet();
+            return response().withStatusCode(200).withBody("{\"message\":{\"content\":\"" + largeAnswer + "\"}}");
+        };
+        LlmCompletionService service = new LlmCompletionService(transport);
+        int prompts = (int) (2 * LlmCompletionService.MAX_CACHE_BYTES / largeAnswer.length());
+
+        for (int i = 0; i < prompts; i++) {
+            service.complete(ollama(), prompt("question " + i));
+        }
+        assertThat(service.cachedBytes() <= LlmCompletionService.MAX_CACHE_BYTES, is(true));
+
+        service.complete(ollama(), prompt("question 0"));
+        assertThat(calls.get(), is(prompts + 1));
+        service.complete(ollama(), prompt("question " + (prompts - 1)));
+        assertThat(calls.get(), is(prompts + 1));
+    }
+
+    @Test
+    public void cacheIsBoundedByTheBytesOfThePromptsItIsKeyedBy() {
+        AtomicInteger calls = new AtomicInteger();
+        LlmTransport transport = (request, timeout) -> {
+            calls.incrementAndGet();
+            return response().withStatusCode(200).withBody("{\"message\":{\"content\":\"yes\"}}");
+        };
+        LlmCompletionService service = new LlmCompletionService(transport);
+        int promptLength = 512 * 1024;
+        int prompts = (int) (2 * LlmCompletionService.MAX_CACHE_BYTES / promptLength);
+
+        for (int i = 0; i < prompts; i++) {
+            service.complete(ollama(), prompt(i + repeat('p', promptLength)));
+        }
+        assertThat(service.cachedBytes() <= LlmCompletionService.MAX_CACHE_BYTES, is(true));
+        assertThat(service.cachedCompletions() < prompts, is(true));
+
+        service.complete(ollama(), prompt(0 + repeat('p', promptLength)));
+        assertThat(calls.get(), is(prompts + 1));
     }
 
     @Test

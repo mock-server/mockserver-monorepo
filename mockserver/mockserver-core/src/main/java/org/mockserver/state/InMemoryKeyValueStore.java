@@ -31,24 +31,28 @@ public class InMemoryKeyValueStore<V> implements KeyValueStore<V> {
 
     @Override
     public long put(String key, V value) {
-        VersionedEntry<V> existing = map.get(key);
-        if (existing != null) {
-            existing.value = value;
-            long ver = existing.version.incrementAndGet();
+        while (true) {
+            VersionedEntry<V> existing = map.get(key);
+            if (existing == null) {
+                if (map.putIfAbsent(key, new VersionedEntry<>(value)) == null) {
+                    fireChanged(key);
+                    return 1L;
+                }
+                continue;
+            }
+            long ver;
+            // Under the entry lock, as compareAndSet and compareAndRemove are, so a concurrent
+            // compareAndRemove can not detach the entry this update lands in; retry if it already has.
+            synchronized (existing) {
+                if (map.get(key) != existing) {
+                    continue;
+                }
+                existing.value = value;
+                ver = existing.version.incrementAndGet();
+            }
             fireChanged(key);
             return ver;
         }
-        VersionedEntry<V> newEntry = new VersionedEntry<>(value);
-        VersionedEntry<V> prev = map.putIfAbsent(key, newEntry);
-        if (prev != null) {
-            // lost the race — update existing
-            prev.value = value;
-            long ver = prev.version.incrementAndGet();
-            fireChanged(key);
-            return ver;
-        }
-        fireChanged(key);
-        return 1L;
     }
 
     @Override

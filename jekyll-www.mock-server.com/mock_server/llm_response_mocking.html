@@ -1337,7 +1337,11 @@ conversation()
 
 <p>
     Each unique isolation key value creates an independent conversation state machine, so multiple agents
-    can run conversations in parallel without interfering with each other.
+    can run conversations in parallel without interfering with each other. Each conversation keeps state for at
+    most 10,000 isolation key values, and all conversations together keep about 16 million characters of them
+    (so fewer sessions when the values are very long); past either limit, the least recently used session's state
+    is discarded and that session starts again from its first turn. Because the character limit is shared, very long
+    isolation values in one conversation can cause idle sessions of another conversation to be discarded.
 </p>
 
 <a id="realtime_voice" class="anchor" href="#realtime_voice">&nbsp;</a>
