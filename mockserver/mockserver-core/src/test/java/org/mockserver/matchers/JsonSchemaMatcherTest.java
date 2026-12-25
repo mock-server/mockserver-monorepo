@@ -1,10 +1,19 @@
 package org.mockserver.matchers;
 
 import org.junit.Test;
+import org.mockserver.codec.ExpandedParameterDecoder;
+import org.mockserver.codec.JsonSchemaBodyDecoder;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
+import org.mockserver.model.HttpRequest;
+import org.mockserver.model.ParameterStyle;
+
+import java.util.Collections;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockserver.configuration.Configuration.configuration;
 import static org.junit.Assert.assertEquals;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.model.HttpRequest.request;
@@ -181,5 +190,29 @@ public class JsonSchemaMatcherTest {
     public void showHaveCorrectEqualsBehaviour() {
         MockServerLogger mockServerLogger = new MockServerLogger();
         assertEquals(new JsonSchemaMatcher(mockServerLogger, JSON_SCHEMA), new JsonSchemaMatcher(mockServerLogger, JSON_SCHEMA));
+    }
+
+    private static String convertFormBodyWithDelimitedValues(int count) {
+        StringBuilder body = new StringBuilder("ids=0");
+        for (int i = 1; i < count; i++) {
+            body.append(',').append(i);
+        }
+        HttpRequest formRequest = request()
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withBody(body.toString());
+        JsonSchemaMatcher matcher = new JsonSchemaMatcher(new MockServerLogger(), "{\"type\": \"object\"}")
+            .withParameterStyle(Collections.singletonMap("ids", ParameterStyle.FORM));
+        return new JsonSchemaBodyDecoder(configuration(), new MockServerLogger(), new Expectation(formRequest), formRequest)
+            .convertToJson(formRequest, matcher);
+    }
+
+    @Test
+    public void shouldNotConvertAFormBodyWhoseDelimitedValuesSplitIntoMoreThanTheFormParameterLimit() {
+        assertThat(convertFormBodyWithDelimitedValues(ExpandedParameterDecoder.MAX_FORM_PARAMETERS + 1).startsWith("ids=0,1,"), is(true));
+    }
+
+    @Test
+    public void shouldConvertAFormBodyWhoseDelimitedValuesSplitIntoAsManyAsTheFormParameterLimit() {
+        assertThat(convertFormBodyWithDelimitedValues(ExpandedParameterDecoder.MAX_FORM_PARAMETERS), containsString("\"ids\""));
     }
 }

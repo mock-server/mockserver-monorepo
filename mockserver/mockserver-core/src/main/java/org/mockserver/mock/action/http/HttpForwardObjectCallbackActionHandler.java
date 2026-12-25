@@ -4,6 +4,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.httpclient.NettyHttpClient;
 import org.mockserver.closurecallback.websocketregistry.LocalCallbackRegistry;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
+import org.mockserver.closurecallback.websocketregistry.WebSocketResponseCallback;
 import org.mockserver.closurecallback.websocketregistry.WebSocketRequestCallback;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.mock.HttpState;
@@ -17,6 +18,7 @@ import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.uuid.UUIDService;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.apache.commons.lang3.BooleanUtils.isTrue;
 import static org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.WEB_SOCKET_CORRELATION_ID_HEADER_NAME;
@@ -129,9 +131,15 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
 
     private void handleViaWebSocket(HttpActionHandler actionHandler, HttpObjectCallback httpObjectCallback, HttpRequest request, ResponseWriter responseWriter, boolean synchronous, Runnable expectationPostProcessor, String clientId) {
         final String webSocketCorrelationId = UUIDService.getUUID();
-        webSocketClientRegistry.registerForwardCallbackHandler(webSocketCorrelationId, new WebSocketRequestCallback() {
+        webSocketClientRegistry.registerForwardCallbackHandler(clientId, webSocketCorrelationId, new WebSocketRequestCallback() {
+            // a reply and the client going can race: whichever comes first answers the request
+            private final AtomicBoolean answered = new AtomicBoolean();
+
             @Override
             public void handle(final HttpRequest callbackRequest) {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
                 if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
                     mockServerLogger.logEvent(
                         new LogEntry()
@@ -166,6 +174,9 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
 
             @Override
             public void handleError(HttpResponse httpResponse) {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
                 if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(DEBUG)) {
                     mockServerLogger.logEvent(
                         new LogEntry()
@@ -176,6 +187,16 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                 }
                 webSocketClientRegistry.unregisterForwardCallbackHandler(webSocketCorrelationId);
                 actionHandler.writeResponseActionResponse(httpResponse, responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
+            }
+
+            @Override
+            public void clientGone() {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
+                logClientGone(request, clientId);
+                actionHandler.markGenerated(responseWriter);
+                actionHandler.writeForwardActionResponse(badGatewayFuture(request), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
             }
         });
         if (!webSocketClientRegistry.sendClientMessage(clientId, request.clone().withHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME, webSocketCorrelationId), null)) {
@@ -209,24 +230,43 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
             if (httpResponse != null) {
                 // register callback for overridden response
                 CompletableFuture<HttpResponse> httpResponseCompletableFuture = new CompletableFuture<>();
-                webSocketClientRegistry.registerResponseCallbackHandler(webSocketCorrelationId, overriddenResponse -> {
-                    if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
-                        mockServerLogger.logEvent(
-                            new LogEntry()
-                                .setLogLevel(TRACE)
-                                .setHttpRequest(request)
-                                .setMessageFormat("received response over websocket{}for request and response{}from client " + clientId + " for correlationId " + webSocketCorrelationId)
-                                .setArguments(
-                                    overriddenResponse,
-                                    new HttpRequestAndHttpResponse()
-                                        .withHttpRequest(request)
-                                        .withHttpResponse(httpResponse)
-                                )
-                        );
+                webSocketClientRegistry.registerResponseCallbackHandler(clientId, webSocketCorrelationId, new WebSocketResponseCallback() {
+                    // a reply and the client going can race: whichever comes first answers the request
+                    private final AtomicBoolean answered = new AtomicBoolean();
+
+                    @Override
+                    public void handle(HttpResponse overriddenResponse) {
+                        if (!answered.compareAndSet(false, true)) {
+                            return;
+                        }
+                        if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
+                            mockServerLogger.logEvent(
+                                new LogEntry()
+                                    .setLogLevel(TRACE)
+                                    .setHttpRequest(request)
+                                    .setMessageFormat("received response over websocket{}for request and response{}from client " + clientId + " for correlationId " + webSocketCorrelationId)
+                                    .setArguments(
+                                        overriddenResponse,
+                                        new HttpRequestAndHttpResponse()
+                                            .withHttpRequest(request)
+                                            .withHttpResponse(httpResponse)
+                                    )
+                            );
+                        }
+                        webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
+                        httpResponseCompletableFuture.complete(overriddenResponse.removeHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME));
                     }
-                    webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
-                    httpResponseCompletableFuture.complete(overriddenResponse.removeHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME));
-                });
+
+                    @Override
+                    public void clientGone() {
+                        if (!answered.compareAndSet(false, true)) {
+                            return;
+                        }
+                        logClientGone(request, clientId);
+                        actionHandler.markGenerated(responseWriter);
+                        httpResponseCompletableFuture.complete(badGatewayResponse());
+                    }
+                }, httpResponseCompletableFuture);
                 // send websocket message to override response
                 if (!webSocketClientRegistry.sendClientMessage(clientId, request.clone().withHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME, webSocketCorrelationId), httpResponse)) {
                     if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
@@ -265,6 +305,18 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                 }
             }
         }, synchronous);
+    }
+
+    private void logClientGone(HttpRequest request, String clientId) {
+        if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(WARN)
+                    .setHttpRequest(request)
+                    .setMessageFormat("returning{}because client " + clientId + " closed its web socket connection before replying")
+                    .setArguments(badGatewayResponse())
+            );
+        }
     }
 
     /**

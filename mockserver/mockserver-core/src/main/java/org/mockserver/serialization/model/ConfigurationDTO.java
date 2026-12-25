@@ -301,6 +301,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Long maxGrpcConversionMemoryFactor;
     private Long maxGrpcConversionJsonFactor;
     private Integer maxResponseBodySize;
+    private Integer maxControlPlaneWebSocketMessageSize;
     private Integer maxLlmConversationBodySize;
     private Long maxOpenAiResponsesSizeInBytes;
     private Boolean driftDetectionEnabled;
@@ -729,6 +730,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.maxGrpcConversionMemoryFactor = configuration.maxGrpcConversionMemoryFactor();
             this.maxGrpcConversionJsonFactor = configuration.maxGrpcConversionJsonFactor();
             this.maxResponseBodySize = configuration.maxResponseBodySize();
+            this.maxControlPlaneWebSocketMessageSize = configuration.maxControlPlaneWebSocketMessageSize();
             this.maxLlmConversationBodySize = configuration.maxLlmConversationBodySize();
             this.maxOpenAiResponsesSizeInBytes = configuration.maxOpenAiResponsesSizeInBytes();
             this.driftDetectionEnabled = configuration.driftDetectionEnabled();
@@ -1279,6 +1281,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
         configuration.maxGrpcConversionMemoryFactor(maxGrpcConversionMemoryFactor);
         configuration.maxGrpcConversionJsonFactor(maxGrpcConversionJsonFactor);
         configuration.maxResponseBodySize(maxResponseBodySize);
+        configuration.maxControlPlaneWebSocketMessageSize(maxControlPlaneWebSocketMessageSize);
         configuration.maxLlmConversationBodySize(maxLlmConversationBodySize);
         configuration.maxOpenAiResponsesSizeInBytes(maxOpenAiResponsesSizeInBytes);
         configuration.driftDetectionEnabled(driftDetectionEnabled);
@@ -2288,6 +2291,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (maxResponseBodySize != null) {
             target.maxResponseBodySize(maxResponseBodySize);
+        }
+        if (maxControlPlaneWebSocketMessageSize != null) {
+            target.maxControlPlaneWebSocketMessageSize(maxControlPlaneWebSocketMessageSize);
         }
         if (maxLlmConversationBodySize != null) {
             target.maxLlmConversationBodySize(maxLlmConversationBodySize);
@@ -4967,6 +4973,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setMaxResponseBodySize(Integer maxResponseBodySize) {
         this.maxResponseBodySize = maxResponseBodySize;
+        return this;
+    }
+
+    public Integer getMaxControlPlaneWebSocketMessageSize() {
+        return maxControlPlaneWebSocketMessageSize;
+    }
+
+    public ConfigurationDTO setMaxControlPlaneWebSocketMessageSize(Integer maxControlPlaneWebSocketMessageSize) {
+        this.maxControlPlaneWebSocketMessageSize = maxControlPlaneWebSocketMessageSize;
         return this;
     }
 

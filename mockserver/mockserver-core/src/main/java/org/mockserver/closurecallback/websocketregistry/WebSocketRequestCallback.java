@@ -12,4 +12,11 @@ public interface WebSocketRequestCallback {
 
     void handleError(HttpResponse httpResponse);
 
+    /**
+     * Called instead of {@link #handle} when the client this callback waits on has gone and will never reply.
+     */
+    default void clientGone() {
+        handleError(HttpResponse.badGatewayResponse());
+    }
+
 }

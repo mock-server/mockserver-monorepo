@@ -24,12 +24,24 @@ public class ParameterStringMatcher extends BodyMatcher<String> {
     }
 
     public boolean matches(final MatchDifference context, String matched) {
+        return matches(context, matched, null);
+    }
+
+    /**
+     * Matches the body of {@code source}, which also logs the form parameter limit warning once per request.
+     */
+    boolean matchesBody(final MatchDifference context, BodySource source) {
+        return matches(context, source.getBodyAsString(), source);
+    }
+
+    private boolean matches(final MatchDifference context, String matched, BodySource source) {
         boolean result = false;
 
-        Parameters matchedParameters = formParameterParser.retrieveFormParameters(matched, matched != null && matched.contains("?"));
-        expandedParameterDecoder.splitParameters(matcherParameters, matchedParameters);
-        if (matcher.matches(context, matchedParameters)) {
-            result = true;
+        Parameters matchedParameters = formParameterParser.retrieveFormParameters(matched, matched != null && matched.contains("?"), source);
+        if (matchedParameters != null && expandedParameterDecoder.splitFormParameters(matcherParameters, matchedParameters, source)) {
+            if (matcher.matches(context, matchedParameters)) {
+                result = true;
+            }
         }
 
         return not != result;

@@ -122,7 +122,9 @@ public class HttpRequest extends RequestDefinition implements HttpMessage<HttpRe
      * request body and this target type, so it is safe to cache per request keyed on this value.
      */
     public enum ConvertedBodyType {
-        XML_TO_JSON
+        XML_TO_JSON,
+        // holds no body: its presence records that the form parameter limit warning was logged for this request
+        FORM_PARAMETER_LIMIT_WARNING
     }
 
     /**

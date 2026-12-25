@@ -200,6 +200,7 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_MAX_GRPC_CONVERSION_JSON_FACTOR = "mockserver.maxGrpcConversionJsonFactor";
     private static final AtomicReference<String> REPORTED_INVALID_MAX_GRPC_CONVERSION_JSON_FACTOR = new AtomicReference<>();
     private static final String MOCKSERVER_MAX_RESPONSE_BODY_SIZE = "mockserver.maxResponseBodySize";
+    private static final String MOCKSERVER_MAX_CONTROL_PLANE_WEB_SOCKET_MESSAGE_SIZE = "mockserver.maxControlPlaneWebSocketMessageSize";
     private static final String MOCKSERVER_MAX_LLM_CONVERSATION_BODY_SIZE = "mockserver.maxLlmConversationBodySize";
     private static final String MOCKSERVER_MAX_OPEN_AI_RESPONSES_SIZE_IN_BYTES = "mockserver.maxOpenAiResponsesSizeInBytes";
     private static final String MOCKSERVER_LLM_PROVIDER = "mockserver.llmProvider";
@@ -3913,6 +3914,26 @@ public class ConfigurationProperties {
      */
     public static void maxResponseBodySize(int size) {
         setProperty(MOCKSERVER_MAX_RESPONSE_BODY_SIZE, "" + size);
+    }
+
+    public static int maxControlPlaneWebSocketMessageSize() {
+        return Math.max(1, readIntegerProperty(MOCKSERVER_MAX_CONTROL_PLANE_WEB_SOCKET_MESSAGE_SIZE, "MOCKSERVER_MAX_CONTROL_PLANE_WEB_SOCKET_MESSAGE_SIZE", 16 * 1024 * 1024));
+    }
+
+    /**
+     * Maximum size (in bytes) of a frame, and of a message sent in fragments, that a client may send to
+     * MockServer's callback WebSocket (object callbacks and breakpoints); the dashboard WebSocket uses the smaller
+     * of this and 1 MiB. A larger one closes the WebSocket with 1009 and logs a warning.
+     * <p>
+     * The default is 16,777,216 bytes (16 MiB), enough for a callback reply carrying a body as large as the
+     * default maxRequestBodySize. Receiving a message needs up to about 2.25 times its size in direct memory, per connection, so
+     * the default stays within the smallest direct-memory limit MockServer sets (64 MiB). The smallest limit is
+     * 1 byte: zero or a negative value is read as 1, never as "no limit".
+     *
+     * @param size maximum control-plane WebSocket message size in bytes
+     */
+    public static void maxControlPlaneWebSocketMessageSize(int size) {
+        setProperty(MOCKSERVER_MAX_CONTROL_PLANE_WEB_SOCKET_MESSAGE_SIZE, "" + size);
     }
 
     public static int maxLlmConversationBodySize() {

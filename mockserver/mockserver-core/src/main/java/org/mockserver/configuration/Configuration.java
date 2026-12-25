@@ -217,6 +217,7 @@ public class Configuration {
     private volatile ResolvedDefault<Long> resolvedMaxGrpcConversionMemoryFactor;
     private volatile ResolvedDefault<Long> resolvedMaxGrpcConversionJsonFactor;
     private volatile Integer maxResponseBodySize;
+    private volatile Integer maxControlPlaneWebSocketMessageSize;
     private volatile Integer maxLlmConversationBodySize;
     private volatile Long maxOpenAiResponsesSizeInBytes;
     private volatile Boolean driftDetectionEnabled;
@@ -3145,6 +3146,28 @@ public class Configuration {
      */
     public Configuration maxGrpcConversionJsonFactor(Long maxGrpcConversionJsonFactor) {
         this.maxGrpcConversionJsonFactor = requireOneOrMore("maxGrpcConversionJsonFactor", maxGrpcConversionJsonFactor);
+        return this;
+    }
+
+    public Integer maxControlPlaneWebSocketMessageSize() {
+        if (maxControlPlaneWebSocketMessageSize == null) {
+            return ConfigurationProperties.maxControlPlaneWebSocketMessageSize();
+        }
+        return Math.max(1, maxControlPlaneWebSocketMessageSize);
+    }
+
+    /**
+     * Maximum size (in bytes) of a frame, and of a message sent in fragments, that a client may send to the
+     * callback WebSocket; the dashboard WebSocket uses the smaller of this and 1 MiB. A larger one closes the
+     * WebSocket with 1009.
+     * <p>
+     * The default is 16,777,216 bytes (16 MiB). The smallest limit is 1 byte: zero or a negative value is read
+     * as 1, never as "no limit".
+     *
+     * @param maxControlPlaneWebSocketMessageSize maximum control-plane WebSocket message size in bytes
+     */
+    public Configuration maxControlPlaneWebSocketMessageSize(Integer maxControlPlaneWebSocketMessageSize) {
+        this.maxControlPlaneWebSocketMessageSize = maxControlPlaneWebSocketMessageSize;
         return this;
     }
 

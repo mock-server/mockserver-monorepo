@@ -141,7 +141,7 @@ public class CallbackWebSocketServerHandler extends ChannelInboundHandlerAdapter
             (isSslEnabledUpstream(ctx.channel()) ? "wss" : "ws") + "://" + httpRequest.headers().get(HOST) + UPGRADE_CHANNEL_FOR_CALLBACK_WEB_SOCKET_URI,
             null,
             true,
-            Integer.MAX_VALUE
+            httpState.getConfiguration().maxControlPlaneWebSocketMessageSize()
         ).newHandshaker(httpRequest);
         if (handshaker == null) {
             WebSocketServerHandshakerFactory.sendUnsupportedVersionResponse(ctx.channel());
@@ -274,6 +274,7 @@ public class CallbackWebSocketServerHandler extends ChannelInboundHandlerAdapter
                         replaced.close();
                     }
                 });
+            ControlPlaneWebSocketMessageLimit.joinFragments(ctx, handshaker.maxFramePayloadLength(), ControlPlaneWebSocketMessageLimit.Socket.CALLBACK);
         } catch (RuntimeException handshakeFailure) {
             abandonUpgrade(registeredChannel, clientId, previous, handshakeFailure);
         }
@@ -327,12 +328,16 @@ public class CallbackWebSocketServerHandler extends ChannelInboundHandlerAdapter
         } else if (frame instanceof PongWebSocketFrame) {
             CallbackClientIdClaim.pongReceived(ctx.channel());
         } else {
-            throw new UnsupportedOperationException(frame.getClass().getName() + " frame types not supported");
+            ControlPlaneWebSocketMessageLimit.closeUnsupportedFrame(mockServerLogger, ctx, frame);
         }
     }
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+        if (ControlPlaneWebSocketMessageLimit.handledOnControlPlaneWebSocket(mockServerLogger, ctx.channel(), cause)) {
+            // first in the pipeline for the dashboard WebSocket too
+            return;
+        }
         if (HttpChunkLineLimiter.isRejectedRequestCutShort(ctx.channel(), cause)) {
             // already logged as the rejection that closed the connection
         } else if (Http2RequestHeaderLimit.isRefusedRequestCutShort(ctx.channel(), cause)) {

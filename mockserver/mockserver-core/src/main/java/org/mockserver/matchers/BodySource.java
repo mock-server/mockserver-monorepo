@@ -64,4 +64,12 @@ public interface BodySource {
     default ParsedBodyCache parsedBodyCache() {
         return null;
     }
+
+    /**
+     * Runs {@code warning} once for this message, so a warning about its body is logged once however many
+     * matchers read it. Messages without a cache run it every time.
+     */
+    default void warnOnce(Runnable warning) {
+        warning.run();
+    }
 }

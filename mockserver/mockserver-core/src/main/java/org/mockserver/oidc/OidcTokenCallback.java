@@ -1,5 +1,6 @@
 package org.mockserver.oidc;
 
+import org.mockserver.codec.UrlEncodedFormBody;
 import org.mockserver.mock.action.ExpectationResponseCallback;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -10,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.Map;
 
 import static org.mockserver.model.HttpResponse.response;
@@ -37,7 +37,10 @@ public class OidcTokenCallback implements ExpectationResponseCallback {
 
     @Override
     public HttpResponse handle(HttpRequest request) {
-        Map<String, String> form = parseFormBody(request.getBodyAsText());
+        Map<String, String> form = UrlEncodedFormBody.decode(request.getBodyAsText());
+        if (form == null) {
+            return UrlEncodedFormBody.tooManyParametersJsonResponse();
+        }
         String grantType = form.get("grant_type");
 
         OidcAuthorizationStore store = OidcAuthorizationStore.getInstance();
@@ -247,25 +250,6 @@ public class OidcTokenCallback implements ExpectationResponseCallback {
         } catch (NoSuchAlgorithmException e) {
             return false;
         }
-    }
-
-    private static Map<String, String> parseFormBody(String body) {
-        Map<String, String> form = new HashMap<>();
-        if (body == null || body.isEmpty()) {
-            return form;
-        }
-        for (String pair : body.split("&")) {
-            if (pair.isEmpty()) {
-                continue;
-            }
-            int eq = pair.indexOf('=');
-            if (eq < 0) {
-                form.put(urlDecode(pair), "");
-            } else {
-                form.put(urlDecode(pair.substring(0, eq)), urlDecode(pair.substring(eq + 1)));
-            }
-        }
-        return form;
     }
 
     private static String urlDecode(String value) {

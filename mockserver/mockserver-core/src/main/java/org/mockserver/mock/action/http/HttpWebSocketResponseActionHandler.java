@@ -8,6 +8,7 @@ import io.netty.handler.codec.http.*;
 import io.netty.handler.codec.http.websocketx.*;
 import io.netty.handler.ssl.SslHandler;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
+import org.mockserver.codec.MessageTooBigClosingAggregator;
 import org.mockserver.codec.MockServerHttpServerCodec;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
@@ -186,23 +187,6 @@ public class HttpWebSocketResponseActionHandler {
                 nettyRequest.release();
             }
         });
-    }
-
-    /**
-     * Joins a fragmented message; one larger than the limit closes the WebSocket with 1009, as a single frame over
-     * the limit does, where Netty's aggregator would only raise an exception no handler after it takes.
-     */
-    static final class MessageTooBigClosingAggregator extends WebSocketFrameAggregator {
-
-        MessageTooBigClosingAggregator(int maxContentLength) {
-            super(maxContentLength);
-        }
-
-        @Override
-        protected void handleOversizedMessage(ChannelHandlerContext ctx, WebSocketFrame oversized) {
-            ctx.writeAndFlush(new CloseWebSocketFrame(WebSocketCloseStatus.MESSAGE_TOO_BIG.code(), "Max message length of " + maxContentLength() + " has been exceeded."))
-                .addListener(io.netty.channel.ChannelFutureListener.CLOSE);
-        }
     }
 
     /**

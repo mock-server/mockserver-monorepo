@@ -2,6 +2,7 @@ package org.mockserver.mock.action.http;
 
 import org.mockserver.closurecallback.websocketregistry.LocalCallbackRegistry;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
+import org.mockserver.closurecallback.websocketregistry.WebSocketResponseCallback;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.HttpState;
@@ -10,6 +11,8 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.uuid.UUIDService;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.WEB_SOCKET_CORRELATION_ID_HEADER_NAME;
 import static org.mockserver.model.HttpResponse.notFoundResponse;
@@ -79,18 +82,45 @@ public class HttpResponseObjectCallbackActionHandler {
 
     private void handleViaWebSocket(HttpActionHandler actionHandler, HttpObjectCallback httpObjectCallback, HttpRequest request, ResponseWriter responseWriter, boolean synchronous, Runnable expectationPostProcessor, String clientId) {
         final String webSocketCorrelationId = UUIDService.getUUID();
-        webSocketClientRegistry.registerResponseCallbackHandler(webSocketCorrelationId, response -> {
-            if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
-                mockServerLogger.logEvent(
-                    new LogEntry()
-                        .setLogLevel(TRACE)
-                        .setHttpRequest(request)
-                        .setMessageFormat("received response over websocket{}for request{}from client " + clientId + " for correlationId " + webSocketCorrelationId)
-                        .setArguments(response, request)
-                );
+        webSocketClientRegistry.registerResponseCallbackHandler(clientId, webSocketCorrelationId, new WebSocketResponseCallback() {
+            // a reply and the client going can race: whichever comes first answers the request
+            private final AtomicBoolean answered = new AtomicBoolean();
+
+            @Override
+            public void handle(HttpResponse response) {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
+                if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
+                    mockServerLogger.logEvent(
+                        new LogEntry()
+                            .setLogLevel(TRACE)
+                            .setHttpRequest(request)
+                            .setMessageFormat("received response over websocket{}for request{}from client " + clientId + " for correlationId " + webSocketCorrelationId)
+                            .setArguments(response, request)
+                    );
+                }
+                webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
+                actionHandler.writeResponseActionResponse(response.removeHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
             }
-            webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
-            actionHandler.writeResponseActionResponse(response.removeHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
+
+            @Override
+            public void clientGone() {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
+                if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+                    mockServerLogger.logEvent(
+                        new LogEntry()
+                            .setLogLevel(WARN)
+                            .setHttpRequest(request)
+                            .setMessageFormat("returning{}because client " + clientId + " closed its web socket connection before replying")
+                            .setArguments(notFoundResponse())
+                    );
+                }
+                actionHandler.markGenerated(responseWriter);
+                actionHandler.writeResponseActionResponse(notFoundResponse(), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
+            }
         });
         if (!webSocketClientRegistry.sendClientMessage(clientId, request.clone().withHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME, webSocketCorrelationId), null)) {
             if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {

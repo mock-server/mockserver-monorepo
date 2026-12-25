@@ -9,6 +9,7 @@ import com.nimbusds.oauth2.sdk.TokenIntrospectionSuccessResponse;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockserver.codec.UrlEncodedFormBody;
 import org.mockserver.model.HttpResponse;
 
 import java.io.Serializable;
@@ -277,5 +278,83 @@ public class OidcIntrospectionCallbackTest {
         nimbus.setEntityContentType(com.nimbusds.common.contenttype.ContentType.APPLICATION_JSON);
         nimbus.setBody(response.getBodyAsString());
         return nimbus;
+    }
+
+    private static String formBodyWithParameters(int count) {
+        StringBuilder body = new StringBuilder("token=abc");
+        for (int i = 1; i < count; i++) {
+            body.append("&p").append(i).append("=").append(i);
+        }
+        return body.toString();
+    }
+
+    // --- form bodies are limited to UrlEncodedFormBody.MAX_PARAMETERS parameters ---
+
+    @Test
+    public void shouldAnswerInvalidRequestToAnIntrospectionBodyOverTheFormParameterLimit() {
+        generateProvider(new OidcProviderConfiguration());
+
+        HttpResponse response = introspection.handle(request().withMethod("POST").withPath("/introspect")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS + 1)));
+
+        assertThat(response.getStatusCode(), is(400));
+        assertThat(response.getBodyAsString(), containsString("invalid_request"));
+        assertThat(response.getBodyAsString(), containsString("more than " + UrlEncodedFormBody.MAX_PARAMETERS + " parameters"));
+    }
+
+    @Test
+    public void shouldReadAnIntrospectionBodyAtTheFormParameterLimit() {
+        generateProvider(new OidcProviderConfiguration());
+
+        HttpResponse response = introspection.handle(request().withMethod("POST").withPath("/introspect")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS)));
+
+        assertThat(response.getStatusCode(), is(200));
+    }
+
+    @Test
+    public void shouldAnswerInvalidRequestToARevocationBodyOverTheFormParameterLimit() {
+        generateProvider(new OidcProviderConfiguration());
+
+        HttpResponse response = revocation.handle(request().withMethod("POST").withPath("/revoke")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS + 1)));
+
+        assertThat(response.getStatusCode(), is(400));
+        assertThat(response.getBodyAsString(), containsString("invalid_request"));
+        assertThat(response.getBodyAsString(), containsString("more than " + UrlEncodedFormBody.MAX_PARAMETERS + " parameters"));
+    }
+
+    @Test
+    public void shouldAnswerInvalidRequestToATokenBodyOverTheFormParameterLimit() {
+        generateProvider(new OidcProviderConfiguration());
+
+        HttpResponse response = new OidcTokenCallback().handle(request().withMethod("POST").withPath("/token")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS + 1)));
+
+        assertThat(response.getStatusCode(), is(400));
+        assertThat(response.getBodyAsString(), containsString("invalid_request"));
+        assertThat(response.getBodyAsString(), containsString("more than " + UrlEncodedFormBody.MAX_PARAMETERS + " parameters"));
+    }
+
+    @Test
+    public void shouldAnswerInvalidRequestToADeviceAuthorizationBodyOverTheFormParameterLimit() {
+        generateProvider(new OidcProviderConfiguration());
+
+        HttpResponse response = new OidcDeviceAuthorizationCallback().handle(request().withMethod("POST").withPath("/device_authorization")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS + 1)));
+
+        assertThat(response.getStatusCode(), is(400));
+        assertThat(response.getBodyAsString(), containsString("invalid_request"));
+        assertThat(response.getBodyAsString(), containsString("more than " + UrlEncodedFormBody.MAX_PARAMETERS + " parameters"));
+    }
+
+    @Test
+    public void shouldReadADeviceAuthorizationBodyAtTheFormParameterLimit() {
+        generateProvider(new OidcProviderConfiguration());
+
+        HttpResponse response = new OidcDeviceAuthorizationCallback().handle(request().withMethod("POST").withPath("/device_authorization")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS)));
+
+        assertThat(response.getStatusCode(), is(200));
     }
 }

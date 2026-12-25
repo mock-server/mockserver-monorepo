@@ -39,6 +39,7 @@ import org.mockserver.mock.listeners.MockServerMatcherListener;
 import org.mockserver.mock.listeners.MockServerMatcherNotifier;
 import org.mockserver.netty.connection.ServerClosedChannels;
 import org.mockserver.netty.proxy.ProxiedDestination;
+import org.mockserver.netty.websocketregistry.ControlPlaneWebSocketMessageLimit;
 import org.mockserver.netty.websocketregistry.ControlPlaneWebSocketUpgradeGate;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.OpenAPIDefinition;
@@ -156,6 +157,9 @@ public class DashboardWebSocketHandler extends ChannelInboundHandlerAdapter impl
     // DashboardBodyCap.MAX_BODY_CHARACTERS first). Building an update allocates about six times its size, and
     // the browser parses the whole of it, so this keeps one dashboard's update to about 100 MB of allocation.
     static final long MAX_UPDATE_CHARACTERS = 16L * 1024 * 1024;
+    // The dashboard sends only its filter, so a message it sends is limited to 1 MiB, or to
+    // maxControlPlaneWebSocketMessageSize when that is lower.
+    static final int MAX_INBOUND_MESSAGE_SIZE = 1024 * 1024;
     // Expectations stay on the fixed cap - not client-tunable (see the split rationale above).
     private static final int EXPECTATION_UPDATE_ITEM_LIMIT = 100;
     // Maximum number of dashboard connections whose updates this @Sharable handler fans out to (see the
@@ -677,7 +681,7 @@ public class DashboardWebSocketHandler extends ChannelInboundHandlerAdapter impl
             webSocketURL,
             null,
             true,
-            Integer.MAX_VALUE
+            Math.min(MAX_INBOUND_MESSAGE_SIZE, httpState.getConfiguration().maxControlPlaneWebSocketMessageSize())
         ).newHandshaker(httpRequest);
         if (handshaker == null) {
             // No dashboard on this channel, so register nothing: the listeners and executors below
@@ -692,6 +696,7 @@ public class DashboardWebSocketHandler extends ChannelInboundHandlerAdapter impl
                 new DefaultHttpHeaders(),
                 ctx.channel().newPromise()
             ).addListener((ChannelFutureListener) future -> registerClient(ctx));
+            ControlPlaneWebSocketMessageLimit.joinFragments(ctx, handshaker.maxFramePayloadLength(), ControlPlaneWebSocketMessageLimit.Socket.DASHBOARD);
         }
         registerListeners();
     }
@@ -798,8 +803,9 @@ public class DashboardWebSocketHandler extends ChannelInboundHandlerAdapter impl
             }
         } else if (frame instanceof PingWebSocketFrame) {
             ctx.write(new PongWebSocketFrame(frame.content().retain()));
-        } else {
-            throw new UnsupportedOperationException(frame.getClass().getName() + " frame types not supported");
+        } else if (!(frame instanceof PongWebSocketFrame)) {
+            // an unsolicited pong is allowed and needs no answer (RFC 6455 section 5.5.3)
+            ControlPlaneWebSocketMessageLimit.closeUnsupportedFrame(mockServerLogger, ctx, frame);
         }
     }
 
@@ -849,6 +855,9 @@ public class DashboardWebSocketHandler extends ChannelInboundHandlerAdapter impl
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+        if (ControlPlaneWebSocketMessageLimit.handledOnControlPlaneWebSocket(mockServerLogger, ctx.channel(), cause)) {
+            return;
+        }
         if (HttpChunkLineLimiter.isRejectedRequestCutShort(ctx.channel(), cause)) {
             // already logged as the rejection that closed the connection
         } else if (directMemoryLimitReached(cause)) {

@@ -1,13 +1,10 @@
 package org.mockserver.oidc;
 
+import org.mockserver.codec.UrlEncodedFormBody;
 import org.mockserver.mock.action.ExpectationResponseCallback;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 
-import java.io.UnsupportedEncodingException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.Map;
 
 import static org.mockserver.model.HttpResponse.response;
@@ -28,7 +25,10 @@ public class OidcRevocationCallback implements ExpectationResponseCallback {
 
     @Override
     public HttpResponse handle(HttpRequest request) {
-        Map<String, String> form = parseFormBody(request.getBodyAsText());
+        Map<String, String> form = UrlEncodedFormBody.decode(request.getBodyAsText());
+        if (form == null) {
+            return UrlEncodedFormBody.tooManyParametersJsonResponse();
+        }
         String token = form.get("token");
         if (token != null && !token.isEmpty()) {
             OidcAuthorizationStore.getInstance().revokeToken(token);
@@ -41,30 +41,4 @@ public class OidcRevocationCallback implements ExpectationResponseCallback {
             .withBody("");
     }
 
-    private static Map<String, String> parseFormBody(String body) {
-        Map<String, String> form = new HashMap<>();
-        if (body == null || body.isEmpty()) {
-            return form;
-        }
-        for (String pair : body.split("&")) {
-            if (pair.isEmpty()) {
-                continue;
-            }
-            int eq = pair.indexOf('=');
-            if (eq < 0) {
-                form.put(urlDecode(pair), "");
-            } else {
-                form.put(urlDecode(pair.substring(0, eq)), urlDecode(pair.substring(eq + 1)));
-            }
-        }
-        return form;
-    }
-
-    private static String urlDecode(String value) {
-        try {
-            return URLDecoder.decode(value, StandardCharsets.UTF_8.name());
-        } catch (UnsupportedEncodingException e) {
-            return value;
-        }
-    }
 }

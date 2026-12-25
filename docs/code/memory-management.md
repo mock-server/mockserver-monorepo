@@ -171,7 +171,15 @@ The cap covers what remains, and each of these holds a whole body in direct memo
 - request bodies being aggregated (each connection holds its partial body, up to `maxRequestBodySize`);
 - forwarded and proxied responses being aggregated (up to `maxResponseBodySize`, 50 MiB by default);
 - responses relayed through a CONNECT/SOCKS tunnel, aggregated on the loopback leg before being written
-  to the client.
+  to the client;
+- frames and fragmented messages a client sends to the control-plane WebSockets: the callback WebSocket
+  (up to `maxControlPlaneWebSocketMessageSize`, 16 MiB by default) and the dashboard WebSocket (1 MiB).
+  A message at the limit needs up to about 2.25 times its size while it arrives, in one frame or in
+  fragments (the decoder's cumulation grows in 4 MiB steps and is copied into the frame's payload, and the
+  fragments joined so far stay held), so one at the callback limit needs about 36 MiB and fits the 64 MiB cap
+  (`ControlPlaneWebSocketDirectMemoryIntegrationTest`). The limit is per connection, so several connections
+  can each need that much at once; raising the property needs a matching cap (see
+  [netty-pipeline.md → Control-plane WebSocket message limit](netty-pipeline.md#control-plane-websocket-message-limit)).
 
 Every server and forward-client aggregator is built by `HttpObjectAggregators`, which sizes the
 aggregator's component limit to `max(1,024, maxContentLength / 1 KiB)` (10,240 for the 10 MiB request

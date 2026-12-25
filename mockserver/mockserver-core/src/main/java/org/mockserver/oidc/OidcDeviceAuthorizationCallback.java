@@ -1,5 +1,6 @@
 package org.mockserver.oidc;
 
+import org.mockserver.codec.UrlEncodedFormBody;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import org.mockserver.mock.action.ExpectationResponseCallback;
 import org.mockserver.model.HttpRequest;
@@ -7,11 +8,7 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.uuid.UUIDService;
 
-import java.io.UnsupportedEncodingException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -56,7 +53,10 @@ public class OidcDeviceAuthorizationCallback implements ExpectationResponseCallb
                 .withBody("{\"error\":\"server_error\",\"error_description\":\"no OIDC provider registered for this device endpoint\"}");
         }
 
-        Map<String, String> form = parseFormBody(request.getBodyAsText());
+        Map<String, String> form = UrlEncodedFormBody.decode(request.getBodyAsText());
+        if (form == null) {
+            return UrlEncodedFormBody.tooManyParametersJsonResponse();
+        }
         String scope = emptyToNull(form.get("scope"));
 
         String deviceCode = "mock-device-code-" + UUIDService.getUUID();
@@ -107,30 +107,4 @@ public class OidcDeviceAuthorizationCallback implements ExpectationResponseCallb
         return (value == null || value.isEmpty()) ? null : value;
     }
 
-    private static Map<String, String> parseFormBody(String body) {
-        Map<String, String> form = new HashMap<>();
-        if (body == null || body.isEmpty()) {
-            return form;
-        }
-        for (String pair : body.split("&")) {
-            if (pair.isEmpty()) {
-                continue;
-            }
-            int eq = pair.indexOf('=');
-            if (eq < 0) {
-                form.put(urlDecode(pair), "");
-            } else {
-                form.put(urlDecode(pair.substring(0, eq)), urlDecode(pair.substring(eq + 1)));
-            }
-        }
-        return form;
-    }
-
-    private static String urlDecode(String value) {
-        try {
-            return URLDecoder.decode(value, StandardCharsets.UTF_8.name());
-        } catch (UnsupportedEncodingException e) {
-            return value;
-        }
-    }
 }

@@ -1,10 +1,21 @@
 package org.mockserver.matchers;
 
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockserver.codec.ExpandedParameterDecoder;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.model.Parameter;
 import org.mockserver.model.Parameters;
+import org.mockserver.model.ParameterStyle;
+import org.slf4j.event.Level;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.NottableString.not;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -381,5 +392,112 @@ public class ParameterStringMatcherTest {
     @Test
     public void shouldNotMatchEmptyTestWhenNotApplied() {
         assertThat(NotMatcher.notMatcher(new ParameterStringMatcher(configuration(), new MockServerLogger(), new Parameters(), true)).matches(null, ""), is(false));
+    }
+
+    @Test
+    public void shouldNotMatchAFormBodyWithMoreParametersThanTheLimit() {
+        StringBuilder body = new StringBuilder("parameterOneName=parameterOneValueOne");
+        for (int i = 0; i < ExpandedParameterDecoder.MAX_FORM_PARAMETERS; i++) {
+            body.append("&p").append(i).append("=").append(i);
+        }
+        ParameterStringMatcher matcher = new ParameterStringMatcher(configuration(), new MockServerLogger(), new Parameters(
+            new Parameter("parameterOneName", "parameterOneValueOne")
+        ), true);
+
+        assertThat(matcher.matches(new MatchDifference(false, null), body.toString()), is(false));
+    }
+
+    @Test
+    public void shouldMatchAFormBodyWithAsManyParametersAsTheLimit() {
+        StringBuilder body = new StringBuilder("parameterOneName=parameterOneValueOne");
+        for (int i = 1; i < ExpandedParameterDecoder.MAX_FORM_PARAMETERS; i++) {
+            body.append("&p").append(i).append("=").append(i);
+        }
+        ParameterStringMatcher matcher = new ParameterStringMatcher(configuration(), new MockServerLogger(), new Parameters(
+            new Parameter("parameterOneName", "parameterOneValueOne")
+        ), true);
+
+        assertThat(matcher.matches(new MatchDifference(false, null), body.toString()), is(true));
+    }
+
+    @Test
+    public void shouldLogTheFormParameterLimitWarningOncePerRequestWithItsCorrelationId() {
+        StringBuilder body = new StringBuilder("parameterOneName=parameterOneValueOne");
+        for (int i = 0; i < ExpandedParameterDecoder.MAX_FORM_PARAMETERS; i++) {
+            body.append("&p").append(i).append("=").append(i);
+        }
+        HttpRequest request = HttpRequest.request().withBody(body.toString());
+        request.withLogCorrelationId("form-limit-correlation-id");
+        MockServerLogger mockServerLogger = mock(MockServerLogger.class);
+        when(mockServerLogger.isEnabledForInstance(any(Level.class))).thenReturn(true);
+        ParameterStringMatcher first = new ParameterStringMatcher(configuration(), mockServerLogger, new Parameters(
+            new Parameter("parameterOneName", "parameterOneValueOne")
+        ), false);
+        ParameterStringMatcher second = new ParameterStringMatcher(configuration(), mockServerLogger, new Parameters(
+            new Parameter("p1", "1")
+        ), false);
+
+        assertThat(first.matchesBody(null, BodyMatching.of(request)), is(false));
+        assertThat(second.matchesBody(null, BodyMatching.of(request)), is(false));
+        assertThat(first.matchesBody(null, BodyMatching.of(request)), is(false));
+
+        ArgumentCaptor<LogEntry> logEntry = ArgumentCaptor.forClass(LogEntry.class);
+        verify(mockServerLogger, times(1)).logEvent(logEntry.capture());
+        assertThat(logEntry.getValue().getLogLevel(), is(Level.WARN));
+        assertThat(logEntry.getValue().getCorrelationId(), is("form-limit-correlation-id"));
+    }
+
+    private static String delimitedValues(int count) {
+        StringBuilder values = new StringBuilder("0");
+        for (int i = 1; i < count; i++) {
+            values.append(',').append(i);
+        }
+        return values.toString();
+    }
+
+    @Test
+    public void shouldNotMatchAFormBodyWhoseDelimitedValuesSplitIntoMoreThanTheLimit() {
+        ParameterStringMatcher matcher = new ParameterStringMatcher(configuration(), new MockServerLogger(), new Parameters(
+            new Parameter("ids", "1").withStyle(ParameterStyle.FORM)
+        ), false);
+
+        assertThat(matcher.matches(new MatchDifference(false, null), "ids=" + delimitedValues(ExpandedParameterDecoder.MAX_FORM_PARAMETERS + 1)), is(false));
+    }
+
+    @Test
+    public void shouldCountEveryFormParameterTowardsTheLimitOnDelimitedValues() {
+        ParameterStringMatcher matcher = new ParameterStringMatcher(configuration(), new MockServerLogger(), new Parameters(
+            new Parameter("ids", "1").withStyle(ParameterStyle.FORM)
+        ), false);
+
+        assertThat(matcher.matches(new MatchDifference(false, null), "other=a&ids=" + delimitedValues(ExpandedParameterDecoder.MAX_FORM_PARAMETERS)), is(false));
+        assertThat(matcher.matches(new MatchDifference(false, null), "other=a&ids=" + delimitedValues(ExpandedParameterDecoder.MAX_FORM_PARAMETERS - 1)), is(true));
+    }
+
+    @Test
+    public void shouldMatchAFormBodyWhoseDelimitedValuesSplitIntoAsManyAsTheLimit() {
+        ParameterStringMatcher matcher = new ParameterStringMatcher(configuration(), new MockServerLogger(), new Parameters(
+            new Parameter("ids", "1").withStyle(ParameterStyle.FORM)
+        ), false);
+
+        assertThat(matcher.matches(new MatchDifference(false, null), "ids=" + delimitedValues(ExpandedParameterDecoder.MAX_FORM_PARAMETERS)), is(true));
+    }
+
+    @Test
+    public void shouldLogOnceWhenAFormBodySplitsIntoMoreValuesThanTheLimit() {
+        HttpRequest request = HttpRequest.request().withBody("ids=" + delimitedValues(ExpandedParameterDecoder.MAX_FORM_PARAMETERS + 1));
+        request.withLogCorrelationId("form-split-correlation-id");
+        MockServerLogger mockServerLogger = mock(MockServerLogger.class);
+        when(mockServerLogger.isEnabledForInstance(any(Level.class))).thenReturn(true);
+        ParameterStringMatcher matcher = new ParameterStringMatcher(configuration(), mockServerLogger, new Parameters(
+            new Parameter("ids", "1").withStyle(ParameterStyle.FORM)
+        ), false);
+
+        assertThat(matcher.matchesBody(null, BodyMatching.of(request)), is(false));
+        assertThat(matcher.matchesBody(null, BodyMatching.of(request)), is(false));
+
+        ArgumentCaptor<LogEntry> logEntry = ArgumentCaptor.forClass(LogEntry.class);
+        verify(mockServerLogger, times(1)).logEvent(logEntry.capture());
+        assertThat(logEntry.getValue().getCorrelationId(), is("form-split-correlation-id"));
     }
 }

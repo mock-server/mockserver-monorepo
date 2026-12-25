@@ -128,4 +128,30 @@ public class JsonSchemaBodyDecoderTest {
         // then - the JSON body is returned unchanged
         assertThat(converted, is(jsonBody));
     }
+
+    @Test
+    public void formBodyWithMoreParametersThanTheLimitIsNotConvertedToJson() {
+        StringBuilder body = new StringBuilder("p=0");
+        for (int i = 0; i < ExpandedParameterDecoder.MAX_FORM_PARAMETERS; i++) {
+            body.append("&p").append(i).append("=").append(i);
+        }
+        HttpRequest request = request()
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withBody(body.toString());
+
+        String converted = decoder(request).convertToJson(request, null);
+
+        assertThat(converted, is(body.toString()));
+    }
+
+    @Test
+    public void formBodyWithinTheParameterLimitIsConvertedToJson() {
+        HttpRequest request = request()
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withBody("name=value");
+
+        String converted = decoder(request).convertToJson(request, null);
+
+        assertThat(converted, containsString("\"name\""));
+    }
 }

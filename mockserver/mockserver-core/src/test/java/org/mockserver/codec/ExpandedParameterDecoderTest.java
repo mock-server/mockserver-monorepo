@@ -14,6 +14,7 @@ import java.util.List;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.iterableWithSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.collection.IsIterableContainingInAnyOrder.containsInAnyOrder;
 import static org.hamcrest.collection.IsIterableContainingInOrder.contains;
 import static org.hamcrest.core.Is.is;
@@ -1482,4 +1483,67 @@ public class ExpandedParameterDecoderTest {
         assertThat(name.getSchemaType(), is((String) null));
     }
 
+    // FORM PARAMETER LIMIT
+
+    private static String formBody(String prefix, int parameterCount) {
+        StringBuilder body = new StringBuilder(prefix);
+        for (int i = 0; i < parameterCount; i++) {
+            body.append(body.length() > 0 ? "&" : "").append("p").append(i).append("=").append(i);
+        }
+        return body.toString();
+    }
+
+    @Test
+    public void shouldDecodeAFormBodyWithAsManyParametersAsTheLimit() {
+        Parameters parameters = new ExpandedParameterDecoder(configuration, mockServerLogger)
+            .retrieveFormParameters(formBody("", ExpandedParameterDecoder.MAX_FORM_PARAMETERS), false);
+        assertThat(parameters.getEntries(), iterableWithSize(ExpandedParameterDecoder.MAX_FORM_PARAMETERS));
+    }
+
+    @Test
+    public void shouldNotDecodeAFormBodyWithMoreParametersThanTheLimit() {
+        Parameters parameters = new ExpandedParameterDecoder(configuration, mockServerLogger)
+            .retrieveFormParameters(formBody("", ExpandedParameterDecoder.MAX_FORM_PARAMETERS + 1), false);
+        assertThat(parameters, is(nullValue()));
+    }
+
+    @Test
+    public void shouldCountEachValueOfARepeatedFormParameterTowardsTheLimit() {
+        String body = "q=1" + "&q=1".repeat(ExpandedParameterDecoder.MAX_FORM_PARAMETERS);
+        Parameters parameters = new ExpandedParameterDecoder(configuration, mockServerLogger)
+            .retrieveFormParameters(body, false);
+        assertThat(parameters, is(nullValue()));
+    }
+
+
+    @Test
+    public void shouldSplitDelimitedValuesAsStringSplitDoesWithinALimit() {
+        ExpandedParameterDecoder decoder = new ExpandedParameterDecoder(configuration(), new MockServerLogger());
+        for (String value : new String[]{"", ",", "a", "a,b", "a,b,", "a,,b,,", ",a", ",,"}) {
+            List<NottableString> unbounded = decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Collections.singletonList(string(value)));
+            List<NottableString> bounded = decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Collections.singletonList(string(value)), ExpandedParameterDecoder.MAX_FORM_PARAMETERS);
+            assertThat(value, bounded, is(unbounded));
+        }
+    }
+
+    @Test
+    public void shouldSplitDelimitedValuesAsStringSplitDoesAtExactlyTheLimit() {
+        ExpandedParameterDecoder decoder = new ExpandedParameterDecoder(configuration(), new MockServerLogger());
+        for (String value : new String[]{"", ",", ",,", "a", "a,b", "a,b,c", "a,b,c,", "a,b,c,,", "a,,b,,", ",a", ",,a", "a,,,b"}) {
+            List<NottableString> unbounded = decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Collections.singletonList(string(value)));
+            assertThat(value, decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Collections.singletonList(string(value)), unbounded.size()), is(unbounded));
+            if (!unbounded.isEmpty()) {
+                assertThat(value, decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Collections.singletonList(string(value)), unbounded.size() - 1), is(nullValue()));
+            }
+        }
+    }
+
+    @Test
+    public void shouldNotSplitDelimitedValuesIntoMoreThanTheLimit() {
+        ExpandedParameterDecoder decoder = new ExpandedParameterDecoder(configuration(), new MockServerLogger());
+
+        assertThat(decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Collections.singletonList(string("a,b,c")), 3).size(), is(3));
+        assertThat(decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Collections.singletonList(string("a,b,c")), 2), is(nullValue()));
+        assertThat(decoder.splitOnDelimiter(ParameterStyle.FORM, "name", Arrays.asList(string("a,b"), string("c")), 2), is(nullValue()));
+    }
 }

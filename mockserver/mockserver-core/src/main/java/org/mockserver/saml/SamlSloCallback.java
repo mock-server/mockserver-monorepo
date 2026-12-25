@@ -1,11 +1,13 @@
 package org.mockserver.saml;
 
+import org.mockserver.codec.UrlEncodedFormBody;
 import org.mockserver.mock.action.ExpectationResponseCallback;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 
 import static org.mockserver.model.HttpResponse.response;
 
@@ -34,8 +36,12 @@ public class SamlSloCallback implements ExpectationResponseCallback {
                 .withBody("no SAML provider registered for this SLO endpoint");
         }
 
-        String relayState = SamlSsoCallback.param(request, "RelayState");
-        String logoutRequestId = SamlSsoCallback.extractRootElementId(SamlSsoCallback.param(request, "SAMLRequest"));
+        List<String> bodyPairs = UrlEncodedFormBody.pairs(request.getBodyAsText());
+        if (bodyPairs == null) {
+            return UrlEncodedFormBody.tooManyParametersTextResponse();
+        }
+        String relayState = SamlSsoCallback.param(request, bodyPairs, "RelayState");
+        String logoutRequestId = SamlSsoCallback.extractRootElementId(SamlSsoCallback.param(request, bodyPairs, "SAMLRequest"));
 
         String signedLogoutResponseXml =
             new SamlLogoutResponseBuilder().buildSignedLogoutResponse(provider, logoutRequestId);

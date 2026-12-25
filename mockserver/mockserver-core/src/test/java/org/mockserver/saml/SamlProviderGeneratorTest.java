@@ -2,6 +2,7 @@ package org.mockserver.saml;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.mockserver.codec.UrlEncodedFormBody;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -716,5 +717,46 @@ public class SamlProviderGeneratorTest {
             }
         }
         return null;
+    }
+
+    private static String formBodyWithParameters(int count) {
+        StringBuilder body = new StringBuilder("RelayState=abc");
+        for (int i = 1; i < count; i++) {
+            body.append("&p").append(i).append("=").append(i);
+        }
+        return body.toString();
+    }
+
+    // --- form bodies are limited to UrlEncodedFormBody.MAX_PARAMETERS parameters ---
+
+    @Test
+    public void shouldAnswerBadRequestToASingleSignOnBodyOverTheFormParameterLimit() {
+        generator.generate(new SamlProviderConfiguration());
+
+        HttpResponse response = new SamlSsoCallback().handle(request().withMethod("POST").withPath("/saml/sso")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS + 1)));
+
+        assertThat(response.getStatusCode(), is(400));
+    }
+
+    @Test
+    public void shouldReadASingleSignOnBodyAtTheFormParameterLimit() {
+        generator.generate(new SamlProviderConfiguration());
+
+        HttpResponse response = new SamlSsoCallback().handle(request().withMethod("POST").withPath("/saml/sso")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS)));
+
+        assertThat(response.getStatusCode(), is(200));
+        assertThat(extractHiddenInput(response.getBodyAsString(), "RelayState"), is("abc"));
+    }
+
+    @Test
+    public void shouldAnswerBadRequestToASingleLogoutBodyOverTheFormParameterLimit() {
+        generator.generate(new SamlProviderConfiguration());
+
+        HttpResponse response = new SamlSloCallback().handle(request().withMethod("POST").withPath("/saml/logout")
+            .withBody(formBodyWithParameters(UrlEncodedFormBody.MAX_PARAMETERS + 1)));
+
+        assertThat(response.getStatusCode(), is(400));
     }
 }

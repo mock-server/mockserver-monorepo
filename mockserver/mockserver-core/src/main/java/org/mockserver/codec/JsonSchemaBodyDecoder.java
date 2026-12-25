@@ -85,9 +85,14 @@ public class JsonSchemaBodyDecoder {
         } else if (contentType.contains(APPLICATION_X_WWW_FORM_URLENCODED)) {
             ObjectNode objectNode = new ObjectNode(JsonNodeFactory.instance);
             Parameters parameters = formParameterParser
-                .retrieveFormParameters(source.getBodyAsString(), false);
-            if (bodyMatcher instanceof JsonSchemaMatcher) {
-                splitParameters(((JsonSchemaMatcher) bodyMatcher).getParameterStyle(), parameters);
+                .retrieveFormParameters(source.getBodyAsString(), false, source);
+            if (parameters == null) {
+                // over the form parameter limit: the body is left as it is, and as it is not JSON no schema matches it
+                return bodyAsJson;
+            }
+            if (bodyMatcher instanceof JsonSchemaMatcher && !splitParameters(((JsonSchemaMatcher) bodyMatcher).getParameterStyle(), parameters)) {
+                formParameterParser.warnTooManyFormParameters(source);
+                return bodyAsJson;
             }
             parameters
                 .getEntries()
@@ -155,17 +160,29 @@ public class JsonSchemaBodyDecoder {
     }
 
 
-    private void splitParameters(Map<String, ParameterStyle> parameterStyles, Parameters bodyParameters) {
+    /**
+     * @return false when splitting would give the form more than {@link ExpandedParameterDecoder#MAX_FORM_PARAMETERS}
+     * values in all
+     */
+    private boolean splitParameters(Map<String, ParameterStyle> parameterStyles, Parameters bodyParameters) {
         if (parameterStyles != null && bodyParameters != null) {
+            int valueCount = bodyParameters.valueCount();
             for (Map.Entry<String, ParameterStyle> parameterStyleEntry : parameterStyles.entrySet()) {
                 for (Parameter bodyParameterEntry : bodyParameters.getEntries()) {
                     if (parameterStyleEntry.getKey().equals(bodyParameterEntry.getName().getValue())) {
-                        bodyParameterEntry.replaceValues(new ExpandedParameterDecoder(configuration, mockServerLogger).splitOnDelimiter(parameterStyleEntry.getValue(), parameterStyleEntry.getKey(), bodyParameterEntry.getValues()));
+                        int otherValues = valueCount - bodyParameterEntry.getValues().size();
+                        List<NottableString> splitValues = formParameterParser.splitOnDelimiter(parameterStyleEntry.getValue(), parameterStyleEntry.getKey(), bodyParameterEntry.getValues(), ExpandedParameterDecoder.MAX_FORM_PARAMETERS - otherValues);
+                        if (splitValues == null) {
+                            return false;
+                        }
+                        valueCount = otherValues + splitValues.size();
+                        bodyParameterEntry.replaceValues(splitValues);
                         bodyParameters.replaceEntry(bodyParameterEntry);
                     }
                 }
             }
         }
+        return true;
     }
 
     // recursive, so the depth is bounded like XmlStringMatcher's, before the recursion can overflow the stack

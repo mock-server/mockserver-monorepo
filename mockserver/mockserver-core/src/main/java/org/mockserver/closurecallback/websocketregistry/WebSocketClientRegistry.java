@@ -20,11 +20,15 @@ import org.mockserver.serialization.model.StreamFrameDecisionDTO;
 import org.mockserver.serialization.model.WebSocketClientIdDTO;
 import org.mockserver.serialization.model.WebSocketErrorDTO;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import static org.mockserver.metrics.Metrics.Name.*;
 import static org.mockserver.metrics.Metrics.clearWebSocketMetrics;
@@ -66,6 +70,9 @@ public class WebSocketClientRegistry {
     private final Map<String, WebSocketResponseCallback> responseCallbackRegistry;
     private final Map<String, WebSocketRequestCallback> forwardCallbackRegistry;
     private final Map<String, StreamFrameDecisionCallback> streamFrameCallbackRegistry;
+    // correlation id to the client and channel a response or forward callback waits on, bounded as the registries are
+    private final Map<String, PendingCallback> responseCallbackClients;
+    private final Map<String, PendingCallback> forwardCallbackClients;
     private final Metrics metrics;
 
     /**
@@ -74,6 +81,9 @@ public class WebSocketClientRegistry {
      */
     public interface StreamFrameDecisionCallback {
         void handle(StreamFrameDecisionDTO decision);
+    }
+
+    private record PendingCallback(String clientId, Channel channel) {
     }
 
     public WebSocketClientRegistry(Configuration configuration, MockServerLogger mockServerLogger) {
@@ -98,6 +108,8 @@ public class WebSocketClientRegistry {
         this.responseCallbackRegistry = Collections.synchronizedMap(new CircularHashMap<>(configuration.maxWebSocketExpectations()));
         this.forwardCallbackRegistry = Collections.synchronizedMap(new CircularHashMap<>(configuration.maxWebSocketExpectations()));
         this.streamFrameCallbackRegistry = Collections.synchronizedMap(new CircularHashMap<>(configuration.maxWebSocketExpectations()));
+        this.responseCallbackClients = Collections.synchronizedMap(new CircularHashMap<>(configuration.maxWebSocketExpectations()));
+        this.forwardCallbackClients = Collections.synchronizedMap(new CircularHashMap<>(configuration.maxWebSocketExpectations()));
         this.metrics = new Metrics(configuration);
     }
 
@@ -244,6 +256,8 @@ public class WebSocketClientRegistry {
         if (unregistered) {
             cleanUpClient(clientId, null);
         } else {
+            // callbacks sent on the abandoned channel can no longer be answered
+            failPendingCallbacksOf(channel);
             metrics.set(WEBSOCKET_CALLBACK_CLIENTS_COUNT, clientRegistry.size());
         }
     }
@@ -275,20 +289,25 @@ public class WebSocketClientRegistry {
      * closing connection never removes a newer connection that re-registered the same id.
      */
     public void unregisterClient(String clientId, Channel channel) {
+        boolean replaced;
         synchronized (clientRegistry) {
             Channel current = clientId != null ? clientRegistry.get(clientId) : null;
-            if (current != null && current != channel) {
-                return;
-            }
-            if (current != null) {
+            replaced = current != null && current != channel;
+            if (!replaced && current != null) {
                 clientRegistry.remove(clientId);
             }
+        }
+        if (replaced) {
+            // a newer channel took over the id: only the callbacks sent on this one can no longer be answered
+            failPendingCallbacksOf(channel);
+            return;
         }
         if (clientId != null && clientRegistry.get(clientId) != null) {
             // re-registered since the remove above: keep the id-keyed state the new connection owns
             if (channel != null && channel.isOpen()) {
                 channel.close();
             }
+            failPendingCallbacksOf(channel);
             return;
         }
         cleanUpClient(clientId, channel);
@@ -311,6 +330,9 @@ public class WebSocketClientRegistry {
         org.mockserver.mock.breakpoint.BreakpointMatcherRegistry.getInstance().removeByClientId(clientId);
         org.mockserver.mock.breakpoint.BreakpointCallbackDispatcher.getInstance().autoCompleteForClient(clientId);
         org.mockserver.mock.breakpoint.StreamFrameCallbackDispatcher.getInstance().autoCompleteForClient(clientId);
+        if (clientId != null) {
+            failPendingCallbacks(pending -> clientId.equals(pending.clientId()));
+        }
         metrics.set(WEBSOCKET_CALLBACK_CLIENTS_COUNT, clientRegistry.size());
         if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
             mockServerLogger.logEvent(
@@ -319,6 +341,100 @@ public class WebSocketClientRegistry {
                     .setMessageFormat("unregistering client " + clientId + "")
             );
         }
+    }
+
+    private void failPendingCallbacksOf(Channel channel) {
+        if (channel != null) {
+            failPendingCallbacks(pending -> pending.channel() == channel);
+        }
+    }
+
+    /**
+     * Calls {@code clientGone()} on each response and forward callback registered with a client id that
+     * {@code gone} selects: the client, or the channel the callback was sent on, is gone and will never reply. Each
+     * callback is removed before it is called, outside the index's lock, and one that throws does not stop the rest.
+     */
+    private void failPendingCallbacks(Predicate<PendingCallback> gone) {
+        for (String correlationId : take(responseCallbackClients, gone)) {
+            WebSocketResponseCallback callback = responseCallbackRegistry.remove(correlationId);
+            if (callback != null) {
+                try {
+                    callback.clientGone();
+                } catch (RuntimeException e) {
+                    logClientGoneFailure(correlationId, e);
+                }
+            }
+        }
+        for (String correlationId : take(forwardCallbackClients, gone)) {
+            WebSocketRequestCallback callback = forwardCallbackRegistry.remove(correlationId);
+            if (callback != null) {
+                try {
+                    callback.clientGone();
+                } catch (RuntimeException e) {
+                    logClientGoneFailure(correlationId, e);
+                }
+            }
+        }
+        metrics.set(WEBSOCKET_CALLBACK_RESPONSE_HANDLERS_COUNT, responseCallbackRegistry.size());
+        metrics.set(WEBSOCKET_CALLBACK_FORWARD_HANDLERS_COUNT, forwardCallbackRegistry.size());
+    }
+
+    private void logClientGoneFailure(String correlationId, RuntimeException e) {
+        if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(WARN)
+                    .setMessageFormat("exception answering callback{}after its callback client went")
+                    .setArguments(correlationId)
+                    .setThrowable(e)
+            );
+        }
+    }
+
+    private static List<String> take(Map<String, PendingCallback> callbackClients, Predicate<PendingCallback> gone) {
+        List<String> correlationIds = new ArrayList<>();
+        synchronized (callbackClients) {
+            callbackClients.entrySet().removeIf(entry -> {
+                if (gone.test(entry.getValue())) {
+                    correlationIds.add(entry.getKey());
+                    return true;
+                }
+                return false;
+            });
+        }
+        return correlationIds;
+    }
+
+    /**
+     * @return the response and forward callbacks registered, and the entries indexing them by client
+     */
+    public int pendingCallbackCount() {
+        return responseCallbackRegistry.size() + forwardCallbackRegistry.size() + responseCallbackClients.size() + forwardCallbackClients.size();
+    }
+
+    /**
+     * As {@link #registerResponseCallbackHandler(String, WebSocketResponseCallback)}, for a callback that waits on
+     * {@code clientId}: if that client, or the channel it is registered on now, goes first, the callback's
+     * {@link WebSocketResponseCallback#clientGone()} is called.
+     */
+    public void registerResponseCallbackHandler(String clientId, String webSocketCorrelationId, WebSocketResponseCallback expectationResponseCallback) {
+        if (clientId != null) {
+            responseCallbackClients.put(webSocketCorrelationId, new PendingCallback(clientId, clientRegistry.get(clientId)));
+        }
+        registerResponseCallbackHandler(webSocketCorrelationId, expectationResponseCallback);
+    }
+
+    /**
+     * As {@link #registerResponseCallbackHandler(String, String, WebSocketResponseCallback)}, also unregistering the
+     * callback if {@code response}, the future it completes, completes exceptionally first, as on a timeout.
+     */
+    public void registerResponseCallbackHandler(String clientId, String webSocketCorrelationId, WebSocketResponseCallback expectationResponseCallback, CompletableFuture<?> response) {
+        registerResponseCallbackHandler(clientId, webSocketCorrelationId, expectationResponseCallback);
+        response.whenComplete((ignored, throwable) -> {
+            if (throwable != null) {
+                unregisterResponseCallbackHandler(webSocketCorrelationId);
+            }
+        });
     }
 
     public void registerResponseCallbackHandler(String webSocketCorrelationId, WebSocketResponseCallback expectationResponseCallback) {
@@ -335,6 +451,7 @@ public class WebSocketClientRegistry {
 
     public void unregisterResponseCallbackHandler(String webSocketCorrelationId) {
         responseCallbackRegistry.remove(webSocketCorrelationId);
+        responseCallbackClients.remove(webSocketCorrelationId);
         metrics.set(WEBSOCKET_CALLBACK_RESPONSE_HANDLERS_COUNT, responseCallbackRegistry.size());
         if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
             mockServerLogger.logEvent(
@@ -343,6 +460,18 @@ public class WebSocketClientRegistry {
                     .setMessageFormat("unregistering response callback " + webSocketCorrelationId + "")
             );
         }
+    }
+
+    /**
+     * As {@link #registerForwardCallbackHandler(String, WebSocketRequestCallback)}, for a callback that waits on
+     * {@code clientId}: if that client, or the channel it is registered on now, goes first, the callback's
+     * {@link WebSocketRequestCallback#clientGone()} is called.
+     */
+    public void registerForwardCallbackHandler(String clientId, String webSocketCorrelationId, WebSocketRequestCallback expectationForwardCallback) {
+        if (clientId != null) {
+            forwardCallbackClients.put(webSocketCorrelationId, new PendingCallback(clientId, clientRegistry.get(clientId)));
+        }
+        registerForwardCallbackHandler(webSocketCorrelationId, expectationForwardCallback);
     }
 
     public void registerForwardCallbackHandler(String webSocketCorrelationId, WebSocketRequestCallback expectationForwardCallback) {
@@ -359,6 +488,7 @@ public class WebSocketClientRegistry {
 
     public void unregisterForwardCallbackHandler(String webSocketCorrelationId) {
         forwardCallbackRegistry.remove(webSocketCorrelationId);
+        forwardCallbackClients.remove(webSocketCorrelationId);
         metrics.set(WEBSOCKET_CALLBACK_FORWARD_HANDLERS_COUNT, forwardCallbackRegistry.size());
         if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
             mockServerLogger.logEvent(
@@ -513,6 +643,8 @@ public class WebSocketClientRegistry {
     public synchronized void reset() {
         forwardCallbackRegistry.clear();
         responseCallbackRegistry.clear();
+        forwardCallbackClients.clear();
+        responseCallbackClients.clear();
         streamFrameCallbackRegistry.clear();
         breakpointReleasedClients.clear();
         // copied and cleared under the map's own monitor, which registerClient/unregisterClient mutate it

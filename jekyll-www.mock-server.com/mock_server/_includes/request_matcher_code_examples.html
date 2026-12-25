@@ -6293,6 +6293,7 @@ curl_close($ch);</code></pre>
 </div>
 <button id="button_match_request_by_form_submission_body" class="accordion">match request by form submission body</button>
 <div class="panel">
+    <p>A form body (<span class="inline_code">application/x-www-form-urlencoded</span>) is read as at most 1,000 parameters. Each value of a repeated name counts as one, as does each value a parameter style (such as comma-separated <span class="inline_code">FORM</span>) splits a value into. A body with more parameter values is treated as not matching form parameter and JSON Schema body matchers, and a warning is logged once for the request. This limit is fixed: no configuration property changes it.</p>
     <button class="accordion inner">Java</button>
     <div class="panel">
         <pre class="prettyprint lang-java code"><code class="code">new MockServerClient("localhost", 1080)

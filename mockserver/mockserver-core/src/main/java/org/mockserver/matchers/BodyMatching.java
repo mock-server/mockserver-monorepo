@@ -97,6 +97,14 @@ public class BodyMatching {
             }
 
             @Override
+            public void warnOnce(Runnable warning) {
+                request.getOrComputeConvertedBody(HttpRequest.ConvertedBodyType.FORM_PARAMETER_LIMIT_WARNING, () -> {
+                    warning.run();
+                    return null;
+                });
+            }
+
+            @Override
             public ParsedBodyCache parsedBodyCache() {
                 return request.parsedBodyCacheForCurrentThread();
             }
@@ -225,6 +233,11 @@ public class BodyMatching {
                 bodyMatches = matches(context, bodyMatcher, actual.getBodyAsString());
             } else if (bodyMatcher instanceof GraphQLMatcher) {
                 bodyMatches = matches(context, bodyMatcher, actual.getBodyAsString());
+            } else if (bodyMatcher instanceof ParameterStringMatcher parameterStringMatcher) {
+                if (context != null) {
+                    context.currentField(BODY);
+                }
+                bodyMatches = parameterStringMatcher.matchesBody(context, actual);
             } else if (bodyMatcher instanceof JsonStringMatcher ||
                 bodyMatcher instanceof JsonSchemaMatcher ||
                 bodyMatcher instanceof JsonPathMatcher

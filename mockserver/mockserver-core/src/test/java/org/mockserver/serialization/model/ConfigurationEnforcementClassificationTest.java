@@ -96,6 +96,8 @@ public class ConfigurationEnforcementClassificationTest {
         // wired independently on master (GrpcFrameCodec / IncrementalGrpcFrameDecoder both prefer the
         // instance value and fall back to the static store), with a behavioural test that proves an
         // instance-set limit actually rejects an oversized frame.
+        ENFORCEMENT_VERIFIED.put("maxControlPlaneWebSocketMessageSize",
+            "org.mockserver.netty.integration.WebSocketEntryPointMessageLimitIntegrationTest#shouldCloseWith1009AFrameOverTheLimitBeforeItsPayloadArrives");
         ENFORCEMENT_VERIFIED.put("maxGrpcMessageSize",
             "org.mockserver.grpc.GrpcMessageSizeConfigurationTest#shouldEnforceTheLimitFromAConfigurationInstance");
         ENFORCEMENT_VERIFIED.put("maxGrpcConversionMemoryFactor",
@@ -437,6 +439,7 @@ public class ConfigurationEnforcementClassificationTest {
         "driftSemanticAnalysisEnabled",
         "grpcBidiStreamingEnabled",
         "http3ConnectUdpEnabled",
+        "maxControlPlaneWebSocketMessageSize",
         "maxInboundConnections",
         "maxRequestBodySize",
         "maxResponseBodySize",

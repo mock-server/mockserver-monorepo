@@ -1,6 +1,8 @@
 package org.mockserver.mock.action.http;
 
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.closurecallback.websocketregistry.WebSocketResponseCallback;
 import org.mockserver.logging.MockServerLogger;
@@ -10,6 +12,9 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 
+import static org.mockserver.model.HttpResponse.response;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.Mockito.*;
 import static org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.WEB_SOCKET_CORRELATION_ID_HEADER_NAME;
 import static org.mockserver.model.HttpRequest.request;
@@ -35,7 +40,7 @@ public class HttpResponseObjectCallbackActionHandlerTest {
         new HttpResponseObjectCallbackActionHandler(mockHttpStateHandler).handle(mock(HttpActionHandler.class), httpObjectCallback, request, mockResponseWriter, true, null);
 
         // then
-        verify(mockWebSocketClientRegistry).registerResponseCallbackHandler(any(String.class), any(WebSocketResponseCallback.class));
+        verify(mockWebSocketClientRegistry).registerResponseCallbackHandler(any(String.class), any(String.class), any(WebSocketResponseCallback.class));
         verify(mockWebSocketClientRegistry).sendClientMessage(eq("some_clientId"), any(HttpRequest.class), isNull());
     }
 
@@ -56,8 +61,52 @@ public class HttpResponseObjectCallbackActionHandlerTest {
         new HttpResponseObjectCallbackActionHandler(mockHttpStateHandler).handle(mockActionHandler, httpObjectCallback, request, mockResponseWriter, true, null);
 
         // then
-        verify(mockWebSocketClientRegistry).registerResponseCallbackHandler(any(String.class), any(WebSocketResponseCallback.class));
+        verify(mockWebSocketClientRegistry).registerResponseCallbackHandler(any(String.class), any(String.class), any(WebSocketResponseCallback.class));
         verify(mockWebSocketClientRegistry).sendClientMessage(eq("some_clientId"), any(HttpRequest.class), isNull());
         verify(mockActionHandler).writeResponseActionResponse(notFoundResponse().removeHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME), mockResponseWriter, request, httpObjectCallback, true, null, null);
+    }
+
+    @Test
+    public void shouldLeaveNoCallbackStateWhenTheRequestCannotBeSentToTheClient() {
+        // given
+        WebSocketClientRegistry webSocketClientRegistry = new WebSocketClientRegistry(Configuration.configuration(), new MockServerLogger());
+        HttpState mockHttpStateHandler = mock(HttpState.class);
+        when(mockHttpStateHandler.getWebSocketClientRegistry()).thenReturn(webSocketClientRegistry);
+        when(mockHttpStateHandler.getMockServerLogger()).thenReturn(new MockServerLogger());
+
+        // when
+        new HttpResponseObjectCallbackActionHandler(mockHttpStateHandler).handle(mock(HttpActionHandler.class), new HttpObjectCallback().withClientId("unregistered_clientId"), request().withBody("some_body"), mock(ResponseWriter.class), true, null);
+
+        // then
+        assertThat(webSocketClientRegistry.pendingCallbackCount(), is(0));
+    }
+
+    @Test
+    public void shouldAnswerOnceWhenAReplyAndTheClientGoingBothArrive() {
+        for (boolean replyFirst : new boolean[]{true, false}) {
+            // given
+            HttpActionHandler mockActionHandler = mock(HttpActionHandler.class);
+            WebSocketClientRegistry mockWebSocketClientRegistry = mock(WebSocketClientRegistry.class);
+            HttpState mockHttpStateHandler = mock(HttpState.class);
+            when(mockHttpStateHandler.getWebSocketClientRegistry()).thenReturn(mockWebSocketClientRegistry);
+            when(mockHttpStateHandler.getMockServerLogger()).thenReturn(new MockServerLogger());
+            when(mockWebSocketClientRegistry.sendClientMessage(eq("some_clientId"), any(HttpRequest.class), isNull())).thenReturn(true);
+            new HttpResponseObjectCallbackActionHandler(mockHttpStateHandler).handle(mockActionHandler, new HttpObjectCallback().withClientId("some_clientId"), request().withBody("some_body"), mock(ResponseWriter.class), true, null);
+            ArgumentCaptor<WebSocketResponseCallback> callback = ArgumentCaptor.forClass(WebSocketResponseCallback.class);
+            verify(mockWebSocketClientRegistry).registerResponseCallbackHandler(eq("some_clientId"), any(String.class), callback.capture());
+
+            // when
+            if (replyFirst) {
+                callback.getValue().handle(response().withStatusCode(201));
+                callback.getValue().clientGone();
+            } else {
+                callback.getValue().clientGone();
+                callback.getValue().handle(response().withStatusCode(201));
+            }
+
+            // then
+            verify(mockActionHandler, times(1)).writeResponseActionResponse(any(HttpResponse.class), any(), any(), any(), anyBoolean(), any(), any());
+            verify(mockActionHandler, times(replyFirst ? 0 : 1)).markGenerated(any());
+        }
     }
 }

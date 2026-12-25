@@ -1,5 +1,6 @@
 package org.mockserver.saml;
 
+import org.mockserver.codec.UrlEncodedFormBody;
 import org.mockserver.mock.action.ExpectationResponseCallback;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -13,6 +14,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import static org.mockserver.model.HttpResponse.response;
@@ -58,8 +60,12 @@ public class SamlSsoCallback implements ExpectationResponseCallback {
                 .withBody("no SAML provider registered for this SSO endpoint");
         }
 
-        String relayState = param(request, "RelayState");
-        String samlRequestId = extractRootElementId(param(request, "SAMLRequest"));
+        List<String> bodyPairs = UrlEncodedFormBody.pairs(request.getBodyAsText());
+        if (bodyPairs == null) {
+            return UrlEncodedFormBody.tooManyParametersTextResponse();
+        }
+        String relayState = param(request, bodyPairs, "RelayState");
+        String samlRequestId = extractRootElementId(param(request, bodyPairs, "SAMLRequest"));
 
         String signedResponseXml = new SamlResponseBuilder().buildSignedResponse(provider, samlRequestId);
         String samlResponseB64 = Base64.getEncoder().encodeToString(signedResponseXml.getBytes(StandardCharsets.UTF_8));
@@ -94,19 +100,19 @@ public class SamlSsoCallback implements ExpectationResponseCallback {
         return html.toString();
     }
 
-    static String param(HttpRequest request, String name) {
+    /**
+     * @param bodyPairs the request body's pairs, from {@link UrlEncodedFormBody#pairs}
+     */
+    static String param(HttpRequest request, List<String> bodyPairs, String name) {
         String value = request.getFirstQueryStringParameter(name);
         if (value != null && !value.isEmpty()) {
             return value;
         }
         // fall back to application/x-www-form-urlencoded body parameters (HTTP-POST binding)
-        String body = request.getBodyAsText();
-        if (body != null && !body.isEmpty()) {
-            for (String pair : body.split("&")) {
-                int eq = pair.indexOf('=');
-                if (eq > 0 && pair.substring(0, eq).equals(name)) {
-                    return urlDecode(pair.substring(eq + 1));
-                }
+        for (String pair : bodyPairs) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && pair.substring(0, eq).equals(name)) {
+                return urlDecode(pair.substring(eq + 1));
             }
         }
         return null;

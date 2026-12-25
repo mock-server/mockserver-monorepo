@@ -6,7 +6,9 @@ import org.apache.commons.lang3.StringUtils;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.matchers.BodySource;
 import org.mockserver.matchers.MatchingTimeoutExecutor;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.model.NottableString;
 import org.mockserver.model.Parameter;
 import org.mockserver.model.ParameterStyle;
@@ -24,6 +26,11 @@ import static org.mockserver.model.NottableString.string;
 
 public class ExpandedParameterDecoder {
 
+    /**
+     * The most parameters a url-encoded form body is decoded into; each value of a repeated name counts.
+     */
+    public static final int MAX_FORM_PARAMETERS = 1000;
+
     private static final Pattern QUOTED_PARAMETER_VALUE = Pattern.compile("\\s*^[\"']+(.*)[\"']+\\s*$");
     private static final Pattern JSON_VALUE = Pattern.compile("(?s)^\\s*[{\\[].*[}\\]]\\s*$");
 
@@ -35,18 +42,67 @@ public class ExpandedParameterDecoder {
         this.mockServerLogger = mockServerLogger;
     }
 
+    /**
+     * @return the decoded form parameters, or {@code null} when the body has more than {@link #MAX_FORM_PARAMETERS}
+     * parameters (logged), which a form parameter matcher treats as not matching
+     */
     public Parameters retrieveFormParameters(String parameterString, boolean hasPath) {
+        return retrieveFormParameters(parameterString, hasPath, null);
+    }
+
+    /**
+     * As {@link #retrieveFormParameters(String, boolean)}, logging the warning for a body over the limit once per
+     * request when {@code source} is the request it came from.
+     */
+    public Parameters retrieveFormParameters(String parameterString, boolean hasPath, BodySource source) {
         Parameters parameters = new Parameters();
         Map<String, List<String>> parameterMap = Collections.emptyMap();
         if (isNotBlank(parameterString)) {
             try {
                 hasPath = parameterString.startsWith("/") || parameterString.contains("?") || hasPath;
-                parameterMap = new QueryStringDecoder(parameterString, HttpConstants.DEFAULT_CHARSET, hasPath, Integer.MAX_VALUE, !configuration.useSemicolonAsQueryParameterSeparator()).parameters();
+                // the decoder stops at its limit, so one past the limit tells "too many" from "exactly the limit"
+                parameterMap = new QueryStringDecoder(parameterString, HttpConstants.DEFAULT_CHARSET, hasPath, MAX_FORM_PARAMETERS + 1, !configuration.useSemicolonAsQueryParameterSeparator()).parameters();
             } catch (IllegalArgumentException iae) {
                 logUndecodable(parameterString, hasPath, iae);
             }
+            // each parameter takes at least one character and a separator, so a shorter body is within the limit
+            if (parameterString.length() > 2 * MAX_FORM_PARAMETERS && valueCount(parameterMap) > MAX_FORM_PARAMETERS) {
+                warnTooManyFormParameters(source);
+                return null;
+            }
         }
         return parameters.withEntries(parameterMap);
+    }
+
+    private static int valueCount(Map<String, List<String>> parameterMap) {
+        int count = 0;
+        for (List<String> values : parameterMap.values()) {
+            count += values.size();
+        }
+        return count;
+    }
+
+    /**
+     * Logs that a form body has more than {@link #MAX_FORM_PARAMETERS} parameters, once per request when
+     * {@code source} is the request it came from.
+     */
+    public void warnTooManyFormParameters(BodySource source) {
+        if (source != null) {
+            source.warnOnce(() -> logTooManyFormParameters(source.requestForLogging()));
+        } else {
+            logTooManyFormParameters(null);
+        }
+    }
+
+    private void logTooManyFormParameters(HttpRequest request) {
+        if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.WARN)
+                    .setCorrelationId(request != null ? request.getLogCorrelationId() : null)
+                    .setMessageFormat("form body has more than " + MAX_FORM_PARAMETERS + " parameter values, so it is treated as not matching form parameter and JSON Schema body matchers")
+            );
+        }
     }
 
     public Parameters retrieveQueryParameters(String parameterString, boolean hasPath) {
@@ -129,7 +185,7 @@ public class ExpandedParameterDecoder {
     }
 
     public void splitParameters(Parameters matcher, Parameters matched) {
-        splitParameters(matcher, matched, false);
+        splitParameters(matcher, matched, false, false, Integer.MAX_VALUE);
     }
 
     /**
@@ -138,7 +194,7 @@ public class ExpandedParameterDecoder {
      * percent-decoded once it is split off, so an escaped separator such as {@code %2C} stays inside it.
      */
     public void splitPathParameters(Parameters matcher, Parameters matched) {
-        splitParameters(matcher, matched, true, false);
+        splitParameters(matcher, matched, true, false, Integer.MAX_VALUE);
     }
 
     /**
@@ -147,16 +203,29 @@ public class ExpandedParameterDecoder {
      */
     public void splitPercentDecodedPathParameters(Parameters matcher, Parameters matched) {
         if (matcher != null && matcher.anyKey(PathParametersDecoder::isPercentDecodedAfterSplitting)) {
-            splitParameters(matcher, matched, true, true);
+            splitParameters(matcher, matched, true, true, Integer.MAX_VALUE);
         }
     }
 
-    private void splitParameters(Parameters matcher, Parameters matched, boolean percentDecodePath) {
-        splitParameters(matcher, matched, percentDecodePath, false);
+    /**
+     * As {@link #splitParameters(Parameters, Parameters)} for the parameters of a form body: they may be split into
+     * at most {@link #MAX_FORM_PARAMETERS} values in all.
+     *
+     * @return false, having logged it, when splitting would give more values than that; {@code matched} is then
+     * partly split and must not be matched
+     */
+    public boolean splitFormParameters(Parameters matcher, Parameters matched, BodySource source) {
+        if (!splitParameters(matcher, matched, false, false, MAX_FORM_PARAMETERS)) {
+            warnTooManyFormParameters(source);
+            return false;
+        }
+        return true;
     }
 
-    private void splitParameters(Parameters matcher, Parameters matched, boolean percentDecodePath, boolean onlyPercentDecoded) {
+    private boolean splitParameters(Parameters matcher, Parameters matched, boolean percentDecodePath, boolean onlyPercentDecoded, int maxValues) {
         if (matcher != null && matched != null) {
+            // counted only under a bound, so the unbounded query and path split does none of the bound's work
+            int valueCount = maxValues == Integer.MAX_VALUE ? 0 : matched.valueCount();
             for (Parameter matcherEntry : matcher.getEntries()) {
                 ParameterStyle style = matcherEntry.getName().getParameterStyle();
                 String schemaType = matcherEntry.getName().getSchemaType();
@@ -169,7 +238,11 @@ public class ExpandedParameterDecoder {
                 } else if (style != null && style.isExploded()) {
                     for (Parameter matchedEntry : matched.getEntries()) {
                         if (matcherEntry.getName().getValue().equals(matchedEntry.getName().getValue()) || parameterNameMatches(matcherEntry.getName().getValue(), matchedEntry.getName().getValue())) {
-                            List<NottableString> splitValues = new ExpandedParameterDecoder(configuration, mockServerLogger).splitOnDelimiter(style, matcherEntry.getName().getValue(), matchedEntry.getValues());
+                            int otherValues = valueCount - matchedEntry.getValues().size();
+                            List<NottableString> splitValues = splitOnDelimiter(style, matcherEntry.getName().getValue(), matchedEntry.getValues(), remaining(maxValues, otherValues));
+                            if (splitValues == null) {
+                                return false;
+                            }
                             if ("object".equals(schemaType)) {
                                 String json;
                                 if (style.isExplodedObjectStyle()) {
@@ -185,6 +258,7 @@ public class ExpandedParameterDecoder {
                             } else {
                                 matchedEntry.replaceValues(decode ? percentDecode(splitValues) : splitValues);
                             }
+                            valueCount = otherValues + matchedEntry.getValues().size();
                             matched.replaceEntry(matchedEntry);
                         }
                     }
@@ -202,6 +276,7 @@ public class ExpandedParameterDecoder {
                 }
             }
         }
+        return true;
     }
 
     /**
@@ -325,7 +400,15 @@ public class ExpandedParameterDecoder {
     }
 
     public List<NottableString> splitOnDelimiter(ParameterStyle style, String name, List<NottableString> values) {
+        return splitOnDelimiter(style, name, values, Integer.MAX_VALUE);
+    }
+
+    /**
+     * @return the split values, or {@code null} when there would be more than {@code maxValues} of them
+     */
+    public List<NottableString> splitOnDelimiter(ParameterStyle style, String name, List<NottableString> values, int maxValues) {
         if (isNotBlank(style.getRegex())) {
+            String delimiter = style.getRegex().replaceAll("<name>", Matcher.quoteReplacement(Pattern.quote(name)));
             List<NottableString> splitValues = new ArrayList<>();
             for (NottableString value : values) {
                 Matcher quotedValue = QUOTED_PARAMETER_VALUE.matcher(value.getValue());
@@ -336,7 +419,11 @@ public class ExpandedParameterDecoder {
                         splitValues.add(string(quotedValue.group(1), value.isNot()));
                     }
                 } else if (!JSON_VALUE.matcher(value.getValue()).matches()) {
-                    for (String splitValue : value.getValue().split(style.getRegex().replaceAll("<name>", Matcher.quoteReplacement(Pattern.quote(name))))) {
+                    String[] parts = split(delimiter, value.getValue(), remaining(maxValues, splitValues.size()));
+                    if (parts == null) {
+                        return null;
+                    }
+                    for (String splitValue : parts) {
                         if (value.isOptional()) {
                             splitValues.add(optional(splitValue, value.isNot()));
                         } else {
@@ -344,11 +431,57 @@ public class ExpandedParameterDecoder {
                         }
                     }
                 }
+                if (splitValues.size() > maxValues) {
+                    return null;
+                }
             }
             return splitValues;
         } else {
-            return values;
+            return values.size() > maxValues ? null : values;
         }
+    }
+
+    private static int remaining(int maxValues, int used) {
+        return maxValues == Integer.MAX_VALUE ? Integer.MAX_VALUE : maxValues - used;
+    }
+
+    /**
+     * Splits as {@link String#split(String)} does, removing trailing empty strings.
+     *
+     * @return the parts, or {@code null} when there would be more than {@code maxParts} of them
+     */
+    private static String[] split(String delimiter, String value, int maxParts) {
+        if (maxParts == Integer.MAX_VALUE) {
+            return value.split(delimiter);
+        }
+        if (maxParts < 0) {
+            return null;
+        }
+        String[] parts = value.split(delimiter, maxParts + 1);
+        int length = parts.length;
+        if (length == maxParts + 1) {
+            // the last part is the unsplit rest, which adds only trailing empty strings if it is all delimiters
+            String rest = parts[maxParts];
+            if ((length == 1 && rest.isEmpty()) || !onlyDelimiters(delimiter, rest)) {
+                return null;
+            }
+            length--;
+        } else if (length == 1) {
+            return parts;
+        }
+        while (length > 0 && parts[length - 1].isEmpty()) {
+            length--;
+        }
+        return length == parts.length ? parts : Arrays.copyOf(parts, length);
+    }
+
+    private static boolean onlyDelimiters(String delimiter, String value) {
+        Matcher matcher = Pattern.compile(delimiter).matcher(value);
+        int end = 0;
+        while (end < value.length() && matcher.find() && matcher.start() == end && matcher.end() > end) {
+            end = matcher.end();
+        }
+        return end == value.length();
     }
 
 }

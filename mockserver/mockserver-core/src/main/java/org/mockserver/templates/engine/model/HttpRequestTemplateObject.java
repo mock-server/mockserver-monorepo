@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.netty.handler.codec.http.QueryStringDecoder;
+import org.mockserver.codec.ExpandedParameterDecoder;
 import org.mockserver.codec.MultipartFormDataDecoder;
 import org.mockserver.codec.MultipartFormDataDecoder.DecodedPart;
 import org.mockserver.codec.MultipartFormDataDecoder.DecodedParts;
@@ -62,7 +63,7 @@ public class HttpRequestTemplateObject extends RequestDefinition {
     private final HttpRequest source;
     private final MockServerLogger mockServerLogger;
     private Derived derived;
-    static final int MAX_FORM_FIELDS = 1000;
+    static final int MAX_FORM_FIELDS = ExpandedParameterDecoder.MAX_FORM_PARAMETERS;
     static final int MAX_MULTIPART_PARTS = 100;
     static final int MAX_PARSED_BODY_BYTES = 10 * 1024 * 1024;
     private static final Logger LOGGER = LoggerFactory.getLogger(HttpRequestTemplateObject.class);

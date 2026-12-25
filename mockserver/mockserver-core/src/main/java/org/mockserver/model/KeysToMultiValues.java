@@ -525,6 +525,13 @@ public abstract class KeysToMultiValues<T extends KeyToMultiValue, K extends Key
         return size == 0;
     }
 
+    /**
+     * @return the number of values under all keys, each value of a repeated key counting once
+     */
+    public int valueCount() {
+        return size;
+    }
+
     public abstract K clone();
 
     /**

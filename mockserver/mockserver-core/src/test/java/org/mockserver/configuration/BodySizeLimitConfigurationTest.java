@@ -23,11 +23,12 @@ public class BodySizeLimitConfigurationTest {
 
     private static final String REQUEST_KEY = "mockserver.maxRequestBodySize";
     private static final String RESPONSE_KEY = "mockserver.maxResponseBodySize";
+    private static final String CONTROL_PLANE_WEB_SOCKET_KEY = "mockserver.maxControlPlaneWebSocketMessageSize";
 
     @Before
     @After
     public void resetProperties() throws Exception {
-        for (String key : new String[]{REQUEST_KEY, RESPONSE_KEY}) {
+        for (String key : new String[]{REQUEST_KEY, RESPONSE_KEY, CONTROL_PLANE_WEB_SOCKET_KEY}) {
             System.clearProperty(key);
             clearCacheEntry(key);
             clearProgrammaticallySetKey(key);
@@ -90,6 +91,17 @@ public class BodySizeLimitConfigurationTest {
         assertThat(ConfigurationProperties.maxResponseBodySize(), is(3));
         assertThat(Configuration.configuration().maxRequestBodySize(4).maxRequestBodySize(), is(4));
         assertThat(Configuration.configuration().maxResponseBodySize(5).maxResponseBodySize(), is(5));
+    }
+
+    @Test
+    public void shouldBoundTheControlPlaneWebSocketMessageSizeAtOneByteAndDefaultTo16MiB() {
+        assertThat(ConfigurationProperties.maxControlPlaneWebSocketMessageSize(), is(16 * 1024 * 1024));
+        assertThat(Configuration.configuration().maxControlPlaneWebSocketMessageSize(), is(16 * 1024 * 1024));
+        assertThat(Configuration.configuration().maxControlPlaneWebSocketMessageSize(0).maxControlPlaneWebSocketMessageSize(), is(1));
+
+        ConfigurationProperties.maxControlPlaneWebSocketMessageSize(-1);
+
+        assertThat(ConfigurationProperties.maxControlPlaneWebSocketMessageSize(), is(1));
     }
 
     @SuppressWarnings("unchecked")
