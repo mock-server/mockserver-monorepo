@@ -10,6 +10,7 @@ import org.mockserver.async.asyncapi.AmqpBinding;
 import org.mockserver.async.asyncapi.AsyncApiChannel;
 import org.mockserver.async.asyncapi.AsyncApiSpec;
 import org.mockserver.metrics.Metrics;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -148,12 +149,12 @@ public class AmqpMessageSubscriber implements MessageSubscriber {
             String queue = resolveConsumeQueue(channelName, bindingsByChannel.get(channelName));
             DeliverCallback deliverCallback = (consumerTag, delivery) -> record(channelName, delivery);
             String tag = channel.basicConsume(queue, true, deliverCallback, cancelledTag -> {
-                LOG.warn("AMQP consumer for channel '{}' (queue '{}') was cancelled by the broker", channelName, queue);
+                LOG.warn("AMQP consumer for channel '{}' (queue '{}') was cancelled by the broker", ReportedText.name(channelName), ReportedText.name(queue));
             });
             consumerTagsByChannel.put(channelName, tag);
-            LOG.info("Subscribed to AMQP channel '{}' via queue '{}'", channelName, queue);
+            LOG.info("Subscribed to AMQP channel '{}' via queue '{}'", ReportedText.name(channelName), ReportedText.name(queue));
         } catch (Exception e) {
-            throw new RuntimeException("Failed to subscribe to AMQP channel '" + channelName + "': "
+            throw new RuntimeException("Failed to subscribe to AMQP channel '" + ReportedText.name(channelName) + "': "
                 + e.getMessage(), e);
         }
     }
@@ -196,7 +197,7 @@ public class AmqpMessageSubscriber implements MessageSubscriber {
         // server-named, exclusive, auto-delete queue — cleaned up when this subscriber's connection closes
         String queue = channel.queueDeclare().getQueue();
         channel.queueBind(queue, exchange, routingKey);
-        LOG.debug("Bound private queue '{}' to exchange '{}' on routing key '{}'", queue, exchange, routingKey);
+        LOG.debug("Bound private queue '{}' to exchange '{}' on routing key '{}'", ReportedText.name(queue), ReportedText.name(exchange), ReportedText.name(routingKey));
         return queue;
     }
 
@@ -211,7 +212,7 @@ public class AmqpMessageSubscriber implements MessageSubscriber {
         try {
             return BuiltinExchangeType.valueOf(type.toUpperCase());
         } catch (IllegalArgumentException e) {
-            LOG.warn("Unknown AMQP exchange type '{}'; defaulting to direct", type);
+            LOG.warn("Unknown AMQP exchange type '{}'; defaulting to direct", ReportedText.name(type));
             return BuiltinExchangeType.DIRECT;
         }
     }
@@ -224,7 +225,7 @@ public class AmqpMessageSubscriber implements MessageSubscriber {
             k -> new BoundedMessageStore(maxRecordedMessages)).add(msg);
         Metrics.incrementAsyncMessageConsumed(channelName);
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Recorded message from AMQP channel '{}': {}", channelName,
+            LOG.debug("Recorded message from AMQP channel '{}': {}", ReportedText.name(channelName),
                 payload.length() <= 100 ? payload : payload.substring(0, 100) + "...(" + payload.length() + " chars)");
         }
     }
@@ -245,9 +246,9 @@ public class AmqpMessageSubscriber implements MessageSubscriber {
         if (tag != null) {
             try {
                 channel.basicCancel(tag);
-                LOG.info("Unsubscribed from AMQP channel '{}'", channelName);
+                LOG.info("Unsubscribed from AMQP channel '{}'", ReportedText.name(channelName));
             } catch (Exception e) {
-                LOG.warn("Error unsubscribing from AMQP channel '{}': {}", channelName, e.getMessage());
+                LOG.warn("Error unsubscribing from AMQP channel '{}': {}", ReportedText.name(channelName), e.getMessage());
             }
         }
     }

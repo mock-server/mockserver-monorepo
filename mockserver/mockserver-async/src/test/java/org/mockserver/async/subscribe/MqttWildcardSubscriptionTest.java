@@ -117,6 +117,48 @@ public class MqttWildcardSubscriptionTest {
         assertThat(byFilter.get(0).getPayload(), is("{\"temp\":21}"));
     }
 
+    // ---- distinct-topic limit ----
+
+    @Test
+    public void shouldRecordAtMostTheTopicLimitForAWildcardSubscription() throws Exception {
+        org.eclipse.paho.client.mqttv3.MqttClient client =
+            mock(org.eclipse.paho.client.mqttv3.MqttClient.class);
+        MqttMessageSubscriber subscriber = new MqttMessageSubscriber(client, 1);
+        org.eclipse.paho.client.mqttv3.MqttCallback callback = captureV3Callback(client);
+
+        subscriber.subscribe("sensors/#");
+        subscriber.subscribe("alarms/fire");
+        for (int i = 0; i < MqttRecordedTopics.MAX_RECORDED_TOPICS + 500; i++) {
+            callback.messageArrived("sensors/" + i, v3Message("m" + i));
+        }
+        callback.messageArrived("alarms/fire", v3Message("fire"));
+
+        // the two subscribed channels hold a store each, so the wildcard filled the remaining slots
+        assertThat(subscriber.getRecordedMessages("sensors/#"), hasSize(MqttRecordedTopics.MAX_RECORDED_TOPICS - 2));
+        assertThat("a subscribed concrete channel is still recorded once the limit is reached",
+            subscriber.getRecordedMessages("alarms/fire"), hasSize(1));
+        assertThat(subscriber.getAllRecordedMessages(), hasSize(MqttRecordedTopics.MAX_RECORDED_TOPICS - 1));
+    }
+
+    @Test
+    public void mqtt5ShouldRecordAtMostTheTopicLimitForAWildcardSubscription() throws Exception {
+        org.eclipse.paho.mqttv5.client.MqttClient client =
+            mock(org.eclipse.paho.mqttv5.client.MqttClient.class);
+        Mqtt5MessageSubscriber subscriber = new Mqtt5MessageSubscriber(client, 1);
+        ArgumentCaptor<org.eclipse.paho.mqttv5.client.MqttCallback> captor =
+            ArgumentCaptor.forClass(org.eclipse.paho.mqttv5.client.MqttCallback.class);
+        verify(client).setCallback(captor.capture());
+        org.eclipse.paho.mqttv5.client.MqttCallback callback = captor.getValue();
+
+        subscriber.subscribe("sensors/#");
+        for (int i = 0; i < MqttRecordedTopics.MAX_RECORDED_TOPICS + 500; i++) {
+            callback.messageArrived("sensors/" + i,
+                new org.eclipse.paho.mqttv5.common.MqttMessage(("m" + i).getBytes(StandardCharsets.UTF_8)));
+        }
+
+        assertThat(subscriber.getRecordedMessages("sensors/#"), hasSize(MqttRecordedTopics.MAX_RECORDED_TOPICS - 1));
+    }
+
     // ---- helpers ----
 
     private static org.eclipse.paho.client.mqttv3.MqttCallback captureV3Callback(

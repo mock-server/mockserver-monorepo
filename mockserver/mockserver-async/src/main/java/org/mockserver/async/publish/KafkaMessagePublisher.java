@@ -7,6 +7,7 @@ import org.apache.kafka.common.header.internals.RecordHeader;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.mockserver.async.security.KafkaSecurity;
 import org.mockserver.async.security.KafkaSecurityProperties;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,6 +34,7 @@ public class KafkaMessagePublisher implements MessagePublisher {
      * {@link #flush()}, so it can be surfaced to the caller rather than only logged.
      */
     private final AtomicReference<DeliveryFailure> deliveryFailure = new AtomicReference<>();
+    private final DeliveryFailureLog failureLog;
 
     /**
      * Create a publisher connected to the given Kafka bootstrap servers
@@ -54,13 +56,20 @@ public class KafkaMessagePublisher implements MessagePublisher {
     public KafkaMessagePublisher(String bootstrapServers, KafkaSecurity security) {
         Properties props = buildProducerProperties(bootstrapServers, security);
         this.producer = new KafkaProducer<>(props);
+        this.failureLog = new DeliveryFailureLog("message", LOG::warn);
     }
 
     /**
      * Package-private constructor for injecting a mock producer in tests.
      */
     KafkaMessagePublisher(KafkaProducer<String, String> producer) {
+        this(producer, LOG::warn);
+    }
+
+    /** Package-private constructor for tests, with the producer and the sink for delivery-failure warnings. */
+    KafkaMessagePublisher(KafkaProducer<String, String> producer, java.util.function.Consumer<String> warnings) {
         this.producer = producer;
+        this.failureLog = new DeliveryFailureLog("message", warnings);
     }
 
     /**
@@ -112,7 +121,7 @@ public class KafkaMessagePublisher implements MessagePublisher {
      * @param headers optional headers (may be null or empty)
      */
     public void publish(String channel, String key, String payload, Map<String, String> headers) {
-        LOG.debug("Publishing to Kafka topic '{}': key={}, payload={}", channel, key, payload);
+        LOG.debug("Publishing to Kafka topic '{}': key={}, payload={}", ReportedText.name(channel), ReportedText.name(key), ReportedText.cut(payload, 100));
         ProducerRecord<String, String> record = new ProducerRecord<>(channel, key, payload);
         if (headers != null) {
             for (Map.Entry<String, String> header : headers.entrySet()) {
@@ -126,7 +135,7 @@ public class KafkaMessagePublisher implements MessagePublisher {
         // before the broker had accepted or rejected the message.
         producer.send(record, (metadata, exception) -> {
             if (exception != null) {
-                LOG.warn("Failed to deliver message to Kafka topic '{}': {}", channel, exception.getMessage());
+                failureLog.failed(channel, exception);
                 deliveryFailure.compareAndSet(null,
                     new DeliveryFailure(channel, exception));
             }
@@ -141,7 +150,11 @@ public class KafkaMessagePublisher implements MessagePublisher {
      */
     @Override
     public void flush() {
-        producer.flush();
+        try {
+            producer.flush();
+        } finally {
+            failureLog.flushed();
+        }
         DeliveryFailure failure = deliveryFailure.getAndSet(null);
         if (failure != null) {
             throw failure.asRuntimeException("message");

@@ -8,6 +8,7 @@ import org.eclipse.paho.mqttv5.common.packet.MqttProperties;
 import org.eclipse.paho.mqttv5.common.packet.UserProperty;
 import org.mockserver.async.security.MqttSecurity;
 import org.mockserver.async.security.Mqtt5SecurityOptions;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -121,10 +122,10 @@ public class Mqtt5MessagePublisher implements MessagePublisher {
                 props.setUserProperties(userProperties);
                 message.setProperties(props);
             }
-            LOG.debug("Publishing to MQTT 5 topic '{}': {} bytes", channel, payload.length);
+            LOG.debug("Publishing to MQTT 5 topic '{}': {} bytes", ReportedText.name(channel), payload.length);
             client.publish(channel, message);
         } catch (MqttException e) {
-            throw new RuntimeException("Failed to publish to MQTT 5 topic: " + channel, e);
+            throw new RuntimeException("Failed to publish to MQTT 5 topic: " + ReportedText.name(channel), e);
         }
     }
 

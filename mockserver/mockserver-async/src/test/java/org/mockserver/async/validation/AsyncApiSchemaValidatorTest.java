@@ -1,5 +1,8 @@
 package org.mockserver.async.validation;
 
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
+import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.endsWith;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
@@ -120,5 +123,80 @@ public class AsyncApiSchemaValidatorTest {
 
         AsyncApiSchemaValidator.ValidationResult invalid = validator.validate("{\"code\": \"abc\"}", schema);
         assertThat(invalid.isValid(), is(false));
+    }
+
+    @Test
+    public void shouldCompileEachSchemaOnceWhenValidatingABatch() throws Exception {
+        int[] compiles = {0};
+        AsyncApiSchemaValidator counting = new AsyncApiSchemaValidator() {
+            @Override
+            org.mockserver.validator.jsonschema.JsonSchemaValidator compile(JsonNode schema) throws Exception {
+                compiles[0]++;
+                return super.compile(schema);
+            }
+        };
+        JsonNode shared = MAPPER.readTree("{\"type\":\"object\",\"required\":[\"id\"]}");
+        JsonNode other = MAPPER.readTree("{\"type\":\"object\",\"required\":[\"id\"]}");
+        java.util.List<AsyncApiSchemaValidator.Request> requests = java.util.List.of(
+            new AsyncApiSchemaValidator.Request("{\"id\":1}", shared),
+            new AsyncApiSchemaValidator.Request("{}", other),
+            new AsyncApiSchemaValidator.Request("{}", shared),
+            new AsyncApiSchemaValidator.Request(" ", shared),
+            new AsyncApiSchemaValidator.Request("{\"id\":2}", null),
+            new AsyncApiSchemaValidator.Request("{\"id\":3}", shared));
+        java.util.List<AsyncApiSchemaValidator.ValidationResult> results = counting.validateAll(requests);
+        assertThat(compiles[0], is(2));
+        assertThat(results.get(0).isValid(), is(true));
+        assertThat(results.get(1).isValid(), is(false));
+        assertThat(results.get(2).isValid(), is(false));
+        assertThat(results.get(3).getErrors(), is("payload is null or blank"));
+        assertThat(results.get(4).isValid(), is(true));
+        assertThat(results.get(5).isValid(), is(true));
+    }
+
+    @Test
+    public void shouldGiveTheSameResultsInABatchAsOneAtATime() throws Exception {
+        JsonNode schema = MAPPER.readTree("{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\",\"maximum\":5}}}");
+        String[] payloads = {"{\"n\":1}", "{\"n\":9}", "not json", "{\"n\":9}", "{\"n\":\"x\"}"};
+        java.util.List<AsyncApiSchemaValidator.Request> requests = new java.util.ArrayList<>();
+        for (String payload : payloads) {
+            requests.add(new AsyncApiSchemaValidator.Request(payload, schema));
+        }
+        java.util.List<AsyncApiSchemaValidator.ValidationResult> results = validator.validateAll(requests);
+        for (int index = 0; index < payloads.length; index++) {
+            AsyncApiSchemaValidator.ValidationResult single = validator.validate(payloads[index], schema);
+            assertThat(payloads[index], results.get(index).isValid(), is(single.isValid()));
+            assertThat(payloads[index], results.get(index).getErrors(), is(single.getErrors()));
+        }
+    }
+
+    @Test
+    public void shouldBoundTheErrorTextOfManyMessagesSharingASchemaWithALongConst() throws Exception {
+        // 1,000 messages $ref one schema whose 20,000-character const every error repeats, each with its own example
+        StringBuilder spec = new StringBuilder("{\"asyncapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},"
+            + "\"channels\":{\"c0\":{\"address\":\"c0\",\"messages\":{");
+        for (int j = 0; j < 1_000; j++) {
+            spec.append(j > 0 ? "," : "").append("\"m").append(j).append("\":{\"payload\":{\"$ref\":\"#/components/schemas/S\"},"
+                + "\"examples\":[{\"payload\":\"x").append(j).append("\"}]}");
+        }
+        spec.append("}}},\"components\":{\"schemas\":{\"S\":{\"const\":\"").append("k".repeat(20_000)).append("\"}}}}");
+        org.mockserver.async.asyncapi.AsyncApiSpec parsed = new org.mockserver.async.asyncapi.AsyncApiParser().parse(spec.toString());
+        java.util.List<AsyncApiSchemaValidator.Request> requests = new java.util.ArrayList<>();
+        for (org.mockserver.async.asyncapi.AsyncApiMessage message : parsed.getChannels().get(0).getMessages()) {
+            requests.add(new AsyncApiSchemaValidator.Request(
+                new ObjectMapper().writeValueAsString(message.getPayloadExamples().get(0)), message.getPayloadSchema()));
+        }
+
+        java.util.List<AsyncApiSchemaValidator.ValidationResult> results = validator.validateAll(requests);
+
+        long retained = 0;
+        for (AsyncApiSchemaValidator.ValidationResult result : results) {
+            assertThat(result.isValid(), is(false));
+            assertThat(result.getErrors().length(), lessThanOrEqualTo(AsyncApiSchemaValidator.MAX_ERRORS_LENGTH + 20));
+            retained += result.getErrors().length();
+        }
+        // the first results keep their cut errors, the rest only "...(<N> chars)"
+        assertThat(results.get(0).getErrors(), endsWith(" chars)"));
+        assertThat(retained, lessThan(AsyncApiSchemaValidator.MAX_ERRORS_CHARACTERS + 1_000 * 20L));
     }
 }

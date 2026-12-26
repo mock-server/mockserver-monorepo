@@ -12,6 +12,7 @@ import org.eclipse.paho.mqttv5.common.packet.UserProperty;
 import org.mockserver.async.security.MqttSecurity;
 import org.mockserver.async.security.Mqtt5SecurityOptions;
 import org.mockserver.metrics.Metrics;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A {@link MessageSubscriber} that uses an MQTT <b>v5</b> {@link MqttClient} to
@@ -33,7 +35,7 @@ import java.util.concurrent.ConcurrentMap;
  * MQTT 5 user properties on incoming messages are recorded as the
  * {@link RecordedMessage} headers (MQTT 3 has no equivalent). Recorded messages are
  * stored in a bounded {@link BoundedMessageStore} per channel to prevent unbounded
- * memory growth.
+ * memory growth, for at most {@link MqttRecordedTopics#MAX_RECORDED_TOPICS} distinct topics.
  */
 public class Mqtt5MessageSubscriber implements MessageSubscriber {
 
@@ -45,6 +47,7 @@ public class Mqtt5MessageSubscriber implements MessageSubscriber {
     private final int qos;
     private final int maxRecordedMessages;
     private final ConcurrentMap<String, BoundedMessageStore> recordedMessages = new ConcurrentHashMap<>();
+    private final AtomicBoolean topicLimitWarned = new AtomicBoolean();
 
     private volatile boolean connected = true;
 
@@ -123,13 +126,18 @@ public class Mqtt5MessageSubscriber implements MessageSubscriber {
             @Override
             public void messageArrived(String topic, MqttMessage message) {
                 String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
+                BoundedMessageStore store = MqttRecordedTopics.storeFor(recordedMessages, topic, maxRecordedMessages);
+                if (store == null) {
+                    if (topicLimitWarned.compareAndSet(false, true)) {
+                        LOG.warn(MqttRecordedTopics.limitReachedMessage("MQTT 5 subscriber", topic));
+                    }
+                    return;
+                }
                 Map<String, String> headers = extractUserProperties(message.getProperties());
-                RecordedMessage msg = new RecordedMessage(topic, null, payload, headers);
-                recordedMessages.computeIfAbsent(topic,
-                    k -> new BoundedMessageStore(maxRecordedMessages)).add(msg);
+                store.add(new RecordedMessage(topic, null, payload, headers));
                 Metrics.incrementAsyncMessageConsumed(topic);
                 if (LOG.isDebugEnabled()) {
-                    LOG.debug("Recorded message from MQTT 5 topic '{}': {}", topic, truncate(payload));
+                    LOG.debug("Recorded message from MQTT 5 topic '{}': {}", ReportedText.name(topic), truncate(payload));
                 }
             }
 
@@ -174,9 +182,9 @@ public class Mqtt5MessageSubscriber implements MessageSubscriber {
         try {
             recordedMessages.putIfAbsent(channel, new BoundedMessageStore(maxRecordedMessages));
             client.subscribe(channel, qos);
-            LOG.info("Subscribed to MQTT 5 topic '{}'", channel);
+            LOG.info("Subscribed to MQTT 5 topic '{}'", ReportedText.name(channel));
         } catch (MqttException e) {
-            throw new RuntimeException("Failed to subscribe to MQTT 5 topic: " + channel, e);
+            throw new RuntimeException("Failed to subscribe to MQTT 5 topic: " + ReportedText.name(channel), e);
         }
     }
 
@@ -184,9 +192,9 @@ public class Mqtt5MessageSubscriber implements MessageSubscriber {
     public void unsubscribe(String channel) {
         try {
             client.unsubscribe(channel);
-            LOG.info("Unsubscribed from MQTT 5 topic '{}'", channel);
+            LOG.info("Unsubscribed from MQTT 5 topic '{}'", ReportedText.name(channel));
         } catch (MqttException e) {
-            LOG.warn("Error unsubscribing from MQTT 5 topic '{}': {}", channel, e.getMessage());
+            LOG.warn("Error unsubscribing from MQTT 5 topic '{}': {}", ReportedText.name(channel), e.getMessage());
         }
     }
 

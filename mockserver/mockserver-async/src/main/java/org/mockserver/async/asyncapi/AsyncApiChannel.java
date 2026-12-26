@@ -21,6 +21,8 @@ public class AsyncApiChannel {
     private final Boolean mqttRetain;
     private final String kafkaKey;
     private final List<AsyncApiMessage> explicitMessages;
+    // built once, so each message keeps one identity, which the orchestrator's example map relies on
+    private final List<AsyncApiMessage> messages;
     private final String correlationIdLocation;
     private final AmqpBinding amqpBinding;
 
@@ -114,6 +116,8 @@ public class AsyncApiChannel {
             : null;
         this.correlationIdLocation = correlationIdLocation;
         this.amqpBinding = amqpBinding;
+        this.messages = this.explicitMessages != null ? this.explicitMessages
+            : List.of(new AsyncApiMessage(null, payloadSchema, this.payloadExamples, kafkaKey, correlationIdLocation));
     }
 
     public String getName() {
@@ -176,10 +180,7 @@ public class AsyncApiChannel {
      * @return an unmodifiable list of at least one {@link AsyncApiMessage}
      */
     public List<AsyncApiMessage> getMessages() {
-        if (explicitMessages != null) {
-            return explicitMessages;
-        }
-        return List.of(new AsyncApiMessage(null, payloadSchema, payloadExamples, kafkaKey, correlationIdLocation));
+        return messages;
     }
 
     /**

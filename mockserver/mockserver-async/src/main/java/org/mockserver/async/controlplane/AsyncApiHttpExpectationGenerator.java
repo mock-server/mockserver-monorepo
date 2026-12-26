@@ -92,8 +92,10 @@ public class AsyncApiHttpExpectationGenerator {
 
         List<Expectation> expectations = new ArrayList<>();
         Set<String> usedPaths = new LinkedHashSet<>();
+        // the channels share one budget, so the limits bound the whole spec rather than each example
+        MessageExampleGenerator.Budget budget = new MessageExampleGenerator.Budget();
         for (AsyncApiChannel channel : spec.getChannels()) {
-            String example = exampleGenerator.generateExample(channel);
+            String example = exampleGenerator.generateExample(channel, budget);
             String path = toPath(channelPathPrefix, channel.getName(), usedPaths);
             Expectation expectation = new Expectation(
                 request()

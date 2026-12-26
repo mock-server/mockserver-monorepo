@@ -53,7 +53,7 @@ The control-plane uses an **SPI/registry pattern** (Option A from the design spe
 | `AsyncApiSpec` | `o.m.async.asyncapi` | Immutable model: version, title, list of `AsyncApiChannel` |
 | `AsyncApiChannel` | `o.m.async.asyncapi` | A channel name, payload examples, optional JSON Schema, parsed bindings (MQTT qos/retain, Kafka key), and optional multi-message list |
 | `AsyncApiMessage` | `o.m.async.asyncapi` | A single message definition: name, payload schema, payload examples, Kafka key binding, correlation ID location |
-| `MessageExampleGenerator` | `o.m.async` | Schema-aware example generation (enum, default, format, min/max, minLength, const); per-channel and per-message |
+| `MessageExampleGenerator` | `o.m.async` | Schema-aware example generation (enum, default, const, numeric bounds, string and array lengths, format, pattern hints, local `$ref`s), bounded by the [synthesis limits](#limits); per-channel and per-message |
 | `AsyncApiSchemaValidator` | `o.m.async.validation` | Validates payloads against channel JSON Schemas using core's `JsonSchemaValidator` |
 | `PublishOptions` | `o.m.async.publish` | Immutable carrier for per-message publish-time options: Kafka key, MQTT qos, MQTT retain, message headers (e.g. correlation ID) |
 | `MessagePublisher` | `o.m.async.publish` | Interface: `publish(channel, payload)`, `publish(channel, key, payload, headers)`, `publish(channel, payload, options)`, `flush()`, `close()`. `flush()` blocks until the broker has acknowledged every send and rethrows the first delivery failure — a caller reporting publish success must call it first, since Kafka sends asynchronously |
@@ -103,7 +103,7 @@ Broker configuration options (`brokerConfig`):
 | `avroSchema` | string \| object | null | Inline Avro schema (Avro only): the schema used to encode published payloads and to decode consumed payloads in registry-less mode. May be a JSON string or an inline JSON object |
 | `avroSchemaId` | int | 1 | Fixed schema id embedded in published messages in registry-less mode (ignored when a registry URL is set) |
 | `publishOnLoad` | boolean | true | Publish examples immediately on load |
-| `publishIntervalMillis` | long | 0 | Schedule periodic publishing (0 = disabled) |
+| `publishIntervalMillis` | long | 0 | Schedule periodic publishing (0 = disabled); any other value must be at least 100 (`MIN_PUBLISH_INTERVAL_MILLIS`), or the load is refused with a `400` |
 | `consume` | boolean | false | Enable consumer/subscriber for each channel (Kafka, MQTT, and AMQP) |
 | `kafkaSecurity` | object | null | Kafka SASL/SSL security config (see [Broker Security](#broker-security)) |
 | `mqttSecurity` | object | null | MQTT username/password (the SSL settings are startup-only; see [Broker Security](#broker-security)) |
@@ -240,7 +240,9 @@ sequenceDiagram
 The parser auto-detects JSON vs YAML (by leading `{` character) and supports:
 
 - **AsyncAPI 2.x**: `channels.<name>.publish|subscribe.message.payload` for schema; `.payload.example` for inline examples; `.message.examples[].payload` for the examples array; **`message.oneOf`** for multi-message channels (each variant becomes a separate `AsyncApiMessage`)
-- **AsyncAPI 3.x**: `channels.<name>.messages.<msgName>.payload` for schema; `.examples[].payload` for examples; basic `$ref` resolution to `#/components/messages/<name>`; **all messages** under `channels.<name>.messages` are parsed (not just the first)
+- **AsyncAPI 3.x**: `channels.<name>.messages.<msgName>.payload` for schema; `.examples[].payload` for examples; **all messages** under `channels.<name>.messages` are parsed (not just the first)
+- **`$ref` (both versions)**: a local reference (`#/...`, a JSON Pointer with `~0`/`~1` escapes) is resolved wherever a channel, message, `oneOf` variant, payload or correlation ID may be one, following a reference to a reference for up to `MAX_REF_HOPS` (32) hops. A loop, an over-long chain or an unresolvable pointer is logged at WARN and left unresolved, as before. References to other documents are not fetched.
+- **Self-contained payload schemas**: when a payload schema refers into the document (`#/components/schemas/Order`, including from nested properties), the parser returns a shallow copy of it with every definition it reaches grafted on at its original path (only under `components`, `channels`, `operations` or `servers`, never over a key the schema already has). The generator and `AsyncApiSchemaValidator` then resolve the same pointers against the payload alone. A payload with no local reference is returned unchanged. Within one parse, each payload node is made self-contained once and each referenced definition is scanned once, so messages that share a payload, or a definition, do not repeat the work; on `load` and in each status response, every example or recorded message is checked in one `AsyncApiSchemaValidator.validateAll` batch, grouped by schema identity: each distinct payload schema is compiled once and dropped when its group is done, so at most one compiled schema is held at a time, and a payload repeated against one schema is checked once. Issues are still reported in message order. In the generator, each distinct `$ref` is resolved once per example and counts its length toward the character limits.
 
 Missing or incomplete structures are tolerated gracefully (channels appear with empty examples).
 
@@ -263,25 +265,52 @@ For single-message channels, `getMessages()` synthesizes a single-element list f
 
 ## Example Generation (Schema-Aware)
 
-The `MessageExampleGenerator` follows this precedence per channel:
+The `MessageExampleGenerator` follows this precedence per message (a channel uses its first message):
 
-1. First explicit example from the spec
+1. First explicit example from the spec. Messages that share one example node, as messages that `$ref` one message do, share one serialised string among the examples built with one `Budget`, so a load holds each explicit example once however many messages use it. Each use after the first counts its length toward `MAX_SPEC_SYNTHESIZED_CHARACTERS`, because each is published every cycle (or returned again by `PUT /mockserver/asyncapi/http`): the characters a spec's examples publish per cycle, or the expectations it returns, are at most that limit plus each distinct explicit example once
 2. Schema-aware synthesis from JSON Schema, respecting:
    - `default` values
    - `enum` (uses first value)
    - `const` values
-   - `minimum`/`maximum` and `exclusiveMinimum`/`exclusiveMaximum`
-   - `minLength` (pads string to required length)
-   - `minItems` (pads array to required size)
-   - `format` (generates format-appropriate values: date-time, email, uuid, uri, ipv4, ipv6)
-   - `pattern` (heuristic matching for common patterns like email, numeric)
+   - local `$ref`s, resolved against the (self-contained) payload schema; a reference back to a schema already being synthesized is left out, so a recursive `children` array comes out empty and a recursive property is omitted
+   - `minimum`/`maximum` and `exclusiveMinimum`/`exclusiveMaximum`, in both the draft-04 boolean and the later numeric form; the tightest bound wins, and an integer bound is rounded inwards (`minimum: 1.5` gives `2`)
+   - `minLength`/`maxLength` (pads or truncates the string)
+   - `minItems`/`maxItems` (pads the array, at most `maxItems`)
+   - `format` (generates format-appropriate values: date-time, date, time, email, uuid, uri, ipv4, ipv6)
+   - `pattern`: only a heuristic hint, as before (`user@example.com` for a pattern containing `@`, `12345` for a digit pattern, otherwise the usual string), cut or padded to `minLength`/`maxLength`. The generator never runs the pattern, so a hint the pattern rejects is kept and shows up in load-time validation.
 3. Fallback: `{}`
+
+Not honoured: `pattern` (beyond the hint), `multipleOf`, `uniqueItems`, `required` names missing from `properties`, `type` arrays, `allOf`/`oneOf`/`anyOf` and tuple `items`. `MessageExampleGeneratorSchemaConformanceTest` checks one schema per honoured keyword, then runs a seeded property test over random combinations of them: every synthesized example must validate against its schema.
+
+### Limits
+
+Synthesis runs on the `PUT /mockserver/asyncapi` and `PUT /mockserver/asyncapi/http` request threads, so a schema must not be able to make it build an unbounded example. All the examples built for one request share a `MessageExampleGenerator.Budget`, so the spec-wide limits below bound the whole spec, not each channel or message. A loaded spec's examples are built once, when it loads, and every publish cycle reuses them: synthesis does not run per cycle. Each limit refuses the request with a `400` whose message names the channel, the JSON path (truncated to 200 characters) and the limit constant. An explicit spec example is never subject to them.
+
+| Limit | Value | Refuses |
+|-------|-------|---------|
+| `MessageExampleGenerator.MAX_SYNTHESIZED_ARRAY_ITEMS` | 1,000 | a `minItems` above it |
+| `MessageExampleGenerator.MAX_SYNTHESIZED_STRING_LENGTH` | 65,536 | a `minLength` above it |
+| `MessageExampleGenerator.MAX_SYNTHESIZED_NODES` | 100,000 | an example with more JSON values in all, e.g. from nested arrays or `$ref` fan-out |
+| `MessageExampleGenerator.MAX_SYNTHESIZED_CHARACTERS` | 1,000,000 | an example with more characters in strings and property names, counting `default`/`enum`/`const` values each time they are copied |
+| `MessageExampleGenerator.MAX_SCHEMA_DEPTH` | 64 | schemas nested deeper, counting each `$ref` followed |
+| `MessageExampleGenerator.MAX_SPEC_SYNTHESIZED_NODES` | 1,000,000 | examples for one spec with more JSON values in all |
+| `MessageExampleGenerator.MAX_SPEC_SYNTHESIZED_CHARACTERS` | 10,000,000 | examples for one spec with more characters in all |
+| `AsyncApiParser.MAX_CHANNELS` | 1,000 | a document with more channels |
+| `AsyncApiParser.MAX_REF_POINTER_SEGMENTS` | 64 | a document with a local `$ref`, or a `correlationId` location, of more path segments |
+| `AsyncApiParser.MAX_CORRELATION_ID_LOCATION_LENGTH` | 1,000 characters | a document with a longer `correlationId` location; the location is walked into every message published |
+| `AsyncApiParser.MAX_REFERENCED_SCHEMA_SIZE` | 20,000,000 units | a document whose payload schemas need more work to become self-contained. Scanning a referenced definition costs one unit per JSON value plus one per character of each key and string, once per parse; grafting it into a payload costs that size again for each distinct payload, plus one unit per path segment walked or container created. A payload's own nodes are not counted. A unit measures work, not memory: grafted definitions are shared, not copied, so the heap a parse adds is the containers and entries below |
+| `AsyncApiParser.MAX_GRAFTED_CONTAINERS` | 100,000 | a document whose payload schemas need more new containers and entries to become self-contained. Each counts: the copy of a payload that refers into the document and each of the copy's entries; each object created on the way to a grafted definition, twice (it and the entry that holds it); and each entry that holds a grafted definition. An entry is about 50 bytes and an object with the entry that holds it about 200, so at the limit grafting adds about 5 to 10 MB to the heap, and never more than about 20 MB |
+| `AsyncApiParser.MAX_MESSAGES` | 5,000 | a document with more messages across all channels (each is published every scheduled cycle) |
+| `AsyncApiControlPlaneImpl.MIN_PUBLISH_INTERVAL_MILLIS` | 100 | a non-zero `publishIntervalMillis` below it, or a negative one |
+| `MqttRecordedTopics.MAX_RECORDED_TOPICS` | 1,000 | nothing: it caps recording instead, see [Consumer/Subscriber Mocking](#consumersubscriber-mocking) |
+
+The parser relies on Jackson's defaults, which `AsyncApiParserBoundsTest` pins: JSON or YAML nested more than 1,000 levels deep is refused (`StreamReadConstraints` maximum nesting depth), and a YAML alias is not expanded (it reaches the model as its anchor name), so a document built from nested aliases stays small.
 
 ## Schema Validation
 
 The `AsyncApiSchemaValidator` reuses core's `JsonSchemaValidator` (backed by `com.networknt:json-schema-validator`) to validate:
 
-- **Generated examples** before publishing (warnings logged for non-conforming examples)
+- **Generated examples** at load time: the example the orchestrator will publish for **every** message of every channel, validated against that message's schema (warnings logged for non-conforming examples). The first message of a channel reports context `generated_example`; a later message of a multi-message channel reports `generated_example:<messageName>`, or `generated_example:message[<index>]` when unnamed. A later message with an explicit example is reported once, as its `first_message_example` issue
 - **First spec-provided message example per channel** at load time (see below)
 - **Consumed/recorded messages** from broker subscriptions (validation result included in status response)
 
@@ -296,7 +325,22 @@ When an AsyncAPI spec is loaded via `PUT /mockserver/asyncapi`, the control plan
   - A `WARN`-level log line (matching the existing generated-example warning pattern)
   - A `validationIssues` entry in the load response and status response, with context `first_message_example` (or `first_message_example:<messageName>` when the message has a name)
 - **No hard failure**: the load succeeds even when examples fail validation, matching the existing convention for generated-example validation.
+- **Bounded reports**: spec text is cut where each report string is built, not only when the report is written, so nothing is held once per message at full length:
+  - `AsyncApiSchemaValidator.validateAll` cuts each result's errors to `MAX_ERRORS_LENGTH` (4,000) characters, followed by `...(<N> chars)`, as the result is produced. Once one call's results hold `MAX_ERRORS_CHARACTERS` (1,000,000) characters, later results keep only `...(<N> chars)`. Errors repeat schema text (a `const`, `enum`, `pattern` or `required` list) once per failing payload, so this applies to both the load-time checks and the status response's recorded messages. Groups are checked in the order their schemas first appear.
+  - The message name in an issue `context` (`first_message_example:<name>`, `generated_example:<name>`) and in the generator's error subject (`message '<name>'`) is cut to `ReportedText.MAX_NAME_LENGTH` (200) when the string is built, so the issue still reports the name's real length. `addValidationIssue` cuts `channel` to 200 and `context` to `ReportedText.MAX_CONTEXT_LENGTH` (300).
+  - The retained issues hold at most `AsyncApiControlPlaneImpl.MAX_VALIDATION_ERRORS_CHARACTERS` (1,000,000) characters of channel, context and errors together, beside the `MAX_VALIDATION_ISSUES` (1,000) count cap; the oldest are dropped first.
+  - The status response applies the same two error limits to its recorded messages' `schemaErrors`, and cuts each recorded message's `channel` to 200 characters.
+  - So the issues add at most about 1,000,000 characters to the load and status responses, and recorded-message errors as much again to the status response, however many messages fail or however long their names are. What still grows with the spec is its list of channels (each name once, in both responses) and, in the status response, the recorded messages' payloads, keys and headers, which are broker content.
+- **Bounded logs and publish failures**:
+  - The load-time WARN for a non-conforming example cuts the channel and message names and the errors to 100 characters. One load logs at most `AsyncApiControlPlaneImpl.MAX_LOGGED_EXAMPLE_FAILURES` (10) of them, then counts the rest in one line; all of them are in `validationIssues`.
+  - The parser warns about an unresolvable `$ref` once per distinct reference, for at most `AsyncApiParser.MAX_LOGGED_REF_WARNINGS` (10) references, then counts the rest in one line, and cuts each reference to `MAX_LOGGED_TEXT_LENGTH` (100) characters. Its binding and correlationId parse warnings cut the error to 100 characters.
+  - `MessageExampleGenerator` logs at most `MAX_LOGGED_SERIALISATION_FAILURES` (10) examples that fail to serialize per `Budget` (one load), each error cut to 100 characters, then one line saying the rest are not logged.
+  - The publishers and subscribers cut channel, topic, queue, exchange and routing-key names in their log lines and exceptions to 200 characters, and payloads in DEBUG lines to 100.
+  - A publish cycle lists and logs at most `ReportedText.MAX_REPORTED_FAILURES` (10) failed publishes by name, each name cut to 200 characters and each broker error to 1,000, and counts the rest (`...; and <N> more`). So `lastPublishFailure` and the `publish_on_load` issue stay small too.
+  - The Kafka producer reports a failed delivery once per message from its I/O thread, with the whole topic name in the error text. `DeliveryFailureLog` logs at most `ReportedText.MAX_REPORTED_FAILURES` of them between two flushes, the count line written even when the flush itself fails, the topic cut to 200 characters and the error to `DeliveryFailureLog.MAX_DETAIL_LENGTH` (100), then one line counting the rest. The failure `flush()` throws is cut the same way.
+  - The per-channel publish and consume metrics carry the channel name as a label, once per channel, uncut; `Metrics` is in `mockserver-core`.
 - **No publish-time impact**: this validation is purely at load time and does not affect publish-time behaviour.
+- **Channels Kafka cannot use as topics**: the channel name is the Kafka topic. When a Kafka broker is configured, `AsyncApiControlPlaneImpl.withKafkaTopicChannels` drops every channel whose name `KafkaTopics.problem` rejects, using Kafka's rule (1 to 249 characters of `[a-zA-Z0-9._-]`, not `.` or `..`, then the client's own `Topic.validate`). Each dropped channel gets a `kafka_topic` validation issue naming it and the reason. The Kafka orchestrator and subscriber get only the remaining channels, so publish-on-load, scheduled cycles and consuming never touch a dropped one; AMQP and MQTT still get every channel, and the channel is still loaded and listed. Without this, every send to such a topic fails at publish time, and the load waits on those sends.
 
 ## Consumer/Subscriber Mocking
 
@@ -312,7 +356,9 @@ Recorded messages include:
 - Timestamp
 - Schema validation result (when a schema is defined)
 
-Recorded messages are stored in a **bounded** `BoundedMessageStore` per channel (default 1000 messages). When the cap is reached, the oldest message is evicted (FIFO). This prevents unbounded memory growth under high message volume.
+Recorded messages are stored in a **bounded** `BoundedMessageStore` per channel (default 1000 messages). When the cap is reached, the oldest message is evicted (FIFO). Each store is bounded by message count, not bytes.
+
+An MQTT subscriber also records at most `MqttRecordedTopics.MAX_RECORDED_TOPICS` (1,000) distinct topics, subscribed channels included. A wildcard subscription receives every topic matching its filter, and each new topic would otherwise get its own store and its own `topic` label on the consumed-messages metric. Once the limit is reached, a message on a topic with no store yet is neither recorded nor counted, and one WARN per subscriber names the limit. Subscribed concrete channels already have their stores, so their messages are still recorded.
 
 **MQTT wildcard subscriptions.** A broker delivers each message on a **concrete** topic, so messages are recorded under that topic — but a subscription may have been made with a wildcard **filter**, and verification asks for the filter. `MqttTopicFilter` reconciles the two by matching concrete topics against the filter per MQTT 3.1.1 §4.7 (`+` matches exactly one level; `#` must be the last level and matches that level and everything beneath it, so `sport/#` also matches `sport`; a leading wildcard does not match reserved `$` topics). Both the MQTT 3.1.1 and MQTT 5 subscribers apply it in `getRecordedMessages(channel)`, and the recorded `channel` remains the concrete topic. Without this a wildcard subscription records messages that can never be retrieved and every verification against it silently reports zero matches.
 
@@ -633,10 +679,20 @@ The `mockserver-async` module is wired into the running server:
 | `AsyncApiParserTest` | AsyncAPI 2.x/3.x parsing (JSON, YAML, refs, edge cases, binding extraction) |
 | `MessageExampleGeneratorTest` | Basic example generation (explicit, synthesized, fallback) |
 | `MessageExampleGeneratorSchemaAwareTest` | Schema-aware synthesis (enum, default, format, min/max, const, minLength, minItems) |
+| `MessageExampleGeneratorSchemaConformanceTest` | One schema per honoured keyword (bounds, lengths, items, the pattern hint fitted to the lengths) and a seeded property test: every synthesized example validates against its schema; a hint the pattern rejects is kept, not replaced by running the pattern |
+| `MessageExampleGeneratorLimitsTest` | Each synthesis limit refuses with its name (single keyword, nested arrays, `$ref` fan-out, copied defaults, depth); a keyword past the int range is refused or read as unbounded rather than wrapped; the path in the message is truncated; a schema `pattern` that does not compile still gives the usual hint, from the generator and from `PUT /mockserver/asyncapi/http`; each `$ref` is resolved, and its length charged, once per example; a recursive `$ref` terminates with a conforming example; explicit examples are exempt from the per-example limits |
+| `MessageExampleGeneratorSpecBudgetTest` | Examples that are each within the limits but together pass the spec-wide limit are refused by the generator, `PUT /mockserver/asyncapi/http` and `load`; an orchestrator builds each message example once and reuses it every publish cycle |
+| `AsyncApiPayloadRefTest` | Payload `$ref` to `components/schemas` (v3, and v2 through a message `$ref`) with nested property references gives a conforming example; a referenced v2 payload's `example` is used; a schema with no references is unchanged |
+| `AsyncApiParserBoundsTest` | `$ref` chains, `~0`/`~1` escapes, reference loops and the hop limit; YAML aliases not expanded; deep JSON/YAML nesting refused; channel and message limits; a `$ref` or `correlationId` location of 64 path segments kept, of 65 refused; a `correlationId` location of `MAX_CORRELATION_ID_LOCATION_LENGTH` characters kept, of one more refused; exactly `MAX_GRAFTED_CONTAINERS` grafted containers and entries accepted, one payload more refused, both for deep paths and for one definition that refers to many; 1,050 messages referring to 51 missing `$ref`s give 11 warnings, each under 300 characters |
+| `AsyncApiControlPlaneBoundsTest` | Every message's generated example is validated at load, with its context name; a schema too large to synthesize is refused before any broker connects; the `publishIntervalMillis` floor; 1,000 messages sharing an example with 1,000 failing items keep the load response, and 1,000 failing recorded messages keep the status response, under a fixed size, with each error text cut; 1,000 v2 `oneOf` entries sharing a long-named message, and 1,000 messages on a long-named v3 channel, keep both responses under a fixed size; 1,000 recorded messages on a long-named channel show it cut; 1,000 `oneOf` entries with a long name and only a generated example report a cut `generated_example:` context |
+| `AsyncApiSharedSchemaCostTest` | 5,000 messages sharing one `$ref` to a large component load within a time bound; 5,000 payloads that each wrap a large component, or one with a long string, are refused naming `MAX_REFERENCED_SCHEMA_SIZE`; the same shape with a small component parses; 5,000 messages with their own examples sharing one 2,500,000-character schema load within a time bound; 5,000 messages that `$ref` one message with a 300,000-character example share one serialised copy of it, as built for publishing and as validated at load; the same shape with a 300,000-character example is refused by `load` and, one message per channel, by `PUT /mockserver/asyncapi/http`, naming `MAX_SPEC_SYNTHESIZED_CHARACTERS` |
 | `PublishOptionsTest` | PublishOptions construction, validation, isEmpty, qos range checking |
-| `AsyncApiMockOrchestratorTest` | Orchestrator publish/schedule lifecycle, PublishOptions threading (mocked publisher) |
+| `AsyncApiMockOrchestratorTest` | Orchestrator publish/schedule lifecycle, PublishOptions threading (mocked publisher); 1,000 failed publishes on a long-named channel give a short failure message listing the first `MAX_REPORTED_FAILURES` |
 | `KafkaMessagePublisherTest` | Basic Kafka publishing (mocked producer) |
 | `KafkaMessagePublisherDeliveryFailureTest` | `flush()` drains the producer and reports an async delivery failure to the caller rather than only logging it |
+| `KafkaDeliveryFailureLogTest` | Both Kafka publishers log at most 10 failed deliveries per flush, each topic and error cut, then one count line, and count again after each flush (sink-based) |
+| `KafkaTopicsTest` | Kafka's topic-name rule: length, characters, `.` and `..` |
+| `AsyncApiControlPlaneKafkaTopicTest` | A channel whose name Kafka cannot use as a topic gets a `kafka_topic` issue and is never sent to, on load or on a schedule, and the rest of the spec loads |
 | `KafkaMessagePublisherKeyHeadersTest` | Kafka keys, headers, and PublishOptions (key from bindings) (mocked producer) |
 | `MqttMessagePublisherTest` | Basic MQTT publishing (mocked client) |
 | `MqttMessagePublisherQosTest` | MQTT QoS, binary payloads, and PublishOptions (retain, qos override) (mocked client) |
@@ -644,8 +700,8 @@ The `mockserver-async` module is wired into the running server:
 | `KafkaMessageSubscriberTest` | Kafka subscribing, message recording, bounded eviction, queued-ops pattern (mocked consumer) |
 | `MqttMessageSubscriberTest` | MQTT subscribing, message recording, bounded eviction (mocked client) |
 | `MqttTopicFilterTest` | MQTT 3.1.1 §4.7 worked examples: `+`/`#` levels, `#` including the parent level, reserved `$` topics, malformed filters |
-| `MqttWildcardSubscriptionTest` | Wildcard subscriptions are retrievable by filter for both MQTT 3.1.1 and MQTT 5 (mocked clients) |
-| `AsyncApiSchemaValidatorTest` | Schema validation (required, type, enum, min/max, pattern) |
+| `MqttWildcardSubscriptionTest` | Wildcard subscriptions are retrievable by filter for both MQTT 3.1.1 and MQTT 5, and record at most `MAX_RECORDED_TOPICS` distinct topics while subscribed channels keep recording (mocked clients) |
+| `AsyncApiSchemaValidatorTest` | Schema validation (required, type, enum, min/max, pattern); `validateAll` compiles each distinct schema once and gives the same results, in order, as one call at a time; 1,000 messages sharing a schema with a 20,000-character `const` keep at most about 1,000,000 characters of errors |
 | `AsyncApiFirstMessageExampleValidationTest` | Per-message first-example schema validation at load time: conforming, non-conforming, no-schema, no-example, multi-message, first-only scope, context naming |
 | `AsyncApiControlPlaneImplTest` | Control-plane load/status/reset lifecycle (no real broker) |
 | `AsyncApiControlPlaneResetConsoleTest` | `reset()` closes brokers outside the monitor (a blocked console does not hold `status()`), and only the brokers it took out |
@@ -661,7 +717,7 @@ The `mockserver-async` module is wired into the running server:
 | `KafkaMessageSubscriberSecurityTest` | `buildConsumerProperties()` with SASL_SSL, SCRAM, null, empty security |
 | `MqttSecurityOptionsTest` | `MqttSecurityOptions.buildConnectOptions()`: username/password, SSL properties, null/empty security |
 | `AmqpBindingParserTest` | AsyncAPI AMQP `bindings.amqp` parsing (routingKey/queue, exchange/queue fields, defaults, no-binding, explicit routingKey, isolation from Kafka/MQTT) |
-| `AmqpMessagePublisherTest` | AMQP destination derivation and publishing via a mocked RabbitMQ `Channel` (no broker): exchange/queue/routing-key resolution, idempotent declare, header properties, close, `mandatory` + publisher confirms, and unroutable-return reporting |
+| `AmqpMessagePublisherTest` | AMQP destination derivation and publishing via a mocked RabbitMQ `Channel` (no broker): exchange/queue/routing-key resolution, idempotent declare, header properties, close, `mandatory` + publisher confirms, unroutable-return reporting, and the opened connection closed when the channel cannot be recovered |
 | `KafkaLiveBrokerIntegrationTest` | Docker-gated (Testcontainers): publish/consume via real Kafka, subscriber recording, orchestrator end-to-end |
 | `MqttLiveBrokerIntegrationTest` | Docker-gated (Testcontainers): publish/receive via real Mosquitto, subscriber recording, wildcard subscription recorded on concrete topics and retrieved by filter, orchestrator end-to-end, round-trip |
 | `AmqpMessageSubscriberTest` | AMQP subscribe with a mocked RabbitMQ `Channel` (no broker): queue resolution (queue-based, exchange/routing-key, no-binding), `basicConsume` registration, DeliverCallback recording, header extraction, unsubscribe cancel, bounded eviction |

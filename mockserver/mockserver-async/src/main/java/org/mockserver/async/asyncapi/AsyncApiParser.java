@@ -1,16 +1,28 @@
 package org.mockserver.async.asyncapi;
 
+import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Parses an AsyncAPI 2.x or 3.x document (JSON or YAML) into an {@link AsyncApiSpec}.
@@ -24,12 +36,63 @@ import java.util.Map;
  *         and {@code channels.<name>.messages.<msgName>.examples[].payload} or
  *         {@code components.messages.<msgName>.examples[].payload}</li>
  * </ul>
+ * Local {@code $ref}s ({@code #/...}) to channels, messages, payloads and nested schemas are resolved, following
+ * chains of up to {@link #MAX_REF_HOPS} references. A payload schema that refers to other parts of the document is
+ * returned self-contained: the parts it refers to are grafted onto a copy of it at their original paths, so the
+ * example generator and the schema validator resolve the same references without the whole document.
+ * A document with more than {@link #MAX_CHANNELS} channels or {@link #MAX_MESSAGES} messages, a local {@code $ref} with
+ * more than {@link #MAX_REF_POINTER_SEGMENTS} path segments (or a {@code correlationId} location with as many, or
+ * longer than {@link #MAX_CORRELATION_ID_LOCATION_LENGTH}), or payload schemas whose references need more than
+ * {@link #MAX_REFERENCED_SCHEMA_SIZE} units of work or {@link #MAX_GRAFTED_CONTAINERS} new containers and entries to
+ * resolve is refused with an {@link IllegalArgumentException} naming the limit.
  */
 public class AsyncApiParser {
 
     private static final Logger LOG = LoggerFactory.getLogger(AsyncApiParser.class);
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
+
+    /** Most channels one document may define; every channel is published on each scheduled cycle. */
+    public static final int MAX_CHANNELS = 1_000;
+    /** Most messages, across all channels, one document may define; each is published on each scheduled cycle. */
+    public static final int MAX_MESSAGES = 5_000;
+    /** Longest chain of {@code $ref}s followed to reach a definition. */
+    public static final int MAX_REF_HOPS = 32;
+    /** Most path segments in one local {@code $ref}, or in one {@code correlationId} location. */
+    public static final int MAX_REF_POINTER_SEGMENTS = 64;
+    /** Longest {@code correlationId} location, in characters; it is walked into every message published. */
+    public static final int MAX_CORRELATION_ID_LOCATION_LENGTH = 1_000;
+    /**
+     * Most work one document's payload schemas may need to make them self-contained. Scanning a referenced definition
+     * costs one unit per JSON value plus one per character of each key and string; grafting a definition into a
+     * payload costs that size again, plus one unit per path segment walked or container created.
+     */
+    public static final long MAX_REFERENCED_SCHEMA_SIZE = 20_000_000;
+    /**
+     * Most containers and entries one document's payload schemas may need created to make them self-contained: a copy
+     * of each payload that refers into the document and each of its entries, each object on the way to a definition
+     * grafted onto it, and each entry that holds a grafted object or definition. The grafted definitions themselves are
+     * shared, not copied, so these are what the parse adds to the heap: at most about 20 MB in all.
+     */
+    public static final int MAX_GRAFTED_CONTAINERS = 100_000;
+
+    // document sections a payload schema may refer into; none is a JSON Schema keyword, so grafting one changes no validation
+    /** Most distinct unresolvable {@code $ref}s logged for one document; the rest are counted in one line. */
+    static final int MAX_LOGGED_REF_WARNINGS = 10;
+    /** Longest spec text, such as a {@code $ref} or a parse error, put into a log line. */
+    static final int MAX_LOGGED_TEXT_LENGTH = 100;
+    private static final Set<String> GRAFTABLE_SECTIONS = Set.of("components", "channels", "operations", "servers");
+
+    private final Consumer<String> refWarnings;
+
+    public AsyncApiParser() {
+        this(LOG::warn);
+    }
+
+    /** A parser that reports unresolvable {@code $ref}s to {@code refWarnings} instead of the log (used by tests). */
+    AsyncApiParser(Consumer<String> refWarnings) {
+        this.refWarnings = refWarnings;
+    }
 
     /**
      * Parse an AsyncAPI document from a string (auto-detects JSON vs YAML).
@@ -52,20 +115,271 @@ public class AsyncApiParser {
             title = textOrNull(info, "title");
         }
 
-        List<AsyncApiChannel> channels;
-        if (version != null && version.startsWith("3")) {
-            channels = parseV3Channels(root);
-        } else {
-            // Default to 2.x parsing
-            channels = parseV2Channels(root);
+        JsonNode channelsNode = root.get("channels");
+        if (channelsNode != null && channelsNode.size() > MAX_CHANNELS) {
+            throw new IllegalArgumentException("AsyncAPI document defines " + channelsNode.size() + " channels, more than the limit of "
+                + MAX_CHANNELS + " (AsyncApiParser.MAX_CHANNELS); split it into smaller documents");
         }
 
+        // messages are counted before each channel's messages are parsed, so an oversized document is refused first
+        ParseState state = new ParseState(root, refWarnings);
+        List<AsyncApiChannel> channels;
+        if (version != null && version.startsWith("3")) {
+            channels = parseV3Channels(root, state);
+        } else {
+            // Default to 2.x parsing
+            channels = parseV2Channels(root, state);
+        }
+
+        state.logUnloggedRefWarnings();
         return new AsyncApiSpec(version, title, channels);
+    }
+
+    private static final class ParseState {
+        private final JsonNode root;
+        private int messages;
+        private long referencedSchemaSize;
+        private int graftedContainers;
+        // many messages often share one payload schema; it is made self-contained once
+        private final Map<JsonNode, JsonNode> selfContained = new IdentityHashMap<>();
+        // each referenced definition is scanned once per parse, however many payloads reach it
+        private final Map<String, Optional<Target>> targets = new HashMap<>();
+
+        // each unresolvable $ref is logged once, and only the first MAX_LOGGED_REF_WARNINGS of them
+        private final Set<String> warnedRefs = new HashSet<>();
+        private int unloggedRefWarnings;
+
+        private final Consumer<String> warnings;
+
+        private ParseState(JsonNode root, Consumer<String> warnings) {
+            this.root = root;
+            this.warnings = warnings;
+        }
+
+        void warnUnresolved(String refPath, String reason) {
+            if (!warnedRefs.add(refPath)) {
+                return;
+            }
+            if (warnedRefs.size() <= MAX_LOGGED_REF_WARNINGS) {
+                warnings.accept("Could not resolve $ref: " + ReportedText.cut(refPath, MAX_LOGGED_TEXT_LENGTH) + " " + reason);
+            } else {
+                unloggedRefWarnings++;
+            }
+        }
+
+        void logUnloggedRefWarnings() {
+            if (unloggedRefWarnings > 0) {
+                warnings.accept("Could not resolve " + unloggedRefWarnings + " more $refs, not logged (AsyncApiParser.MAX_LOGGED_REF_WARNINGS)");
+            }
+        }
+
+        void add(int count) {
+            messages += count;
+            if (messages > MAX_MESSAGES) {
+                throw new IllegalArgumentException("AsyncAPI document defines more than " + MAX_MESSAGES
+                    + " messages, the limit (AsyncApiParser.MAX_MESSAGES); split it into smaller documents");
+            }
+        }
+
+        /**
+         * {@code schema} made self-contained: when it holds local references, a shallow copy of it onto which every
+         * definition it reaches, directly or through other definitions, is grafted at its original document path. The
+         * grafted definitions are shared, not copied. {@code schema} itself is returned when it refers to nothing that
+         * can be grafted.
+         */
+        JsonNode selfContained(JsonNode schema) {
+            if (schema == null || !schema.isObject()) {
+                return schema;
+            }
+            JsonNode known = selfContained.get(schema);
+            if (known == null) {
+                known = makeSelfContained(schema);
+                selfContained.put(schema, known);
+            }
+            return known;
+        }
+
+        private JsonNode makeSelfContained(JsonNode schema) {
+            ObjectNode copy = null;
+            Set<JsonNode> created = Collections.newSetFromMap(new IdentityHashMap<>());
+            Set<String> seenRefs = new HashSet<>();
+            Deque<List<String>> pending = new ArrayDeque<>();
+            // a payload is part of the document and is scanned once, so only the definitions it reaches are charged
+            pending.push(scan(schema, false).refs);
+            while (!pending.isEmpty()) {
+                for (String refPath : pending.pop()) {
+                    if (!seenRefs.add(refPath)) {
+                        continue;
+                    }
+                    Target target = target(refPath);
+                    if (target == null || schema.has(target.section)) {
+                        continue;
+                    }
+                    if (copy == null) {
+                        countGrafted(1 + schema.size());
+                        copy = JSON_MAPPER.createObjectNode();
+                        copy.setAll((ObjectNode) schema);
+                    }
+                    if (graft(copy, target.pointer, target.node, created)) {
+                        charge(target.size);
+                        pending.push(target.refs);
+                    }
+                }
+            }
+            return copy != null ? copy : schema;
+        }
+
+        private Target target(String refPath) {
+            Optional<Target> known = targets.get(refPath);
+            if (known == null) {
+                known = Optional.ofNullable(findTarget(refPath));
+                targets.put(refPath, known);
+            }
+            return known.orElse(null);
+        }
+
+        private Target findTarget(String refPath) {
+            checkPointerSegments(refPath);
+            JsonPointer pointer;
+            try {
+                pointer = JsonPointer.compile(refPath.substring(1));
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+            String section = pointer.getMatchingProperty();
+            JsonNode node = root.at(pointer);
+            if (node.isMissingNode() || !GRAFTABLE_SECTIONS.contains(section)) {
+                return null;
+            }
+            Scan scan = scan(node, true);
+            return new Target(pointer, section, node, scan.refs, scan.size);
+        }
+
+        /** The local references under {@code node}, in depth-first order, and its size in units of work. */
+        private Scan scan(JsonNode node, boolean charged) {
+            List<String> refs = new ArrayList<>();
+            Set<JsonNode> scanned = Collections.newSetFromMap(new IdentityHashMap<>());
+            Deque<JsonNode> pending = new ArrayDeque<>();
+            pending.push(node);
+            long size = 0;
+            while (!pending.isEmpty()) {
+                JsonNode current = pending.pop();
+                if (current.isContainerNode() && !scanned.add(current)) {
+                    continue;
+                }
+                long weight = 1;
+                if (current.isTextual()) {
+                    weight += current.textValue().length();
+                } else if (current.isObject()) {
+                    Iterator<String> names = current.fieldNames();
+                    while (names.hasNext()) {
+                        weight += names.next().length();
+                    }
+                    String refPath = localRef(current);
+                    if (refPath != null) {
+                        refs.add(refPath);
+                    }
+                }
+                size += weight;
+                if (charged) {
+                    charge(weight);
+                }
+                if (current.isContainerNode()) {
+                    current.forEach(pending::push);
+                }
+            }
+            return new Scan(refs, size);
+        }
+
+        /**
+         * Sets {@code target} at {@code pointer} in {@code copy}, creating the containers on the way. Returns false,
+         * leaving {@code copy} as it is, when an ancestor of the target or the target's place is already taken by
+         * something this graft did not create.
+         */
+        private boolean graft(ObjectNode copy, JsonPointer pointer, JsonNode target, Set<JsonNode> created) {
+            ObjectNode current = copy;
+            JsonPointer remaining = pointer;
+            while (!remaining.tail().matches()) {
+                charge(1);
+                String segment = remaining.getMatchingProperty();
+                JsonNode child = current.get(segment);
+                if (child == null) {
+                    charge(1);
+                    // the container and the entry that holds it
+                    countGrafted(2);
+                    ObjectNode container = current.putObject(segment);
+                    created.add(container);
+                    current = container;
+                } else if (created.contains(child)) {
+                    current = (ObjectNode) child;
+                } else {
+                    // an ancestor of the target is grafted already, so the target is reachable already
+                    return false;
+                }
+                remaining = remaining.tail();
+            }
+            charge(1);
+            String last = remaining.getMatchingProperty();
+            JsonNode existing = current.get(last);
+            if (existing != null && !created.contains(existing)) {
+                return false;
+            }
+            countGrafted(1);
+            current.set(last, target);
+            return true;
+        }
+
+        private void countGrafted(int count) {
+            graftedContainers += count;
+            if (graftedContainers > MAX_GRAFTED_CONTAINERS) {
+                throw new IllegalArgumentException("AsyncAPI document's payload schemas need more than "
+                    + MAX_GRAFTED_CONTAINERS + " new containers and entries to resolve their $refs, the limit"
+                    + " (AsyncApiParser.MAX_GRAFTED_CONTAINERS); let messages share one payload schema, refer to"
+                    + " definitions by shorter paths, or split the document into smaller documents");
+            }
+        }
+
+        private void charge(long units) {
+            referencedSchemaSize += units;
+            if (referencedSchemaSize > MAX_REFERENCED_SCHEMA_SIZE) {
+                throw new IllegalArgumentException("AsyncAPI document's payload schemas need more than "
+                    + MAX_REFERENCED_SCHEMA_SIZE + " units of work to resolve their $refs, the limit"
+                    + " (AsyncApiParser.MAX_REFERENCED_SCHEMA_SIZE): each referenced definition counts its values and"
+                    + " the characters of its keys and strings again for every payload it is grafted into; let messages"
+                    + " share one payload schema, or split the document into smaller documents");
+            }
+        }
+    }
+
+    private static final class Target {
+        private final JsonPointer pointer;
+        private final String section;
+        private final JsonNode node;
+        private final List<String> refs;
+        private final long size;
+
+        private Target(JsonPointer pointer, String section, JsonNode node, List<String> refs, long size) {
+            this.pointer = pointer;
+            this.section = section;
+            this.node = node;
+            this.refs = refs;
+            this.size = size;
+        }
+    }
+
+    private static final class Scan {
+        private final List<String> refs;
+        private final long size;
+
+        private Scan(List<String> refs, long size) {
+            this.refs = refs;
+            this.size = size;
+        }
     }
 
     // ---- AsyncAPI 2.x ----
 
-    private List<AsyncApiChannel> parseV2Channels(JsonNode root) {
+    private List<AsyncApiChannel> parseV2Channels(JsonNode root, ParseState state) {
         List<AsyncApiChannel> result = new ArrayList<>();
         JsonNode channelsNode = root.get("channels");
         if (channelsNode == null || !channelsNode.isObject()) {
@@ -76,11 +390,11 @@ public class AsyncApiParser {
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> entry = fields.next();
             String channelName = entry.getKey();
-            JsonNode channelDef = entry.getValue();
+            JsonNode channelDef = resolveRef(state, entry.getValue());
 
             // Try publish, then subscribe — capture the operation node for bindings
             JsonNode operationNode = findV2Operation(channelDef);
-            JsonNode messageNode = (operationNode != null) ? operationNode.get("message") : null;
+            JsonNode messageNode = (operationNode != null) ? resolveRef(state, operationNode.get("message")) : null;
             if (messageNode == null) {
                 result.add(new AsyncApiChannel(channelName, List.of(), null));
                 continue;
@@ -95,6 +409,7 @@ public class AsyncApiParser {
 
             // Check for oneOf (multi-message in AsyncAPI 2.x)
             JsonNode oneOf = messageNode.get("oneOf");
+            state.add(oneOf != null && oneOf.isArray() && oneOf.size() > 1 ? oneOf.size() : 1);
             if (oneOf != null && oneOf.isArray() && oneOf.size() > 1) {
                 List<AsyncApiMessage> allMessages = new ArrayList<>();
                 List<JsonNode> firstExamples = null;
@@ -103,16 +418,17 @@ public class AsyncApiParser {
                 String firstCorrelationIdLoc = null;
                 boolean isFirst = true;
 
-                for (JsonNode variant : oneOf) {
+                for (JsonNode oneOfEntry : oneOf) {
+                    JsonNode variant = resolveRef(state, oneOfEntry);
                     if (variant == null || !variant.isObject()) {
                         continue;
                     }
                     List<JsonNode> variantExamples = new ArrayList<>();
                     JsonNode variantSchema = null;
 
-                    JsonNode payload = variant.get("payload");
+                    JsonNode payload = resolveRef(state, variant.get("payload"));
                     if (payload != null) {
-                        variantSchema = payload;
+                        variantSchema = state.selfContained(payload);
                         JsonNode payloadExample = payload.get("example");
                         if (payloadExample != null) {
                             variantExamples.add(payloadExample);
@@ -130,7 +446,7 @@ public class AsyncApiParser {
                     }
 
                     String variantKafkaKey = parseKafkaKeyFromMessage(variant);
-                    String variantCorrelationId = parseCorrelationIdLocation(root, variant);
+                    String variantCorrelationId = parseCorrelationIdLocation(state, variant);
 
                     // Use the message name if available (e.g. from messageId or name field)
                     String msgName = textOrNull(variant, "name");
@@ -162,7 +478,7 @@ public class AsyncApiParser {
                 JsonNode singleMsg = messageNode;
                 // If oneOf has exactly 1 entry, use that entry
                 if (oneOf != null && oneOf.isArray() && oneOf.size() == 1) {
-                    JsonNode single = oneOf.get(0);
+                    JsonNode single = resolveRef(state, oneOf.get(0));
                     if (single != null && single.isObject()) {
                         singleMsg = single;
                     }
@@ -171,9 +487,9 @@ public class AsyncApiParser {
                 List<JsonNode> examples = new ArrayList<>();
                 JsonNode payloadSchema = null;
 
-                JsonNode payload = singleMsg.get("payload");
+                JsonNode payload = resolveRef(state, singleMsg.get("payload"));
                 if (payload != null) {
-                    payloadSchema = payload;
+                    payloadSchema = state.selfContained(payload);
                     // Check for inline example on payload
                     JsonNode payloadExample = payload.get("example");
                     if (payloadExample != null) {
@@ -196,7 +512,7 @@ public class AsyncApiParser {
                 String kafkaKey = parseKafkaKeyFromMessage(singleMsg);
 
                 // Parse correlation ID location
-                String correlationIdLoc = parseCorrelationIdLocation(root, singleMsg);
+                String correlationIdLoc = parseCorrelationIdLocation(state, singleMsg);
 
                 result.add(new AsyncApiChannel(channelName, examples, payloadSchema,
                     mqttQos, mqttRetain, kafkaKey, null, correlationIdLoc, amqpBinding));
@@ -225,7 +541,7 @@ public class AsyncApiParser {
 
     // ---- AsyncAPI 3.x ----
 
-    private List<AsyncApiChannel> parseV3Channels(JsonNode root) {
+    private List<AsyncApiChannel> parseV3Channels(JsonNode root, ParseState state) {
         List<AsyncApiChannel> result = new ArrayList<>();
         JsonNode channelsNode = root.get("channels");
         if (channelsNode == null || !channelsNode.isObject()) {
@@ -236,7 +552,7 @@ public class AsyncApiParser {
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> entry = fields.next();
             String channelName = entry.getKey();
-            JsonNode channelDef = entry.getValue();
+            JsonNode channelDef = resolveRef(state, entry.getValue());
 
             JsonNode messagesNode = channelDef.get("messages");
             if (messagesNode == null || !messagesNode.isObject()) {
@@ -244,6 +560,7 @@ public class AsyncApiParser {
                 continue;
             }
 
+            state.add(messagesNode.size());
             Iterator<Map.Entry<String, JsonNode>> msgFields = messagesNode.fields();
             if (!msgFields.hasNext()) {
                 result.add(new AsyncApiChannel(channelName, List.of(), null));
@@ -274,14 +591,14 @@ public class AsyncApiParser {
                 JsonNode msgDef = msgEntry.getValue();
 
                 // Resolve $ref if present
-                msgDef = resolveRef(root, msgDef);
+                msgDef = resolveRef(state, msgDef);
 
                 List<JsonNode> examples = new ArrayList<>();
                 JsonNode payloadSchema = null;
 
-                JsonNode payload = msgDef.get("payload");
+                JsonNode payload = resolveRef(state, msgDef.get("payload"));
                 if (payload != null) {
-                    payloadSchema = payload;
+                    payloadSchema = state.selfContained(payload);
                 }
 
                 // Check for examples array
@@ -299,7 +616,7 @@ public class AsyncApiParser {
                 String kafkaKey = parseKafkaKeyFromMessage(msgDef);
 
                 // Parse correlation ID location
-                String correlationIdLoc = parseCorrelationIdLocation(root, msgDef);
+                String correlationIdLoc = parseCorrelationIdLocation(state, msgDef);
 
                 allMessages.add(new AsyncApiMessage(msgName, payloadSchema, examples,
                     kafkaKey, correlationIdLoc));
@@ -388,7 +705,7 @@ public class AsyncApiParser {
             return new AmqpBinding(channelType, exchangeName, exchangeType, exchangeDurable,
                 queueName, queueDurable, routingKey);
         } catch (Exception e) {
-            LOG.warn("Failed to parse AMQP channel binding: {}", e.getMessage());
+            LOG.warn("Failed to parse AMQP channel binding: {}", ReportedText.cut(e.getMessage(), MAX_LOGGED_TEXT_LENGTH));
             return null;
         }
     }
@@ -416,7 +733,7 @@ public class AsyncApiParser {
                 LOG.warn("Ignoring MQTT QoS binding with out-of-range value: {}", qos);
             }
         } catch (Exception e) {
-            LOG.warn("Failed to parse MQTT QoS binding: {}", e.getMessage());
+            LOG.warn("Failed to parse MQTT QoS binding: {}", ReportedText.cut(e.getMessage(), MAX_LOGGED_TEXT_LENGTH));
         }
         return null;
     }
@@ -440,7 +757,7 @@ public class AsyncApiParser {
                 return retainNode.asBoolean();
             }
         } catch (Exception e) {
-            LOG.warn("Failed to parse MQTT retain binding: {}", e.getMessage());
+            LOG.warn("Failed to parse MQTT retain binding: {}", ReportedText.cut(e.getMessage(), MAX_LOGGED_TEXT_LENGTH));
         }
         return null;
     }
@@ -501,7 +818,7 @@ public class AsyncApiParser {
                 // Bare schema with no derivable literal — return null
             }
         } catch (Exception e) {
-            LOG.warn("Failed to parse Kafka key binding: {}", e.getMessage());
+            LOG.warn("Failed to parse Kafka key binding: {}", ReportedText.cut(e.getMessage(), MAX_LOGGED_TEXT_LENGTH));
         }
         return null;
     }
@@ -514,9 +831,25 @@ public class AsyncApiParser {
      *   <li>An inline object with {@code location} (and optional {@code description})</li>
      *   <li>A {@code $ref} to {@code #/components/correlationIds/<name>}</li>
      * </ul>
-     * Returns null when absent, malformed, or not resolvable (never throws).
+     * Returns null when absent, malformed, or not resolvable.
+     *
+     * @throws IllegalArgumentException if the location, or the {@code $ref} to it, passes a limit
      */
-    private String parseCorrelationIdLocation(JsonNode root, JsonNode messageNode) {
+    private String parseCorrelationIdLocation(ParseState state, JsonNode messageNode) {
+        String location = parseCorrelationIdLocationUnchecked(state, messageNode);
+        if (location != null) {
+            // the location is walked into every published payload, so it is bounded like a $ref
+            if (location.length() > MAX_CORRELATION_ID_LOCATION_LENGTH) {
+                throw new IllegalArgumentException("correlationId location " + location.substring(0, 100)
+                    + "... is longer than " + MAX_CORRELATION_ID_LOCATION_LENGTH
+                    + " characters, the limit (AsyncApiParser.MAX_CORRELATION_ID_LOCATION_LENGTH)");
+            }
+            checkPointerSegments("correlationId location", location);
+        }
+        return location;
+    }
+
+    private String parseCorrelationIdLocationUnchecked(ParseState state, JsonNode messageNode) {
         try {
             JsonNode correlationIdNode = messageNode.get("correlationId");
             if (correlationIdNode == null) {
@@ -524,7 +857,7 @@ public class AsyncApiParser {
             }
 
             // Resolve $ref if present (e.g. $ref: #/components/correlationIds/myId)
-            correlationIdNode = resolveRef(root, correlationIdNode);
+            correlationIdNode = resolveRef(state, correlationIdNode);
 
             if (correlationIdNode != null && correlationIdNode.isObject()) {
                 JsonNode locationNode = correlationIdNode.get("location");
@@ -532,40 +865,75 @@ public class AsyncApiParser {
                     return locationNode.asText();
                 }
             }
+        } catch (IllegalArgumentException e) {
+            // a limit refused while resolving the correlationId's $ref
+            throw e;
         } catch (Exception e) {
-            LOG.warn("Failed to parse correlationId from message: {}", e.getMessage());
+            LOG.warn("Failed to parse correlationId from message: {}", ReportedText.cut(e.getMessage(), MAX_LOGGED_TEXT_LENGTH));
         }
         return null;
     }
 
     /**
-     * Basic $ref resolution within the document — resolves any local {@code #/}-prefixed
-     * JSON-Pointer reference (e.g. {@code #/components/messages/<name>} or
-     * {@code #/components/correlationIds/<name>}) by walking the path segments.
+     * Resolves a local {@code $ref} ({@code #/...} JSON Pointer, with {@code ~0} and {@code ~1} escapes) against the
+     * document, following a reference that resolves to another reference for up to {@link #MAX_REF_HOPS} hops.
+     * Returns {@code node} itself when it holds no local reference, or when the reference cannot be resolved, loops
+     * or chains too far, each logged at WARN.
      */
-    private JsonNode resolveRef(JsonNode root, JsonNode node) {
-        if (node == null) {
-            return null;
+    private JsonNode resolveRef(ParseState state, JsonNode node) {
+        JsonNode current = node;
+        Set<String> followed = new HashSet<>();
+        while (current != null) {
+            String refPath = localRef(current);
+            if (refPath == null) {
+                return current;
+            }
+            if (!followed.add(refPath)) {
+                state.warnUnresolved(refPath, "refers back to itself");
+                return node;
+            }
+            if (followed.size() > MAX_REF_HOPS) {
+                state.warnUnresolved(refPath, "is more than " + MAX_REF_HOPS + " references deep (AsyncApiParser.MAX_REF_HOPS)");
+                return node;
+            }
+            JsonNode resolved = at(state.root, refPath);
+            if (resolved == null) {
+                state.warnUnresolved(refPath, "points at nothing");
+                return node;
+            }
+            current = resolved;
         }
-        JsonNode ref = node.get("$ref");
-        if (ref != null && ref.isTextual()) {
-            String refPath = ref.asText();
-            if (refPath.startsWith("#/")) {
-                String[] parts = refPath.substring(2).split("/");
-                JsonNode resolved = root;
-                for (String part : parts) {
-                    if (resolved == null) {
-                        break;
-                    }
-                    resolved = resolved.get(part);
-                }
-                if (resolved != null) {
-                    return resolved;
-                }
-                LOG.warn("Could not resolve $ref: {}", refPath);
+        return null;
+    }
+
+    private static void checkPointerSegments(String refPath) {
+        checkPointerSegments("$ref", refPath);
+    }
+
+    private static void checkPointerSegments(String what, String refPath) {
+        int segments = 0;
+        for (int i = 0; i < refPath.length(); i++) {
+            if (refPath.charAt(i) == '/' && ++segments > MAX_REF_POINTER_SEGMENTS) {
+                throw new IllegalArgumentException(what + " " + refPath.substring(0, Math.min(refPath.length(), 100))
+                    + "... has more than " + MAX_REF_POINTER_SEGMENTS
+                    + " path segments, the limit (AsyncApiParser.MAX_REF_POINTER_SEGMENTS)");
             }
         }
-        return node;
+    }
+
+    private static String localRef(JsonNode node) {
+        JsonNode ref = node.get("$ref");
+        return ref != null && ref.isTextual() && ref.asText().startsWith("#/") ? ref.asText() : null;
+    }
+
+    private static JsonNode at(JsonNode root, String refPath) {
+        checkPointerSegments(refPath);
+        try {
+            JsonNode resolved = root.at(JsonPointer.compile(refPath.substring(1)));
+            return resolved.isMissingNode() ? null : resolved;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private String textOrNull(JsonNode node, String fieldName) {

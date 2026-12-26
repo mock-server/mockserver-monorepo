@@ -4,6 +4,7 @@ import org.eclipse.paho.client.mqttv3.*;
 import org.mockserver.async.security.MqttSecurity;
 import org.mockserver.async.security.MqttSecurityOptions;
 import org.mockserver.metrics.Metrics;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -11,13 +12,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A {@link MessageSubscriber} that uses an MQTT {@link MqttClient} to subscribe
  * to topics and record received messages.
  * <p>
  * Recorded messages are stored in a bounded {@link BoundedMessageStore} per channel
- * to prevent unbounded memory growth.
+ * to prevent unbounded memory growth, for at most {@link MqttRecordedTopics#MAX_RECORDED_TOPICS} distinct topics.
  */
 public class MqttMessageSubscriber implements MessageSubscriber {
 
@@ -29,6 +31,7 @@ public class MqttMessageSubscriber implements MessageSubscriber {
     private final int qos;
     private final int maxRecordedMessages;
     private final ConcurrentMap<String, BoundedMessageStore> recordedMessages = new ConcurrentHashMap<>();
+    private final AtomicBoolean topicLimitWarned = new AtomicBoolean();
 
     /**
      * Tracks broker connectivity. Set to {@code false} when the MQTT callback reports a
@@ -118,12 +121,17 @@ public class MqttMessageSubscriber implements MessageSubscriber {
             @Override
             public void messageArrived(String topic, MqttMessage message) {
                 String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
-                RecordedMessage msg = new RecordedMessage(topic, null, payload, Collections.emptyMap());
-                recordedMessages.computeIfAbsent(topic,
-                    k -> new BoundedMessageStore(maxRecordedMessages)).add(msg);
+                BoundedMessageStore store = MqttRecordedTopics.storeFor(recordedMessages, topic, maxRecordedMessages);
+                if (store == null) {
+                    if (topicLimitWarned.compareAndSet(false, true)) {
+                        LOG.warn(MqttRecordedTopics.limitReachedMessage("MQTT subscriber", topic));
+                    }
+                    return;
+                }
+                store.add(new RecordedMessage(topic, null, payload, Collections.emptyMap()));
                 Metrics.incrementAsyncMessageConsumed(topic);
                 if (LOG.isDebugEnabled()) {
-                    LOG.debug("Recorded message from MQTT topic '{}': {}", topic, truncate(payload));
+                    LOG.debug("Recorded message from MQTT topic '{}': {}", ReportedText.name(topic), truncate(payload));
                 }
             }
 
@@ -147,9 +155,9 @@ public class MqttMessageSubscriber implements MessageSubscriber {
         try {
             recordedMessages.putIfAbsent(channel, new BoundedMessageStore(maxRecordedMessages));
             client.subscribe(channel, qos);
-            LOG.info("Subscribed to MQTT topic '{}'", channel);
+            LOG.info("Subscribed to MQTT topic '{}'", ReportedText.name(channel));
         } catch (MqttException e) {
-            throw new RuntimeException("Failed to subscribe to MQTT topic: " + channel, e);
+            throw new RuntimeException("Failed to subscribe to MQTT topic: " + ReportedText.name(channel), e);
         }
     }
 
@@ -157,9 +165,9 @@ public class MqttMessageSubscriber implements MessageSubscriber {
     public void unsubscribe(String channel) {
         try {
             client.unsubscribe(channel);
-            LOG.info("Unsubscribed from MQTT topic '{}'", channel);
+            LOG.info("Unsubscribed from MQTT topic '{}'", ReportedText.name(channel));
         } catch (MqttException e) {
-            LOG.warn("Error unsubscribing from MQTT topic '{}': {}", channel, e.getMessage());
+            LOG.warn("Error unsubscribing from MQTT topic '{}': {}", ReportedText.name(channel), e.getMessage());
         }
     }
 

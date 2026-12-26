@@ -285,6 +285,27 @@ public class AmqpMessagePublisherTest {
     }
 
     /**
+     * When confirms are refused and the closed channel cannot be replaced either, the constructor fails, and the
+     * connection it opened must be closed rather than left open with no publisher to close it.
+     */
+    @Test
+    public void shouldCloseTheConnectionWhenTheChannelCannotBeRecovered() throws Exception {
+        Channel refused = mock(Channel.class);
+        when(refused.confirmSelect()).thenThrow(new java.io.IOException("540 NOT_IMPLEMENTED"));
+        when(refused.isOpen()).thenReturn(false);
+        Connection opened = mock(Connection.class);
+        when(opened.createChannel()).thenReturn(refused).thenThrow(new java.io.IOException("connection closed"));
+        com.rabbitmq.client.ConnectionFactory factory = mock(com.rabbitmq.client.ConnectionFactory.class);
+        when(factory.newConnection()).thenReturn(opened);
+
+        RuntimeException failure = org.junit.Assert.assertThrows(RuntimeException.class,
+            () -> new AmqpMessagePublisher(factory, specWithChannel("c", null)));
+
+        assertThat(failure.getMessage(), org.hamcrest.Matchers.containsString("could not recover the channel"));
+        verify(opened).close();
+    }
+
+    /**
      * A nacked message must fail the publish without destroying the channel. {@code
      * waitForConfirmsOrDie} closes it, and since a closed channel cannot be reopened that would
      * make every subsequent publish fail for the lifetime of the mock.

@@ -8,6 +8,7 @@ import org.mockserver.async.AsyncApiControlPlane;
 import org.mockserver.async.AsyncApiControlPlaneRegistry;
 import org.mockserver.async.AsyncApiMockOrchestrator;
 import org.mockserver.async.MessageExampleGenerator;
+import org.mockserver.async.ReportedText;
 import org.mockserver.async.asyncapi.AsyncApiChannel;
 import org.mockserver.async.asyncapi.AsyncApiMessage;
 import org.mockserver.async.asyncapi.AsyncApiParser;
@@ -15,6 +16,7 @@ import org.mockserver.async.asyncapi.AsyncApiSpec;
 import org.mockserver.async.publish.AmqpMessagePublisher;
 import org.mockserver.async.publish.KafkaAvroMessagePublisher;
 import org.mockserver.async.publish.KafkaMessagePublisher;
+import org.mockserver.async.publish.KafkaTopics;
 import org.mockserver.async.publish.MessagePublisher;
 import org.mockserver.async.publish.Mqtt5MessagePublisher;
 import org.mockserver.async.publish.MqttMessagePublisher;
@@ -69,6 +71,24 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
      * memory growth if many channels produce schema-invalid examples.
      */
     static final int MAX_VALIDATION_ISSUES = 1000;
+    /** Most non-conforming examples one load logs one by one; the rest are counted in one line. */
+    static final int MAX_LOGGED_EXAMPLE_FAILURES = 10;
+
+    /** Longest error text kept for one validation issue, or reported for one recorded message; the rest is cut. */
+    public static final int MAX_VALIDATION_ERRORS_LENGTH = AsyncApiSchemaValidator.MAX_ERRORS_LENGTH;
+
+    /**
+     * Most text, in characters, the retained validation issues may hold together (their channels, contexts and errors,
+     * the first two cut to {@link ReportedText#MAX_NAME_LENGTH}), and the most error text the recorded messages of one
+     * status response may report together; the oldest issues are dropped, and later recorded messages cut, to fit.
+     */
+    public static final int MAX_VALIDATION_ERRORS_CHARACTERS = AsyncApiSchemaValidator.MAX_ERRORS_CHARACTERS;
+
+    /**
+     * Shortest {@code publishIntervalMillis} a load may ask for: each scheduled cycle publishes every message of the
+     * spec, so a shorter interval would flood the broker.
+     */
+    public static final long MIN_PUBLISH_INTERVAL_MILLIS = 100;
 
     /**
      * How long {@link #reset()}, and so server {@code stop()}, waits for the brokers it closes. The same
@@ -90,7 +110,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
 
     private final AsyncApiParser parser = new AsyncApiParser();
     private final MessageExampleGenerator generator = new MessageExampleGenerator();
-    private final AsyncApiSchemaValidator schemaValidator = new AsyncApiSchemaValidator();
+    private final AsyncApiSchemaValidator schemaValidator;
 
     /**
      * The server's {@link Configuration} instance, or {@code null} when this control-plane
@@ -110,10 +130,14 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
     private final List<MessagePublisher> activePublishers = new CopyOnWriteArrayList<>();
     private final List<MessageSubscriber> activeSubscribers = new CopyOnWriteArrayList<>();
     private final List<SchemaValidationRecord> validationIssues = new CopyOnWriteArrayList<>();
+    // guarded by validationIssues
+    private long validationIssueCharacters;
     // guarded by this; lets a load that waited for earlier closes see that a reset or stop happened meanwhile
     private long resets;
     // Paho falls back to the JVM's keystore for an ssl:// or wss:// broker
     private final Supplier<String> jvmKeyStore;
+    // null unless a test records what is sent to Kafka
+    private final MessagePublisher kafkaPublisher;
 
     /**
      * Create a control-plane with no {@link Configuration} instance, falling back entirely
@@ -142,11 +166,31 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
         this(configuration, CLOSE_WAIT, EARLIER_CLOSE_WAIT, jvmKeyStore);
     }
 
+    // lets a test see what a load validates
+    static AsyncApiControlPlaneImpl withSchemaValidator(AsyncApiSchemaValidator schemaValidator) {
+        return new AsyncApiControlPlaneImpl(null, CLOSE_WAIT, EARLIER_CLOSE_WAIT,
+            () -> System.getProperty(AsyncMqttSsl.JVM_KEY_STORE_PROPERTY), schemaValidator, null);
+    }
+
+    // lets a test see what is sent to Kafka: a brokerConfig with kafkaBootstrapServers publishes to this instead
+    static AsyncApiControlPlaneImpl withKafkaPublisher(MessagePublisher kafkaPublisher) {
+        return new AsyncApiControlPlaneImpl(null, CLOSE_WAIT, EARLIER_CLOSE_WAIT,
+            () -> System.getProperty(AsyncMqttSsl.JVM_KEY_STORE_PROPERTY), new AsyncApiSchemaValidator(), kafkaPublisher);
+    }
+
     private AsyncApiControlPlaneImpl(Configuration configuration, Duration closeWait, Duration earlierCloseWait, Supplier<String> jvmKeyStore) {
+        this(configuration, closeWait, earlierCloseWait, jvmKeyStore, new AsyncApiSchemaValidator(), null);
+    }
+
+    private AsyncApiControlPlaneImpl(Configuration configuration, Duration closeWait, Duration earlierCloseWait,
+                                     Supplier<String> jvmKeyStore, AsyncApiSchemaValidator schemaValidator,
+                                     MessagePublisher kafkaPublisher) {
         this.configuration = configuration;
         this.closeWait = closeWait;
         this.earlierCloseWait = earlierCloseWait;
         this.jvmKeyStore = jvmKeyStore;
+        this.schemaValidator = schemaValidator;
+        this.kafkaPublisher = kafkaPublisher;
     }
 
     /**
@@ -239,26 +283,22 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             this.loadedSpec = spec;
             this.activeBrokerConfig = brokerConfig;
 
-            // Create publishers and subscribers for each channel
+            // every example for this spec shares one budget, and is built once here and reused by each publish cycle
+            MessageExampleGenerator.Budget budget = new MessageExampleGenerator.Budget();
+            Map<AsyncApiMessage, String> examples = new IdentityHashMap<>();
+            List<ExampleCheck> checks = new ArrayList<>();
             for (AsyncApiChannel channel : spec.getChannels()) {
-                // Validate generated examples against schema
-                String example = generator.generateExample(channel);
-                if (channel.getPayloadSchema() != null) {
-                    AsyncApiSchemaValidator.ValidationResult result = schemaValidator.validate(example, channel.getPayloadSchema());
-                    if (!result.isValid()) {
-                        addValidationIssue(new SchemaValidationRecord(
-                            channel.getName(), "generated_example", result.getErrors()));
-                        LOG.warn("Generated example for channel '{}' does not conform to schema: {}",
-                            channel.getName(), truncate(String.valueOf(result.getErrors())));
-                    }
-                }
+                // Check the example of every message, as published, against that message's schema
+                checkGeneratedExamples(channel, budget, examples, checks);
 
-                // Validate the first spec-provided example of each message against its schema
-                validateFirstMessageExamples(channel);
+                // Check the first spec-provided example of each message against its schema
+                checkFirstMessageExamples(channel, budget, checks);
             }
+            // validated together, so messages sharing a payload schema compile it once
+            reportExampleChecks(checks);
 
             // Create broker connections based on config
-            createBrokerConnections(spec, brokerConfig);
+            createBrokerConnections(spec, brokerConfig, examples);
 
             // Build response
             return buildLoadResponse(spec);
@@ -289,21 +329,22 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
      * Create publisher/subscriber connections. Extracted so partial-failure cleanup
      * is handled by the caller's catch block, which takes them out and closes them.
      */
-    private void createBrokerConnections(AsyncApiSpec spec, BrokerConfig brokerConfig) {
+    private void createBrokerConnections(AsyncApiSpec spec, BrokerConfig brokerConfig, Map<AsyncApiMessage, String> examples) {
         int maxRecordedMessages = recordedMessageMaxEntries();
 
         if (brokerConfig.kafkaBootstrapServers != null) {
+            AsyncApiSpec kafkaSpec = withKafkaTopicChannels(spec);
             boolean avro = "avro".equals(brokerConfig.kafkaValueFormat);
             SchemaRegistryClient registryClient = (avro && brokerConfig.kafkaSchemaRegistryUrl != null)
                 ? new SchemaRegistryClient(brokerConfig.kafkaSchemaRegistryUrl) : null;
 
-            MessagePublisher publisher = avro
+            MessagePublisher publisher = kafkaPublisher != null ? kafkaPublisher : avro
                 ? new KafkaAvroMessagePublisher(brokerConfig.kafkaBootstrapServers, brokerConfig.kafkaSecurity,
                     brokerConfig.avroSchema, registryClient, brokerConfig.avroSchemaId)
                 : new KafkaMessagePublisher(brokerConfig.kafkaBootstrapServers, brokerConfig.kafkaSecurity);
             activePublishers.add(publisher);
 
-            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(spec, publisher, generator);
+            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(kafkaSpec, publisher, examples);
             activeOrchestrators.add(orchestrator);
 
             // One-shot publish
@@ -326,7 +367,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
                     : new KafkaMessageSubscriber(brokerConfig.kafkaBootstrapServers, groupId,
                         maxRecordedMessages, brokerConfig.kafkaSecurity);
                 activeSubscribers.add(subscriber);
-                for (AsyncApiChannel channel : spec.getChannels()) {
+                for (AsyncApiChannel channel : kafkaSpec.getChannels()) {
                     subscriber.subscribe(channel.getName());
                 }
             }
@@ -336,7 +377,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             MessagePublisher publisher = new AmqpMessagePublisher(brokerConfig.amqpUri, spec);
             activePublishers.add(publisher);
 
-            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(spec, publisher, generator);
+            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(spec, publisher, examples);
             activeOrchestrators.add(orchestrator);
 
             if (brokerConfig.publishOnLoad) {
@@ -367,7 +408,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
                 : new MqttMessagePublisher(brokerConfig.mqttBrokerUrl, pubClientId, qos, brokerConfig.mqttSecurity);
             activePublishers.add(publisher);
 
-            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(spec, publisher, generator);
+            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(spec, publisher, examples);
             activeOrchestrators.add(orchestrator);
 
             if (brokerConfig.publishOnLoad) {
@@ -426,10 +467,12 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
 
         // Recorded messages from subscribers
         ArrayNode recordedArray = result.putArray("recordedMessages");
+        List<ObjectNode> checkedNodes = new ArrayList<>();
+        List<AsyncApiSchemaValidator.Request> checkedMessages = new ArrayList<>();
         for (MessageSubscriber subscriber : activeSubscribers) {
             for (RecordedMessage msg : subscriber.getAllRecordedMessages()) {
                 ObjectNode msgNode = MAPPER.createObjectNode();
-                msgNode.put("channel", msg.getChannel());
+                msgNode.put("channel", ReportedText.name(msg.getChannel()));
                 if (msg.getKey() != null) {
                     msgNode.put("key", msg.getKey());
                 }
@@ -440,18 +483,27 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
                 }
                 msgNode.put("timestamp", msg.getTimestamp().toString());
 
-                // Validate recorded message against schema
+                // Validate recorded message against schema, below, with every other recorded message
                 AsyncApiChannel matchingChannel = findChannel(msg.getChannel());
                 if (matchingChannel != null && matchingChannel.getPayloadSchema() != null) {
-                    AsyncApiSchemaValidator.ValidationResult validationResult =
-                        schemaValidator.validate(msg.getPayload(), matchingChannel.getPayloadSchema());
-                    msgNode.put("schemaValid", validationResult.isValid());
-                    if (!validationResult.isValid()) {
-                        msgNode.put("schemaErrors", validationResult.getErrors());
-                    }
+                    checkedNodes.add(msgNode);
+                    checkedMessages.add(new AsyncApiSchemaValidator.Request(msg.getPayload(), matchingChannel.getPayloadSchema()));
                 }
 
                 recordedArray.add(msgNode);
+            }
+        }
+        // each channel's schema is compiled once for all of its recorded messages
+        List<AsyncApiSchemaValidator.ValidationResult> validationResults = schemaValidator.validateAll(checkedMessages);
+        long errorCharacters = 0;
+        for (int index = 0; index < checkedNodes.size(); index++) {
+            AsyncApiSchemaValidator.ValidationResult validationResult = validationResults.get(index);
+            checkedNodes.get(index).put("schemaValid", validationResult.isValid());
+            if (!validationResult.isValid()) {
+                int room = (int) Math.max(0, Math.min(MAX_VALIDATION_ERRORS_LENGTH, MAX_VALIDATION_ERRORS_CHARACTERS - errorCharacters));
+                String errors = cutErrors(validationResult.getErrors(), room);
+                errorCharacters += errors.length();
+                checkedNodes.get(index).put("schemaErrors", errors);
             }
         }
 
@@ -697,7 +749,10 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
         activeOrchestrators.clear();
         activePublishers.clear();
         activeSubscribers.clear();
-        validationIssues.clear();
+        synchronized (validationIssues) {
+            validationIssues.clear();
+            validationIssueCharacters = 0;
+        }
         loadedSpec = null;
         activeBrokerConfig = null;
         return teardown;
@@ -811,8 +866,55 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
         activeSubscribers.add(subscriber);
     }
 
+    /** An example to check against its schema at load, and how to report it if it does not conform. */
+    private static final class ExampleCheck {
+        private final String channel;
+        private final String context;
+        private final String description;
+        private final String messageName;
+        private final AsyncApiSchemaValidator.Request request;
+
+        private ExampleCheck(String channel, String context, String description, String messageName, String payload, JsonNode schema) {
+            this.channel = channel;
+            this.context = context;
+            this.description = description;
+            this.messageName = messageName;
+            this.request = new AsyncApiSchemaValidator.Request(payload, schema);
+        }
+    }
+
     /**
-     * Validate the first spec-provided payload example of each message in a channel
+     * Check the example the orchestrator publishes for each message in a channel against that message's payload
+     * schema. The first message keeps the context {@code generated_example}; later messages of a multi-message channel
+     * are named {@code generated_example:<messageName>} (or {@code generated_example:message[<index>]} when unnamed).
+     * A schema too large to synthesize from throws here, before any broker is connected. Each example is added to
+     * {@code examples} for the orchestrators to publish.
+     */
+    private void checkGeneratedExamples(AsyncApiChannel channel, MessageExampleGenerator.Budget budget,
+                                        Map<AsyncApiMessage, String> examples, List<ExampleCheck> checks) {
+        List<AsyncApiMessage> messages = channel.getMessages();
+        for (int index = 0; index < messages.size(); index++) {
+            AsyncApiMessage message = messages.get(index);
+            String example;
+            try {
+                example = generator.generateExample(message, budget);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("channel '" + ReportedText.name(channel.getName()) + "': " + e.getMessage(), e);
+            }
+            examples.put(message, example);
+            // a later message's explicit example is reported once, by checkFirstMessageExamples
+            if (message.getPayloadSchema() == null || (index > 0 && !message.getPayloadExamples().isEmpty())) {
+                continue;
+            }
+            String context = index == 0 ? "generated_example"
+                : "generated_example:" + (message.getName() != null ? ReportedText.name(message.getName()) : "message[" + index + "]");
+            checks.add(new ExampleCheck(channel.getName(), context, "Generated example", message.getName(), example,
+                message.getPayloadSchema()));
+        }
+    }
+
+    /**
+     * Check the first spec-provided payload example of each message in a channel
      * against that message's payload schema. Skips messages that have no schema or
      * no explicit examples. Issues are surfaced as warning logs and validation records
      * in the load response — matching the existing convention for generated-example
@@ -820,37 +922,73 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
      * <p>
      * Scope: first example per message only (catches malformed spec examples early).
      */
-    private void validateFirstMessageExamples(AsyncApiChannel channel) {
+    private void checkFirstMessageExamples(AsyncApiChannel channel, MessageExampleGenerator.Budget budget,
+                                           List<ExampleCheck> checks) {
         for (AsyncApiMessage message : channel.getMessages()) {
             JsonNode schema = message.getPayloadSchema();
             if (schema == null) {
                 continue;
             }
-            List<JsonNode> examples = message.getPayloadExamples();
-            if (examples.isEmpty()) {
+            // Validate the first example only, as the string already built for publishing
+            String examplePayload = generator.explicitExample(message, budget);
+            if (examplePayload == null) {
                 continue;
             }
-            // Validate the first example only
-            JsonNode firstExample = examples.get(0);
-            String examplePayload;
-            try {
-                examplePayload = MAPPER.writeValueAsString(firstExample);
-            } catch (Exception e) {
-                LOG.warn("Failed to serialize first message example for channel '{}' message '{}': {}",
-                    channel.getName(), message.getName(), e.getMessage());
-                continue;
-            }
-            AsyncApiSchemaValidator.ValidationResult result = schemaValidator.validate(examplePayload, schema);
+            String context = message.getName() != null
+                ? "first_message_example:" + ReportedText.name(message.getName())
+                : "first_message_example";
+            checks.add(new ExampleCheck(channel.getName(), context, "First example", message.getName(), examplePayload, schema));
+        }
+    }
+
+    /** Validate every check and record those that fail, in the order they were made. */
+    private void reportExampleChecks(List<ExampleCheck> checks) {
+        List<AsyncApiSchemaValidator.Request> requests = new ArrayList<>(checks.size());
+        for (ExampleCheck check : checks) {
+            requests.add(check.request);
+        }
+        List<AsyncApiSchemaValidator.ValidationResult> results = schemaValidator.validateAll(requests);
+        int failures = 0;
+        for (int index = 0; index < checks.size(); index++) {
+            ExampleCheck check = checks.get(index);
+            AsyncApiSchemaValidator.ValidationResult result = results.get(index);
             if (!result.isValid()) {
-                String context = message.getName() != null
-                    ? "first_message_example:" + message.getName()
-                    : "first_message_example";
-                addValidationIssue(new SchemaValidationRecord(
-                    channel.getName(), context, result.getErrors()));
-                LOG.warn("First example for channel '{}' message '{}' does not conform to schema: {}",
-                    channel.getName(), message.getName(), truncate(String.valueOf(result.getErrors())));
+                addValidationIssue(new SchemaValidationRecord(check.channel, check.context, result.getErrors()));
+                if (++failures <= MAX_LOGGED_EXAMPLE_FAILURES) {
+                    LOG.warn("{} for channel '{}' message '{}' does not conform to schema: {}",
+                        check.description, truncate(check.channel), truncate(check.messageName), truncate(String.valueOf(result.getErrors())));
+                }
             }
         }
+        if (failures > MAX_LOGGED_EXAMPLE_FAILURES) {
+            LOG.warn("{} more examples do not conform to their schema, not logged (AsyncApiControlPlaneImpl.MAX_LOGGED_EXAMPLE_FAILURES);"
+                + " the load response lists them under validationIssues", failures - MAX_LOGGED_EXAMPLE_FAILURES);
+        }
+    }
+
+    /**
+     * {@code spec} without the channels whose names Kafka cannot use as topics, each reported as a validation issue.
+     * Nothing is published to or consumed from those channels: a send to such a topic cannot succeed.
+     */
+    private AsyncApiSpec withKafkaTopicChannels(AsyncApiSpec spec) {
+        List<AsyncApiChannel> usable = new ArrayList<>(spec.getChannels().size());
+        for (AsyncApiChannel channel : spec.getChannels()) {
+            String problem = KafkaTopics.problem(channel.getName());
+            if (problem == null) {
+                usable.add(channel);
+            } else {
+                addValidationIssue(new SchemaValidationRecord(channel.getName(), "kafka_topic",
+                    "not published to or consumed from Kafka: the channel name, used as the topic, " + problem
+                        + "; Kafka topic names are 1 to " + KafkaTopics.MAX_TOPIC_LENGTH
+                        + " characters of a-z, A-Z, 0-9, '.', '_' and '-', and not '.' or '..'"));
+            }
+        }
+        if (usable.size() == spec.getChannels().size()) {
+            return spec;
+        }
+        LOG.warn("{} of {} channels have names Kafka cannot use as topics and are not published to or consumed from;"
+            + " the load response lists them under validationIssues", spec.getChannels().size() - usable.size(), spec.getChannels().size());
+        return new AsyncApiSpec(spec.getAsyncApiVersion(), spec.getTitle(), usable);
     }
 
     /**
@@ -877,7 +1015,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             // is loaded against more than one broker
             addValidationIssue(new SchemaValidationRecord(broker, "publish_on_load", detail));
             LOG.warn("Load-time publish to {} failed; the mock remains loaded and later publishes "
-                + "can still succeed once the cause is resolved: {}", broker, detail, e);
+                + "can still succeed once the cause is resolved: {}", broker, truncate(detail), e);
         }
     }
 
@@ -899,12 +1037,22 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
      * Add a validation issue, enforcing the bounded cap.
      */
     private void addValidationIssue(SchemaValidationRecord record) {
-        // CopyOnWriteArrayList size check + add is not atomic, but for a cap this
-        // is fine — at worst we overshoot by a small number under concurrency
-        while (validationIssues.size() >= MAX_VALIDATION_ISSUES) {
-            validationIssues.remove(0);
+        SchemaValidationRecord cut = new SchemaValidationRecord(ReportedText.name(record.channel),
+            ReportedText.cut(record.context, ReportedText.MAX_CONTEXT_LENGTH), cutErrors(record.errors, MAX_VALIDATION_ERRORS_LENGTH));
+        int length = cut.length();
+        synchronized (validationIssues) {
+            while (!validationIssues.isEmpty() && (validationIssues.size() >= MAX_VALIDATION_ISSUES
+                || validationIssueCharacters + length > MAX_VALIDATION_ERRORS_CHARACTERS)) {
+                validationIssueCharacters -= validationIssues.remove(0).length();
+            }
+            validationIssues.add(cut);
+            validationIssueCharacters += length;
         }
-        validationIssues.add(record);
+    }
+
+    /** {@code errors} cut to at most {@code limit} characters, followed by its full length when cut. */
+    private static String cutErrors(String errors, int limit) {
+        return ReportedText.cut(errors, limit);
     }
 
     private JsonNode buildLoadResponse(AsyncApiSpec spec) {
@@ -987,6 +1135,11 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             config.publishOnLoad = boolOrDefault(node, "publishOnLoad", true);
             config.consume = boolOrDefault(node, "consume", false);
             config.publishIntervalMillis = longOrDefault(node, "publishIntervalMillis", 0);
+            if (config.publishIntervalMillis != 0 && config.publishIntervalMillis < MIN_PUBLISH_INTERVAL_MILLIS) {
+                throw new IllegalArgumentException("Unsupported 'publishIntervalMillis' value " + config.publishIntervalMillis
+                    + " — use 0 for no scheduled publishing, or at least " + MIN_PUBLISH_INTERVAL_MILLIS
+                    + " ms (AsyncApiControlPlaneImpl.MIN_PUBLISH_INTERVAL_MILLIS)");
+            }
             config.mqttQos = intOrDefault(node, "mqttQos", 1);
             config.mqttProtocolVersion = intOrDefault(node, "mqttProtocolVersion", 3);
             if (config.mqttProtocolVersion != 3 && config.mqttProtocolVersion != 5) {
@@ -1555,6 +1708,11 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             this.channel = channel;
             this.context = context;
             this.errors = errors;
+        }
+
+        int length() {
+            return (channel != null ? channel.length() : 0) + (context != null ? context.length() : 0)
+                + (errors != null ? errors.length() : 0);
         }
     }
 }

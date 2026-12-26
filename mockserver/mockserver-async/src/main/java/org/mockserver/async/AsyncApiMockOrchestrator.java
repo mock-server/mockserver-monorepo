@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,10 +35,16 @@ import java.util.function.Supplier;
  * When a message defines a {@code correlationId.location}, the orchestrator
  * generates a unique correlation ID at publish time and injects it at the
  * specified location (header or payload JSON Pointer).
+ * <p>
+ * Each message's example is built once, when the orchestrator is created, and reused by every publish cycle.
  */
 public class AsyncApiMockOrchestrator {
 
     private static final Logger LOG = LoggerFactory.getLogger(AsyncApiMockOrchestrator.class);
+    /** Most failed publishes one cycle lists, and logs, by name; the rest are counted. */
+    static final int MAX_REPORTED_FAILURES = ReportedText.MAX_REPORTED_FAILURES;
+    /** Longest broker error kept for one failed publish. */
+    static final int MAX_FAILURE_DETAIL_LENGTH = 1_000;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final String HEADER_LOCATION_PREFIX = "$message.header#/";
@@ -44,7 +52,7 @@ public class AsyncApiMockOrchestrator {
 
     private final AsyncApiSpec spec;
     private final MessagePublisher publisher;
-    private final MessageExampleGenerator generator;
+    private final Map<AsyncApiMessage, String> examples;
     private volatile ScheduledExecutorService scheduler;
 
     /** Failure message from the most recent scheduled publish cycle; null when the last one succeeded. */
@@ -56,24 +64,38 @@ public class AsyncApiMockOrchestrator {
     }
 
     /**
-     * Constructor for use with a custom generator (used by the control-plane implementation
-     * and tests).
+     * Constructor for use with a custom generator (used by tests).
+     *
+     * @throws IllegalArgumentException if synthesizing the examples would exceed a synthesis limit
      */
     public AsyncApiMockOrchestrator(AsyncApiSpec spec, MessagePublisher publisher, MessageExampleGenerator generator) {
-        // Per PUBLISHED MESSAGE, not per run: correlationIdSupplier.get() is called inside the
-        // per-message loop below, so this draws from the JDK's shared SecureRandom once per message.
-        // A correlation id needs uniqueness, not unguessability.
-        this(spec, publisher, generator, UUIDService::getNonSecureUUID);
+        this(spec, publisher, generator.generateMessageExamples(spec));
     }
 
     /**
-     * Full constructor with injectable correlation-ID supplier (used by tests to pin the ID).
+     * Constructor for examples already built (used by the control-plane implementation, which builds and validates
+     * them when a spec loads). A message without an entry is not published.
+     */
+    public AsyncApiMockOrchestrator(AsyncApiSpec spec, MessagePublisher publisher, Map<AsyncApiMessage, String> examples) {
+        // Per PUBLISHED MESSAGE, not per run: correlationIdSupplier.get() is called inside the
+        // per-message loop below, so this draws from the JDK's shared SecureRandom once per message.
+        // A correlation id needs uniqueness, not unguessability.
+        this(spec, publisher, examples, UUIDService::getNonSecureUUID);
+    }
+
+    /**
+     * Constructor with injectable correlation-ID supplier (used by tests to pin the ID).
      */
     AsyncApiMockOrchestrator(AsyncApiSpec spec, MessagePublisher publisher,
                              MessageExampleGenerator generator, Supplier<String> correlationIdSupplier) {
+        this(spec, publisher, generator.generateMessageExamples(spec), correlationIdSupplier);
+    }
+
+    private AsyncApiMockOrchestrator(AsyncApiSpec spec, MessagePublisher publisher,
+                                     Map<AsyncApiMessage, String> examples, Supplier<String> correlationIdSupplier) {
         this.spec = spec;
         this.publisher = publisher;
-        this.generator = generator;
+        this.examples = Collections.unmodifiableMap(new IdentityHashMap<>(examples));
         this.correlationIdSupplier = correlationIdSupplier;
     }
 
@@ -91,10 +113,11 @@ public class AsyncApiMockOrchestrator {
         // rejects does not inflate the published metric
         List<String> publishedChannels = new ArrayList<>();
         List<String> failures = new ArrayList<>();
+        int unreportedFailures = 0;
         for (AsyncApiChannel ch : spec.getChannels()) {
             List<AsyncApiMessage> messages = ch.getMessages();
             for (AsyncApiMessage msg : messages) {
-                String payload = generator.generateExample(msg);
+                String payload = examples.get(msg);
                 if (payload == null || payload.isBlank()) {
                     continue;
                 }
@@ -114,12 +137,12 @@ public class AsyncApiMockOrchestrator {
                         payload = injectIntoPayload(payload, pointerStr, correlationId);
                     } else {
                         LOG.debug("Unrecognised correlationId location prefix '{}'; skipping injection",
-                            correlationIdLocation);
+                            ReportedText.cut(correlationIdLocation, 100));
                     }
                 }
 
                 PublishOptions options = buildPublishOptions(ch, msg, correlationHeaders);
-                LOG.debug("Publishing example to channel '{}': {}", ch.getName(), payload);
+                LOG.debug("Publishing example to channel '{}': {}", ReportedText.name(ch.getName()), ReportedText.cut(payload, 100));
                 // Contain per message: a publish can now fail (an AMQP message reaching no queue),
                 // and without this the first failing channel would abort the whole cycle, so a
                 // 10-channel spec whose first channel has no bound queue would publish nothing at
@@ -128,9 +151,14 @@ public class AsyncApiMockOrchestrator {
                     publisher.publish(ch.getName(), payload, options);
                     publishedChannels.add(ch.getName());
                 } catch (Exception e) {
-                    failures.add(ch.getName() + ": " + describe(e));
-                    LOG.warn("Failed to publish to channel '{}'; continuing with the remaining "
-                        + "channels: {}", ch.getName(), describe(e));
+                    String failure = ReportedText.name(ch.getName()) + ": " + ReportedText.cut(describe(e), MAX_FAILURE_DETAIL_LENGTH);
+                    if (failures.size() < MAX_REPORTED_FAILURES) {
+                        failures.add(failure);
+                        LOG.warn("Failed to publish to channel '{}'; continuing with the remaining channels: {}",
+                            ReportedText.name(ch.getName()), ReportedText.cut(describe(e), MAX_FAILURE_DETAIL_LENGTH));
+                    } else {
+                        unreportedFailures++;
+                    }
                 }
             }
         }
@@ -145,13 +173,14 @@ public class AsyncApiMockOrchestrator {
                 // Kafka's flush reports only the first failure and carries no per-message
                 // attribution, so the successfully-delivered messages in this cycle cannot be
                 // identified and none are counted. See docs/code/metrics.md.
-                failures.add("delivery confirmation failed: " + describe(e));
+                failures.add("delivery confirmation failed: " + ReportedText.cut(describe(e), MAX_FAILURE_DETAIL_LENGTH));
             }
         }
 
         if (!failures.isEmpty()) {
             throw new RuntimeException("Publish cycle completed with "
-                + failures.size() + " failure(s): " + String.join("; ", failures));
+                + (failures.size() + unreportedFailures) + " failure(s): " + String.join("; ", failures)
+                + (unreportedFailures > 0 ? "; and " + unreportedFailures + " more" : ""));
         }
     }
 
@@ -181,7 +210,7 @@ public class AsyncApiMockOrchestrator {
             setValueAtPointer((ObjectNode) root, pointer, value);
             return MAPPER.writeValueAsString(root);
         } catch (Exception e) {
-            LOG.debug("Failed to inject correlation ID into payload: {}", e.getMessage());
+            LOG.debug("Failed to inject correlation ID into payload: {}", ReportedText.cut(e.getMessage(), 100));
             return payload;
         }
     }

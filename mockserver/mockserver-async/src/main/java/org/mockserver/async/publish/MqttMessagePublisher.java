@@ -6,6 +6,7 @@ import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.mockserver.async.security.MqttSecurity;
 import org.mockserver.async.security.MqttSecurityOptions;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -108,7 +109,7 @@ public class MqttMessagePublisher implements MessagePublisher {
         if (options != null && !options.getHeaders().isEmpty()) {
             LOG.debug("MQTT does not support message headers; {} header(s) on topic '{}' will not be delivered" +
                 " (payload-location correlation IDs are still injected into the payload)",
-                options.getHeaders().size(), channel);
+                options.getHeaders().size(), ReportedText.name(channel));
         }
         publishBytes(channel, payload.getBytes(StandardCharsets.UTF_8), options);
     }
@@ -133,7 +134,7 @@ public class MqttMessagePublisher implements MessagePublisher {
      */
     void publishBytes(String channel, byte[] payload, PublishOptions options) {
         try {
-            LOG.debug("Publishing to MQTT topic '{}': {} bytes", channel, payload.length);
+            LOG.debug("Publishing to MQTT topic '{}': {} bytes", ReportedText.name(channel), payload.length);
             MqttMessage message = new MqttMessage(payload);
             int effectiveQos = (options != null && options.getQos() != null) ? options.getQos() : this.qos;
             message.setQos(effectiveQos);
@@ -142,7 +143,7 @@ public class MqttMessagePublisher implements MessagePublisher {
             }
             client.publish(channel, message);
         } catch (MqttException e) {
-            throw new RuntimeException("Failed to publish to MQTT topic: " + channel, e);
+            throw new RuntimeException("Failed to publish to MQTT topic: " + ReportedText.name(channel), e);
         }
     }
 

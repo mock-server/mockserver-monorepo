@@ -15,6 +15,7 @@ import org.mockserver.async.serde.AvroPayloadCodec;
 import org.mockserver.async.serde.ConfluentWireFormat;
 import org.mockserver.async.serde.SchemaRegistryClient;
 import org.mockserver.metrics.Metrics;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -155,7 +156,7 @@ public class KafkaAvroMessageSubscriber implements MessageSubscriber {
         recordedMessages.putIfAbsent(channel, new BoundedMessageStore(maxRecordedMessages));
         pendingOps.add(() -> consumer.subscribe(new ArrayList<>(desiredTopics)));
         ensurePollLoopRunning();
-        LOG.info("Subscribed to Kafka (Avro) topic '{}'", channel);
+        LOG.info("Subscribed to Kafka (Avro) topic '{}'", ReportedText.name(channel));
     }
 
     @Override
@@ -166,7 +167,7 @@ public class KafkaAvroMessageSubscriber implements MessageSubscriber {
         } else {
             pendingOps.add(() -> consumer.subscribe(new ArrayList<>(desiredTopics)));
         }
-        LOG.info("Unsubscribed from Kafka (Avro) topic '{}'", channel);
+        LOG.info("Unsubscribed from Kafka (Avro) topic '{}'", ReportedText.name(channel));
     }
 
     @Override
@@ -255,7 +256,7 @@ public class KafkaAvroMessageSubscriber implements MessageSubscriber {
         Metrics.incrementAsyncMessageConsumed(record.topic());
         if (LOG.isDebugEnabled()) {
             LOG.debug("Recorded Avro message from Kafka topic '{}': key={}, value={}",
-                record.topic(), record.key(), truncate(jsonPayload));
+                ReportedText.name(record.topic()), truncate(record.key()), truncate(jsonPayload));
         }
     }
 

@@ -128,6 +128,29 @@ public class AsyncApiControlPlaneLiveBrokerIntegrationTest {
         assertThat(first.get("payload").asText(), is(expectedPayload));
     }
 
+    @Test(timeout = 120_000)
+    public void loadShouldSkipChannelsKafkaCannotUseAsTopicsAndPublishToTheRest() throws Exception {
+        // without the skip, the sends to these topics cannot succeed and this load does not return in time
+        String topic = "control-plane-live-skip";
+        ObjectNode body = (ObjectNode) MAPPER.readTree(buildRequestBody(topic, kafka.getBootstrapServers()));
+        ObjectNode channels = (ObjectNode) body.get("spec").get("channels");
+        for (String unusable : new String[]{"orders/created", "t".repeat(250), "t".repeat(40_000)}) {
+            channels.set(unusable, channels.get(topic).deepCopy());
+        }
+
+        JsonNode loadResult = controlPlane.load(MAPPER.writeValueAsString(body));
+
+        JsonNode issues = loadResult.get("validationIssues");
+        assertThat(issues.size(), is(3));
+        for (JsonNode issue : issues) {
+            assertThat("only the unusable topics are reported, and no publish failed", issue.get("context").asText(), is("kafka_topic"));
+        }
+        assertThat(consumeOne(topic, "skip-verify-group"), is("{\"orderId\":42,\"status\":\"created\"}"));
+        JsonNode status = awaitRecordedMessage(TimeUnit.SECONDS.toMillis(30));
+        assertThat(status.has("lastPublishFailure"), is(false));
+        assertThat(status.get("recordedMessages").size(), is(1));
+    }
+
     private static String buildRequestBody(String topic, String bootstrapServers) throws Exception {
         ObjectNode payloadSchema = MAPPER.createObjectNode();
         payloadSchema.put("type", "object");

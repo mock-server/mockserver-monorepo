@@ -10,6 +10,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.mockserver.async.security.KafkaSecurity;
 import org.mockserver.async.security.KafkaSecurityProperties;
 import org.mockserver.metrics.Metrics;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -152,7 +153,7 @@ public class KafkaMessageSubscriber implements MessageSubscriber {
         // Queue an op so the poll thread re-subscribes to the updated topic set
         pendingOps.add(() -> consumer.subscribe(new ArrayList<>(desiredTopics)));
         ensurePollLoopRunning();
-        LOG.info("Subscribed to Kafka topic '{}'", channel);
+        LOG.info("Subscribed to Kafka topic '{}'", ReportedText.name(channel));
     }
 
     @Override
@@ -163,7 +164,7 @@ public class KafkaMessageSubscriber implements MessageSubscriber {
         } else {
             pendingOps.add(() -> consumer.subscribe(new ArrayList<>(desiredTopics)));
         }
-        LOG.info("Unsubscribed from Kafka topic '{}'", channel);
+        LOG.info("Unsubscribed from Kafka topic '{}'", ReportedText.name(channel));
     }
 
     @Override
@@ -247,7 +248,7 @@ public class KafkaMessageSubscriber implements MessageSubscriber {
                     Metrics.incrementAsyncMessageConsumed(record.topic());
                     if (LOG.isDebugEnabled()) {
                         LOG.debug("Recorded message from Kafka topic '{}': key={}, value={}",
-                            record.topic(), record.key(), truncate(record.value()));
+                            ReportedText.name(record.topic()), truncate(record.key()), truncate(record.value()));
                     }
                 }
             }

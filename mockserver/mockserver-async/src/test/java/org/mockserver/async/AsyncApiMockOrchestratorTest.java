@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockserver.async.asyncapi.AsyncApiChannel;
 import org.mockserver.async.asyncapi.AsyncApiMessage;
+import org.mockserver.async.asyncapi.AsyncApiParser;
 import org.mockserver.async.asyncapi.AsyncApiSpec;
 import org.mockserver.async.publish.MessagePublisher;
 import org.mockserver.async.publish.PublishOptions;
@@ -16,6 +17,7 @@ import java.util.List;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -325,7 +327,7 @@ public class AsyncApiMockOrchestratorTest {
         // so let's use a custom generator that returns non-JSON
         MessageExampleGenerator customGen = new MessageExampleGenerator() {
             @Override
-            public String generateExample(AsyncApiMessage message) {
+            public String generateExample(AsyncApiMessage message, Budget budget) {
                 return "not-valid-json";
             }
         };
@@ -422,5 +424,24 @@ public class AsyncApiMockOrchestratorTest {
         verify(publisher).publish(eq("topic"), any(String.class), optionsCaptor.capture());
 
         assertThat(optionsCaptor.getValue().getHeaders().get("corrId"), is("synth-corr-id"));
+    }
+
+    @Test
+    public void shouldBoundThePublishFailureMessageForManyMessagesOnALongNamedChannel() throws Exception {
+        StringBuilder spec = new StringBuilder("{\"asyncapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"channels\":{\"")
+            .append("n".repeat(20_000)).append("\":{\"address\":\"c0\",\"messages\":{");
+        for (int j = 0; j < 1_000; j++) {
+            spec.append(j > 0 ? "," : "").append("\"m").append(j).append("\":{\"$ref\":\"#/components/messages/M\"}");
+        }
+        spec.append("}}},\"components\":{\"messages\":{\"M\":{\"payload\":{\"type\":\"object\"},\"examples\":[{\"payload\":{\"a\":1}}]}}}}");
+        AsyncApiSpec parsed = new AsyncApiParser().parse(spec.toString());
+        doThrow(new RuntimeException("no route")).when(publisher).publish(any(), any(), any(PublishOptions.class));
+        AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(parsed, publisher, new MessageExampleGenerator());
+
+        RuntimeException e = assertThrows(RuntimeException.class, orchestrator::publishAll);
+
+        assertThat(e.getMessage(), org.hamcrest.Matchers.startsWith("Publish cycle completed with 1000 failure(s): "));
+        assertThat(e.getMessage(), org.hamcrest.Matchers.endsWith("; and " + (1_000 - AsyncApiMockOrchestrator.MAX_REPORTED_FAILURES) + " more"));
+        assertThat(e.getMessage().length(), lessThan(5_000));
     }
 }

@@ -12,6 +12,7 @@ import org.mockserver.async.security.KafkaSecurityProperties;
 import org.mockserver.async.serde.AvroPayloadCodec;
 import org.mockserver.async.serde.ConfluentWireFormat;
 import org.mockserver.async.serde.SchemaRegistryClient;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,6 +53,7 @@ public class KafkaAvroMessagePublisher implements MessagePublisher {
     private final String schemaJson;
     private final SchemaRegistryClient registryClient;
     private final int fixedSchemaId;
+    private final DeliveryFailureLog failureLog;
 
     /**
      * @param bootstrapServers comma-separated host:port pairs
@@ -71,6 +73,7 @@ public class KafkaAvroMessagePublisher implements MessagePublisher {
         this.registryClient = registryClient;
         this.fixedSchemaId = fixedSchemaId;
         this.producer = new KafkaProducer<>(buildProducerProperties(bootstrapServers, security));
+        this.failureLog = new DeliveryFailureLog("Avro message", LOG::warn);
     }
 
     /**
@@ -78,6 +81,14 @@ public class KafkaAvroMessagePublisher implements MessagePublisher {
      */
     KafkaAvroMessagePublisher(KafkaProducer<String, byte[]> producer, String schemaJson,
                               SchemaRegistryClient registryClient, int fixedSchemaId) {
+        this(producer, schemaJson, registryClient, fixedSchemaId, LOG::warn);
+    }
+
+    /** Package-private constructor for tests, with the sink for delivery-failure warnings. */
+    KafkaAvroMessagePublisher(KafkaProducer<String, byte[]> producer, String schemaJson,
+                              SchemaRegistryClient registryClient, int fixedSchemaId,
+                              java.util.function.Consumer<String> warnings) {
+        this.failureLog = new DeliveryFailureLog("Avro message", warnings);
         this.producer = producer;
         this.schemaJson = schemaJson;
         this.schema = AvroPayloadCodec.parseSchema(schemaJson);
@@ -113,12 +124,12 @@ public class KafkaAvroMessagePublisher implements MessagePublisher {
                 record.headers().add(new RecordHeader(header.getKey(), value));
             }
         }
-        LOG.debug("Publishing Avro message to Kafka topic '{}': key={}, {} bytes", channel, key, framed.length);
+        LOG.debug("Publishing Avro message to Kafka topic '{}': key={}, {} bytes", ReportedText.name(channel), ReportedText.name(key), framed.length);
         // the failure is captured, not just logged, so flush() can report it to the caller
         // before a publish is reported as successful
         producer.send(record, (metadata, exception) -> {
             if (exception != null) {
-                LOG.warn("Failed to deliver Avro message to Kafka topic '{}': {}", channel, exception.getMessage());
+                failureLog.failed(channel, exception);
                 deliveryFailure.compareAndSet(null, new DeliveryFailure(channel, exception));
             }
         });
@@ -132,7 +143,11 @@ public class KafkaAvroMessagePublisher implements MessagePublisher {
      */
     @Override
     public void flush() {
-        producer.flush();
+        try {
+            producer.flush();
+        } finally {
+            failureLog.flushed();
+        }
         DeliveryFailure failure = deliveryFailure.getAndSet(null);
         if (failure != null) {
             throw failure.asRuntimeException("Avro message");
@@ -151,7 +166,7 @@ public class KafkaAvroMessagePublisher implements MessagePublisher {
                 : fixedSchemaId;
             return ConfluentWireFormat.encode(schemaId, avroBinary);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to Avro-encode payload for Kafka topic '" + channel + "': "
+            throw new RuntimeException("Failed to Avro-encode payload for Kafka topic '" + ReportedText.name(channel) + "': "
                 + e.getMessage(), e);
         }
     }

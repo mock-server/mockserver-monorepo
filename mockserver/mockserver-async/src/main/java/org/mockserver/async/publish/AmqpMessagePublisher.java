@@ -8,6 +8,7 @@ import com.rabbitmq.client.ConnectionFactory;
 import org.mockserver.async.asyncapi.AmqpBinding;
 import org.mockserver.async.asyncapi.AsyncApiChannel;
 import org.mockserver.async.asyncapi.AsyncApiSpec;
+import org.mockserver.async.ReportedText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -147,7 +148,8 @@ public class AmqpMessagePublisher implements MessagePublisher {
         this(buildFactory(host, port, vhost, username, password), spec);
     }
 
-    private AmqpMessagePublisher(ConnectionFactory factory, AsyncApiSpec spec) {
+    // package-private so a test can drive the connection clean-up below with a stub factory
+    AmqpMessagePublisher(ConnectionFactory factory, AsyncApiSpec spec) {
         this.bindingsByChannel = buildBindingMap(spec);
         Connection conn = null;
         try {
@@ -310,7 +312,7 @@ public class AmqpMessagePublisher implements MessagePublisher {
             }
 
             LOG.debug("Publishing to AMQP exchange '{}' with routing key '{}': {}",
-                destination.exchange, destination.routingKey, payload);
+                ReportedText.name(destination.exchange), ReportedText.name(destination.routingKey), ReportedText.cut(payload, 100));
             unroutableReturn.set(null);
             // mandatory=true so the broker returns the message instead of discarding it when no
             // queue is bound; the confirm below guarantees any such return has arrived. Both are
@@ -329,13 +331,13 @@ public class AmqpMessagePublisher implements MessagePublisher {
                 }
             }
         } catch (Exception e) {
-            throw new RuntimeException("Failed to publish to AMQP channel '" + channelName + "': "
+            throw new RuntimeException("Failed to publish to AMQP channel '" + ReportedText.name(channelName) + "': "
                 + e.getMessage(), e);
         }
 
         String unroutable = unroutableReturn.getAndSet(null);
         if (unroutable != null) {
-            throw new RuntimeException("Message published to AMQP channel '" + channelName
+            throw new RuntimeException("Message published to AMQP channel '" + ReportedText.name(channelName)
                 + "' was not routed to any queue: " + unroutable);
         }
     }
@@ -382,7 +384,7 @@ public class AmqpMessagePublisher implements MessagePublisher {
             boolean durable = binding == null || binding.isExchangeDurable();
             channel.exchangeDeclare(destination.exchange, normaliseExchangeType(type), durable);
             LOG.debug("Declared AMQP exchange '{}' (type={}, durable={})",
-                destination.exchange, type, durable);
+                ReportedText.name(destination.exchange), ReportedText.name(type), durable);
         }
 
         // For a queue-based channel publishing to the default exchange, declare the
@@ -392,7 +394,7 @@ public class AmqpMessagePublisher implements MessagePublisher {
             String queue = destination.routingKey;
             if (declaredQueues.add(queue)) {
                 channel.queueDeclare(queue, binding.isQueueDurable(), false, false, null);
-                LOG.debug("Declared AMQP queue '{}' (durable={})", queue, binding.isQueueDurable());
+                LOG.debug("Declared AMQP queue '{}' (durable={})", ReportedText.name(queue), binding.isQueueDurable());
             }
         }
     }
@@ -401,7 +403,7 @@ public class AmqpMessagePublisher implements MessagePublisher {
         try {
             return BuiltinExchangeType.valueOf(type.toUpperCase());
         } catch (IllegalArgumentException e) {
-            LOG.warn("Unknown AMQP exchange type '{}'; defaulting to direct", type);
+            LOG.warn("Unknown AMQP exchange type '{}'; defaulting to direct", ReportedText.name(type));
             return BuiltinExchangeType.DIRECT;
         }
     }
