@@ -8198,7 +8198,11 @@ public class HttpState {
 
         // Redact BEFORE consolidation so promoted mocks never carry captured credentials and so
         // responses that differed only in a secret can collapse together.
-        recorded = org.mockserver.imports.ImportRedaction.redact(recorded, redactionOptions != null ? redactionOptions : org.mockserver.imports.ImportRedaction.Options.enabled());
+        org.mockserver.imports.ImportRedaction.Options promoteRedaction = redactionOptions != null ? redactionOptions : org.mockserver.imports.ImportRedaction.Options.enabled();
+        if (!promoteRedaction.hasConfiguration()) {
+            promoteRedaction.withConfiguration(configuration);
+        }
+        recorded = org.mockserver.imports.ImportRedaction.redact(recorded, promoteRedaction);
         // A promoted mock serves applications that call MockServer directly, with their own Host, so it must
         // not pin the upstream's Host (recordings and cassettes keep it to tell upstreams apart).
         recorded = recorded.stream()
@@ -9762,7 +9766,7 @@ public class HttpState {
      *     field names to redact on top of the defaults.</li>
      * </ul>
      */
-    private static org.mockserver.imports.ImportRedaction.Options buildImportRedactionOptions(HttpRequest request) {
+    private org.mockserver.imports.ImportRedaction.Options buildImportRedactionOptions(HttpRequest request) {
         String redactSensitiveData = request.getFirstQueryStringParameter("redactSensitiveData");
         boolean enabled = !"false".equalsIgnoreCase(redactSensitiveData);
         org.mockserver.imports.ImportRedaction.Options options = enabled
@@ -9770,7 +9774,7 @@ public class HttpState {
             : org.mockserver.imports.ImportRedaction.Options.disabled();
         options.withAdditionalSensitiveHeaders(splitCommaSeparated(request.getFirstQueryStringParameter("additionalRedactedHeaders")));
         options.withAdditionalSensitiveBodyFields(splitCommaSeparated(request.getFirstQueryStringParameter("additionalRedactedBodyFields")));
-        return options;
+        return options.withConfiguration(configuration);
     }
 
     private static List<String> splitCommaSeparated(String value) {

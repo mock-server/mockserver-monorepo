@@ -1,5 +1,8 @@
 package org.mockserver.imports;
 
+import org.mockserver.configuration.Configuration;
+import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.fixture.BodyFileReadBudget;
 import org.mockserver.fixture.FixtureRedactor;
 import org.mockserver.matchers.TimeToLive;
 import org.mockserver.matchers.Times;
@@ -7,6 +10,7 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.model.AfterAction;
 import org.mockserver.model.BinaryBody;
 import org.mockserver.model.Body;
+import org.mockserver.model.BodyWithContentType;
 import org.mockserver.model.FileBody;
 import org.mockserver.model.JsonBody;
 import org.mockserver.model.JsonPathBody;
@@ -40,12 +44,22 @@ import java.util.Set;
  * body fields replaced with {@link FixtureRedactor#REDACTED_PLACEHOLDER}. The
  * placeholder keeps the expectation structurally intact so it still matches.
  *
+ * <p>A {@link FileBody} names a file on the MockServer host. Where redaction keeps the file reference it does not read
+ * the file. Where it would copy the file's redacted text into the import, it reads at most {@code maxRequestBodySize}
+ * bytes of each file, and of all files in one import together; a file past either limit is replaced by
+ * {@link FixtureRedactor#UNCHECKED_BODY_FILE_PLACEHOLDER}.
+ *
  * <p>Callers can disable redaction or extend the sensitive-key list via
  * {@link Options}. The expectation {@code id} assigned by the importer is preserved
  * across redaction (the underlying {@link FixtureRedactor} rebuilds expectations
  * without copying the id).
  */
 public class ImportRedaction {
+
+    private static final String UNCHECKED_TEMPLATE_BODY_FILE_WARNING = "the stub templates a header, so its response is a template that holds its body file's"
+        + " redacted text; the file could not be checked for secret fields (it is over maxRequestBodySize bytes, over what this import may still read,"
+        + " or not a regular file), so the response serves the redaction placeholder instead of the file. Raise maxRequestBodySize, import fewer stubs at a time,"
+        + " or import with redactSensitiveData=false, to serve the file";
 
     /**
      * Default JSON body field names redacted on import (case-insensitive, matched
@@ -63,13 +77,18 @@ public class ImportRedaction {
 
     /**
      * Redaction options for an import. Defaults to redaction enabled with the
-     * built-in sensitive header and body-field lists.
+     * built-in sensitive header and body-field lists. Use one instance for one import:
+     * the body files its redaction reads count against a single total. A method given
+     * {@code null} options uses new options for that call only, so there is then no
+     * import-wide total across calls.
      */
     public static class Options {
 
         private boolean enabled = true;
         private final Set<String> additionalSensitiveHeaders = new LinkedHashSet<>();
         private final Set<String> additionalSensitiveBodyFields = new LinkedHashSet<>();
+        private Configuration configuration;
+        private BodyFileReadBudget bodyFileReadBudget;
 
         /**
          * @return options with redaction enabled and the default sensitive lists
@@ -114,6 +133,31 @@ public class ImportRedaction {
             return this;
         }
 
+        /**
+         * The configuration whose {@code maxRequestBodySize} limits the body files redaction reads; when unset, the
+         * system-wide value is used.
+         */
+        public Options withConfiguration(Configuration configuration) {
+            this.configuration = configuration;
+            this.bodyFileReadBudget = null;
+            return this;
+        }
+
+        /**
+         * True when {@link #withConfiguration} has set a configuration.
+         */
+        public boolean hasConfiguration() {
+            return configuration != null;
+        }
+
+        BodyFileReadBudget bodyFileReadBudget() {
+            if (bodyFileReadBudget == null) {
+                long limit = configuration != null ? configuration.maxRequestBodySize() : ConfigurationProperties.maxRequestBodySize();
+                bodyFileReadBudget = new BodyFileReadBudget(limit, limit);
+            }
+            return bodyFileReadBudget;
+        }
+
         Set<String> additionalSensitiveHeaders() {
             return additionalSensitiveHeaders;
         }
@@ -147,7 +191,7 @@ public class ImportRedaction {
         Set<String> sensitiveBodyFields = new LinkedHashSet<>(DEFAULT_SENSITIVE_BODY_FIELDS);
         sensitiveBodyFields.addAll(effectiveOptions.additionalSensitiveBodyFields());
 
-        FixtureRedactor redactor = new FixtureRedactor(sensitiveHeaders, sensitiveBodyFields);
+        FixtureRedactor redactor = new FixtureRedactor(sensitiveHeaders, sensitiveBodyFields, FixtureRedactor.defaultSensitiveQueryParams(), effectiveOptions.bodyFileReadBudget());
 
         Expectation[] redacted = redactor.redact(expectations.toArray(new Expectation[0]));
 
@@ -216,6 +260,14 @@ public class ImportRedaction {
                 if (warning != null) {
                     warnings.add(new ImportWarning(locators.get(i), "bodyPatterns", warning));
                 }
+                if (source.getHttpResponseTemplate() != null && source.getHttpResponseTemplate().getTemplate() != null
+                    && source.getHttpResponseTemplate().getTemplate().contains(FixtureRedactor.UNCHECKED_BODY_FILE_PLACEHOLDER)) {
+                    String locator = locators.get(i);
+                    // this replaces the importer's "served from disk" warning, which the placeholder makes untrue
+                    warnings.removeIf(earlier -> locator.equals(earlier.getItem()) && "response.bodyFileName".equals(earlier.getConstruct())
+                        && earlier.getDetail() != null && earlier.getDetail().contains("served from disk"));
+                    warnings.add(new ImportWarning(locator, "response.bodyFileName", UNCHECKED_TEMPLATE_BODY_FILE_WARNING));
+                }
             }
             result.add(redacted);
         }
@@ -238,7 +290,8 @@ public class ImportRedaction {
         Body<?> sourceBody = ((HttpRequest) source).getBody();
         Body<?> redactedBody = ((HttpRequest) redacted).getBody();
         String redactedText = bodyText(redactedBody);
-        if (redactedText != null && (redactedText.contains(FixtureRedactor.REDACTED_PLACEHOLDER) || redactedText.contains(FixtureRedactor.UNPARSEABLE_BODY_PLACEHOLDER))) {
+        if (redactedText != null && (redactedText.contains(FixtureRedactor.REDACTED_PLACEHOLDER) || redactedText.contains(FixtureRedactor.UNPARSEABLE_BODY_PLACEHOLDER)
+            || redactedText.contains(FixtureRedactor.UNCHECKED_BODY_FILE_PLACEHOLDER))) {
             return "secret values in the body matcher were replaced by the redaction placeholder, so it now matches only a request carrying the placeholder;"
                 + " import with redactSensitiveData=false, or adjust additionalRedactedBodyFields, to keep them";
         }
@@ -280,7 +333,7 @@ public class ImportRedaction {
     private static FixtureRedactor redactor(Options options) {
         Set<String> sensitiveHeaders = new LinkedHashSet<>(FixtureRedactor.defaultSensitiveHeaders());
         sensitiveHeaders.addAll(options.additionalSensitiveHeaders());
-        return new FixtureRedactor(sensitiveHeaders, sensitiveBodyFields(options));
+        return new FixtureRedactor(sensitiveHeaders, sensitiveBodyFields(options), FixtureRedactor.defaultSensitiveQueryParams(), options.bodyFileReadBudget());
     }
 
     private static Expectation redactPreservingAction(Expectation source, FixtureRedactor redactor) {
@@ -304,14 +357,14 @@ public class ImportRedaction {
         if (responses != null && !responses.isEmpty()) {
             List<HttpResponse> redactedResponses = new ArrayList<>(responses.size());
             for (HttpResponse response : responses) {
-                redactedResponses.add(preserveFileBody(response, redactor.redactResponseObject(response)));
+                redactedResponses.add(redactKeepingFileBody(response, redactor));
             }
             result.thenRespond(redactedResponses);
             if (source.getResponseMode() != null) {
                 result.withResponseMode(source.getResponseMode());
             }
         } else if (source.getHttpResponse() != null) {
-            result.thenRespond(preserveFileBody(source.getHttpResponse(), redactor.redactResponseObject(source.getHttpResponse())));
+            result.thenRespond(redactKeepingFileBody(source.getHttpResponse(), redactor));
         } else if (source.getHttpForward() != null) {
             result.thenForward(source.getHttpForward());
         } else if (source.getHttpError() != null) {
@@ -382,13 +435,13 @@ public class ImportRedaction {
 
     /**
      * A file body refers to a file on the MockServer host rather than content in the imported document,
-     * so it is kept rather than inlined by the redactor.
+     * so it is kept as it is, and the redactor, which would read the whole file, does not see it.
      */
-    private static HttpResponse preserveFileBody(HttpResponse source, HttpResponse redacted) {
-        if (source != null && redacted != null && source.getBody() instanceof FileBody) {
-            redacted.withBody(source.getBody());
+    private static HttpResponse redactKeepingFileBody(HttpResponse source, FixtureRedactor redactor) {
+        if (source == null || !(source.getBody() instanceof FileBody)) {
+            return redactor.redactResponseObject(source);
         }
-        return redacted;
+        return redactor.redactResponseObject(source.clone().withBody((BodyWithContentType<?>) null)).withBody(source.getBody());
     }
 
     private static AfterAction redactAfterAction(AfterAction source, FixtureRedactor redactor) {
@@ -425,6 +478,15 @@ public class ImportRedaction {
      * @return the redacted (or original, when disabled) pairs
      */
     public static List<HttpRequestAndHttpResponse> redactRecordedTraffic(List<HttpRequestAndHttpResponse> pairs, Options options) {
+        return redactRecordedTraffic(pairs, options, null);
+    }
+
+    /**
+     * As {@link #redactRecordedTraffic(List, Options)}, passing {@code refusals} the index in {@code pairs} and the reason
+     * for each body file that was replaced by {@link FixtureRedactor#UNCHECKED_BODY_FILE_PLACEHOLDER}.
+     */
+    static List<HttpRequestAndHttpResponse> redactRecordedTraffic(List<HttpRequestAndHttpResponse> pairs, Options options,
+                                                                  java.util.function.BiConsumer<Integer, String> refusals) {
         if (pairs == null || pairs.isEmpty()) {
             return pairs;
         }
@@ -439,10 +501,11 @@ public class ImportRedaction {
         Set<String> sensitiveBodyFields = new LinkedHashSet<>(DEFAULT_SENSITIVE_BODY_FIELDS);
         sensitiveBodyFields.addAll(effectiveOptions.additionalSensitiveBodyFields());
 
-        FixtureRedactor redactor = new FixtureRedactor(sensitiveHeaders, sensitiveBodyFields);
+        FixtureRedactor redactor = new FixtureRedactor(sensitiveHeaders, sensitiveBodyFields, FixtureRedactor.defaultSensitiveQueryParams(), effectiveOptions.bodyFileReadBudget());
 
         List<HttpRequestAndHttpResponse> result = new ArrayList<>(pairs.size());
-        for (HttpRequestAndHttpResponse pair : pairs) {
+        for (int index = 0; index < pairs.size(); index++) {
+            HttpRequestAndHttpResponse pair = pairs.get(index);
             if (pair == null) {
                 continue;
             }
@@ -454,6 +517,11 @@ public class ImportRedaction {
                 masked.withHttpRequest(pair.getHttpRequest());
             }
             masked.withHttpResponse(redactor.redactResponseObject(pair.getHttpResponse()));
+            for (String refusal : effectiveOptions.bodyFileReadBudget().drainRefusals()) {
+                if (refusals != null) {
+                    refusals.accept(index, refusal);
+                }
+            }
             result.add(masked);
         }
         return result;

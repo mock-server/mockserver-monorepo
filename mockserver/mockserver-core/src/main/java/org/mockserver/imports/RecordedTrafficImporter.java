@@ -136,6 +136,17 @@ public class RecordedTrafficImporter {
                     .setMessageFormat("re-imported " + pairs.size() + " recorded exchange(s), skipped " + skippedLineCount + " unparseable line(s)")
             );
         }
-        return new Result(ImportRedaction.redactRecordedTraffic(pairs, redactionOptions), skippedLineCount);
+        boolean logRefusals = mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN);
+        List<HttpRequestAndHttpResponse> redacted = ImportRedaction.redactRecordedTraffic(pairs, redactionOptions, (index, refusal) -> {
+            if (logRefusals) {
+                mockServerLogger.logEvent(
+                    new LogEntry()
+                        .setLogLevel(Level.WARN)
+                        .setMessageFormat("replaced a body of recorded exchange {} (counting from 1) with the redaction placeholder while re-importing recorded traffic, because {}")
+                        .setArguments(index + 1, refusal)
+                );
+            }
+        });
+        return new Result(redacted, skippedLineCount);
     }
 }

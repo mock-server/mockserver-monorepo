@@ -35,6 +35,12 @@ public class FixtureRedactor {
      */
     public static final String UNPARSEABLE_BODY_PLACEHOLDER = "<redacted: body could not be parsed for field redaction>";
 
+    /**
+     * Placeholder substituted for a file body that has body-field redaction configured but is larger than the
+     * {@link BodyFileReadBudget} lets this redactor read, so it cannot be checked for those fields.
+     */
+    public static final String UNCHECKED_BODY_FILE_PLACEHOLDER = "<redacted: body file too large to check for field redaction>";
+
     private static final Set<String> DEFAULT_SENSITIVE_HEADERS = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
     static {
@@ -97,6 +103,7 @@ public class FixtureRedactor {
     private final Set<String> sensitiveBodyFields;
     private final Set<String> sensitiveQueryParams;
     private final SensitiveFieldByteScanner bodyFieldScanner;
+    private final BodyFileReadBudget bodyFileReadBudget;
 
     /**
      * Create a redactor with the default sensitive header list and no body-field
@@ -107,6 +114,7 @@ public class FixtureRedactor {
         this.sensitiveBodyFields = Collections.emptySet();
         this.sensitiveQueryParams = DEFAULT_SENSITIVE_QUERY_PARAMS;
         this.bodyFieldScanner = new SensitiveFieldByteScanner(this.sensitiveBodyFields);
+        this.bodyFileReadBudget = null;
     }
 
     /**
@@ -141,6 +149,17 @@ public class FixtureRedactor {
      * @param sensitiveQueryParams query-string parameter names to redact (case-insensitive)
      */
     public FixtureRedactor(Collection<String> sensitiveHeaders, Collection<String> sensitiveBodyFields, Collection<String> sensitiveQueryParams) {
+        this(sensitiveHeaders, sensitiveBodyFields, sensitiveQueryParams, null);
+    }
+
+    /**
+     * As {@link #FixtureRedactor(Collection, Collection, Collection)}, reading each {@link FileBody} it checks for body
+     * fields within {@code bodyFileReadBudget}; a file the budget refuses is replaced by
+     * {@value #UNCHECKED_BODY_FILE_PLACEHOLDER}. With a null budget a file is read whole.
+     */
+    public FixtureRedactor(Collection<String> sensitiveHeaders, Collection<String> sensitiveBodyFields, Collection<String> sensitiveQueryParams,
+                           BodyFileReadBudget bodyFileReadBudget) {
+        this.bodyFileReadBudget = bodyFileReadBudget;
         this.sensitiveHeaders = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         if (sensitiveHeaders != null) {
             this.sensitiveHeaders.addAll(sensitiveHeaders);
@@ -718,7 +737,16 @@ public class FixtureRedactor {
             redactBinaryBodyIfNeeded((BinaryBody) body, contentTypeHeader, setter, binarySetter);
             return;
         }
-        String bodyString = bodyText(body);
+        String bodyString;
+        if (body instanceof FileBody && bodyFileReadBudget != null) {
+            bodyString = bodyFileReadBudget.read(((FileBody) body).getFilePath());
+            if (bodyString == null) {
+                setter.accept(UNCHECKED_BODY_FILE_PLACEHOLDER);
+                return;
+            }
+        } else {
+            bodyString = bodyText(body);
+        }
         if (bodyString == null || bodyString.isEmpty()) {
             return;
         }
