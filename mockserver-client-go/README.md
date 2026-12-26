@@ -61,9 +61,16 @@ client := mockserver.New("localhost", 1080)
 // From a full URL
 client := mockserver.NewFromURL("http://mockserver.internal:1080")
 
-// With options
+// With options ("myapp", "/myapp" and "/myapp/" are the same context path)
 client := mockserver.New("localhost", 1080,
     mockserver.WithContextPath("/myapp"),
+    mockserver.WithTimeout(10 * time.Second),
+)
+
+// With your own http.Client: the MockServer client works on a copy, so
+// WithTimeout and the TLS options never change the client you pass in
+client := mockserver.New("localhost", 1080,
+    mockserver.WithHTTPClient(myHTTPClient),
     mockserver.WithTimeout(10 * time.Second),
 )
 

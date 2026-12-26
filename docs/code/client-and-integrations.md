@@ -826,7 +826,10 @@ setup. All follow the same shape: start (or connect to) a server, hand back a re
 * **pytest** — the `mockserver` fixture connects to an external server when `MOCKSERVER_HOST`/`MOCKSERVER_PORT`
   are set, otherwise launches a self-contained binary (via `launcher.start`) for the session; it resets the
   server before and after every test. Registration via `[project.entry-points.pytest11]` in `pyproject.toml`
-  means `pip install`ed users get the fixtures automatically, opt-in by requesting them.
+  means `pip install`ed users get the fixtures automatically, opt-in by requesting them. A launched
+  server gets a `-Dmockserver.livenessHttpGetPath` unique to that launch, and readiness waits for that
+  path, so a different server already holding the guessed free port (say another xdist worker's) is
+  never adopted; a child that exits first is retried on a new port, up to three times.
 * **Node** — `setupMockServer()` lazily requires `mockserver-node` (kept a devDependency, so importing the
   client never pulls it in) to start/stop the server, and returns a `mockServerClient` plus an idempotent
   `stop()`. Framework-agnostic: usable from `beforeAll`/`afterAll`, a vitest/jest `globalSetup` module, or a

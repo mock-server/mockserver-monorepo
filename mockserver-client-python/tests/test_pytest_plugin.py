@@ -1,5 +1,12 @@
 """Tests for the shipped pytest plugin (``mockserver.pytest_plugin``)."""
 
+from __future__ import annotations
+
+import re
+import socket
+import threading
+import time
+
 import pytest
 
 from mockserver import pytest_plugin
@@ -62,3 +69,134 @@ def test_mockserver_fixture_round_trip(mockserver, mockserver_server):
         assert resp.read().decode("utf-8") == "ok"
 
     mockserver.verify(HttpRequest(path="/plugin-check"))
+
+
+class _FakeMockServer:
+    """An in-process stand-in for a MockServer listening on *port*.
+
+    Like any MockServer it answers ``PUT /mockserver/status``; it answers a
+    liveness path only when started with one.
+    """
+
+    def __init__(self, port: int, liveness_path: str | None = None) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self, ok: bool) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                body = f'{{"ports":[{owner.port}]}}'.encode() if ok else b""
+                self.send_response(200 if ok else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PUT(self):
+                self._answer(self.path == "/mockserver/status")
+
+            def do_GET(self):
+                self._answer(liveness_path is not None and self.path == liveness_path)
+
+            def log_message(self, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.port = self._server.server_address[1]
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+class _FakeProcess:
+    """A launched child: serving on its port, or exited with 1 when it could not bind."""
+
+    def __init__(self, server: _FakeMockServer | None) -> None:
+        self._server = server
+        self.returncode = None if server else 1
+
+    def stop(self, timeout: float = 10.0) -> int:
+        if self._server:
+            self._server.close()
+            self._server = None
+            self.returncode = 0
+        return self.returncode
+
+
+def _fake_launcher(started_ports: list):
+    """A ``launcher.start`` stand-in whose child binds the port or exits."""
+
+    def start(port, version=None, *, extra_args=None, log=True):
+        liveness = None
+        for arg in extra_args or []:
+            if arg.startswith("-Dmockserver.livenessHttpGetPath="):
+                liveness = arg.split("=", 1)[1]
+        started_ports.append(port)
+        try:
+            return _FakeProcess(_FakeMockServer(port, liveness))
+        except OSError:
+            return _FakeProcess(None)
+
+    return start
+
+
+def _real_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+_INNER_TEST = """
+def test_reports_port(mockserver_server):
+    print("YIELDED_PORT=%d" % mockserver_server[1])
+"""
+
+
+def test_fixture_does_not_adopt_another_server_on_its_port(pytester, monkeypatch):
+    import mockserver.launcher
+
+    other = _FakeMockServer(0)
+    try:
+        # the first "free" port is the one the other server already holds
+        guesses = iter([other.port])
+        monkeypatch.setattr(pytest_plugin, "_find_free_port", lambda: next(guesses, None) or _real_free_port())
+        started_ports: list = []
+        monkeypatch.setattr(mockserver.launcher, "start", _fake_launcher(started_ports))
+        monkeypatch.delenv("MOCKSERVER_HOST", raising=False)
+        monkeypatch.delenv("MOCKSERVER_PORT", raising=False)
+
+        pytester.makepyfile(_INNER_TEST)
+        result = pytester.runpytest("-s", "-p", "no:cacheprovider")
+    finally:
+        other.close()
+
+    result.assert_outcomes(passed=1)
+    yielded = re.search(r"YIELDED_PORT=(\d+)", result.stdout.str())
+    assert yielded, result.outlines
+    assert int(yielded.group(1)) != other.port, (
+        "the fixture adopted the server already on its port as its own"
+    )
+    assert started_ports[0] == other.port and len(started_ports) == 2
+
+
+def test_fixture_fails_fast_when_the_server_keeps_exiting(pytester, monkeypatch):
+    import mockserver.launcher
+
+    monkeypatch.setattr(
+        mockserver.launcher,
+        "start",
+        lambda port, version=None, *, extra_args=None, log=True: _FakeProcess(None),
+    )
+    monkeypatch.delenv("MOCKSERVER_HOST", raising=False)
+    monkeypatch.delenv("MOCKSERVER_PORT", raising=False)
+
+    pytester.makepyfile(_INNER_TEST)
+    began = time.monotonic()
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    elapsed = time.monotonic() - began
+
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(["*MockServer exited before it was ready*"])
+    assert elapsed < 30, f"took {elapsed:.0f}s to notice the server had exited"

@@ -42,6 +42,7 @@ import os
 import socket
 import time
 import urllib.request
+import uuid
 
 import pytest
 
@@ -72,6 +73,65 @@ def _wait_for_mockserver(host: str, port: int, timeout: float = 60.0) -> None:
     )
 
 
+def _wait_for_owned_mockserver(
+    host: str, port: int, process, liveness_path: str, timeout: float
+) -> bool:
+    """Wait until *process* serves *liveness_path* on *port*.
+
+    The path is unique to this launch, so another server that holds the port
+    (and answers ``/mockserver/status``) is never taken for ours. Returns False
+    as soon as the process exits, which is what a lost port race looks like.
+    """
+    url = f"http://{host}:{port}{liveness_path}"
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        if process.returncode is not None:
+            return False
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception as exc:  # noqa: BLE001 - retry until ready or exited
+            last_error = exc
+        time.sleep(0.5)
+    raise RuntimeError(
+        f"MockServer did not become ready on {host}:{port} within {timeout}s"
+        + (f" (last error: {last_error})" if last_error else "")
+    )
+
+
+def _launch_owned_mockserver(host: str, attempts: int = 3, timeout: float = 60.0):
+    """Start a MockServer binary on a free port and return ``(port, process)``.
+
+    The free port is only a guess until the child binds it, so a child that
+    exits before it is ready is retried on a new port.
+    """
+    from mockserver.launcher import start as start_server
+
+    exit_code = None
+    for _ in range(attempts):
+        port = _find_free_port()
+        liveness_path = f"/mockserver-pytest-{uuid.uuid4().hex}"
+        process = start_server(
+            port,
+            log=False,
+            extra_args=[f"-Dmockserver.livenessHttpGetPath={liveness_path}"],
+        )
+        try:
+            if _wait_for_owned_mockserver(host, port, process, liveness_path, timeout):
+                return port, process
+        except BaseException:
+            process.stop()
+            raise
+        exit_code = process.returncode
+        process.stop()
+    raise RuntimeError(
+        f"MockServer exited before it was ready, {attempts} times (last exit code "
+        f"{exit_code}); another process may have taken the port each time"
+    )
+
+
 @pytest.fixture(scope="session")
 def mockserver_server():
     """Session-scoped MockServer endpoint as an ``(host, port)`` tuple.
@@ -89,13 +149,9 @@ def mockserver_server():
         return
 
     # No external server configured - launch a self-contained binary.
-    from mockserver.launcher import start as start_server
-
     host = "127.0.0.1"
-    port = _find_free_port()
-    process = start_server(port, log=False)
+    port, process = _launch_owned_mockserver(host)
     try:
-        _wait_for_mockserver(host, port)
         yield host, port
     finally:
         process.stop()

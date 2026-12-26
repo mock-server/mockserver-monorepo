@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,9 @@ type Client struct {
 	// via WithHTTPClient, in which case a user-supplied Transport.TLSClientConfig
 	// takes precedence over the CA/client-cert options.
 	userSuppliedHTTPClient bool
+	// ownTLSOnTransport records that applyTLSConfig put a copy of tlsConfig on
+	// the transport, so the WebSocket reads tlsConfig rather than that copy.
+	ownTLSOnTransport bool
 }
 
 // Option configures a Client.
@@ -51,14 +55,26 @@ type Option func(*Client)
 
 // WithHTTPClient sets a custom http.Client for the MockServer client.
 //
+// The client works on a copy of c, taken when the option is applied, so
+// WithTimeout and the TLS options never change c itself, its Transport, or a
+// shared client such as http.DefaultClient. Changes made to c's Timeout, Jar
+// or CheckRedirect after New no longer reach the MockServer client; its
+// Transport is still shared. A nil c keeps the default client.
+//
 // Precedence: if the supplied http.Client has a *http.Transport whose
-// TLSClientConfig is already set, that configuration is left untouched and the
-// WithCACert*/WithClientCert* options are NOT applied on top of it (the caller
-// is assumed to be in full control of TLS). If the supplied client has no
-// TLSClientConfig, the CA/client-cert options populate one on its Transport.
+// TLSClientConfig sets anything beyond the "h2"/"http/1.1" NextProtos that
+// net/http's own HTTP/2 setup adds, that configuration is used as it is and
+// the WithCACert*/WithClientCert* options are NOT applied on top of it (the
+// caller is in full control of TLS). Otherwise the CA/client-cert options are
+// applied to a clone of its Transport (or of http.DefaultTransport when it has
+// none), replacing that HTTP/2-only TLSClientConfig on the clone.
 func WithHTTPClient(c *http.Client) Option {
 	return func(client *Client) {
-		client.httpClient = c
+		if c == nil {
+			return
+		}
+		copied := *c
+		client.httpClient = &copied
 		client.userSuppliedHTTPClient = true
 	}
 }
@@ -164,9 +180,12 @@ func WithTimeout(d time.Duration) Option {
 }
 
 // WithContextPath sets a context path prefix (e.g., "/mockserver-proxy").
+// "api", "/api" and "/api/" are all sent as "/api/mockserver/...".
 func WithContextPath(path string) Option {
 	return func(client *Client) {
-		client.baseURL = client.baseURL + path
+		if trimmed := strings.Trim(path, "/"); trimmed != "" {
+			client.baseURL = client.baseURL + "/" + trimmed
+		}
 	}
 }
 
@@ -206,7 +225,7 @@ func New(host string, port int, opts ...Option) *Client {
 //	client := mockserver.NewFromURL("http://mockserver.internal:1080")
 func NewFromURL(baseURL string, opts ...Option) *Client {
 	c := &Client{
-		baseURL: baseURL,
+		baseURL: strings.TrimRight(baseURL, "/"),
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
@@ -244,33 +263,56 @@ func (c *Client) setTLSConfigErr(err error) {
 	}
 }
 
-// applyTLSConfig installs the accumulated tls.Config onto the http.Client's
-// Transport. If the user supplied their own http.Client whose Transport already
-// has a TLSClientConfig, that configuration takes precedence and is left alone.
+// applyTLSConfig installs the accumulated tls.Config onto a clone of the
+// http.Client's Transport, so a caller's Transport is never modified. If the
+// user supplied their own http.Client whose Transport carries a TLSClientConfig
+// of their own (see callerConfiguredTLS), that configuration takes precedence.
 func (c *Client) applyTLSConfig() {
 	if c.tlsConfig == nil {
 		return
 	}
-	if c.httpClient == nil {
-		c.httpClient = &http.Client{Timeout: 30 * time.Second}
-	}
 
-	transport, ok := c.httpClient.Transport.(*http.Transport)
-	if !ok || transport == nil {
-		if c.userSuppliedHTTPClient && c.httpClient.Transport != nil {
-			// A custom non-*http.Transport RoundTripper is fully in the
-			// caller's control; do not override it.
-			return
-		}
+	var transport *http.Transport
+	switch existing := c.httpClient.Transport.(type) {
+	case nil:
 		transport = http.DefaultTransport.(*http.Transport).Clone()
-		c.httpClient.Transport = transport
-	}
-
-	if c.userSuppliedHTTPClient && transport.TLSClientConfig != nil {
-		// Caller already configured TLS; their configuration wins.
+	case *http.Transport:
+		if existing == nil {
+			transport = http.DefaultTransport.(*http.Transport).Clone()
+		} else {
+			// Clone first: it runs the shared transport's HTTP/2 setup under its
+			// own lock, so the caller's TLS config is only read from the clone.
+			transport = existing.Clone()
+			if c.userSuppliedHTTPClient && callerConfiguredTLS(transport.TLSClientConfig) {
+				return
+			}
+		}
+	default:
+		// A custom RoundTripper is fully in the caller's control.
 		return
 	}
-	transport.TLSClientConfig = c.tlsConfig
+	// A copy, because net/http's HTTP/2 setup rewrites the NextProtos of the
+	// config it is given, and c.tlsConfig is also read for the WebSocket.
+	transport.TLSClientConfig = c.tlsConfig.Clone()
+	c.httpClient.Transport = transport
+	c.ownTLSOnTransport = true
+}
+
+// callerConfiguredTLS reports whether cfg holds TLS settings of the caller's,
+// rather than only what net/http's lazy HTTP/2 setup adds to a used (or cloned)
+// Transport: an otherwise empty tls.Config whose NextProtos are "h2"/"http/1.1".
+func callerConfiguredTLS(cfg *tls.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, proto := range cfg.NextProtos {
+		if proto != "h2" && proto != "http/1.1" {
+			return true
+		}
+	}
+	withoutProtos := cfg.Clone()
+	withoutProtos.NextProtos = nil
+	return !reflect.DeepEqual(withoutProtos, &tls.Config{})
 }
 
 // webSocketTLSConfig is the TLS configuration for the callback WebSocket: the
@@ -279,7 +321,7 @@ func (c *Client) applyTLSConfig() {
 // is HTTP/1.1. Nil when no TLS configuration is set.
 func (c *Client) webSocketTLSConfig() *tls.Config {
 	cfg := c.tlsConfig
-	if transport, ok := c.httpClient.Transport.(*http.Transport); ok && transport != nil && transport.TLSClientConfig != nil {
+	if transport, ok := c.httpClient.Transport.(*http.Transport); ok && !c.ownTLSOnTransport && transport != nil && transport.TLSClientConfig != nil {
 		cfg = transport.TLSClientConfig
 	}
 	if cfg == nil {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import json
 import logging
 import uuid
@@ -126,6 +128,23 @@ def _ws_is_open(ws: Any) -> bool:
     return getattr(ws, "close_code", None) is None
 
 
+async def _invoke_callback(callback: Callable, *args: Any) -> Any:
+    """Run a user callback or breakpoint handler without blocking the event loop.
+
+    A plain function runs in a worker thread, so it may block, or call the
+    synchronous ``MockServerClient`` (whose requests run on this loop), without
+    stalling or deadlocking it. A coroutine function runs on the loop.
+    """
+    if inspect.iscoroutinefunction(callback):
+        result = callback(*args)
+    else:
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, functools.partial(callback, *args))
+    if asyncio.iscoroutine(result) or asyncio.isfuture(result):
+        result = await result
+    return result
+
+
 def _clean_context_path(context_path: str) -> str:
     if not context_path:
         return ""
@@ -237,6 +256,9 @@ class MockServerWebSocketClient:
             "ping_interval": 20,
             "ping_timeout": 20,
             "close_timeout": 5,
+            # MockServer sends a whole request or exchange as one frame and does
+            # not cap it, so the websockets 1 MiB default would drop big bodies.
+            "max_size": None,
         }
         self._ws = await _ws_connect(uri, **connect_kwargs)
 
@@ -369,9 +391,7 @@ class MockServerWebSocketClient:
         self, request: HttpRequest, correlation_id: str | None
     ) -> None:
         try:
-            result = self._response_callback(request)
-            if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-                result = await result
+            result = await _invoke_callback(self._response_callback, request)
             if not isinstance(result, HttpResponse):
                 raise MockServerCallbackError(
                     f"Response callback must return HttpResponse, got {type(result)}"
@@ -390,9 +410,7 @@ class MockServerWebSocketClient:
         self, request: HttpRequest, correlation_id: str | None
     ) -> None:
         try:
-            result = self._forward_callback(request)
-            if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-                result = await result
+            result = await _invoke_callback(self._forward_callback, request)
             if not isinstance(result, HttpRequest):
                 raise MockServerCallbackError(
                     f"Forward callback must return HttpRequest, got {type(result)}"
@@ -413,11 +431,11 @@ class MockServerWebSocketClient:
         correlation_id: str | None,
     ) -> None:
         try:
-            result = self._forward_response_callback(
-                req_and_resp.http_request, req_and_resp.http_response
+            result = await _invoke_callback(
+                self._forward_response_callback,
+                req_and_resp.http_request,
+                req_and_resp.http_response,
             )
-            if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-                result = await result
             if not isinstance(result, HttpResponse):
                 raise MockServerCallbackError(
                     f"Forward response callback must return HttpResponse, got {type(result)}"
@@ -440,9 +458,7 @@ class MockServerWebSocketClient:
     ) -> None:
         """Handle a REQUEST-phase breakpoint via a per-breakpoint-id handler."""
         try:
-            result = handler(request)
-            if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-                result = await result
+            result = await _invoke_callback(handler, request)
             if result is None:
                 result = request  # auto-continue
             if correlation_id:
@@ -467,9 +483,9 @@ class MockServerWebSocketClient:
     ) -> None:
         """Handle a RESPONSE-phase breakpoint via a per-breakpoint-id handler."""
         try:
-            result = handler(req_and_resp.http_request, req_and_resp.http_response)
-            if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-                result = await result
+            result = await _invoke_callback(
+                handler, req_and_resp.http_request, req_and_resp.http_response
+            )
             if result is None:
                 result = req_and_resp.http_response  # auto-continue
             if not isinstance(result, HttpResponse):
@@ -497,9 +513,7 @@ class MockServerWebSocketClient:
         decision: dict
         if handler is not None:
             try:
-                result = handler(paused_frame)
-                if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-                    result = await result
+                result = await _invoke_callback(handler, paused_frame)
                 if result is None:
                     decision = {"correlationId": correlation_id, "action": "CONTINUE"}
                 else:

@@ -7,6 +7,9 @@ import urllib.request
 
 import pytest
 
+# test_pytest_plugin.py drives the shipped fixtures in an inner pytest session
+pytest_plugins = ["pytester"]
+
 
 def _find_free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:

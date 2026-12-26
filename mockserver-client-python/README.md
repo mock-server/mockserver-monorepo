@@ -100,6 +100,8 @@ client.when(
 ).respond(handle_request)
 ```
 
+A plain function callback (or breakpoint handler) runs in a worker thread, so it may block or call the client itself, for example `client.retrieve_recorded_requests(...)`. An `async def` callback runs on the client's event loop: there, use `AsyncMockServerClient`, because calling the synchronous `MockServerClient` from it raises `MockServerError` rather than deadlocking. Request and response bodies of any size reach a callback.
+
 ## Forward Callbacks
 
 Modify requests before they are forwarded to the real server:

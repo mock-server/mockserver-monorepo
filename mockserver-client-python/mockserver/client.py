@@ -5,6 +5,7 @@ import threading
 from typing import Any, Callable
 
 from mockserver.async_client import NO_FILTER, AsyncMockServerClient
+from mockserver.exceptions import MockServerError
 from mockserver.fluent import _UNSET
 from mockserver.models import (
     AnyOfRequestDefinition,
@@ -180,6 +181,15 @@ class MockServerClient:
         )
 
     def _run(self, coro):
+        if threading.current_thread() is self._thread:
+            if asyncio.iscoroutine(coro):
+                coro.close()
+            raise MockServerError(
+                "MockServerClient was called from an async callback, which runs on "
+                "the client's own event loop and would deadlock it: make the "
+                "callback a plain function (it then runs in a worker thread) or "
+                "use AsyncMockServerClient there"
+            )
         future = asyncio.run_coroutine_threadsafe(coro, self._loop)
         return future.result()
 
