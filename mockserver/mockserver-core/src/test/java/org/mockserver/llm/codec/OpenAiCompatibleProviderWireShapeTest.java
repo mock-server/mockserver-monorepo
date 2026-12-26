@@ -10,6 +10,7 @@ import org.mockserver.llm.client.LlmStreamUsageScanner;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.action.http.HttpLlmResponseActionHandler;
 import org.mockserver.model.Completion;
+import org.mockserver.model.Delay;
 import org.mockserver.model.EmbeddingResponse;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -19,6 +20,7 @@ import org.mockserver.model.Usage;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.closeTo;
@@ -282,6 +284,16 @@ public class OpenAiCompatibleProviderWireShapeTest {
         for (String field : new String[]{"queue_time", "prompt_time", "completion_time", "total_time"}) {
             assertThat(field, noPhysics.path(field).isNumber(), is(true));
         }
+    }
+
+    @Test
+    public void groqReportsThePromptTimeThatIsApplied() throws Exception {
+        Completion tooLong = completion().withText("x").withStreamingPhysics(streamingPhysics()
+            .withTimeToFirstToken(new Delay(TimeUnit.HOURS, 2)));
+        assertThat(encode(Provider.GROQ, tooLong, "llama-3.3-70b-versatile").path("usage").path("prompt_time").asDouble(), closeTo(3600.0, 1e-9));
+        Completion negative = completion().withText("x").withStreamingPhysics(streamingPhysics()
+            .withTimeToFirstToken(milliseconds(-500)));
+        assertThat(encode(Provider.GROQ, negative, "llama-3.3-70b-versatile").path("usage").path("prompt_time").asDouble(), closeTo(0.0, 1e-9));
     }
 
     @Test

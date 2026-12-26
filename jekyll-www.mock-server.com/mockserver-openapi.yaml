@@ -8218,6 +8218,7 @@ components:
               properties:
                 timeToFirstToken:
                   $ref: '#/components/schemas/Delay'
+                  description: delay before the first event, applied in the range 0 to 1 hour (a negative value is read as 0 and a longer one as 1 hour)
                 tokensPerSecond:
                   type: integer
                   minimum: 1

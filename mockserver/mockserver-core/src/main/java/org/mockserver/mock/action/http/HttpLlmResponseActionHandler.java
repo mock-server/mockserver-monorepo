@@ -251,8 +251,8 @@ public class HttpLlmResponseActionHandler {
         CompletionGeneration generation = completion.getGenerate();
         int inputTokens = 0;
         try {
-            ParsedConversation conversation = codec.decode(request);
-            inputTokens = TokenCounter.estimatePromptTokens(conversation);
+            ParsedConversation conversation = decodeWithinBodySizeCap(codec, request);
+            inputTokens = conversation != null ? TokenCounter.estimatePromptTokens(conversation) : 0;
         } catch (Exception e) {
             // an undecodable request counts as 0 input tokens, so its TTFT has no prefill part
             if (mockServerLogger.isEnabledForInstance(Level.DEBUG)) {
@@ -367,12 +367,29 @@ public class HttpLlmResponseActionHandler {
      * decode() returns the fully-chained conversation (prior turns already prepended when the
      * request carried a previous_response_id), so a stored record captures the entire dialogue.
      */
-    private static ParsedConversation chainedConversation(ProviderCodec codec, HttpRequest request) {
+    private ParsedConversation chainedConversation(ProviderCodec codec, HttpRequest request) {
         try {
-            return codec.decode(request);
+            ParsedConversation conversation = decodeWithinBodySizeCap(codec, request);
+            return conversation != null ? conversation : ParsedConversation.empty();
         } catch (Exception e) {
             return ParsedConversation.empty();
         }
+    }
+
+    /**
+     * Decodes {@code request} only when its body is within {@code maxLlmConversationBodySize}, the
+     * cap {@link org.mockserver.matchers.LlmConversationMatcher} applies before it decodes; returns
+     * {@code null}, without decoding, for a larger body.
+     */
+    private ParsedConversation decodeWithinBodySizeCap(ProviderCodec codec, HttpRequest request) {
+        byte[] body = request != null ? request.getBodyAsRawBytes() : null;
+        int maxBodySize = configuration != null
+            ? configuration.maxLlmConversationBodySize()
+            : ConfigurationProperties.maxLlmConversationBodySize();
+        if (body != null && body.length > maxBodySize) {
+            return null;
+        }
+        return codec.decode(request);
     }
 
     static final String STRUCTURED_OUTPUT_INVALID_HEADER = "x-mockserver-structured-output-invalid";
@@ -873,8 +890,8 @@ public class HttpLlmResponseActionHandler {
         }
         int promptTokens = 0;
         try {
-            ParsedConversation conversation = codec.decode(request);
-            promptTokens = TokenCounter.estimatePromptTokens(conversation);
+            ParsedConversation conversation = decodeWithinBodySizeCap(codec, request);
+            promptTokens = conversation != null ? TokenCounter.estimatePromptTokens(conversation) : 0;
         } catch (Exception e) {
             // fail-soft: a request that cannot be decoded simply yields a 0 prompt estimate
             promptTokens = 0;

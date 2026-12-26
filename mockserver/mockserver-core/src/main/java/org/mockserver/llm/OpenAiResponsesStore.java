@@ -1,5 +1,7 @@
 package org.mockserver.llm;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.mockserver.log.model.LogEntry;
@@ -10,6 +12,7 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.model.SseEvent;
 import org.mockserver.model.ToolUse;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -355,15 +358,39 @@ public final class OpenAiResponsesStore {
             return null;
         }
         try {
-            JsonNode root = OBJECT_MAPPER.readTree(requestBody);
-            if (root != null && root.hasNonNull("previous_response_id")) {
-                String id = root.get("previous_response_id").asText("");
+            JsonNode previousId = topLevelField(requestBody, "previous_response_id");
+            if (previousId != null && !previousId.isNull()) {
+                String id = previousId.asText("");
                 return id.isEmpty() ? null : id;
             }
         } catch (Exception ignored) {
             // fail-soft: not parseable → no chaining
         }
         return null;
+    }
+
+    /**
+     * The value of {@code name} in a JSON object (the last, if repeated), or {@code null} when it is
+     * absent or the text is not an object. Only that value is built as a tree; the rest of the request,
+     * such as a long {@code input}, is scanned and skipped.
+     */
+    private static JsonNode topLevelField(String json, String name) throws IOException {
+        try (JsonParser parser = OBJECT_MAPPER.createParser(json)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return null;
+            }
+            JsonNode value = null;
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                String field = parser.currentName();
+                parser.nextToken();
+                if (name.equals(field)) {
+                    value = OBJECT_MAPPER.readTree(parser);
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            return value;
+        }
     }
 
     // --- registration --------------------------------------------------------
@@ -444,9 +471,9 @@ public final class OpenAiResponsesStore {
             return true;
         }
         try {
-            JsonNode root = OBJECT_MAPPER.readTree(requestBody);
-            if (root != null && root.has("store") && root.get("store").isBoolean()) {
-                return root.get("store").asBoolean();
+            JsonNode store = topLevelField(requestBody, "store");
+            if (store != null && store.isBoolean()) {
+                return store.asBoolean();
             }
         } catch (Exception ignored) {
             // fail-soft: default to storing
@@ -479,7 +506,7 @@ public final class OpenAiResponsesStore {
             return;
         }
         try {
-            JsonNode instructions = OBJECT_MAPPER.readTree(requestBody).get("instructions");
+            JsonNode instructions = topLevelField(requestBody, "instructions");
             if (instructions != null && instructions.isTextual()
                 && instructions.asText("").equals(messages.get(0).getTextContent())) {
                 messages.remove(0);

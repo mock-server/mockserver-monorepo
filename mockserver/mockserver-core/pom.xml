@@ -894,6 +894,8 @@
                         <exclude>**/GrpcChaosRegistryTest.java</exclude>
                         <exclude>**/ValidationProxyTest.java</exclude>
                         <exclude>**/HttpLlmResponseActionHandlerTest.java</exclude>
+                        <!-- measures a used-heap delta, so nothing else may allocate meanwhile -->
+                        <exclude>**/StructuredOutputTemplateHeapEstimateTest.java</exclude>
                         <exclude>**/HttpLlmResponseEmbeddingTelemetryTest.java</exclude>
                         <exclude>**/HttpLlmResponseModelManagementTelemetryTest.java</exclude>
                         <exclude>**/HttpLlmResponseActionHandlerChaosTest.java</exclude>
@@ -1144,6 +1146,7 @@
                                 <include>**/GrpcChaosRegistryTest.java</include>
                                 <include>**/ValidationProxyTest.java</include>
                                 <include>**/HttpLlmResponseActionHandlerTest.java</include>
+                                <include>**/StructuredOutputTemplateHeapEstimateTest.java</include>
                                 <include>**/HttpLlmResponseEmbeddingTelemetryTest.java</include>
                                 <include>**/HttpLlmResponseModelManagementTelemetryTest.java</include>
                                 <include>**/HttpLlmResponseActionHandlerChaosTest.java</include>

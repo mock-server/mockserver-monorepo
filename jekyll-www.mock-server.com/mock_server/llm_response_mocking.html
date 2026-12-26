@@ -718,7 +718,7 @@ curl -v -X PUT "http://localhost:1080/mockserver/expectation" -d '{
         <tr><th>Field</th><th>Description</th></tr>
     </thead>
     <tbody>
-        <tr><td><span class="inline_code">timeToFirstToken</span></td><td>Delay before the first SSE event is sent</td></tr>
+        <tr><td><span class="inline_code">timeToFirstToken</span></td><td>Delay before the first SSE event is sent (0 &ndash; 1 hour; a negative value is read as 0 and a longer one as 1 hour)</td></tr>
         <tr><td><span class="inline_code">tokensPerSecond</span></td><td>Base token emission rate (1 &ndash; 10000)</td></tr>
         <tr><td><span class="inline_code">jitter</span></td><td>Fractional uniform deviation from the base rate (0.0 &ndash; 1.0)</td></tr>
         <tr><td><span class="inline_code">seed</span></td><td>PRNG seed for reproducible inter-token timing</td></tr>
@@ -1231,7 +1231,7 @@ data: [DONE]</code></pre>
         <tr><td><span class="inline_code">latestMessageMatches</span></td><td>Match when the last message matches this regex pattern</td></tr>
         <tr><td><span class="inline_code">latestMessageRole</span></td><td>Match when the last message has this role (e.g. <span class="inline_code">user</span>, <span class="inline_code">tool</span>)</td></tr>
         <tr><td><span class="inline_code">containsToolResultFor</span></td><td>Match when the conversation contains a tool result for this tool name</td></tr>
-        <tr><td><span class="inline_code">semanticMatchAgainst</span></td><td>Opt-in, exploratory: the expected meaning the latest message should express, judged by a runtime LLM. Off by default &mdash; ignored unless <span class="inline_code">mockserver.llmSemanticMatchingEnabled</span> is set and a backend resolves. Non-deterministic; for exploration only, never for CI assertions.</td></tr>
+        <tr><td><span class="inline_code">semanticMatchAgainst</span></td><td>Opt-in, exploratory: the expected meaning the latest message should express, judged by a runtime LLM. Off by default &mdash; ignored unless <span class="inline_code">mockserver.llmSemanticMatchingEnabled</span> is set and a backend resolves. Non-deterministic; for exploration only, never for CI assertions. Credentials in the message are masked before it is sent to the backend.</td></tr>
     </tbody>
 </table>
 

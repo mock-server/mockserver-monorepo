@@ -3,6 +3,7 @@ package org.mockserver.configuration;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockserver.serialization.model.ConfigurationDTO;
 
 import java.util.Map;
 import java.util.Set;
@@ -94,6 +95,39 @@ public class MaxLlmConversationBodySizeTest {
 
         // then - should return per-instance value
         assertThat(configuration.maxLlmConversationBodySize(), is(524288));
+    }
+
+    @Test
+    public void shouldClampConfigurationInstanceValueAboveMaximum() {
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(Integer.MAX_VALUE).maxLlmConversationBodySize(), is(67108864));
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(67108865).maxLlmConversationBodySize(), is(67108864));
+    }
+
+    @Test
+    public void shouldClampConfigurationInstanceValueBelowMinimum() {
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(0).maxLlmConversationBodySize(), is(16384));
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(-1).maxLlmConversationBodySize(), is(16384));
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(Integer.MIN_VALUE).maxLlmConversationBodySize(), is(16384));
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(16383).maxLlmConversationBodySize(), is(16384));
+    }
+
+    @Test
+    public void shouldAcceptConfigurationInstanceBoundaries() {
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(16384).maxLlmConversationBodySize(), is(16384));
+        assertThat(Configuration.configuration().maxLlmConversationBodySize(67108864).maxLlmConversationBodySize(), is(67108864));
+    }
+
+    @Test
+    public void shouldClampValueAppliedFromConfigurationUpdate() {
+        Configuration tooLarge = Configuration.configuration();
+        new ConfigurationDTO().setMaxLlmConversationBodySize(Integer.MAX_VALUE).applyTo(tooLarge);
+        Configuration zero = Configuration.configuration();
+        new ConfigurationDTO().setMaxLlmConversationBodySize(0).applyTo(zero);
+
+        assertThat(tooLarge.maxLlmConversationBodySize(), is(67108864));
+        assertThat(zero.maxLlmConversationBodySize(), is(16384));
+        assertThat("the value reported back is the clamped one",
+            new ConfigurationDTO(tooLarge).getMaxLlmConversationBodySize(), is(67108864));
     }
 
     @SuppressWarnings("unchecked")

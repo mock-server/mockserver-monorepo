@@ -202,7 +202,7 @@ public abstract class LifeCycle implements Stoppable {
             org.mockserver.llm.client.LlmCompletionService service =
                 new org.mockserver.llm.client.LlmCompletionService(new org.mockserver.llm.client.NettyHttpClientLlmTransport(httpClient), configuration);
             org.mockserver.llm.semantic.SemanticMatching.install(
-                new org.mockserver.llm.semantic.SemanticPromptMatcher(service, backend.get()));
+                new org.mockserver.llm.semantic.SemanticPromptMatcher(service, backend.get(), configuration));
             org.slf4j.LoggerFactory.getLogger(LifeCycle.class)
                 .info("semantic prompt matching enabled (backend: {})", backend.get().provider());
         } catch (Exception e) {

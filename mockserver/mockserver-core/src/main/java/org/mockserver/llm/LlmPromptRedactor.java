@@ -1,7 +1,9 @@
 package org.mockserver.llm;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -58,6 +60,7 @@ public class LlmPromptRedactor {
     private static final int MAX_BODY_LENGTH = 2000;
 
     private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
+    private static final ObjectReader WHOLE_TEXT_READER = OBJECT_MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     // Sensitive request headers redacted for prompts on top of FixtureRedactor's
     // defaults. Kept here, not in FixtureRedactor, so other features' fixture
@@ -106,6 +109,9 @@ public class LlmPromptRedactor {
     private final Set<String> sensitiveHeaders;
     private final Set<String> sensitiveBodyFields;
     private final Pattern keyValueCredential;
+    private final Pattern jsonStyleCredential;
+    private final Pattern unmaskedCredential;
+    private final Pattern unmaskedQuotedCredential;
 
     /**
      * @param additionalSensitiveHeaderName the configured data-plane API-key header
@@ -129,12 +135,76 @@ public class LlmPromptRedactor {
         queryParams.addAll(this.sensitiveBodyFields);
         this.fixtureRedactor = new FixtureRedactor(headers, this.sensitiveBodyFields, queryParams);
         this.keyValueCredential = compileKeyValuePattern(this.sensitiveBodyFields);
+        this.jsonStyleCredential = compileJsonStylePattern(this.sensitiveBodyFields);
+        this.unmaskedCredential = compileUnmaskedPattern(this.sensitiveBodyFields);
+        this.unmaskedQuotedCredential = compileUnmaskedQuotedPattern(this.sensitiveBodyFields);
     }
 
     private static Set<String> caseInsensitiveSet(String... values) {
         Set<String> set = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         set.addAll(List.of(values));
         return set;
+    }
+
+    // after a credential-named key: a comment start, which the masks do not see past, or a separator not followed by
+    // a masked value that ends cleanly (a comma, semicolon, closing bracket, "&", "#" or the end of the text)
+    private static final String UNMASKED_VALUE = "(?:/[*/]|#|(?::|=>?)(?!\\s*+(?:\\\\*+[\"'])?"
+        + Pattern.quote(FixtureRedactor.REDACTED_PLACEHOLDER) + "(?:\\\\*+[\"'])?\\s*+(?:[,;}\\])&#]|\\z)))";
+    // the start of a value the masks cover: a double-quoted string (its quote may be escaped) or a single-quoted one
+    private static final String JSON_STYLE_STRING_START = "(?:\\\\*+\"|')";
+    private static final Pattern JSON_STYLE_OAUTH_CODE = compileJsonStylePattern(Set.of(OAUTH_CODE));
+    private static final Pattern UNMASKED_OAUTH_CODE = compileUnmaskedPattern(Set.of(OAUTH_CODE));
+    private static final Pattern UNMASKED_QUOTED_OAUTH_CODE = compileUnmaskedQuotedPattern(Set.of(OAUTH_CODE));
+    // after leading control characters (as trim() skips), a "{" or "[" followed by a quote, bracket, comment or empty
+    // slot; a number with array or object structure after it (so "[1] text" and "[1][2]" stay prose); a literal
+    // word; a quoted or symbol key; or a key without spaces and a separator or comment; not "[INST]" or "[link](url)"
+    private static final Pattern JSON_LOOKING = Pattern.compile("^[\\x00-\\x20]*+[\\[{][\\x00-\\x20]*+"
+        + "(?:[\\[{\\]}\"'`\\\\:/#,\\u2018-\\u201F]"
+        + "|[-+]?+(?:[0-9]|\\.[0-9])[0-9A-Za-z_.+\\-]*+[\\x00-\\x20]*+(?:[,:\\[{]|][\\x00-\\x20]*+(?:[,\\]}]|\\z))"
+        + "|[-+]?+(?i:none|true|false|null|nan|infinity|undefined)(?![\\p{L}\\p{N}_$])"
+        + "|[\\p{L}_$@][\\p{L}\\p{N}_$@.\\-]*+\\s*+(?:[:=#]|/[*/]))");
+    private static final Pattern JSON_STYLE_OAUTH_SIGNAL = Pattern.compile("(?i)"
+        + jsonStyleKey(String.join("|", OAUTH_SIGNAL_PARAMETERS) + "|" + OAUTH_GRANT_TYPE));
+
+    // a field name and its separator (":", "=" or "=>"), double-quoted (a match starts only at the first of any
+    // backslashes before the quote, as inside a stringified value), single-quoted, or bare between non-identifier characters
+    private static String jsonStyleKey(String alternation) {
+        return "(?:(?<!\\\\)\\\\*+\"(?:" + alternation + ")\\\\*+\""
+            + "|'(?:" + alternation + ")'"
+            + "|(?<![A-Za-z0-9_$])(?:" + alternation + ")(?![A-Za-z0-9_$]))\\s*+(?::|=>?)\\s*+";
+    }
+
+    private static String alternationOf(Set<String> fields) {
+        StringBuilder alternation = new StringBuilder();
+        for (String field : fields) {
+            if (alternation.length() > 0) {
+                alternation.append('|');
+            }
+            alternation.append(Pattern.quote(field));
+        }
+        return alternation.toString();
+    }
+
+    // field: "value" or field: 'value'; the value, escapes included, runs to its closing quote
+    // or, in a cut document, to the end of the text
+    private static Pattern compileJsonStylePattern(Set<String> fields) {
+        return Pattern.compile("(?i)(" + jsonStyleKey(alternationOf(fields))
+            + JSON_STYLE_STRING_START + ")(?:(?<=\")(?:[^\"\\\\]++|\\\\[\\s\\S])*+|(?<=')(?:[^'\\\\]++|\\\\[\\s\\S])*+)");
+    }
+
+    // a credential-named word, up to three quote or punctuation characters (a run of escaping backslashes counts with
+    // the character it escapes, whatever the depth), then an unmasked value
+    private static Pattern compileUnmaskedPattern(Set<String> fields) {
+        return Pattern.compile("(?i)(?<![A-Za-z0-9_$])(?:" + alternationOf(fields) + ")(?![A-Za-z0-9_$])"
+            + "\\s*+(?:\\\\*+[^A-Za-z0-9_$:=\\s\\\\/#]\\s*+){0,3}+\\\\*+" + UNMASKED_VALUE);
+    }
+
+    // as above for a double-quoted (its quotes may be escaped) or single-quoted credential-named key, which marks
+    // JSON or code wherever it sits in the text
+    private static Pattern compileUnmaskedQuotedPattern(Set<String> fields) {
+        String alternation = alternationOf(fields);
+        return Pattern.compile("(?i)(?:(?<!\\\\)\\\\*+\"(?:" + alternation + ")\\\\*+\"|'(?:" + alternation + ")')"
+            + "\\s*+" + UNMASKED_VALUE);
     }
 
     private static Pattern compileKeyValuePattern(Set<String> fields) {
@@ -286,7 +356,7 @@ public class LlmPromptRedactor {
             return Optional.empty();
         }
         boolean looksLikeJson = body != null && body.getType() == Body.Type.JSON;
-        return Optional.of(truncate(redactBodyText(bodyString, looksLikeJson, isOAuthRequest(request))));
+        return Optional.of(truncate(redactBodyText(bodyString, looksLikeJson, isOAuthRequest(request), false)));
     }
 
     /**
@@ -303,15 +373,62 @@ public class LlmPromptRedactor {
         if (body == null) {
             return null;
         }
-        return redactBodyText(body, false, false);
+        return redactBodyText(body, false, false, false);
     }
 
-    private String redactBodyText(String body, boolean declaredJson, boolean oauthContext) {
+    /**
+     * As {@link #redactText}, for free text that is not a request body (the semantic-match
+     * judge's inputs): text that looks like JSON but cannot be parsed as a whole, such as a
+     * message that opens with a bracket or a document cut short, is redacted as text, with
+     * JSON-style credentials (a double-quoted, single-quoted or bare credential-named key and its
+     * quoted value, and an OAuth {@code code} beside an OAuth field) masked as well, rather than
+     * replaced whole. Text is not redacted at all, and {@code null} is returned, when a quoted
+     * credential-named key holds anything but a quoted string, or, in text that looks like JSON,
+     * when a bare one does.
+     * Other text is redacted as by {@link #redactText}, with JSON-style credentials it quotes
+     * masked too.
+     *
+     * @param text the text (may be {@code null})
+     * @return the redacted text, or {@code null} when {@code text} is null or cannot be redacted
+     */
+    public String redactFreeText(String text) {
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.trim();
+        boolean jsonLooking = false;
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            String redacted = redactBodyText(text, true, false, true);
+            if (!BODY_OMITTED_UNPARSEABLE.equals(redacted)) {
+                return redacted;
+            }
+            // only text that does not parse is judged by its opening: JSON-like text can be withheld, the rest is prose
+            jsonLooking = JSON_LOOKING.matcher(text).find();
+        }
+        boolean oauthFields = JSON_STYLE_OAUTH_SIGNAL.matcher(text).find();
+        String placeholder = "$1" + Matcher.quoteReplacement(FixtureRedactor.REDACTED_PLACEHOLDER);
+        String masked = jsonStyleCredential.matcher(text).replaceAll(placeholder);
+        if (oauthFields) {
+            masked = JSON_STYLE_OAUTH_CODE.matcher(masked).replaceAll(placeholder);
+        }
+        masked = maskOAuthCode(masked, false);
+        // a quoted key with an unmasked value is JSON or code anywhere; a bare one counts only in JSON-like text
+        if (unmaskedQuotedCredential.matcher(masked).find()
+            || (oauthFields && UNMASKED_QUOTED_OAUTH_CODE.matcher(masked).find())
+            || (jsonLooking && (unmaskedCredential.matcher(masked).find()
+            || (oauthFields && UNMASKED_OAUTH_CODE.matcher(masked).find())))) {
+            return null;
+        }
+        return finishText(maskKeyValue(masked));
+    }
+
+    // wholeText: text after a parseable JSON prefix makes the text unparseable rather than being dropped
+    private String redactBodyText(String body, boolean declaredJson, boolean oauthContext, boolean wholeText) {
         String trimmed = body.trim();
         boolean looksLikeJson = declaredJson || trimmed.startsWith("{") || trimmed.startsWith("[");
         if (looksLikeJson) {
             try {
-                JsonNode root = OBJECT_MAPPER.readTree(body);
+                JsonNode root = wholeText ? WHOLE_TEXT_READER.readTree(body) : OBJECT_MAPPER.readTree(body);
                 if (root != null && (root.isObject() || root.isArray())) {
                     redactJsonTree(root, oauthContext);
                     return finishText(OBJECT_MAPPER.writeValueAsString(root));

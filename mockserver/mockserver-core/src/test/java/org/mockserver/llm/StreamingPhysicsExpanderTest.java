@@ -51,6 +51,29 @@ public class StreamingPhysicsExpanderTest {
         assertThat(result.get(0).getComment(), is("hb"));
     }
 
+    private long firstEventDelayMillis(Delay timeToFirstToken) {
+        List<SseEvent> result = StreamingPhysicsExpander.applyPhysics(createTestEvents(2),
+            StreamingPhysics.streamingPhysics().withTimeToFirstToken(timeToFirstToken).withTokensPerSecond(50));
+        Delay delay = result.get(0).getDelay();
+        assertThat(delay.getTimeUnit(), is(TimeUnit.MILLISECONDS));
+        return delay.getValue();
+    }
+
+    @Test
+    public void shouldClampANegativeTimeToFirstTokenToZero() {
+        assertThat(firstEventDelayMillis(new Delay(TimeUnit.MILLISECONDS, -500)), is(0L));
+        assertThat(firstEventDelayMillis(new Delay(TimeUnit.DAYS, Long.MIN_VALUE)), is(0L));
+    }
+
+    @Test
+    public void shouldClampAnExcessiveTimeToFirstTokenToTheMaximum() {
+        long max = TimeUnit.HOURS.toMillis(1);
+        assertThat(firstEventDelayMillis(new Delay(TimeUnit.DAYS, Long.MAX_VALUE)), is(max));
+        assertThat(firstEventDelayMillis(new Delay(TimeUnit.HOURS, 2)), is(max));
+        assertThat(firstEventDelayMillis(new Delay(TimeUnit.MILLISECONDS, max)), is(max));
+        assertThat(firstEventDelayMillis(new Delay(TimeUnit.MILLISECONDS, max - 1)), is(max - 1));
+    }
+
     @Test
     public void shouldUseTimeToFirstTokenForFirstEvent() {
         // given

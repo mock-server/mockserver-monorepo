@@ -293,4 +293,18 @@ public class OpenAiResponsesStateTest {
 
         assertThat(OpenAiResponsesStore.getInstance().get(completed.path("id").asText()).isPresent(), is(false));
     }
+
+    @Test
+    public void readsOnlyTheRequestsOwnTopLevelFlags() {
+        OpenAiResponsesStore store = OpenAiResponsesStore.getInstance();
+        String nested = "[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"" + "x ".repeat(5_000) + "\"}],\"store\":true}]";
+
+        assertThat(store.isStoreEnabled("{\"model\":\"gpt-4o\",\"input\":" + nested + ",\"store\":false}"), is(false));
+        assertThat(store.isStoreEnabled("{\"model\":\"gpt-4o\",\"input\":" + nested + "}"), is(true));
+        assertThat(store.isStoreEnabled("{\"store\":true,\"store\":false}"), is(false));
+        assertThat(store.isStoreEnabled("{\"store\":\"no\"}"), is(true));
+        assertThat(store.isStoreEnabled("[{\"store\":false}]"), is(true));
+        assertThat(store.isStoreEnabled("{\"store\":false"), is(true));
+        assertThat(store.priorMessagesFor("{\"input\":{\"previous_response_id\":\"resp_x\"}}"), hasSize(0));
+    }
 }

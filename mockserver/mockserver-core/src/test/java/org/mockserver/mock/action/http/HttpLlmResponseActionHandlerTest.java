@@ -41,6 +41,45 @@ public class HttpLlmResponseActionHandlerTest {
         // Restore the (default-off) usage-inference switch so it does not leak into
         // other tests in this (non-forked) JVM.
         org.mockserver.configuration.ConfigurationProperties.llmInferUsageEnabled(false);
+        ProviderCodecRegistry.getInstance().register(new org.mockserver.llm.codec.OpenAiResponsesCodec());
+        org.mockserver.llm.OpenAiResponsesStore.getInstance().reset();
+    }
+
+    private static ProviderCodec registerSpiedResponsesCodec() {
+        ProviderCodec codec = spy(new org.mockserver.llm.codec.OpenAiResponsesCodec());
+        ProviderCodecRegistry.getInstance().register(codec);
+        return codec;
+    }
+
+    private static HttpRequest responsesRequest(int inputLength) {
+        return request().withPath("/v1/responses")
+            .withBody("{\"model\":\"gpt-4o\",\"input\":\"" + "x ".repeat(inputLength / 2) + "\"}");
+    }
+
+    @Test
+    public void shouldNotDecodeAnOversizedBodyToRecordAStoredResponse() {
+        ProviderCodec codec = registerSpiedResponsesCodec();
+        HttpLlmResponseActionHandler handler = new HttpLlmResponseActionHandler(new MockServerLogger(),
+            org.mockserver.configuration.Configuration.configuration().maxLlmConversationBodySize(16_384));
+
+        HttpResponse response = handler.handle(llmResponse().withProvider(Provider.OPENAI_RESPONSES)
+            .withCompletion(completion().withText("Hello")), responsesRequest(20_000));
+
+        assertThat(response.getStatusCode(), is(200));
+        verify(codec, never()).decode(any());
+    }
+
+    @Test
+    public void shouldDecodeABodyWithinTheCapToRecordAStoredResponse() {
+        ProviderCodec codec = registerSpiedResponsesCodec();
+        HttpLlmResponseActionHandler handler = new HttpLlmResponseActionHandler(new MockServerLogger(),
+            org.mockserver.configuration.Configuration.configuration().maxLlmConversationBodySize(16_384));
+
+        HttpResponse response = handler.handle(llmResponse().withProvider(Provider.OPENAI_RESPONSES)
+            .withCompletion(completion().withText("Hello")), responsesRequest(10_000));
+
+        assertThat(response.getStatusCode(), is(200));
+        verify(codec, times(1)).decode(any());
     }
 
     @Test

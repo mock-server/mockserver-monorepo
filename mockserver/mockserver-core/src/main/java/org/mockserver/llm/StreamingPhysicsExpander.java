@@ -17,7 +17,7 @@ import static org.mockserver.model.SseEvent.sseEvent;
  * Algorithm (per spec section 2.3.2):
  * <ul>
  *   <li>If physics is null or all fields are null, return the events unchanged.</li>
- *   <li>Event 0 delay = timeToFirstToken (default 0 ms).</li>
+ *   <li>Event 0 delay = timeToFirstToken (default 0 ms), clamped to 0 .. {@link #MAX_TIME_TO_FIRST_TOKEN_MILLIS}.</li>
  *   <li>Events 1..n delay = baseDelay * (1 + uniform(-jitter, +jitter)) where baseDelay = 1000 / tokensPerSecond ms.</li>
  *   <li>Uses java.util.Random seeded with physics.seed (default System.nanoTime()) for reproducible jitter.</li>
  * </ul>
@@ -31,8 +31,22 @@ import static org.mockserver.model.SseEvent.sseEvent;
  */
 public class StreamingPhysicsExpander {
 
+    /** The longest time to first token applied; a longer one is shortened to it, and a negative one is read as 0. */
+    static final long MAX_TIME_TO_FIRST_TOKEN_MILLIS = TimeUnit.HOURS.toMillis(1);
+
     private StreamingPhysicsExpander() {
         // utility class
+    }
+
+    /**
+     * The time to first token that is applied, in milliseconds: 0 when absent or negative, and at
+     * most {@link #MAX_TIME_TO_FIRST_TOKEN_MILLIS}.
+     */
+    public static long timeToFirstTokenMillis(Delay timeToFirstToken) {
+        if (timeToFirstToken == null || timeToFirstToken.getTimeUnit() == null) {
+            return 0;
+        }
+        return Math.max(0, Math.min(MAX_TIME_TO_FIRST_TOKEN_MILLIS, timeToFirstToken.getTimeUnit().toMillis(timeToFirstToken.getValue())));
     }
 
     /**
@@ -62,13 +76,7 @@ public class StreamingPhysicsExpander {
             jitter = 1.0;
         }
         long seed = physics.getSeed() != null ? physics.getSeed() : System.nanoTime();
-        long timeToFirstTokenMs = 0;
-        if (physics.getTimeToFirstToken() != null) {
-            Delay ttft = physics.getTimeToFirstToken();
-            if (ttft.getTimeUnit() != null) {
-                timeToFirstTokenMs = ttft.getTimeUnit().toMillis(ttft.getValue());
-            }
-        }
+        long timeToFirstTokenMs = timeToFirstTokenMillis(physics.getTimeToFirstToken());
 
         double baseDelayMs = 1000.0 / tokensPerSecond;
         Random random = new Random(seed);

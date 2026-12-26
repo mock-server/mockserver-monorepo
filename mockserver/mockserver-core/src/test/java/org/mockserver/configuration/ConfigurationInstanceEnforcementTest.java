@@ -101,14 +101,15 @@ public class ConfigurationInstanceEnforcementTest {
 
     @Test
     public void shouldEnforceMaxLlmConversationBodySizeFromConfigurationInstance() {
-        Configuration configuration = Configuration.configuration().maxLlmConversationBodySize(10);
+        // the smallest cap the instance accepts; the static default (1 MiB) would let this body match
+        Configuration configuration = Configuration.configuration().maxLlmConversationBodySize(16384);
 
         LlmConversationMatcher matcher = new LlmConversationMatcher()
             .withProvider(Provider.OPENAI)
             .withLatestMessageContains("hello");
 
         HttpRequest oversized = HttpRequest.request()
-            .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hello there this body is well over ten bytes\"}]}");
+            .withBody("{\"messages\":[{\"role\":\"user\",\"content\":\"hello " + "x".repeat(20_000) + "\"}]}");
 
         assertThat("a body over the instance cap must be treated as no-match (fail-closed)",
             matcher.matches(oversized, configuration), is(false));

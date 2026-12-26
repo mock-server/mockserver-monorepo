@@ -3890,39 +3890,39 @@ public class ConfigurationProperties {
     }
 
     public static int maxLlmConversationBodySize() {
-        int value = readIntegerProperty(MOCKSERVER_MAX_LLM_CONVERSATION_BODY_SIZE, "MOCKSERVER_MAX_LLM_CONVERSATION_BODY_SIZE", 1048576);
-        if (value < 16384) {
-            if (LoggerHolder.LOGGER != null && LoggerHolder.LOGGER.isEnabledForInstance(Level.INFO)) {
-                LoggerHolder.LOGGER.logEvent(
-                    new LogEntry()
-                        .setType(LogEntry.LogMessageType.SERVER_CONFIGURATION)
-                        .setLogLevel(Level.INFO)
-                        .setMessageFormat("maxLlmConversationBodySize value {} is below minimum, clamping to 16384")
-                        .setArguments(value)
-                );
-            }
-            return 16384;
+        return clampMaxLlmConversationBodySize(
+            readIntegerProperty(MOCKSERVER_MAX_LLM_CONVERSATION_BODY_SIZE, "MOCKSERVER_MAX_LLM_CONVERSATION_BODY_SIZE", 1048576));
+    }
+
+    // the last out-of-range value logged, so a value read on every request is logged once
+    private static final AtomicLong LAST_LOGGED_LLM_CONVERSATION_BODY_SIZE = new AtomicLong(Long.MIN_VALUE);
+
+    /**
+     * Clamps a {@code maxLlmConversationBodySize} to its supported range [16384, 67108864], logging
+     * at INFO the first time it changes a given value. Shared by the static and the instance-level
+     * getters, so a value set on a {@link Configuration} (including through
+     * {@code PUT /mockserver/configuration}) is held to the same range as a system property.
+     */
+    static int clampMaxLlmConversationBodySize(int value) {
+        int clamped = Math.max(16384, Math.min(67108864, value));
+        if (clamped != value && LAST_LOGGED_LLM_CONVERSATION_BODY_SIZE.getAndSet(value) != value
+            && LoggerHolder.LOGGER != null && LoggerHolder.LOGGER.isEnabledForInstance(Level.INFO)) {
+            LoggerHolder.LOGGER.logEvent(
+                new LogEntry()
+                    .setType(LogEntry.LogMessageType.SERVER_CONFIGURATION)
+                    .setLogLevel(Level.INFO)
+                    .setMessageFormat("maxLlmConversationBodySize value {} is " + (value < clamped ? "below minimum" : "above maximum") + ", clamping to {}")
+                    .setArguments(value, clamped)
+            );
         }
-        if (value > 67108864) {
-            if (LoggerHolder.LOGGER != null && LoggerHolder.LOGGER.isEnabledForInstance(Level.INFO)) {
-                LoggerHolder.LOGGER.logEvent(
-                    new LogEntry()
-                        .setType(LogEntry.LogMessageType.SERVER_CONFIGURATION)
-                        .setLogLevel(Level.INFO)
-                        .setMessageFormat("maxLlmConversationBodySize value {} is above maximum, clamping to 67108864")
-                        .setArguments(value)
-                );
-            }
-            return 67108864;
-        }
-        return value;
+        return clamped;
     }
 
     /**
      * Maximum body size (in bytes) for LLM conversation request bodies.
      * <p>
      * The default is 1,048,576 bytes (1 MiB). Valid range is [16384, 67108864].
-     * Values outside this range are silently clamped.
+     * Values outside this range are clamped to the nearest limit when read.
      *
      * @param size maximum LLM conversation body size in bytes
      */

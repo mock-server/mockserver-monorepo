@@ -3161,13 +3161,14 @@ public class Configuration {
         if (maxLlmConversationBodySize == null) {
             return ConfigurationProperties.maxLlmConversationBodySize();
         }
-        return maxLlmConversationBodySize;
+        return ConfigurationProperties.clampMaxLlmConversationBodySize(maxLlmConversationBodySize);
     }
 
     /**
      * Maximum body size (in bytes) for LLM conversation request bodies.
      * <p>
-     * The default is 1,048,576 bytes (1 MiB). Valid range is [16384, 67108864].
+     * The default is 1,048,576 bytes (1 MiB). Valid range is [16384, 67108864]; a value outside it
+     * is clamped to the nearest limit when read.
      *
      * @param maxLlmConversationBodySize maximum LLM conversation body size in bytes
      */

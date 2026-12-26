@@ -80,9 +80,11 @@ public final class StructuredOutputTemplate {
     static final long REQUEST_MILLIS = 2_000;
     private static final int MAX_ERROR_CHARS = 500;
     private static final long TOO_SLOW_CACHE_MILLIS = TimeUnit.MINUTES.toMillis(1);
-    // roughly what a retained skeleton measures per character of its JSON, and per node beyond that
+    // at or above what a retained skeleton measures per character of its JSON, per node, and per
+    // object or array beyond that (its map or list, and each entry's key)
     private static final long BYTES_PER_CHAR = 3;
-    private static final long BYTES_PER_NODE = 48;
+    private static final long BYTES_PER_NODE = 112;
+    private static final long BYTES_PER_CONTAINER = 512;
     // the template-building time a control-plane request has left, in nanoseconds
     private static final ThreadLocal<long[]> REQUEST_BUDGET = new ThreadLocal<>();
     private static final ThreadLocal<BuildClock> BUILD_CLOCK = new ThreadLocal<>();
@@ -168,12 +170,23 @@ public final class StructuredOutputTemplate {
         }
     }
 
-    /** The heap this template retains, estimated from its skeleton's JSON length and node count. */
+    /** The heap this template retains, estimated from its skeleton's JSON length, nodes and containers. */
     public long estimatedHeapSize() {
         if (estimatedHeapSize < 0) {
-            estimatedHeapSize = BYTES_PER_CHAR * skeleton.toString().length() + BYTES_PER_NODE * countNodes(skeleton, Integer.MAX_VALUE);
+            estimatedHeapSize = BYTES_PER_CHAR * skeleton.toString().length() + nodeHeapSize(skeleton);
         }
         return estimatedHeapSize;
+    }
+
+    private static long nodeHeapSize(JsonNode node) {
+        long size = BYTES_PER_NODE;
+        if (node.isContainerNode()) {
+            size += BYTES_PER_CONTAINER;
+            for (JsonNode child : node) {
+                size += nodeHeapSize(child);
+            }
+        }
+        return size;
     }
 
     /**

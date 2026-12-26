@@ -1,7 +1,7 @@
 package org.mockserver.llm.codec;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.mockserver.model.Delay;
+import org.mockserver.llm.StreamingPhysicsExpander;
 import org.mockserver.model.Provider;
 import org.mockserver.model.StreamingPhysics;
 import org.mockserver.model.Usage;
@@ -42,10 +42,7 @@ public class GroqCodec extends OpenAiCompatibleChatCodec {
         double promptTime = 0;
         double completionTime = 0;
         if (physics != null) {
-            Delay timeToFirstToken = physics.getTimeToFirstToken();
-            if (timeToFirstToken != null && timeToFirstToken.getTimeUnit() != null) {
-                promptTime = timeToFirstToken.getTimeUnit().toMillis(timeToFirstToken.getValue()) / 1000.0;
-            }
+            promptTime = StreamingPhysicsExpander.timeToFirstTokenMillis(physics.getTimeToFirstToken()) / 1000.0;
             Integer tokensPerSecond = physics.getTokensPerSecond();
             if (tokensPerSecond != null && tokensPerSecond > 0) {
                 completionTime = usage.path("completion_tokens").asInt() / (double) tokensPerSecond;
