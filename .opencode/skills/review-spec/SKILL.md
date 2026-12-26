@@ -76,6 +76,7 @@ Work through each lens from the constitution. For each lens:
 - Contradictory acceptance criteria (CON-06)
 - Serialization round-trip not specified (CON-07)
 - Client library not mirroring server changes (CON-08)
+- Client owning a default, check or verdict the server owns (CON-09)
 
 **Infeasibility (Lens 4):**
 - Requirements exceeding tech stack capabilities (FEA-01)

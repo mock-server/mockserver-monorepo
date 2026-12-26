@@ -24,7 +24,7 @@ that matter most for that artefact (spec §14.3). This raises signal (probe what
 actually breaks this artefact type) and cuts noise (don't force-fit irrelevant
 generic concerns) — but a profile may never excuse skipping a baseline lens.
 
-**Profile set version: 1.3** (2026-12-25). Changes to the baseline or any profile
+**Profile set version: 1.4** (2026-12-26). Changes to the baseline or any profile
 require a version bump and a control-integrity review ([[control-integrity]]); the
 version applied is recorded in the decision log.
 
@@ -106,6 +106,7 @@ table above.
 | CON-06 | Acceptance criteria must not contradict each other | "MUST allow special characters" and "input MUST be alphanumeric" |
 | CON-07 | MockServer-specific: Domain model serialization must round-trip | Spec adds field to Java model but doesn't update Jackson serializer/deserializer |
 | CON-08 | MockServer-specific: Client library must mirror server API changes | Spec adds new expectation type or action but doesn't update mockserver-client-java |
+| CON-09 | MockServer-specific: A client must not own behaviour the server owns (AGENTS.md → Thin Clients) | Node client sends `times: once` for an expectation created without `times`; a client rejects a regex the server also validates; a client decides whether a verification passed |
 
 ## Lens 4 Principles: Infeasibility
 
@@ -254,6 +255,7 @@ Before finalizing the review, verify:
 - [ ] For code reviews: checked for Netty ByteBuf leaks (retain/release balance)
 - [ ] For code reviews: verified module dependencies respect architecture (see docs/code/overview.md)
 - [ ] For spec reviews: verified file inventory includes consumer docs, client library, and integration layer when applicable
+- [ ] For client changes: applied CON-09 (thin clients)
 
 ## MockServer-Specific Review Triggers
 
@@ -271,6 +273,7 @@ These patterns in code or specs MUST trigger deep inspection:
 | `pom.xml` dependency version change | Verify javax-compatibility (reject Spring 6+, Jetty 10+/12+, jakarta.* namespace until javax→jakarta migration is scheduled) |
 | Control plane endpoint (`/mockserver/*`) | Verify JWT authentication enforcement, audit logging, input validation |
 | Template evaluation (Velocity, JavaScript) | Verify input sanitization, sandbox enforcement, injection prevention |
+| A client change: `mockserver-client-*` (the eight clients and the Kotlin DSL), `mockserver-vscode`, `mockserver-jetbrains`, `mockserver-ui`, or a `mockserver-core` model default the Java client sends | CON-09, MAJOR: flag a client that fills in a field the user left unset, checks a value the server checks, or decides an outcome such as whether a verification passed, even when the result matches the server today. Exempt, as AGENTS.md lists: transport (base URL, TLS, auth, timeouts, reconnecting), running the user's callback and breakpoint code, launching or stopping a local server and waiting until it is ready, test-framework fixtures, and laying out what the server returned, and the rest of the client column in `docs/code/client-and-integrations.md#thin-clients`: rejecting a call that cannot become a request (a null where an object is required), turning a non-2xx into the language's error type with the server's message, builders that set several fields at once, where each field is the documented effect of the call the user made (a default for a field the user left unset is never a builder's effect), and dashboard sorting, filtering, charts and generated code. A violation already being migrated (listed in that section) is not a finding; extending or copying it is |
 | Any change from outside the session: a fork or contributor PR, a Dependabot or Snyk bump, another session's work | Apply the Malicious-Code Check with extra care: read every changed file, including lockfiles, scripts and CI config |
 
 ## Finding Format

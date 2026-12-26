@@ -19,7 +19,7 @@ The Java client reuses mockserver-core's model and serialisers, so a default set
 
 Some client logic breaks this rule today and is being migrated, for example Java's client-side `verify` polling and `verifyNever`/`verifyAll` (see [event-system.md](event-system.md)), and the dashboard's match preview. (A verification with no `times` checks at least once on the server, and the Java model's `getTimes()` reports the same default, so that is no longer a divergence.) Do not extend it or copy it to another client. Remove it only after the server provides the behaviour, in its own unit, keeping the public API by delegating to the server.
 
-The round-trip fidelity tests ([`test-fixtures/README.md`](../../test-fixtures/README.md)) deserialise each shared fixture with a client's model and serialise it again, so they catch a model that drops or changes a field (`known-gaps.json` lists drops not yet fixed). They do not yet exercise builders or API calls, so they do not catch a client adding a field the user did not set; that guard is planned.
+The round-trip fidelity tests ([`test-fixtures/README.md`](../../test-fixtures/README.md)) deserialise each shared fixture with a client's model and serialise it again, so they catch a model that drops or changes a field (`known-gaps.json` lists drops not yet fixed). They do not yet exercise builders or API calls, so they do not catch a client adding a field the user did not set; that test guard is planned. Until then, code review catches it: the review constitution's CON-09 flags a client default, check or verdict the server owns.
 
 ## MockServerClient
 

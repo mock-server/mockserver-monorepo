@@ -74,6 +74,7 @@ Focus effort on these high-impact areas:
 - Netty ByteBuf lifecycle not explicit (INC-13)
 - Consumer docs not updated for config changes (INC-11, OPS-09)
 - Client library not mirroring server API changes (CON-08)
+- A client filling in an unset field, checking a value the server checks, or deciding an outcome (CON-09)
 
 **Infeasibility (Lens 4):**
 - javax/jakarta compatibility (FEA-06 — reject Spring 6, Jetty 10+/12+, jakarta.* until the javax→jakarta migration is scheduled)
@@ -101,6 +102,7 @@ constitution's MockServer-Specific Review Triggers table:
 | `pom.xml` dependency version change | javax compat (reject Spring 6+, Jetty 10+/12+, jakarta.* until javax→jakarta migration is scheduled) |
 | Control plane endpoint (`/mockserver/*`) | JWT auth enforcement, audit logging, input validation |
 | Template evaluation (Velocity, JavaScript) | Input sanitization, sandbox, injection prevention |
+| Client change (`mockserver-client-*`, `mockserver-vscode`, `mockserver-jetbrains`, `mockserver-ui`, or a `mockserver-core` model default the Java client sends) | CON-09 thin clients: no client-side defaults, server-owned checks or verdicts. Allowed: transport and the other AGENTS.md exemptions, and the rest of the client column in `docs/code/client-and-integrations.md#thin-clients` (null guards, mapping a non-2xx to an error with the server's message, builders that set several fields at once, where each field is the documented effect of the call the user made (a default for a field the user left unset is never a builder's effect), dashboard sorting, filtering, charts and generated code). Logic already being migrated (listed there) is not a finding; extending or copying it is |
 
 ## Step 5b: Malicious-Code Check (never N/A)
 

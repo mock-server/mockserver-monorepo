@@ -39,6 +39,7 @@ Use `.opencode/rules/review-constitution.md` as the foundation. For quick review
 - Netty ByteBuf lifecycle explicit (INC-13)
 - Consumer docs updated for config changes (INC-11, OPS-09)
 - Client library mirroring server changes (CON-08)
+- Thin clients: no client-side defaults, server-owned checks or verdicts (CON-09)
 
 ### Infeasibility (Lens 4)
 - javax/jakarta compatibility maintained (FEA-06 - reject deps that force the jakarta namespace until the javax→jakarta migration is scheduled)

@@ -194,6 +194,7 @@ for docs). The profile extends the baseline; it never lets you skip a lens. Pay 
 - javax/jakarta compatibility violations (FEA-06)
 - Module boundary violations (COR-08)
 - Missing consumer documentation updates (OPS-09)
+- A client default, check or verdict the server owns (CON-09, thin clients)
 - Malicious code anywhere in the diff, including tests, scripts, build and CI files
   and lockfiles: apply the constitution's Malicious-Code Check (MAL-01 to MAL-08)
   and report `Malicious-code check: CLEAN` or `SUSPECT`
