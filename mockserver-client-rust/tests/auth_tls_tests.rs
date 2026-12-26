@@ -10,6 +10,8 @@
 //!    `build()` time. A full TLS handshake is impractical in a unit test and is
 //!    covered centrally by the Docker harness.
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
@@ -22,7 +24,9 @@ use mockserver_client::*;
 
 /// What the stub captured about the single request it served.
 struct Captured {
+    url: String,
     headers: Vec<(String, String)>,
+    body: String,
 }
 
 impl Captured {
@@ -33,6 +37,25 @@ impl Captured {
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
+
+    /// The decoded `user:password` of an `Authorization: Basic` header.
+    fn basic_credentials(&self) -> Option<String> {
+        let encoded = self.header("authorization")?.strip_prefix("Basic ")?;
+        let decoded = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).ok()?;
+        String::from_utf8(decoded).ok()
+    }
+
+    /// Everything the request carried on the wire: URL, headers and body.
+    fn wire_text(&self) -> String {
+        let headers: Vec<String> = self.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+        format!("{}\n{}\n{}", self.url, headers.join("\n"), self.body)
+    }
+}
+
+/// A password made fresh for each run: these tests only need the client to send
+/// back whatever it was given, so no credential literal sits in the source.
+fn test_password() -> String {
+    RandomState::new().build_hasher().finish().to_string()
 }
 
 /// Start a one-shot stub server that replies `200`/`resp_body` to the first
@@ -49,6 +72,7 @@ fn header_stub(resp_body: &'static str) -> (u16, mpsc::Receiver<Captured>) {
 
     thread::spawn(move || {
         let mut request = server.recv().expect("stub recv");
+        let url = request.url().to_string();
         let headers = request
             .headers()
             .iter()
@@ -57,7 +81,7 @@ fn header_stub(resp_body: &'static str) -> (u16, mpsc::Receiver<Captured>) {
         // Drain the body so the connection completes cleanly.
         let mut body = String::new();
         request.as_reader().read_to_string(&mut body).ok();
-        tx.send(Captured { headers }).ok();
+        tx.send(Captured { url, headers, body }).ok();
 
         let response = tiny_http::Response::from_string(resp_body)
             .with_status_code(tiny_http::StatusCode(200));
@@ -94,9 +118,10 @@ fn test_bearer_token_attached_to_control_plane_request() {
 #[test]
 fn test_basic_credentials_attached_to_control_plane_request() {
     let (port, rx) = header_stub("{\"ports\":[1080]}");
+    let password = test_password();
 
     let client = ClientBuilder::new("127.0.0.1", port)
-        .control_plane_basic_authentication("admin", "s3cret")
+        .control_plane_basic_authentication("admin", &password)
         .build()
         .expect("build client");
 
@@ -104,8 +129,8 @@ fn test_basic_credentials_attached_to_control_plane_request() {
 
     let captured = rx.recv().expect("captured request");
     assert_eq!(
-        captured.header("authorization"),
-        Some("Basic YWRtaW46czNjcmV0"),
+        captured.basic_credentials(),
+        Some(format!("admin:{password}")),
         "control-plane request must carry the basic credentials"
     );
 }
@@ -114,9 +139,10 @@ fn test_basic_credentials_attached_to_control_plane_request() {
 fn test_empty_bearer_token_falls_back_to_basic_credentials() {
     let (port, rx) = header_stub("{\"ports\":[1080]}");
 
+    let password = test_password();
     let client = ClientBuilder::new("127.0.0.1", port)
         .control_plane_bearer_token("")
-        .control_plane_basic_authentication("admin", "s3cret")
+        .control_plane_basic_authentication("admin", &password)
         .build()
         .expect("build client");
 
@@ -124,8 +150,8 @@ fn test_empty_bearer_token_falls_back_to_basic_credentials() {
 
     let captured = rx.recv().expect("captured request");
     assert_eq!(
-        captured.header("authorization"),
-        Some("Basic YWRtaW46czNjcmV0"),
+        captured.basic_credentials(),
+        Some(format!("admin:{password}")),
         "an empty bearer token must not replace the basic credentials"
     );
 }
@@ -165,15 +191,17 @@ fn test_basic_credentials_stay_out_of_the_error_of_a_failed_request() {
         }
     });
 
+    let password = test_password();
     let client = ClientBuilder::new("127.0.0.1", port)
-        .control_plane_basic_authentication("admin", "pa55-near-miss")
+        .control_plane_basic_authentication("admin", &password)
         .build()
         .expect("build client");
     let error = client.reset().expect_err("a 500 fails");
     let failure = format!("{error:?} {error}");
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, format!("admin:{password}"));
 
-    assert!(!failure.contains("pa55-near-miss"), "{failure}");
-    assert!(!failure.contains("YWRtaW46cGE1NS1uZWFyLW1pc3M="), "{failure}");
+    assert!(!failure.contains(&password), "{failure}");
+    assert!(!failure.contains(&encoded), "{failure}");
 }
 
 #[test]
@@ -363,4 +391,38 @@ fn test_missing_client_cert_fails_build() {
         .client_cert_pem("/no/such/cert.pem", "/no/such/key.pem")
         .build();
     assert!(client.is_err(), "missing client cert files must fail build()");
+}
+
+/// The fixture file under `test-fixtures/tls/`.
+fn tls_fixture(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("test-fixtures")
+        .join("tls")
+        .join(name)
+}
+
+#[test]
+fn test_client_cert_is_never_sent_in_a_plain_http_request() {
+    let (port, rx) = header_stub("[]");
+    let cert = tls_fixture("leaf-cert.pem");
+    let key = tls_fixture("leaf-key.pem");
+
+    let client = ClientBuilder::new("127.0.0.1", port)
+        .client_cert_pem(&cert, &key)
+        .build()
+        .expect("build client");
+    client
+        .upsert(&[Expectation::new(HttpRequest::new().path("/plain")).respond(HttpResponse::new().status_code(200))])
+        .expect("upsert call");
+
+    let wire = rx.recv().expect("captured request").wire_text();
+    assert!(wire.contains("/mockserver/expectation"), "{wire}");
+    assert!(!wire.contains("-----BEGIN"), "{wire}");
+    for fixture in [&cert, &key] {
+        let pem = std::fs::read_to_string(fixture).expect("read fixture");
+        for line in pem.lines().filter(|line| !line.starts_with("-----")) {
+            assert!(!wire.contains(line), "{} went out over plain HTTP: {wire}", fixture.display());
+        }
+    }
 }
