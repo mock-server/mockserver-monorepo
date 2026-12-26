@@ -209,8 +209,9 @@ public class JsonSchemaGenerationBudgetTest {
         String schema = "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"note\":{\"type\":\"string\",\"minLength\":12,\"maxLength\":40}," +
             "\"tags\":{\"type\":\"array\",\"minItems\":3,\"items\":{\"type\":\"string\",\"maxLength\":10}},\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":50}}}";
 
+        // the tags are cut to their maxLength of 10, which the placeholder broke before the budget
         assertThat(synthesizer.synthesizeResponse(schema), is(
-            "{\"id\":\"3fa85f64-5717-4562-b3fc-2c963f66afa6\",\"note\":\"some_string_value\",\"tags\":[\"some_string_value\",\"some_string_value\",\"some_string_value\"],\"count\":1}"
+            "{\"id\":\"3fa85f64-5717-4562-b3fc-2c963f66afa6\",\"note\":\"some_string_value\",\"tags\":[\"some_strin\",\"some_strin\",\"some_strin\"],\"count\":1}"
         ));
     }
 

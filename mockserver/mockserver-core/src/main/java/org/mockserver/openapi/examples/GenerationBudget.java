@@ -80,6 +80,8 @@ public final class GenerationBudget {
     // the pooled generator this run's pattern and time values come from, see GenerationOptions#placeholderPatternGenerator;
     // held here, not on the options, because the options are copied more often and this field fits the budget's padding
     SampleDataGenerator placeholderGenerator;
+    // the character reads this run's pattern checks have left, see BoundedPattern
+    private BoundedPattern.Reads patternReads;
 
     GenerationBudget(long maxNodes, long maxCharacters, GenerationBudget importTotal) {
         this(maxNodes, maxCharacters, Long.MAX_VALUE, importTotal, false, false);
@@ -129,6 +131,20 @@ public final class GenerationBudget {
         return importTotal(ConfigurationProperties.maxOpenAPIImportExampleValues(), ConfigurationProperties.maxOpenAPIImportExampleCharacters(), ConfigurationProperties.maxOpenAPIImportSerializedExampleCharacters());
     }
 
+    /**
+     * The character reads left for this run's pattern checks, which {@link BoundedPattern#find} reduces; a
+     * run that is part of an import also spends the import total's, so one import cannot check for longer
+     * than {@link BoundedPattern#READS_PER_IMPORT} allows, however many operations it has
+     */
+    BoundedPattern.Reads patternReads() {
+        if (patternReads == null) {
+            patternReads = importScope
+                ? new BoundedPattern.Reads(BoundedPattern.READS_PER_IMPORT, null)
+                : new BoundedPattern.Reads(BoundedPattern.READS_PER_RUN, importTotal != null ? importTotal.patternReads() : null);
+        }
+        return patternReads;
+    }
+
     public long getMaxNodes() {
         return maxNodes;
     }
@@ -162,6 +178,16 @@ public final class GenerationBudget {
      */
     public long remainingCharacters() {
         return maxCharacters - characters;
+    }
+
+    /**
+     * Fails, as {@link #countNode()} would once they were generated, when {@code count} more values would pass
+     * this run's own limit; counts nothing, and like {@link #remainingCharacters()} ignores the import total.
+     */
+    public void checkNodesFit(long count) {
+        if (count > maxNodes - nodes) {
+            throw tooManyNodes();
+        }
     }
 
     /**

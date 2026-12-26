@@ -28,6 +28,9 @@ public class SampleDataGenerator {
     private static final int MAX_CACHED_PATTERNS = 512;
     private static final int MAX_CACHED_PATTERN_LENGTH = 1024;
     private static final Map<String, Long> PATTERN_LENGTH_BOUNDS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> PATTERN_GENERATION_WORK = new ConcurrentHashMap<>();
+    /** the most nodes generating one string may visit: a few per character of the largest value a run allows */
+    static final long MAX_GENERATION_WORK = 4 * GenerationBudget.DEFAULT_MAX_CHARACTERS;
 
     private final Faker faker;
     private final Random random;
@@ -112,7 +115,8 @@ public class SampleDataGenerator {
     /**
      * As {@link #regexify(String)}, but first bounds the length of anything the pattern can generate
      * and throws {@link GeneratedExampleTooLargeException}, without generating, when that bound is
-     * above {@code maxCharacters}.
+     * above {@code maxCharacters}; returns {@code null} when generating would visit more than
+     * {@link #MAX_GENERATION_WORK} nodes of the pattern (see {@link RegexGenerationWork}).
      */
     public String regexify(String pattern, long maxCharacters) {
         if (pattern == null || pattern.isEmpty()) {
@@ -126,6 +130,10 @@ public class SampleDataGenerator {
             throw new GeneratedExampleTooLargeException("generated example would be too large, the pattern \"" + StringUtils.abbreviate(pattern, 100) + "\" can generate "
                 + (maxLength == RegexLengthBound.UNBOUNDED ? "an unbounded number of" : "up to " + maxLength)
                 + " characters, which exceeds the remaining limit of " + maxCharacters + " characters");
+        }
+        if (generationWork(pattern) > MAX_GENERATION_WORK) {
+            // RgxGen runs every counted repeat in full, so nested repeats of an empty group loop without generating
+            return null;
         }
         try {
             // also catch StackOverflowError: RgxGen recurses on deeply nested patterns and that is an
@@ -160,6 +168,30 @@ public class SampleDataGenerator {
             PATTERN_LENGTH_BOUNDS.put(pattern, bound);
         }
         return bound;
+    }
+
+    /**
+     * @return the nodes RgxGen can visit to generate one string for {@code pattern}, or {@link Long#MAX_VALUE}
+     * when it cannot parse it; cached like {@link #patternLengthBound}
+     */
+    static long generationWork(String pattern) {
+        Long cached = PATTERN_GENERATION_WORK.get(pattern);
+        if (cached != null) {
+            return cached;
+        }
+        long work;
+        try {
+            work = RegexGenerationWork.of(RgxGen.parse(pattern));
+        } catch (RuntimeException | StackOverflowError unsupportedPattern) {
+            work = Long.MAX_VALUE;
+        }
+        if (pattern.length() <= MAX_CACHED_PATTERN_LENGTH) {
+            if (PATTERN_GENERATION_WORK.size() >= MAX_CACHED_PATTERNS) {
+                PATTERN_GENERATION_WORK.clear();
+            }
+            PATTERN_GENERATION_WORK.put(pattern, work);
+        }
+        return work;
     }
 
     public String uri() {
@@ -234,52 +266,89 @@ public class SampleDataGenerator {
 
     // --- Numeric types ---
 
+    /**
+     * A random int in {@code [minimum, maximum]}, by default {@code [0, 1000]}; with only a
+     * {@code maximum} below 0 the range is the 1000 values up to it, so the value never passes the bound.
+     */
     public int integer(BigDecimal minimum, BigDecimal maximum) {
-        int min = minimum != null ? minimum.intValue() : 0;
-        int max = maximum != null ? maximum.intValue() : 1000;
+        long max = maximum != null ? clamp(maximum, Integer.MIN_VALUE, Integer.MAX_VALUE) : 1000;
+        long min = minimum != null ? clamp(minimum, Integer.MIN_VALUE, Integer.MAX_VALUE) : (max < 0 ? Math.max((long) Integer.MIN_VALUE, max - 1000) : 0);
         if (max <= min) {
-            return min;
+            return (int) min;
         }
-        return min + random.nextInt(max - min + 1);
+        long range = max - min + 1;
+        if (range <= Integer.MAX_VALUE) {
+            return (int) (min + random.nextInt((int) range));
+        }
+        return (int) (min + Math.floorMod(random.nextLong(), range));
     }
 
+    /**
+     * A random long in {@code [minimum, maximum]}, by default {@code [0, 10000]}; with only a
+     * {@code maximum} below 0 the range is the 10000 values up to it.
+     */
     public long longValue(BigDecimal minimum, BigDecimal maximum) {
-        long min = minimum != null ? minimum.longValue() : 0L;
-        long max = maximum != null ? maximum.longValue() : 10000L;
+        long max = maximum != null ? clamp(maximum, Long.MIN_VALUE, Long.MAX_VALUE) : 10000L;
+        long min = minimum != null ? clamp(minimum, Long.MIN_VALUE, Long.MAX_VALUE) : (max < 0 ? (max < Long.MIN_VALUE + 10000L ? Long.MIN_VALUE : max - 10000L) : 0L);
         if (max <= min) {
             return min;
         }
-        return min + ((long) (random.nextDouble() * (max - min + 1)));
+        long value = min + ((long) (random.nextDouble() * (max - min + 1)));
+        // the double product overflows, or rounds past max, for a range near the long range
+        return value < min || value > max ? min : value;
     }
 
     public float floatValue(BigDecimal minimum, BigDecimal maximum) {
-        float min = minimum != null ? minimum.floatValue() : 0.0f;
         float max = maximum != null ? maximum.floatValue() : 100.0f;
+        float min = minimum != null ? minimum.floatValue() : (max < 0 ? max - 100.0f : 0.0f);
         if (max <= min) {
             return min;
         }
         float value = min + random.nextFloat() * (max - min);
-        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).floatValue();
+        return within(BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP), minimum, maximum).floatValue();
     }
 
     public double doubleValue(BigDecimal minimum, BigDecimal maximum) {
-        double min = minimum != null ? minimum.doubleValue() : 0.0;
         double max = maximum != null ? maximum.doubleValue() : 1000.0;
+        double min = minimum != null ? minimum.doubleValue() : (max < 0 ? max - 1000.0 : 0.0);
         if (max <= min) {
             return min;
         }
         double value = min + random.nextDouble() * (max - min);
-        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
+        return within(BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP), minimum, maximum).doubleValue();
     }
 
     public BigDecimal decimal(BigDecimal minimum, BigDecimal maximum) {
-        double min = minimum != null ? minimum.doubleValue() : 0.0;
         double max = maximum != null ? maximum.doubleValue() : 1000.0;
+        double min = minimum != null ? minimum.doubleValue() : (max < 0 ? max - 1000.0 : 0.0);
         if (max <= min) {
-            return BigDecimal.valueOf(min).setScale(2, RoundingMode.HALF_UP);
+            return within(BigDecimal.valueOf(min).setScale(2, RoundingMode.HALF_UP), minimum, maximum);
         }
         double value = min + random.nextDouble() * (max - min);
-        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
+        return within(BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP), minimum, maximum);
+    }
+
+    private static long clamp(BigDecimal value, long lowest, long highest) {
+        if (value.compareTo(BigDecimal.valueOf(highest)) > 0) {
+            return highest;
+        }
+        if (value.compareTo(BigDecimal.valueOf(lowest)) < 0) {
+            return lowest;
+        }
+        return value.longValue();
+    }
+
+    /**
+     * @return {@code value}, or the bound it was rounded past to two decimal places
+     */
+    private static BigDecimal within(BigDecimal value, BigDecimal minimum, BigDecimal maximum) {
+        if (maximum != null && value.compareTo(maximum) > 0) {
+            return maximum;
+        }
+        if (minimum != null && value.compareTo(minimum) < 0) {
+            return minimum;
+        }
+        return value;
     }
 
     // --- Boolean ---

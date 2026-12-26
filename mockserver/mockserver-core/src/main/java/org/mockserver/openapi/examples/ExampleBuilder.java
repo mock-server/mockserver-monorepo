@@ -62,6 +62,11 @@ public class ExampleBuilder {
     public static final String SAMPLE_TIME_PROPERTY_VALUE = "20:20:39+00:00";
     public static final String SAMPLE_DATETIME_PROPERTY_VALUE = SAMPLE_DATE_PROPERTY_VALUE + "T" + SAMPLE_TIME_PROPERTY_VALUE;
     public static final double SAMPLE_DECIMAL_PROPERTY_VALUE = 1.5;
+    public static final String SAMPLE_URI_PROPERTY_VALUE = "https://www.mockserver.com";
+    public static final String SAMPLE_HOSTNAME_PROPERTY_VALUE = "www.mockserver.com";
+    // the documentation ranges of RFC 5737 and RFC 3849
+    public static final String SAMPLE_IPV4_PROPERTY_VALUE = "192.0.2.1";
+    public static final String SAMPLE_IPV6_PROPERTY_VALUE = "2001:db8::1";
 
     /**
      * Carries a JSON Schema {@code const} through the OpenAPI 3.0 parser, which drops {@code const}; a
@@ -266,7 +271,7 @@ public class ExampleBuilder {
                     defaultValue = firstNonNull(emailSchema.getEnum());
                 }
 
-                output = new StringExample(defaultValue == null ? (generator != null ? generator.email() : SAMPLE_EMAIL_PROPERTY_VALUE) : defaultValue);
+                output = new StringExample(defaultValue == null ? constrainedFormatValue(property, generator != null ? generator.email() : SAMPLE_EMAIL_PROPERTY_VALUE, generator, generationOptions) : defaultValue);
             }
         } else if (property instanceof UUIDSchema uuidSchema) {
             if (example != null) {
@@ -278,7 +283,7 @@ public class ExampleBuilder {
                     defaultValue = firstNonNull(uuidSchema.getEnum());
                 }
 
-                output = new StringExample(defaultValue == null ? (generator != null ? generator.uuid() : SAMPLE_UUID_PROPERTY_VALUE) : defaultValue.toString());
+                output = new StringExample(defaultValue == null ? constrainedFormatValue(property, generator != null ? generator.uuid() : SAMPLE_UUID_PROPERTY_VALUE, generator, generationOptions) : defaultValue.toString());
             }
         } else if (property instanceof ByteArraySchema) {
             if (example != null) {
@@ -299,24 +304,27 @@ public class ExampleBuilder {
                 if (defaultValue == null) {
                     // honour a pattern (regex) or time format before any generic generation, even when
                     // the realistic-values flag is off, so constrained fields produce valid example data
-                    output = constrainedStringExample(stringSchema, generator, generationOptions);
+                    output = constrainedStringExample(stringSchema, generator, generationOptions, null);
                     if (output == null) {
+                        String format = stringSchema.getFormat();
+                        String value;
                         if (generator != null) {
-                            String format = stringSchema.getFormat();
                             if ("uri".equals(format) || "url".equals(format)) {
-                                output = new StringExample(generator.uri());
+                                value = generator.uri();
                             } else if ("hostname".equals(format)) {
-                                output = new StringExample(generator.hostname());
+                                value = generator.hostname();
                             } else if ("ipv4".equals(format)) {
-                                output = new StringExample(generator.ipv4());
+                                value = generator.ipv4();
                             } else if ("ipv6".equals(format)) {
-                                output = new StringExample(generator.ipv6());
+                                value = generator.ipv6();
                             } else {
-                                output = new StringExample(generator.stringWithConstraints(stringSchema.getMinLength(), stringSchema.getMaxLength(), budget.remainingCharacters()));
+                                value = generator.stringWithConstraints(stringSchema.getMinLength(), stringSchema.getMaxLength(), budget.remainingCharacters());
                             }
                         } else {
-                            output = new StringExample(SAMPLE_STRING_PROPERTY_VALUE);
+                            String formatSample = ExampleConstraints.formatSample(format);
+                            value = formatSample != null ? formatSample : SAMPLE_STRING_PROPERTY_VALUE;
                         }
+                        output = new StringExample(ExampleConstraints.fitLength(value, format, stringSchema.getMinLength(), stringSchema.getMaxLength(), budget));
                     }
                 } else {
                     output = new StringExample(defaultValue);
@@ -332,7 +340,7 @@ public class ExampleBuilder {
                     defaultValue = firstNonNull(passwordSchema.getEnum());
                 }
 
-                output = new StringExample(defaultValue == null ? (generator != null ? generator.password() : SAMPLE_STRING_PROPERTY_VALUE) : defaultValue);
+                output = new StringExample(defaultValue == null ? ExampleConstraints.fitLength(generator != null ? generator.password() : SAMPLE_STRING_PROPERTY_VALUE, "password", property.getMinLength(), property.getMaxLength(), budget) : defaultValue);
             }
         } else if (property instanceof IntegerSchema integerSchema) {
             if (example != null) {
@@ -371,14 +379,14 @@ public class ExampleBuilder {
                 BigDecimal intMax = effectiveMaximum(property, INTEGER_STEP);
                 if (property.getFormat() != null) {
                     if (property.getFormat().equals("int32")) {
-                        output = new IntegerExample(defaultValue == null ? (generator != null ? generator.integer(intMin, intMax) : intSampleWithin(intMin, intMax, SAMPLE_INT_PROPERTY_VALUE)) : defaultValue.intValue());
+                        output = new IntegerExample(defaultValue == null ? intMultipleOf(property, generator != null ? generator.integer(intMin, intMax) : intSampleWithin(intMin, intMax, SAMPLE_INT_PROPERTY_VALUE), intMin, intMax) : defaultValue.intValue());
                     } else if (property.getFormat().equals("int64")) {
-                        output = new LongExample(defaultValue == null ? (generator != null ? generator.longValue(intMin, intMax) : longSampleWithin(intMin, intMax, SAMPLE_LONG_PROPERTY_VALUE)) : defaultValue.longValue());
+                        output = new LongExample(defaultValue == null ? longMultipleOf(property, generator != null ? generator.longValue(intMin, intMax) : longSampleWithin(intMin, intMax, SAMPLE_LONG_PROPERTY_VALUE), intMin, intMax) : defaultValue.longValue());
                     }
                 } else {
                     // no format: honour an explicit default/enum value before falling back to the
                     // generator/sample (mirrors the int32/int64 branches and generateExampleForType)
-                    output = new IntegerExample(defaultValue == null ? (generator != null ? generator.integer(intMin, intMax) : intSampleWithin(intMin, intMax, SAMPLE_BASE_INTEGER_PROPERTY_VALUE)) : defaultValue.intValue());
+                    output = new IntegerExample(defaultValue == null ? intMultipleOf(property, generator != null ? generator.integer(intMin, intMax) : intSampleWithin(intMin, intMax, SAMPLE_BASE_INTEGER_PROPERTY_VALUE), intMin, intMax) : defaultValue.intValue());
                 }
             }
         } else if (property instanceof NumberSchema numberSchema) {
@@ -410,15 +418,15 @@ public class ExampleBuilder {
                 BigDecimal numMax = effectiveMaximum(property, DECIMAL_STEP);
                 if (property.getFormat() != null) {
                     if (property.getFormat().equals("double")) {
-                        output = new DoubleExample(defaultValue == null ? (generator != null ? generator.doubleValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_DOUBLE_PROPERTY_VALUE)).doubleValue()) : defaultValue.doubleValue());
+                        output = new DoubleExample(defaultValue == null ? doubleMultipleOf(property, generator != null ? generator.doubleValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_DOUBLE_PROPERTY_VALUE)).doubleValue(), numMin, numMax) : defaultValue.doubleValue());
                     }
                     if (property.getFormat().equals("float")) {
-                        output = new FloatExample(defaultValue == null ? (generator != null ? generator.floatValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_FLOAT_PROPERTY_VALUE)).floatValue()) : defaultValue.floatValue());
+                        output = new FloatExample(defaultValue == null ? floatMultipleOf(property, generator != null ? generator.floatValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_FLOAT_PROPERTY_VALUE)).floatValue(), numMin, numMax) : defaultValue.floatValue());
                     }
                 } else {
                     // no format: honour an explicit default/enum value before falling back to the
                     // generator/sample (mirrors the float/double branches and generateExampleForType)
-                    output = new DecimalExample(defaultValue == null ? (generator != null ? generator.decimal(numMin, numMax) : decimalSampleWithin(numMin, numMax, new BigDecimal(SAMPLE_DECIMAL_PROPERTY_VALUE))) : defaultValue);
+                    output = new DecimalExample(defaultValue == null ? decimalMultipleOf(property, generator != null ? generator.decimal(numMin, numMax) : decimalSampleWithin(numMin, numMax, new BigDecimal(SAMPLE_DECIMAL_PROPERTY_VALUE)), numMin, numMax) : defaultValue);
                 }
             }
 
@@ -441,7 +449,7 @@ public class ExampleBuilder {
                 if (firstEnum != null) {
                     output = new StringExample(format.format(firstEnum));
                 } else {
-                    output = new StringExample(generator != null ? generator.dateString() : SAMPLE_DATE_PROPERTY_VALUE);
+                    output = new StringExample(constrainedFormatValue(property, generator != null ? generator.dateString() : SAMPLE_DATE_PROPERTY_VALUE, generator, generationOptions));
                 }
             }
         } else if (property instanceof DateTimeSchema dateTimeSchema) {
@@ -453,7 +461,7 @@ public class ExampleBuilder {
                 if (firstEnum != null) {
                     output = new StringExample(dateTimeText(firstEnum));
                 } else {
-                    output = new StringExample(generator != null ? generator.dateTimeString() : SAMPLE_DATETIME_PROPERTY_VALUE);
+                    output = new StringExample(constrainedFormatValue(property, generator != null ? generator.dateTimeString() : SAMPLE_DATETIME_PROPERTY_VALUE, generator, generationOptions));
                 }
             }
         } else if (property instanceof ObjectSchema objectSchema) {
@@ -475,7 +483,7 @@ public class ExampleBuilder {
                 ObjectExample outputExample = new ObjectExample();
                 outputExample.setName(property.getName());
                 if (objectSchema.getProperties() != null) {
-                    for (String propertyname : objectSchema.getProperties().keySet()) {
+                    for (String propertyname : ExampleConstraints.propertyNames(objectSchema, objectSchema.getProperties(), direction)) {
                         Schema<?> inner = objectSchema.getProperties().get(propertyname);
                         if (excludedByDirection(inner, direction)) {
                             continue;
@@ -506,9 +514,9 @@ public class ExampleBuilder {
             } else {
                 Schema<?> inner = arraySchema.getItems();
                 if (inner != null) {
-                    // emit minItems items (clamped, default 1 when unset) so the example satisfies an
-                    // array length constraint instead of always producing a single element.
-                    int itemCount = arrayItemCount(arraySchema);
+                    // emit minItems items (default 1 when unset) so the example satisfies an array length
+                    // constraint instead of always producing a single element
+                    int itemCount = arrayItemCount(arraySchema, budget);
                     ArrayExample an = new ArrayExample();
                     boolean built = itemCount == 0;
                     for (int i = 0; i < itemCount; i++) {
@@ -523,6 +531,9 @@ public class ExampleBuilder {
                         }
                     }
                     if (built) {
+                        if (Boolean.TRUE.equals(arraySchema.getUniqueItems())) {
+                            UniqueItems.makeUnique(an, referencedSchema(inner, definitions), schema -> referencedSchema(schema, definitions), patternReads(generationOptions));
+                        }
                         an.setName(property.getName());
                         output = an;
                     }
@@ -650,7 +661,7 @@ public class ExampleBuilder {
 
                 if (property.getProperties() != null) {
                     Map<String, Schema> properties = property.getProperties();
-                    for (String propertyKey : properties.keySet()) {
+                    for (String propertyKey : ExampleConstraints.propertyNames(property, properties, direction)) {
                         Schema inner = properties.get(propertyKey);
                         if (excludedByDirection(inner, direction)) {
                             continue;
@@ -671,11 +682,18 @@ public class ExampleBuilder {
                 // free-form / additionalProperties object is satisfied; clamp to a small cap.
                 int additionalCount = 3;
                 Integer minProperties = property.getMinProperties();
+                int alreadyPresent = output instanceof ObjectExample existing ? existing.keySet().size() : 0;
                 if (minProperties != null) {
-                    int alreadyPresent = output instanceof ObjectExample existing ? existing.keySet().size() : 0;
                     int needed = minProperties - alreadyPresent;
                     if (needed > additionalCount) {
                         additionalCount = Math.min(needed, PROPERTY_CAP);
+                    }
+                }
+                Integer maxProperties = property.getMaxProperties();
+                if (maxProperties != null && alreadyPresent + additionalCount > maxProperties) {
+                    additionalCount = Math.max(maxProperties - alreadyPresent, 0);
+                    if (output == null) {
+                        output = new ObjectExample();
                     }
                 }
                 for (int i = 1; i <= additionalCount; i++) {
@@ -1016,24 +1034,23 @@ public class ExampleBuilder {
 
     /**
      * Number of array items to emit for the given items schema, honouring {@code minItems} /
-     * {@code maxItems}. Defaults to 1 when unconstrained (historic behaviour); clamps {@code minItems}
-     * to a small cap so a large {@code minItems} does not produce an unwieldy example, and never
-     * emits more than {@code maxItems} (treating {@code maxItems < 1} as 0).
+     * {@code maxItems}. Defaults to 1 when unconstrained (historic behaviour) and never emits more than
+     * {@code maxItems} (treating {@code maxItems < 1} as 0). Each item is at least one value of the
+     * budget, so a {@code minItems} above the values left throws before any item is generated.
      */
-    static int arrayItemCount(Schema<?> arraySchema) {
+    static int arrayItemCount(Schema<?> arraySchema, GenerationBudget budget) {
         int count = 1;
         Integer minItems = arraySchema.getMinItems();
         if (minItems != null && minItems > 1) {
-            count = Math.min(minItems, ARRAY_ITEM_CAP);
+            count = minItems;
         }
         Integer maxItems = arraySchema.getMaxItems();
         if (maxItems != null && maxItems < count) {
             count = Math.max(maxItems, 0);
         }
+        budget.checkNodesFit(count);
         return count;
     }
-
-    private static final int ARRAY_ITEM_CAP = 5;
 
     // free-form minProperties cap — larger than the array cap because object property counts
     // requested via minProperties tend to be modest but more than a handful.
@@ -1124,6 +1141,26 @@ public class ExampleBuilder {
         return value;
     }
 
+    private static int intMultipleOf(Schema<?> property, int value, BigDecimal minimum, BigDecimal maximum) {
+        return property.getMultipleOf() == null ? value : clampToInt(ExampleConstraints.multipleOfWithin(BigDecimal.valueOf(value), property.getMultipleOf(), minimum, maximum, true));
+    }
+
+    private static long longMultipleOf(Schema<?> property, long value, BigDecimal minimum, BigDecimal maximum) {
+        return property.getMultipleOf() == null ? value : clampToLong(ExampleConstraints.multipleOfWithin(BigDecimal.valueOf(value), property.getMultipleOf(), minimum, maximum, true));
+    }
+
+    private static double doubleMultipleOf(Schema<?> property, double value, BigDecimal minimum, BigDecimal maximum) {
+        return property.getMultipleOf() == null ? value : ExampleConstraints.multipleOfWithin(BigDecimal.valueOf(value), property.getMultipleOf(), minimum, maximum, false).doubleValue();
+    }
+
+    private static float floatMultipleOf(Schema<?> property, float value, BigDecimal minimum, BigDecimal maximum) {
+        return property.getMultipleOf() == null ? value : ExampleConstraints.multipleOfWithin(new BigDecimal(Float.toString(value)), property.getMultipleOf(), minimum, maximum, false).floatValue();
+    }
+
+    private static BigDecimal decimalMultipleOf(Schema<?> property, BigDecimal value, BigDecimal minimum, BigDecimal maximum) {
+        return property.getMultipleOf() == null ? value : ExampleConstraints.multipleOfWithin(value, property.getMultipleOf(), minimum, maximum, false);
+    }
+
     /**
      * Generates a {@link StringExample} that satisfies a {@code pattern} (regex) or {@code time}
      * format constraint, or {@code null} when neither applies or the constraint cannot be honoured
@@ -1131,9 +1168,11 @@ public class ExampleBuilder {
      * run's own seeded generator is used, so pattern/time fields still produce valid, repeatable example data.
      * <p>
      * A {@code pattern} takes priority over a recognised string {@code format} (uri/hostname/ipv4/ipv6):
-     * a pattern is the more specific constraint and a format-shaped value may not satisfy it.
+     * a pattern is the more specific constraint and a format-shaped value may not satisfy it. When the value
+     * made from the pattern is not a valid format, {@code formatValue} (else the format's placeholder) is used
+     * where it matches the pattern, see {@link ExampleConstraints#reconcilePatternAndFormat}.
      */
-    private static StringExample constrainedStringExample(Schema<?> property, SampleDataGenerator generator, GenerationOptions generationOptions) {
+    private static StringExample constrainedStringExample(Schema<?> property, SampleDataGenerator generator, GenerationOptions generationOptions, String formatValue) {
         String pattern = property.getPattern();
         boolean time = "time".equals(property.getFormat());
         if (!isNotBlank(pattern) && !time) {
@@ -1143,13 +1182,45 @@ public class ExampleBuilder {
         if (isNotBlank(pattern)) {
             String generated = effectiveGenerator.regexify(pattern, generationOptions.getBudget().remainingCharacters());
             if (generated != null) {
-                return new StringExample(generated);
+                String format = property.getFormat();
+                String reconciled = ExampleConstraints.reconcilePatternAndFormat(pattern, format, generated, formatValue != null ? formatValue : ExampleConstraints.formatSample(format), generationOptions.getBudget().patternReads());
+                return new StringExample(fitKeepingPattern(reconciled, property, generationOptions.getBudget()));
             }
         }
         if (time) {
             return new StringExample(effectiveGenerator.timeString());
         }
         return null;
+    }
+
+    /**
+     * @return {@code value}, the value a typed format schema (email, uuid, date, date-time) generated, unless
+     * the schema also has a {@code pattern} it does not match, when the pattern is honoured as in
+     * {@link #constrainedStringExample}; then fitted to {@code minLength} and {@code maxLength}
+     */
+    private static String constrainedFormatValue(Schema<?> property, String value, SampleDataGenerator generator, GenerationOptions generationOptions) {
+        String constrained = value;
+        if (isNotBlank(property.getPattern()) && Boolean.FALSE.equals(ExampleConstraints.matchesPattern(property.getPattern(), value, generationOptions.getBudget().patternReads()))) {
+            StringExample fromPattern = constrainedStringExample(property, generator, generationOptions, value);
+            if (fromPattern != null) {
+                constrained = fromPattern.getValue();
+            }
+        }
+        return fitKeepingPattern(constrained, property, generationOptions.getBudget());
+    }
+
+    private static BoundedPattern.Reads patternReads(GenerationOptions generationOptions) {
+        return generationOptions != null && generationOptions.getBudget() != null ? generationOptions.getBudget().patternReads() : BoundedPattern.Reads.forRun();
+    }
+
+    /**
+     * @return {@code value} fitted to the schema's {@code minLength} and {@code maxLength}, unless the fitted
+     * value no longer matches its {@code pattern}, the more explicit constraint, or that cannot be checked
+     * within the run's pattern budget, when {@code value} is kept
+     */
+    private static String fitKeepingPattern(String value, Schema<?> property, GenerationBudget budget) {
+        String fitted = ExampleConstraints.fitLength(value, property.getFormat(), property.getMinLength(), property.getMaxLength(), budget);
+        return fitted.equals(value) || !isNotBlank(property.getPattern()) || Boolean.TRUE.equals(ExampleConstraints.matchesPattern(property.getPattern(), fitted, budget.patternReads())) ? fitted : value;
     }
 
     /**
@@ -1379,7 +1450,7 @@ public class ExampleBuilder {
         return dateTime.toLocalDate() + "T" + (time.length() == 5 ? time + ":00" : time) + dateTime.getOffset().getId();
     }
 
-    private static JsonNode exampleNode(Example example) {
+    static JsonNode exampleNode(Example example) {
         JsonNodeFactory nodes = JsonNodeFactory.instance;
         if (example instanceof ObjectExample objectExample) {
             ObjectNode node = nodes.objectNode();
@@ -1456,7 +1527,7 @@ public class ExampleBuilder {
      * @param budget charged for the JSON of an object or array member when not {@code null}
      * @return an example with the member's own JSON type, or {@code null} for a JSON {@code null}
      */
-    private static Example enumMemberExample(JsonNode node, GenerationBudget budget) {
+    static Example enumMemberExample(JsonNode node, GenerationBudget budget) {
         if (node == null) {
             return null;
         }
@@ -1519,29 +1590,39 @@ public class ExampleBuilder {
                 }
                 // pattern (and the time format) take priority over a recognised format — but after an
                 // explicit default/enum — matching the typed StringSchema branch's priority order
-                StringExample patternOrTime = constrainedStringExample(property, generator, generationOptions);
+                StringExample patternOrTime = constrainedStringExample(property, generator, generationOptions, null);
                 if (patternOrTime != null) {
                     yield patternOrTime;
                 }
                 String format = property.getFormat();
+                String value;
                 if ("date".equals(format)) {
-                    yield new StringExample(generator != null ? generator.dateString() : SAMPLE_DATE_PROPERTY_VALUE);
+                    value = generator != null ? generator.dateString() : SAMPLE_DATE_PROPERTY_VALUE;
                 } else if ("date-time".equals(format)) {
-                    yield new StringExample(generator != null ? generator.dateTimeString() : SAMPLE_DATETIME_PROPERTY_VALUE);
+                    value = generator != null ? generator.dateTimeString() : SAMPLE_DATETIME_PROPERTY_VALUE;
                 } else if ("email".equals(format)) {
-                    yield new StringExample(generator != null ? generator.email() : SAMPLE_EMAIL_PROPERTY_VALUE);
+                    value = generator != null ? generator.email() : SAMPLE_EMAIL_PROPERTY_VALUE;
                 } else if ("uuid".equals(format)) {
-                    yield new StringExample(generator != null ? generator.uuid() : SAMPLE_UUID_PROPERTY_VALUE);
+                    value = generator != null ? generator.uuid() : SAMPLE_UUID_PROPERTY_VALUE;
                 } else if ("byte".equals(format)) {
-                    yield new StringExample(generator != null ? generator.byteString() : SAMPLE_BYTE_PROPERTY_VALUE);
-                } else if ("uri".equals(format) || "url".equals(format)) {
-                    yield new StringExample(generator != null ? generator.uri() : SAMPLE_STRING_PROPERTY_VALUE);
+                    value = generator != null ? generator.byteString() : SAMPLE_BYTE_PROPERTY_VALUE;
+                } else if ("uri".equals(format)) {
+                    value = generator != null ? generator.uri() : SAMPLE_URI_PROPERTY_VALUE;
+                } else if ("url".equals(format)) {
+                    value = generator != null ? generator.uri() : SAMPLE_STRING_PROPERTY_VALUE;
+                } else if ("hostname".equals(format)) {
+                    value = generator != null ? generator.hostname() : SAMPLE_HOSTNAME_PROPERTY_VALUE;
+                } else if ("ipv4".equals(format)) {
+                    value = generator != null ? generator.ipv4() : SAMPLE_IPV4_PROPERTY_VALUE;
+                } else if ("ipv6".equals(format)) {
+                    value = generator != null ? generator.ipv6() : SAMPLE_IPV6_PROPERTY_VALUE;
                 } else if ("password".equals(format)) {
-                    yield new StringExample(generator != null ? generator.password() : SAMPLE_STRING_PROPERTY_VALUE);
+                    value = generator != null ? generator.password() : SAMPLE_STRING_PROPERTY_VALUE;
                 } else {
                     // default/enum/pattern/time already handled above
-                    yield new StringExample(generator != null ? generator.stringWithConstraints(property.getMinLength(), property.getMaxLength(), budget.remainingCharacters()) : SAMPLE_STRING_PROPERTY_VALUE);
+                    value = generator != null ? generator.stringWithConstraints(property.getMinLength(), property.getMaxLength(), budget.remainingCharacters()) : SAMPLE_STRING_PROPERTY_VALUE;
                 }
+                yield new StringExample(ExampleConstraints.fitLength(value, format, property.getMinLength(), property.getMaxLength(), budget));
             }
             case "integer" -> {
                 if (example != null) {
@@ -1568,9 +1649,9 @@ public class ExampleBuilder {
                 BigDecimal intMin = effectiveMinimum(property, INTEGER_STEP);
                 BigDecimal intMax = effectiveMaximum(property, INTEGER_STEP);
                 if ("int64".equals(property.getFormat())) {
-                    yield new LongExample(generator != null ? generator.longValue(intMin, intMax) : longSampleWithin(intMin, intMax, SAMPLE_LONG_PROPERTY_VALUE));
+                    yield new LongExample(longMultipleOf(property, generator != null ? generator.longValue(intMin, intMax) : longSampleWithin(intMin, intMax, SAMPLE_LONG_PROPERTY_VALUE), intMin, intMax));
                 }
-                yield new IntegerExample(generator != null ? generator.integer(intMin, intMax) : intSampleWithin(intMin, intMax, SAMPLE_INT_PROPERTY_VALUE));
+                yield new IntegerExample(intMultipleOf(property, generator != null ? generator.integer(intMin, intMax) : intSampleWithin(intMin, intMax, SAMPLE_INT_PROPERTY_VALUE), intMin, intMax));
             }
             case "number" -> {
                 if (example != null) {
@@ -1587,11 +1668,11 @@ public class ExampleBuilder {
                 BigDecimal numMin = effectiveMinimum(property, DECIMAL_STEP);
                 BigDecimal numMax = effectiveMaximum(property, DECIMAL_STEP);
                 if ("float".equals(property.getFormat())) {
-                    yield new FloatExample(generator != null ? generator.floatValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_FLOAT_PROPERTY_VALUE)).floatValue());
+                    yield new FloatExample(floatMultipleOf(property, generator != null ? generator.floatValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_FLOAT_PROPERTY_VALUE)).floatValue(), numMin, numMax));
                 } else if ("double".equals(property.getFormat())) {
-                    yield new DoubleExample(generator != null ? generator.doubleValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_DOUBLE_PROPERTY_VALUE)).doubleValue());
+                    yield new DoubleExample(doubleMultipleOf(property, generator != null ? generator.doubleValue(numMin, numMax) : decimalSampleWithin(numMin, numMax, BigDecimal.valueOf(SAMPLE_DOUBLE_PROPERTY_VALUE)).doubleValue(), numMin, numMax));
                 }
-                yield new DecimalExample(generator != null ? generator.decimal(numMin, numMax) : decimalSampleWithin(numMin, numMax, new BigDecimal(SAMPLE_DECIMAL_PROPERTY_VALUE)));
+                yield new DecimalExample(decimalMultipleOf(property, generator != null ? generator.decimal(numMin, numMax) : decimalSampleWithin(numMin, numMax, new BigDecimal(SAMPLE_DECIMAL_PROPERTY_VALUE)), numMin, numMax));
             }
             case "boolean" -> {
                 if (example != null) {
@@ -1620,13 +1701,14 @@ public class ExampleBuilder {
                 ObjectExample objectEx = new ObjectExample();
                 objectEx.setName(property.getName());
                 if (property.getProperties() != null) {
-                    for (Map.Entry<String, Schema> entry : ((Map<String, Schema>) property.getProperties()).entrySet()) {
-                        if (excludedByDirection(entry.getValue(), direction)) {
+                    Map<String, Schema> properties = (Map<String, Schema>) property.getProperties();
+                    for (String propertyKey : ExampleConstraints.propertyNames(property, properties, direction)) {
+                        if (excludedByDirection(properties.get(propertyKey), direction)) {
                             continue;
                         }
-                        budget.countCharacters(entry.getKey().length());
-                        Example innerExample = fromProperty(entry.getKey(), entry.getValue(), definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
-                        objectEx.put(entry.getKey(), innerExample);
+                        budget.countCharacters(propertyKey.length());
+                        Example innerExample = fromProperty(propertyKey, properties.get(propertyKey), definitions, processedModels, modelsStartedProcessing, location, generator, generationOptions, direction);
+                        objectEx.put(propertyKey, innerExample);
                     }
                 }
                 yield objectEx;
@@ -1649,8 +1731,8 @@ public class ExampleBuilder {
                 }
                 Schema<?> items = property.getItems();
                 if (items != null) {
-                    // emit minItems items (clamped, default 1 when unset); see the ArraySchema branch above.
-                    int itemCount = arrayItemCount(property);
+                    // emit minItems items (default 1 when unset); see the ArraySchema branch above.
+                    int itemCount = arrayItemCount(property, budget);
                     ArrayExample arrayEx = new ArrayExample();
                     boolean built = itemCount == 0;
                     for (int i = 0; i < itemCount; i++) {
@@ -1663,6 +1745,9 @@ public class ExampleBuilder {
                         }
                     }
                     if (built) {
+                        if (Boolean.TRUE.equals(property.getUniqueItems())) {
+                            UniqueItems.makeUnique(arrayEx, referencedSchema(items, definitions), schema -> referencedSchema(schema, definitions), patternReads(generationOptions));
+                        }
                         arrayEx.setName(property.getName());
                         yield arrayEx;
                     }

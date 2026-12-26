@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.TimeZone;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.Assert.assertThrows;
 import static org.hamcrest.Matchers.*;
 import static org.mockserver.openapi.examples.ExampleBuilder.*;
 
@@ -92,8 +93,39 @@ public class ExampleBuilderTest {
     public void shouldGenerateUri() {
         StringSchema schema = new StringSchema();
         schema.setFormat("uri");
-        // flag off: uri format falls through to the plain sample string
-        assertThat(((StringExample) build(schema)).getValue(), is(SAMPLE_STRING_PROPERTY_VALUE));
+        // flag off: a fixed sample that is a valid uri, not the plain sample string
+        assertThat(((StringExample) build(schema)).getValue(), is(SAMPLE_URI_PROPERTY_VALUE));
+    }
+
+    @Test
+    public void shouldGenerateNetworkFormatsThatAreValidWithTheFlagOff() {
+        StringSchema hostname = new StringSchema();
+        hostname.setFormat("hostname");
+        StringSchema ipv4 = new StringSchema();
+        ipv4.setFormat("ipv4");
+        StringSchema ipv6 = new StringSchema();
+        ipv6.setFormat("ipv6");
+        StringSchema url = new StringSchema();
+        url.setFormat("url");
+        assertThat(((StringExample) build(hostname)).getValue(), is(SAMPLE_HOSTNAME_PROPERTY_VALUE));
+        assertThat(((StringExample) build(ipv4)).getValue(), is(SAMPLE_IPV4_PROPERTY_VALUE));
+        assertThat(((StringExample) build(ipv6)).getValue(), is(SAMPLE_IPV6_PROPERTY_VALUE));
+        // url is not a JSON Schema format, so it keeps the plain sample
+        assertThat(((StringExample) build(url)).getValue(), is(SAMPLE_STRING_PROPERTY_VALUE));
+    }
+
+    @Test
+    public void shouldFitTheSampleStringToItsLengthBounds() {
+        StringSchema tooShort = new StringSchema();
+        tooShort.setMinLength(20);
+        StringSchema tooLong = new StringSchema();
+        tooLong.setMaxLength(3);
+        StringSchema within = new StringSchema();
+        within.setMinLength(1);
+        within.setMaxLength(100);
+        assertThat(((StringExample) build(tooShort)).getValue(), is("some_string_valueaaa"));
+        assertThat(((StringExample) build(tooLong)).getValue(), is("som"));
+        assertThat(((StringExample) build(within)).getValue(), is(SAMPLE_STRING_PROPERTY_VALUE));
     }
 
     @Test
@@ -396,13 +428,22 @@ public class ExampleBuilderTest {
     }
 
     @Test
-    public void shouldClampLargeMinItemsToCap() {
+    public void shouldHonourALargeMinItems() {
         ArraySchema schema = new ArraySchema();
         schema.setItems(new StringSchema());
         schema.setMinItems(1000);
         Example result = build(schema);
-        // clamped to the small cap so the example does not explode in size
-        assertThat(((ArrayExample) result).getItems(), hasSize(5));
+        assertThat(((ArrayExample) result).getItems(), hasSize(1000));
+    }
+
+    @Test
+    public void shouldFailWithoutGeneratingAMinItemsAboveTheValuesLeft() {
+        ArraySchema schema = new ArraySchema();
+        schema.setItems(new StringSchema());
+        schema.setMinItems(100);
+        GeneratedExampleTooLargeException tooLarge = assertThrows(GeneratedExampleTooLargeException.class,
+            () -> fromSchema(schema, NO_DEFINITIONS, new GenerationOptions(null, null, null, 50, 1_000_000)));
+        assertThat(tooLarge.getMessage(), containsString("exceeds the limit of 50 values"));
     }
 
     @Test

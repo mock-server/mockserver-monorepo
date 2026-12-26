@@ -96,25 +96,9 @@ VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mocks
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_circular_reference_example.json	realistic	response	showPetById
 VALIDATOR_UNRESOLVED_REF	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_circular_reference_example.json	realistic	response	somePath
 VALIDATOR_READ_WRITE_ONLY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	request	objectReadOnly	request body $.id required
-CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	request	parameterHeaderMinLength	header parameter 'X-Token' $ minLength
-CONSTRAINT_ARRAY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	arrayMinItemsAboveFive	response body $ minItems
-CONSTRAINT_ARRAY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	arrayUniqueItems	response body $ uniqueItems
-CONSTRAINT_OBJECT	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	objectMaxProperties	response body $ maxProperties
 VALIDATOR_READ_WRITE_ONLY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	objectReadOnly	response body $.password required
-CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	stringDateTimePattern	response body $ pattern
-CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	stringEmailMaxLength	response body $ maxLength
-CONSTRAINT_FORMAT	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	stringFormats	response body $.hostname format.hostname; response body $.ipv4 format.ipv4; response body $.ipv6 format.ipv6; response body $.uri format.uri
-CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	stringMaxLength	response body $ maxLength
-CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	default	response	stringMinLength	response body $ minLength
 VALIDATOR_READ_WRITE_ONLY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	request	objectReadOnly	request body $.id required
-CONSTRAINT_ARRAY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	arrayMinItemsAboveFive	response body $ minItems
-CONSTRAINT_NUMBER	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	integerMultipleOf	response body $ multipleOf
-CONSTRAINT_NUMBER	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	integerNegativeMaximum	response body $ maximum
-CONSTRAINT_NUMBER	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	numberMultipleOf	response body $ multipleOf
-CONSTRAINT_OBJECT	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	objectMaxProperties	response body $ maxProperties
 VALIDATOR_READ_WRITE_ONLY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	objectReadOnly	response body $.password required
-CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	stringDateTimePattern	response body $ pattern
-CONSTRAINT_STRING	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_example_validity_constraints.yaml	realistic	response	stringEmailMaxLength	response body $ maxLength
 SPEC_EXAMPLE_INVALID	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_petstore_example_with_reusable_examples.yaml	default	response	getTaskUnresolvable	response body $.data[#] type null->object
 SPEC_EXAMPLE_INVALID	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_petstore_example_with_reusable_examples.yaml	realistic	response	getTaskUnresolvable	response body $.data[#] type null->object
 VALIDATOR_NON_JSON_BODY	mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/openapi_recursive_xml.yaml	default	response	getNode
