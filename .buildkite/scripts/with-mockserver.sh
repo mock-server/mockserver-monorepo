@@ -17,6 +17,7 @@
 #   #   $MOCKSERVER_URL     — http://<name>:1080, as seen from a sibling
 #   #                         container attached to $MOCKSERVER_NETWORK
 #   #   $MOCKSERVER_DNS_PORT / $MOCKSERVER_DNS_ADDRESS — 1053 / <name>:1053, UDP DNS mocking
+#   $MOCKSERVER_TLS_URL / $MOCKSERVER_MTLS_URL — TLS servers, see with-tls-mockservers.sh
 #
 # The caller is expected to pass --network "$MOCKSERVER_NETWORK" and
 # -e "MOCKSERVER_URL=$MOCKSERVER_URL" to run-in-docker.sh.
@@ -36,7 +37,7 @@ MOCKSERVER_NAME="mockserver-server-$$"
 source "$_WMS_SCRIPT_DIR/build-local-mockserver-image.sh"
 
 _wms_cleanup() {
-  docker rm -f "$MOCKSERVER_NAME" >/dev/null 2>&1 || true
+  docker rm -f "$MOCKSERVER_NAME" "${MOCKSERVER_NAME}-tls" "${MOCKSERVER_NAME}-mtls" >/dev/null 2>&1 || true
   docker network rm "$MOCKSERVER_NETWORK" >/dev/null 2>&1 || true
 }
 trap _wms_cleanup EXIT
@@ -78,5 +79,8 @@ if [ "$_wms_ready" != "true" ]; then
 fi
 
 echo "--- :white_check_mark: MockServer ready at ${MOCKSERVER_URL}"
+
+# shellcheck source=with-tls-mockservers.sh
+source "$_WMS_SCRIPT_DIR/with-tls-mockservers.sh" "$MOCKSERVER_NETWORK" "$MOCKSERVER_NAME"
 
 export MOCKSERVER_NETWORK MOCKSERVER_NAME MOCKSERVER_URL MOCKSERVER_DNS_PORT MOCKSERVER_DNS_ADDRESS

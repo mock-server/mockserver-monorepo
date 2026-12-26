@@ -17,6 +17,8 @@ source "$SCRIPT_DIR/../with-mockserver.sh"
   -w /build/mockserver-client-go \
   --network "$MOCKSERVER_NETWORK" \
   -e "MOCKSERVER_URL=$MOCKSERVER_URL" \
+  -e "MOCKSERVER_TLS_URL=$MOCKSERVER_TLS_URL" \
+  -e "MOCKSERVER_MTLS_URL=$MOCKSERVER_MTLS_URL" \
   -e "MOCKSERVER_DNS_ADDRESS=$MOCKSERVER_DNS_ADDRESS" \
   -e "MOCKSERVER_REQUIRE_SERVER=true" \
   -- bash -c "go test ./... -v -count=1 -run 'TestIntegration'"

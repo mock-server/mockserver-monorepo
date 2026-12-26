@@ -20,7 +20,7 @@ WIRE_CHANGES_REGEX+="|mockserver/mockserver-core/src/test/resources/grpc/"
 WIRE_CHANGES_REGEX+="|mockserver/mockserver-netty/src/test/resources/org/mockserver/netty/integration/tls/"
 WIRE_CHANGES_REGEX+="|mockserver/mockserver-netty-docker/"
 WIRE_CHANGES_REGEX+="|docker/local/|docker/ensure-ca-bundle\.sh$"
-WIRE_CHANGES_REGEX+="|\.buildkite/scripts/(build-local-mockserver-image|with-mockserver|run-in-docker)\.sh$"
+WIRE_CHANGES_REGEX+="|\.buildkite/scripts/(build-local-mockserver-image|with-mockserver|with-tls-mockservers|run-in-docker)\.sh$"
 WIRE_CHANGES_REGEX+=")"
 unset _CORE _NETTY _CODEC
 

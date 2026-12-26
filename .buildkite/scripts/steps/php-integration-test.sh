@@ -16,6 +16,8 @@ source "$SCRIPT_DIR/../with-mockserver.sh"
   -w /build/mockserver-client-php \
   --network "$MOCKSERVER_NETWORK" \
   -e "MOCKSERVER_URL=$MOCKSERVER_URL" \
+  -e "MOCKSERVER_TLS_URL=$MOCKSERVER_TLS_URL" \
+  -e "MOCKSERVER_MTLS_URL=$MOCKSERVER_MTLS_URL" \
   -e "MOCKSERVER_REQUIRE_SERVER=true" \
   -- bash -ec '
     composer install --no-interaction --prefer-dist

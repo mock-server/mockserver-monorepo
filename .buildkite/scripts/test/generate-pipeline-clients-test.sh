@@ -123,7 +123,7 @@ for p in test-fixtures/expectations/a.json \
     mockserver/mockserver-core/src/test/resources/grpc/greeting.dsc \
     mockserver/mockserver-netty/src/test/resources/org/mockserver/netty/integration/tls/ca.pem \
     mockserver/mockserver-netty-docker/pom.xml docker/local/Dockerfile docker/ensure-ca-bundle.sh \
-    .buildkite/scripts/{build-local-mockserver-image,with-mockserver,run-in-docker}.sh; do
+    .buildkite/scripts/{build-local-mockserver-image,with-mockserver,with-tls-mockservers,run-in-docker}.sh; do
   check "wire: $p" "yes" "$(wire_ok "$p")"
 done
 for p in foo/test-fixtures/x xtest-fixtures/x mockserver/test-fixtures/x \

@@ -24,6 +24,19 @@ module MockServer
   MAX_RECONNECT_ATTEMPTS = 3
   REGISTRATION_TIMEOUT   = 10
 
+  # websocket-client-simple builds its own SSLContext, whose verify_hostname is false, so it checks
+  # the certificate chain but not the name. While WebSocketClient connects with verification on,
+  # an SSLContext created on that thread also checks the name, before any header is sent.
+  module VerifyWebSocketHostname
+    THREAD_KEY = :mockserver_verify_websocket_hostname
+
+    def initialize(*args)
+      super
+      self.verify_hostname = true if Thread.current[THREAD_KEY]
+    end
+  end
+  OpenSSL::SSL::SSLContext.prepend(VerifyWebSocketHostname)
+
   def self.extract_correlation_id(request)
     return nil if request.headers.nil?
 
@@ -224,19 +237,25 @@ module MockServer
         end
       end
 
-      @ws = ::WebSocket::Client::Simple.connect(uri, **opts) do |ws|
-        ws.on :message do |msg|
-          ws_client.send(:handle_raw_message, msg.data)
+      previous_verify_hostname = Thread.current[VerifyWebSocketHostname::THREAD_KEY]
+      Thread.current[VerifyWebSocketHostname::THREAD_KEY] = opts[:verify_mode] == OpenSSL::SSL::VERIFY_PEER
+      begin
+        @ws = ::WebSocket::Client::Simple.connect(uri, **opts) do |ws|
+          ws.on :message do |msg|
+            ws_client.send(:handle_raw_message, msg.data)
+          end
+          ws.on :error do |e|
+            ws_client.send(:handle_ws_error, e)
+          end
+          ws.on :close do |_e|
+            ws_client.send(:handle_ws_close)
+          end
+          ws.on :open do
+            ws_client.send(:handle_ws_open)
+          end
         end
-        ws.on :error do |e|
-          ws_client.send(:handle_ws_error, e)
-        end
-        ws.on :close do |_e|
-          ws_client.send(:handle_ws_close)
-        end
-        ws.on :open do
-          ws_client.send(:handle_ws_open)
-        end
+      ensure
+        Thread.current[VerifyWebSocketHostname::THREAD_KEY] = previous_verify_hostname
       end
 
       result = nil

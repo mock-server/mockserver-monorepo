@@ -24,4 +24,9 @@
     <ProjectReference Include="..\..\src\MockServer.Client\MockServer.Client.csproj" />
   </ItemGroup>
 
+  <!-- The TLS fixtures TlsIntegrationTests loads from AppContext.BaseDirectory/tls. -->
+  <ItemGroup>
+    <Content Include="..\..\..\test-fixtures\tls\*.pem" Link="tls\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

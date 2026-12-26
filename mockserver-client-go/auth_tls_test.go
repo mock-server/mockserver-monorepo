@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/pem"
 	"log"
@@ -247,6 +248,100 @@ func TestCAAndClientCert_ComposeOnOneTLSConfig(t *testing.T) {
 	cfg := client.httpClient.Transport.(*http.Transport).TLSClientConfig
 	if cfg == nil || cfg.RootCAs == nil || len(cfg.Certificates) != 1 {
 		t.Fatalf("expected one TLS config carrying both RootCAs and a client cert; got %+v", cfg)
+	}
+}
+
+// A CA whose subject is a UTF8String and a client certificate whose issuer is the same name as a
+// PrintableString: equal under RFC 5280, but not byte for byte, which is all crypto/tls compares.
+func TestWithClientCertPEM_PresentedWhenAcceptableCANamesDifferInEncoding(t *testing.T) {
+	name := func(value any) []byte {
+		der, err := asn1.Marshal(pkix.RDNSequence{{{Type: asn1.ObjectIdentifier{2, 5, 4, 10}, Value: value}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	caSubject := name(asn1.RawValue{Tag: asn1.TagUTF8String, Bytes: []byte("MockServer Test CA")})
+	leafIssuer := name("MockServer Test CA")
+	if bytes.Equal(caSubject, leafIssuer) {
+		t.Fatal("the two encodings of the CA name must differ for this test to reproduce the bug")
+	}
+
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		RawSubject:            caSubject,
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "mtls-client"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	issuer := &x509.Certificate{RawSubject: leafIssuer, PublicKey: &caKey.PublicKey, SubjectKeyId: caCert.SubjectKeyId}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, issuer, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKeyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "client.crt")
+	keyPath := filepath.Join(dir, "client.key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: leafKeyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	clientCAs := x509.NewCertPool()
+	clientCAs.AddCert(caCert)
+	// crypto/x509 also builds chains byte for byte, so the server asks for the CA but accepts any
+	// certificate, and the handler checks which one arrived.
+	var presented string
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.TLS.PeerCertificates) > 0 {
+			presented = r.TLS.PeerCertificates[0].Subject.CommonName
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	ts.TLS = &tls.Config{ClientCAs: clientCAs, ClientAuth: tls.RequireAnyClientCert}
+	ts.StartTLS()
+	defer ts.Close()
+
+	serverCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	client := NewFromURL(ts.URL, WithCACertPEM(serverCA), WithClientCertPEM(certPath, keyPath))
+	if err := client.Reset(); err != nil {
+		t.Fatalf("want the client certificate presented and accepted, got %v", err)
+	}
+	if presented != "mtls-client" {
+		t.Fatalf("want the client certificate presented, got %q", presented)
 	}
 }
 

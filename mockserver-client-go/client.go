@@ -169,6 +169,23 @@ func WithClientCertPEM(certPath, keyPath string) Option {
 		}
 		cfg := client.ensureTLSConfig()
 		cfg.Certificates = append(cfg.Certificates, cert)
+		cfg.GetClientCertificate = presentConfiguredClientCertificate(cfg.Certificates)
+	}
+}
+
+// presentConfiguredClientCertificate always presents a configured client certificate. With only
+// tls.Config.Certificates, crypto/tls sends no certificate when the server's acceptable-CA names
+// differ byte for byte from the certificate's issuer, for example PrintableString against
+// UTF8String for the same name, which RFC 5280 treats as equal; the handshake then fails with
+// "certificate required". It prefers the first certificate the server says it accepts.
+func presentConfiguredClientCertificate(certs []tls.Certificate) func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	return func(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		for i := range certs {
+			if info.SupportsCertificate(&certs[i]) == nil {
+				return &certs[i], nil
+			}
+		}
+		return &certs[0], nil
 	}
 }
 

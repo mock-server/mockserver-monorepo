@@ -15,7 +15,7 @@ MOCKSERVER_NAME="mockserver-node-client-server-$$"
 source "$SCRIPT_DIR/../build-local-mockserver-image.sh"
 
 cleanup() {
-  docker rm -f "$MOCKSERVER_NAME" 2>/dev/null || true
+  docker rm -f "$MOCKSERVER_NAME" "${MOCKSERVER_NAME}-tls" "${MOCKSERVER_NAME}-mtls" 2>/dev/null || true
   docker network rm "$NETWORK_NAME" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -61,12 +61,18 @@ if [ "$READY" != "true" ]; then
   exit 1
 fi
 
+# shellcheck source=../with-tls-mockservers.sh
+source "$SCRIPT_DIR/../with-tls-mockservers.sh" "$NETWORK_NAME" "$MOCKSERVER_NAME"
+
 "$SCRIPT_DIR/../run-in-docker.sh" \
   -i node:22 \
   -w /build/mockserver-client-node \
   --cache npm \
   -e "MOCKSERVER_HOST=$MOCKSERVER_NAME" \
   -e "MOCKSERVER_PORT=1080" \
+  -e "MOCKSERVER_TLS_URL=$MOCKSERVER_TLS_URL" \
+  -e "MOCKSERVER_MTLS_URL=$MOCKSERVER_MTLS_URL" \
+  -e "MOCKSERVER_REQUIRE_SERVER=true" \
   --network "$NETWORK_NAME" \
   `# Runs npm run test:coverage rather than spelling out the node --test command,` \
   `# so CI, \`npm test\` and \`npm run test:external\` all go through ONE definition.` \

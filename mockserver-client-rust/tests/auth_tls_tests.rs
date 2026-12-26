@@ -111,6 +111,45 @@ fn test_basic_credentials_attached_to_control_plane_request() {
 }
 
 #[test]
+fn test_empty_bearer_token_falls_back_to_basic_credentials() {
+    let (port, rx) = header_stub("{\"ports\":[1080]}");
+
+    let client = ClientBuilder::new("127.0.0.1", port)
+        .control_plane_bearer_token("")
+        .control_plane_basic_authentication("admin", "s3cret")
+        .build()
+        .expect("build client");
+
+    client.status().expect("status call");
+
+    let captured = rx.recv().expect("captured request");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Basic YWRtaW46czNjcmV0"),
+        "an empty bearer token must not replace the basic credentials"
+    );
+}
+
+#[test]
+fn test_empty_bearer_token_alone_sends_no_authorization_header() {
+    let (port, rx) = header_stub("{\"ports\":[1080]}");
+
+    let client = ClientBuilder::new("127.0.0.1", port)
+        .control_plane_bearer_token("")
+        .build()
+        .expect("build client");
+
+    client.status().expect("status call");
+
+    let captured = rx.recv().expect("captured request");
+    assert_eq!(
+        captured.header("authorization"),
+        None,
+        "an empty bearer token must not send an Authorization header"
+    );
+}
+
+#[test]
 fn test_basic_credentials_stay_out_of_the_error_of_a_failed_request() {
     let server = tiny_http::Server::http("127.0.0.1:0").expect("bind stub server");
     let port = match server.server_addr() {

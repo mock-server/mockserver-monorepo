@@ -142,8 +142,8 @@ impl ClientBuilder {
     /// Use this when the server accepts HTTP Basic on the control plane
     /// (`mockserver.controlPlaneBasicAuthenticationRequired=true`). MockServer
     /// refuses Basic credentials without TLS, so also use
-    /// [`secure(true)`](Self::secure). A bearer token, when also configured, is
-    /// sent instead. [`build`](Self::build) fails for an empty username or one
+    /// [`secure(true)`](Self::secure). A non-empty bearer token, when also
+    /// configured, is sent instead. [`build`](Self::build) fails for an empty username or one
     /// containing `:`.
     ///
     /// # Example
@@ -242,16 +242,12 @@ impl ClientBuilder {
             )),
             None => None,
         };
-        // a configured bearer token wins; the WebSocket upgrade, as before, never sends an empty one
-        let http_authorization = match &self.control_plane_bearer_token {
-            Some(token) => Some(format!("Bearer {token}")),
-            None => basic_authorization.clone(),
-        };
+        // a configured non-empty bearer token wins, on HTTP and the WebSocket upgrade alike
         let control_plane_authorization = match &self.control_plane_bearer_token {
             Some(token) if !token.is_empty() => Some(format!("Bearer {token}")),
             _ => basic_authorization.clone(),
         };
-        if let Some(authorization) = &http_authorization {
+        if let Some(authorization) = &control_plane_authorization {
             let mut headers = reqwest::header::HeaderMap::new();
             let mut value = reqwest::header::HeaderValue::from_str(authorization)
                 .map_err(|e| Error::InvalidRequest(format!("invalid control-plane authorization: {e}")))?;

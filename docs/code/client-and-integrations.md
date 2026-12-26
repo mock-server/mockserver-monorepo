@@ -21,6 +21,21 @@ Some client logic breaks this rule today and is being migrated, for example Java
 
 The round-trip fidelity tests ([`test-fixtures/README.md`](../../test-fixtures/README.md)) deserialise each shared fixture with a client's model and serialise it again, so they catch a model that drops or changes a field (`known-gaps.json` lists drops not yet fixed). They do not yet exercise builders or API calls, so they do not catch a client adding a field the user did not set; that test guard is planned. Until then, code review catches it: the review constitution's CON-09 flags a client default, check or verdict the server owns.
 
+TLS is transport, so each client owns it. Every non-Java client has a live test of its HTTP control plane against two real TLS MockServers ([`test-fixtures/tls/README.md`](../../test-fixtures/tls/README.md)): it trusts a configured CA and rejects an unrelated one, presents a client certificate for mutual TLS, and skips verification when asked. The Java client's equivalents are the `ControlPlaneMTLS*IntegrationTest` and `MockServerClientWebSocketTlsIntegrationTest` classes in `mockserver-netty`. Not every client has every option:
+
+| Client | CA | Client certificate | Skip verification |
+|---|---|---|---|
+| Java | MockServer's CA, or `controlPlaneTLSMutualAuthenticationCAChain` | `controlPlanePrivateKeyPath` / `controlPlaneX509CertificatePath` | none |
+| Node | `caCertPemFilePath`, the 5th argument of `mockServerClient` (without it, MockServer's bundled CA, downloaded) | `clientCertPemFilePath` / `clientKeyPemFilePath` | none |
+| Python | `ca_cert_path` | `client_cert_path` / `client_key_path` | `tls_verify=False` |
+| Ruby | `ca_cert_path` | none | `tls_verify: false` |
+| PHP | `caCertPath` | `clientCertPath` / `clientKeyPath` | Guzzle `verify => false` in `guzzleOptions` |
+| Go | `WithCACertPEMPath` | `WithClientCertPEM` | an `http.Client` with `InsecureSkipVerify` via `WithHTTPClient` |
+| Rust | `ca_cert_pem_path` | `client_cert_pem` | `tls_verify(false)` |
+| .NET | `WithCaCertificate` | `WithClientCertificate` | an `HttpClient` that accepts any certificate, passed to the `MockServerClient(baseUrl, httpClient)` constructor |
+
+Go presents its client certificate even when the server's list of accepted CAs spells the issuer's name with a different string type, because `crypto/tls` compares those names byte for byte and would otherwise send none. The Ruby callback WebSocket checks the certificate's host name itself: websocket-client-simple checks only the chain.
+
 ## MockServerClient
 
 `MockServerClient` (`mockserver-client-java`) is the primary Java API for interacting with a running MockServer. All operations are performed via HTTP requests to the MockServer REST API.

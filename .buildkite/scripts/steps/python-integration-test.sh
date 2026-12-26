@@ -11,7 +11,7 @@ MOCKSERVER_NAME="mockserver-python-server-$$"
 source "$SCRIPT_DIR/../build-local-mockserver-image.sh"
 
 cleanup() {
-  docker rm -f "$MOCKSERVER_NAME" 2>/dev/null || true
+  docker rm -f "$MOCKSERVER_NAME" "${MOCKSERVER_NAME}-tls" "${MOCKSERVER_NAME}-mtls" 2>/dev/null || true
   docker network rm "$NETWORK_NAME" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -24,11 +24,17 @@ docker run -d \
   -e "MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION=false" \
   "$MOCKSERVER_IMAGE"
 
+# shellcheck source=../with-tls-mockservers.sh
+source "$SCRIPT_DIR/../with-tls-mockservers.sh" "$NETWORK_NAME" "$MOCKSERVER_NAME"
+
 "$SCRIPT_DIR/../run-in-docker.sh" \
   -i python:3.12 \
   -w /build/mockserver-client-python \
   --cache pip \
   -e "MOCKSERVER_HOST=$MOCKSERVER_NAME" \
   -e "MOCKSERVER_PORT=1080" \
+  -e "MOCKSERVER_TLS_URL=$MOCKSERVER_TLS_URL" \
+  -e "MOCKSERVER_MTLS_URL=$MOCKSERVER_MTLS_URL" \
+  -e "MOCKSERVER_REQUIRE_SERVER=true" \
   --network "$NETWORK_NAME" \
   -- bash -c 'pip install -e ".[dev]" && python -m pytest -m integration -v --junitxml=test-reports/integration.xml'

@@ -18,6 +18,9 @@ test-fixtures/expectations/
   known-gaps.json      language -> [dropped/mutated JSON paths] ledger (the model-completion backlog)
 ```
 
+`test-fixtures/tls/` is separate: the CA and certificates for the client TLS live tests, described in
+[tls/README.md](tls/README.md).
+
 ## Layout / flow
 
 ```mermaid

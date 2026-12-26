@@ -16,5 +16,7 @@ source "$SCRIPT_DIR/../with-mockserver.sh"
   -w /build/mockserver-client-rust \
   --network "$MOCKSERVER_NETWORK" \
   -e "MOCKSERVER_URL=$MOCKSERVER_URL" \
+  -e "MOCKSERVER_TLS_URL=$MOCKSERVER_TLS_URL" \
+  -e "MOCKSERVER_MTLS_URL=$MOCKSERVER_MTLS_URL" \
   -e "MOCKSERVER_DNS_PORT=$MOCKSERVER_DNS_PORT" \
-  -- bash -c "cargo test --locked --test integration_test -- --ignored --test-threads=1"
+  -- bash -c "cargo test --locked --test integration_test --test tls_integration_test -- --ignored --test-threads=1"

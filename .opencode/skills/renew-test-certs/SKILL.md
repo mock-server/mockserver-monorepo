@@ -75,6 +75,15 @@ Each directory contains:
 - `leaf-cert-chain.pem` — leaf + CA concatenated (rebuild whenever either changes)
 - `csr.json` — reference config (cfssl-era; not used by the openssl recipes)
 
+Three directories hold **copies** of the netty `tls/` set for the client TLS tests. Never re-sign
+them on their own: renew the netty originals, then copy them over (Step 4b).
+
+| Copy directory | Copied files |
+|----------------|--------------|
+| `test-fixtures/tls/` | `ca.pem`, `ca-key-pkcs8.pem`, `leaf-cert.pem`, `leaf-key.pem` from `tls/`; `other-ca.pem` from `tls/separateca/ca.pem` |
+| `mockserver-client-node/test/fixtures/mtls/` | `ca.pem`, `leaf-cert.pem`, `leaf-key.pem` from `tls/`; `other-ca.pem` from `tls/separateca/ca.pem` |
+| `mockserver-client-python/tests/fixtures/mtls/` | `ca.pem`, `leaf-cert.pem`, `leaf-key.pem` from `tls/`; `other-ca.pem` from `tls/separateca/ca.pem` |
+
 Subject DNs differ between sets and MUST be preserved:
 - **mtls** CA and leaf subject: `C=UK, L=London, O=MockServer` (no CN).
 - **netty** CA subject: `C=UK, L=London, O=MockServer`; leaf subject:
@@ -98,10 +107,16 @@ for dir in \
   "$REPO_ROOT/mockserver/mockserver-core/src/test/resources/org/mockserver/authentication/mtls/separateca" \
   "$REPO_ROOT/mockserver/mockserver-netty/src/test/resources/org/mockserver/netty/integration/tls" \
   "$REPO_ROOT/mockserver/mockserver-netty/src/test/resources/org/mockserver/netty/integration/tls/ec" \
-  "$REPO_ROOT/mockserver/mockserver-netty/src/test/resources/org/mockserver/netty/integration/tls/separateca"; do
+  "$REPO_ROOT/mockserver/mockserver-netty/src/test/resources/org/mockserver/netty/integration/tls/separateca" \
+  "$REPO_ROOT/test-fixtures/tls" \
+  "$REPO_ROOT/mockserver-client-node/test/fixtures/mtls" \
+  "$REPO_ROOT/mockserver-client-python/tests/fixtures/mtls"; do
   echo "=== $dir ==="
   echo -n "  CA:   "; openssl x509 -in "$dir/ca.pem" -noout -enddate
   echo -n "  Leaf: "; openssl x509 -in "$dir/leaf-cert.pem" -noout -enddate
+  if [ -f "$dir/other-ca.pem" ]; then
+    echo -n "  Other CA: "; openssl x509 -in "$dir/other-ca.pem" -noout -enddate
+  fi
 done
 ```
 
@@ -178,6 +193,28 @@ rm -f ca.srl "$REPO_ROOT/.tmp/leaf.csr"
 
 For the **netty ec** directory the leaf key is EC — the same `openssl req -new -key
 leaf-key.pem ...` command works unchanged (the key type is read from the key file).
+
+## Step 4b: Refresh the client fixture copies
+
+After renewing netty `tls/` or `tls/separateca/`, copy the renewed files over every copy listed
+above, then check they match:
+
+```bash
+TLS="$REPO_ROOT/mockserver/mockserver-netty/src/test/resources/org/mockserver/netty/integration/tls"
+cp "$TLS/ca.pem" "$TLS/ca-key-pkcs8.pem" "$TLS/leaf-cert.pem" "$TLS/leaf-key.pem" "$REPO_ROOT/test-fixtures/tls/"
+cp "$TLS/separateca/ca.pem" "$REPO_ROOT/test-fixtures/tls/other-ca.pem"
+for copy in "$REPO_ROOT/mockserver-client-node/test/fixtures/mtls" "$REPO_ROOT/mockserver-client-python/tests/fixtures/mtls"; do
+  cp "$TLS/ca.pem" "$TLS/leaf-cert.pem" "$TLS/leaf-key.pem" "$copy/"
+  cp "$TLS/separateca/ca.pem" "$copy/other-ca.pem"
+done
+for copy in "$REPO_ROOT/test-fixtures/tls" "$REPO_ROOT/mockserver-client-node/test/fixtures/mtls" "$REPO_ROOT/mockserver-client-python/tests/fixtures/mtls"; do
+  cmp "$TLS/ca.pem" "$copy/ca.pem" && cmp "$TLS/leaf-cert.pem" "$copy/leaf-cert.pem" \
+    && cmp "$TLS/separateca/ca.pem" "$copy/other-ca.pem" && echo "OK $copy"
+done
+```
+
+Then run the client TLS tests (`test-fixtures/tls/README.md` says how to start their servers) and
+the Python and Node WebSocket TLS tests that read `fixtures/mtls/`.
 
 ## Step 5: The intentional expired negative fixture
 
