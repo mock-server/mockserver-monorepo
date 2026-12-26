@@ -216,6 +216,34 @@ public interface KeyAndCertificateFactory {
     List<X509Certificate> certificateChain();
 
     /**
+     * @return true when this factory issues per-host certificates through {@link #hostCertificate(String)}.
+     * Defaults to false, so MockServer adds every host to the one shared certificate instead.
+     */
+    default boolean issuesHostCertificates() {
+        return false;
+    }
+
+    /**
+     * A leaf certificate for {@code hostname} alone, signed by the certificate authority for the same key pair as
+     * the shared leaf, with its chain. Called off the Netty event loop, at most once at a time for each host.
+     *
+     * @param hostname a normalised DNS name
+     * @return the certificate, or {@code null} when this factory does not issue one for {@code hostname}
+     */
+    default HostCertificate hostCertificate(String hostname) {
+        return null;
+    }
+
+    /**
+     * @return true when {@code certificate} has passed its renewal threshold ({@link #RENEWAL_ELAPSED_FRACTION}
+     * of its validity elapsed) and must be issued again. Called on the Netty event loop for every TLS
+     * handshake that uses a per-host certificate: it must be cheap and must not block.
+     */
+    default boolean hostCertificateNeedsRenewal(HostCertificate certificate) {
+        return System.currentTimeMillis() >= certificate.renewAtMillis();
+    }
+
+    /**
      * Stable filename, under {@code directoryToSaveDynamicSSLCertificate}, that the active Certificate
      * Authority X.509 certificate (public certificate only — never the private key) is written to so it
      * can be pinned into client trust stores when MockServer is used as a TLS-intercepting proxy.

@@ -42,6 +42,23 @@ public class HostSubjectAlternativeNamesTest {
     }
 
     @Test
+    public void shouldNotRecordAHostTheConnectionsClientNamedThroughSni() {
+        Configuration configuration = configuration();
+        EmbeddedChannel connection = new EmbeddedChannel(new ChannelInboundHandlerAdapter());
+        connection.attr(SniHandler.SNI_HOSTNAME).set("sni.host.test");
+
+        HostSubjectAlternativeNames.record(configuration, connection, "SNI.host.test:8443");
+        HostSubjectAlternativeNames.record(configuration, connection, "sni.host.test");
+
+        assertThat(configuration.sslSubjectAlternativeNameDomains(), not(hasItem("sni.host.test")));
+
+        // a Host header naming another host is still recorded
+        HostSubjectAlternativeNames.record(configuration, connection, "other.host.test:8443");
+        HostSubjectAlternativeNames.record(configuration, connection, "sni.host.test.other");
+        assertThat(configuration.sslSubjectAlternativeNameDomains(), hasItems("other.host.test", "sni.host.test.other"));
+    }
+
+    @Test
     public void shouldRecordEachDistinctHostAndEachConnection() {
         CountingConfiguration configuration = new CountingConfiguration();
         EmbeddedChannel first = new EmbeddedChannel(new ChannelInboundHandlerAdapter());
@@ -110,6 +127,7 @@ public class HostSubjectAlternativeNamesTest {
         when(socket.parent()).thenReturn(listening);
         io.netty.util.Attribute<HostSubjectAlternativeNames.RecordedHost> socketAttribute = new EmbeddedChannel().attr(HostSubjectAlternativeNames.RECORDED_HOST);
         when(socket.attr(HostSubjectAlternativeNames.RECORDED_HOST)).thenReturn(socketAttribute);
+        when(socket.attr(SniHandler.SNI_HOSTNAME)).thenReturn(new EmbeddedChannel().attr(SniHandler.SNI_HOSTNAME));
 
         HostSubjectAlternativeNames.record(configuration, socket, "h1.host.test");
 

@@ -14,4 +14,8 @@ public final class NettySslContextFactoryTestAccess {
     public static SslContext cachedServerSslContext(NettySslContextFactory nettySslContextFactory) {
         return nettySslContextFactory.cachedServerSslContext();
     }
+
+    public static SslContext cachedServerSslContext(NettySslContextFactory nettySslContextFactory, String hostname) {
+        return nettySslContextFactory.cachedServerSslContext(hostname);
+    }
 }

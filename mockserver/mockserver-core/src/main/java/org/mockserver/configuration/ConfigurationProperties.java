@@ -490,6 +490,7 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_SSL_SUBJECT_ALTERNATIVE_NAME_DOMAINS = "mockserver.sslSubjectAlternativeNameDomains";
     private static final String MOCKSERVER_SSL_SUBJECT_ALTERNATIVE_NAME_IPS = "mockserver.sslSubjectAlternativeNameIps";
     private static final String MOCKSERVER_MAX_SUBJECT_ALTERNATIVE_NAMES = "mockserver.maxSubjectAlternativeNames";
+    private static final String MOCKSERVER_MAX_PER_HOST_CERTIFICATES = "mockserver.maxPerHostCertificates";
     private static final String MOCKSERVER_SSL_CERTIFICATE_LEAF_VALIDITY_IN_DAYS = "mockserver.sslCertificateLeafValidityInDays";
 
     // inbound - fixed CA
@@ -7445,16 +7446,33 @@ public class ConfigurationProperties {
     }
 
     /**
-     * Maximum number of dynamically-added Subject Alternative Name (SAN) entries retained for the
-     * auto-generated TLS certificate. MockServer adds a SAN for every distinct SNI hostname and
-     * {@code Host} header it observes; without a cap a hostile client can force the leaf certificate to
-     * be re-minted with an unbounded SAN list (a memory/CPU DoS). When the cap is reached the oldest
-     * entry is evicted with a WARN. The default is 100.
+     * Maximum number of dynamically-added Subject Alternative Name (SAN) entries retained for the shared
+     * auto-generated TLS certificate. MockServer adds a SAN for each distinct host it learns of that does not
+     * get its own per-host certificate (see {@link #maxPerHostCertificates(int)}), such as a {@code Host}
+     * header or an IP address; without a cap a hostile client can force the leaf certificate to be re-minted
+     * with an unbounded SAN list (a memory/CPU DoS). When the cap is reached the oldest entry is evicted with
+     * a WARN. The default is 100.
      *
      * @param maxSubjectAlternativeNames maximum retained dynamic SAN entries
      */
     public static void maxSubjectAlternativeNames(int maxSubjectAlternativeNames) {
         setProperty(MOCKSERVER_MAX_SUBJECT_ALTERNATIVE_NAMES, "" + maxSubjectAlternativeNames);
+    }
+
+    public static int maxPerHostCertificates() {
+        return readIntegerProperty(MOCKSERVER_MAX_PER_HOST_CERTIFICATES, "MOCKSERVER_MAX_PER_HOST_CERTIFICATES", 1000);
+    }
+
+    /**
+     * Maximum number of per-host server certificates kept. A TLS client that names a host through SNI (or a
+     * CONNECT or SOCKS tunnel to a named host) is served a certificate for that host alone instead of having the
+     * host added to the one shared certificate; the least recently used is dropped at the limit. 0 or less turns
+     * per-host certificates off. The default is 1000.
+     *
+     * @param maxPerHostCertificates maximum per-host server certificates kept, or 0 to turn them off
+     */
+    public static void maxPerHostCertificates(int maxPerHostCertificates) {
+        setProperty(MOCKSERVER_MAX_PER_HOST_CERTIFICATES, "" + maxPerHostCertificates);
     }
 
     public static int sslCertificateLeafValidityInDays() {

@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -81,7 +82,7 @@ public class SniLookupFailureLeakIntegrationTest {
             generating.countDown();
             releaseGeneration.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             throw new IllegalStateException("certificate generation failed");
-        }).when(factory).createServerSslContext();
+        }).when(factory).createServerSslContext(anyString());
         int port = startServer(factory);
 
         try (Socket socket = new Socket()) {
@@ -109,7 +110,7 @@ public class SniLookupFailureLeakIntegrationTest {
         doAnswer(invocation -> {
             generations.incrementAndGet();
             throw new IllegalStateException("certificate generation failed");
-        }).when(factory).createServerSslContext();
+        }).when(factory).createServerSslContext(anyString());
         int port = startServer(factory);
 
         // when the failed lookup closes the connection
@@ -138,7 +139,7 @@ public class SniLookupFailureLeakIntegrationTest {
                 releaseGeneration.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             }
             throw new IllegalStateException("certificate generation failed");
-        }).when(factory).createServerSslContext();
+        }).when(factory).createServerSslContext(anyString());
         int port = startServer(factory);
 
         try (Socket socket = new Socket()) {

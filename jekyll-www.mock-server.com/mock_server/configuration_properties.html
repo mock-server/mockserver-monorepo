@@ -251,6 +251,7 @@ mockserver.enableCORSForAllResponses=false</code></pre>
         <tr><td><a href="#button_configuration_forward_proxy_denied_hosts">Hosts Forwarding Is Denied To</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_tls_allow_insecure_protocols">Allow Insecure TLS Protocols</a></td><td><a href="#tls_configuration">TLS</a></td></tr>
         <tr><td><a href="#button_configuration_max_subject_alternative_names">Maximum Dynamic Subject Alternative Names</a></td><td><a href="#tls_configuration">TLS</a></td></tr>
+        <tr><td><a href="#button_configuration_max_per_host_certificates">Maximum Per-Host Certificates</a></td><td><a href="#tls_configuration">TLS</a></td></tr>
         <tr><td><a href="#button_configuration_forward_proxy_hostname_verification">Outbound Host Name Verification</a></td><td><a href="#tls_configuration">TLS</a></td></tr>
         <tr><td><a href="#button_configuration_treat_semicolon_as_query_parameter_separator">Treat Semicolon As Query Parameter Separator</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_startup_warmup">Startup Warmup</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
@@ -586,8 +587,10 @@ mockserver.sslCertificateDomainName=localhost
 mockserver.sslSubjectAlternativeNameDomains=www.example.com,www.another.com
 # comma separated list of ip addresses for Subject Alternative Name ips (default empty list)
 mockserver.sslSubjectAlternativeNameIps=127.0.0.1
-# maximum number of dynamically-discovered SANs the auto-generated certificate will accumulate (default 100)
+# maximum number of dynamically-discovered SANs the shared auto-generated certificate will accumulate (default 100)
 mockserver.maxSubjectAlternativeNames=100
+# maximum number of per-host certificates kept for hosts clients name through SNI, 0 turns them off (default 1000)
+mockserver.maxPerHostCertificates=1000
 # number of days the auto-generated leaf certificate is valid for (default 397)
 mockserver.sslCertificateLeafValidityInDays=397
 
@@ -616,6 +619,7 @@ mockserver.enableCORSForAllResponses=true</code></pre>
   "sslSubjectAlternativeNameDomains": ["www.example.com", "www.another.com"],
   "sslSubjectAlternativeNameIps": ["127.0.0.1"],
   "maxSubjectAlternativeNames": 100,
+  "maxPerHostCertificates": 1000,
   "sslCertificateLeafValidityInDays": 397,
   "enableCORSForAPI": true,
   "enableCORSForAllResponses": true

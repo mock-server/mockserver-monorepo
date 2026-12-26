@@ -27,14 +27,14 @@ import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.stop.Stop.stopQuietly;
 
 /**
- * Over real TLS handshakes, each new SNI host name gets a certificate that covers it and the configured
- * names, before and after the {@code maxSubjectAlternativeNames} cap, and every one of those certificates
- * is issued for the same key pair.
+ * Over real TLS handshakes, each new SNI host name gets a certificate naming only that host, before and after
+ * the {@code maxPerHostCertificates} limit drops the least recently used one, while a configured name keeps the
+ * shared certificate, and every one of those certificates is issued for the same key pair.
  */
 public class SniLeafKeyPairReuseIntegrationTest {
 
     private static final int GENERAL_NAME_DNS = 2;
-    private static final int MAX_SUBJECT_ALTERNATIVE_NAMES = 5;
+    private static final int MAX_PER_HOST_CERTIFICATES = 5;
     private static final String CONFIGURED_HOST = "configured.key-reuse.example";
 
     private static ClientAndServer mockServer;
@@ -42,7 +42,7 @@ public class SniLeafKeyPairReuseIntegrationTest {
     @BeforeClass
     public static void startServer() {
         mockServer = ClientAndServer.startClientAndServer(configuration()
-            .maxSubjectAlternativeNames(MAX_SUBJECT_ALTERNATIVE_NAMES)
+            .maxPerHostCertificates(MAX_PER_HOST_CERTIFICATES)
             .sslSubjectAlternativeNameDomains("localhost", CONFIGURED_HOST));
     }
 
@@ -52,21 +52,27 @@ public class SniLeafKeyPairReuseIntegrationTest {
     }
 
     @Test
-    public void shouldServeEveryNewSniHostWithTheSameKeyPairPastTheCap() throws Exception {
+    public void shouldServeEveryNewSniHostWithTheSameKeyPairPastTheLimit() throws Exception {
         Set<PublicKey> servedKeys = new HashSet<>();
-        String firstHost = null;
+        String firstHost = "host-0.key-reuse.example";
+        X509Certificate firstServed = servedLeafCertificate(firstHost);
 
-        for (int i = 0; i < 2 * MAX_SUBJECT_ALTERNATIVE_NAMES; i++) {
+        for (int i = 0; i < 2 * MAX_PER_HOST_CERTIFICATES; i++) {
             String host = "host-" + i + ".key-reuse.example";
-            firstHost = firstHost == null ? host : firstHost;
             X509Certificate served = servedLeafCertificate(host);
 
-            assertThat("certificate served to " + host, dnsNames(served), hasItem(host));
-            assertThat("certificate served to " + host, dnsNames(served), hasItem(CONFIGURED_HOST));
+            assertThat("certificate served to " + host, dnsNames(served), is(Collections.singleton(host)));
             servedKeys.add(served.getPublicKey());
         }
+        X509Certificate shared = servedLeafCertificate(CONFIGURED_HOST);
+        assertThat(dnsNames(shared), hasItem(CONFIGURED_HOST));
+        assertThat(dnsNames(shared), not(hasItem(firstHost)));
+        servedKeys.add(shared.getPublicKey());
 
-        assertThat("the oldest discovered host is still evicted at the cap", dnsNames(servedLeafCertificate(CONFIGURED_HOST)), not(hasItem(firstHost)));
+        X509Certificate firstServedAgain = servedLeafCertificate(firstHost);
+        assertThat("the least recently used host was dropped and is issued again", firstServedAgain.getSerialNumber(), is(not(firstServed.getSerialNumber())));
+        assertThat(dnsNames(firstServedAgain), is(Collections.singleton(firstHost)));
+        servedKeys.add(firstServedAgain.getPublicKey());
         assertThat("distinct key pairs across the served certificates", servedKeys.size(), is(1));
     }
 

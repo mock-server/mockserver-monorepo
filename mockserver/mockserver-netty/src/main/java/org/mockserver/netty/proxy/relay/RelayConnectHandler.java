@@ -307,7 +307,8 @@ public abstract class RelayConnectHandler<T> extends SimpleChannelInboundHandler
     private void terminateClientTlsThenConfigure(ChannelPipeline pipelineToMockServer, ChannelPipeline pipelineToProxyClient,
                                                  ChannelHandlerContext mockServerCtx, ChannelHandlerContext proxyClientCtx) {
         removeHandler(pipelineToProxyClient, PortUnificationHandler.class);
-        SslHandler sslHandler = nettySslContextFactory(proxyClientCtx.channel()).createServerSslContext().newHandler(proxyClientCtx.alloc());
+        // the certificate names the tunnel's target, which is the host the client checks it against
+        SslHandler sslHandler = nettySslContextFactory(proxyClientCtx.channel()).createServerSslContext(host).newHandler(proxyClientCtx.alloc());
         // Bound the CONNECT MITM (proxy-client-facing) TLS handshake by the configured connection timeout
         // instead of Netty's fixed 10,000ms default, so a slow or malicious tunnelled client cannot hold an
         // unauthenticated handshake open for the full 10s. A non-positive value keeps Netty's default.

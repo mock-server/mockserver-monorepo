@@ -23,10 +23,8 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import java.nio.channels.ClosedChannelException;
 import java.security.cert.Certificate;
-import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -82,17 +80,10 @@ public class SniHandler extends AbstractSniHandler<SslContext> {
     // AbstractSniHandler's and SslHandler's own default, which neither exposes
     static final long NETTY_DEFAULT_HANDSHAKE_TIMEOUT_MILLIS = 10_000L;
 
-    private final Configuration configuration;
     private final NettySslContextFactory nettySslContextFactory;
-    /**
-     * Coalesces concurrent SNI lookups for the SAME host onto a single in-flight generation (defect C5).
-     * Only used when the cached context is not valid; a valid one is returned on the event loop.
-     */
-    private final ConcurrentHashMap<String, CompletableFuture<SslContext>> inFlightByHost = new ConcurrentHashMap<>();
 
     public SniHandler(Configuration configuration, NettySslContextFactory nettySslContextFactory) {
         super(configuredHandshakeTimeoutMillis(configuration));
-        this.configuration = configuration;
         this.nettySslContextFactory = nettySslContextFactory;
     }
 
@@ -114,24 +105,19 @@ public class SniHandler extends AbstractSniHandler<SslContext> {
             return ctx.executor().newFailedFuture(new ClosedChannelException());
         }
         if (isNotBlank(hostname)) {
-            // add the SAN on the event loop BEFORE the (offloaded) generation runs, so the generated
-            // certificate is guaranteed to contain this host's SAN
-            configuration.addSubjectAlternativeName(hostname);
             ctx.channel().attr(SNI_HOSTNAME).set(hostname);
         }
-        // the steady state: nothing to generate, so skip the hop through the provisioning pool
-        SslContext cached = nettySslContextFactory.cachedServerSslContext();
+        // the steady state: nothing to generate, so skip the hop through the provisioning pool. A host that is
+        // not given its own certificate is added to the shared one here, on the event loop, BEFORE the
+        // (offloaded) generation runs, so the generated certificate is guaranteed to name it
+        SslContext cached = nettySslContextFactory.cachedServerSslContext(hostname);
         if (cached != null) {
             return ctx.executor().newSucceededFuture(cached);
         }
         ctx.channel().attr(SSL_CONTEXT_PENDING).set(Boolean.TRUE);
-        String host = isNotBlank(hostname) ? hostname.toLowerCase(Locale.ROOT) : "";
-        CompletableFuture<SslContext> generation = inFlightByHost.computeIfAbsent(host, key -> {
-            CompletableFuture<SslContext> future =
-                CompletableFuture.supplyAsync(nettySslContextFactory::createServerSslContext, SSL_CONTEXT_EXECUTOR);
-            future.whenComplete((sslContext, throwable) -> inFlightByHost.remove(key, future));
-            return future;
-        });
+        // the factory builds each host's context once, however many connections wait for it
+        CompletableFuture<SslContext> generation =
+            CompletableFuture.supplyAsync(() -> nettySslContextFactory.createServerSslContext(hostname), SSL_CONTEXT_EXECUTOR);
         Promise<SslContext> promise = ctx.executor().newPromise();
         // Netty releases the ClientHello it holds only when this promise notifies its listeners, which a
         // stopped event loop never does; failing the promise on close notifies them while the loop runs

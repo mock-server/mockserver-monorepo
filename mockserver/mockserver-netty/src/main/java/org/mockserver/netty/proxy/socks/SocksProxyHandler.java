@@ -46,8 +46,9 @@ public abstract class SocksProxyHandler<T> extends SimpleChannelInboundHandler<T
         // real ALPN result for TLS. This removes the non-443 gap left by the port heuristic (issue #2685).
         deferTlsDetection(channel);
 
-        // add Subject Alternative Name for SSL certificate
-        if (isNotBlank(addr)) {
+        // add Subject Alternative Name for SSL certificate, unless the named target gets its own certificate
+        // when the tunnel's TLS starts
+        if (isNotBlank(addr) && configuration.perHostCertificateName(addr) == null) {
             server.getScheduler().submit(() -> configuration.addSubjectAlternativeName(addr));
         }
 

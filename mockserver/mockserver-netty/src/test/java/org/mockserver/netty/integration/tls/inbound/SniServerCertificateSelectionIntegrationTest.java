@@ -14,6 +14,11 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
@@ -34,26 +39,25 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.stop.Stop.stopQuietly;
 
 /**
  * Verifies SNI-driven per-host server-certificate selection at the level of a real TLS handshake:
  * connecting with a chosen {@link SNIHostName} causes MockServer to present a leaf certificate whose
- * Subject Alternative Names contain that host name, and a subsequent connection with a second, distinct
- * SNI host on the same running server causes the served certificate to reflect that host too
- * (dynamic per-host certificate regeneration).
+ * only Subject Alternative Name is that host name, a second, distinct SNI host on the same running server
+ * gets its own certificate, a client that sends no SNI gets the shared certificate, and a CONNECT tunnel
+ * to a named host gets a certificate for that host.
  * <p>
- * This complements {@code SniHandlerTest} (which only asserts the hostname is added to the SAN
- * configuration Set via an EmbeddedChannel) by proving the SNI host actually propagates into the
- * certificate the server serves over the wire. The chosen SNI host names are deliberately NOT default
- * SANs (the default is only {@code localhost}) so the assertion proves SNI propagation rather than a
- * static default SAN.
+ * The chosen SNI host names are deliberately NOT default SANs (the default is only {@code localhost}) so
+ * the assertion proves SNI selection rather than a static default SAN.
  *
  * @author jamesdbloom
  */
 public class SniServerCertificateSelectionIntegrationTest {
 
     private static final int GENERAL_NAME_DNS = 2;
+    private static final int GENERAL_NAME_IP = 7;
     private static final String FIRST_SNI_HOST = "sni-selected-host-one.example";
     private static final String SECOND_SNI_HOST = "sni-selected-host-two.example";
 
@@ -62,7 +66,7 @@ public class SniServerCertificateSelectionIntegrationTest {
     @BeforeClass
     public static void startServer() {
         // default configuration: dynamic certificate generation with preventCertificateDynamicUpdate=false,
-        // so the served leaf certificate is regenerated per SNI host during the handshake
+        // so each SNI host is served its own certificate
         mockServer = ClientAndServer.startClientAndServer();
     }
 
@@ -72,18 +76,120 @@ public class SniServerCertificateSelectionIntegrationTest {
     }
 
     @Test
-    public void shouldPresentCertificateWhoseSANsContainTheChosenSniHostAndRegeneratePerHost() throws Exception {
+    public void shouldPresentEachSniHostACertificateNamingOnlyThatHost() throws Exception {
         // when — a real TLS connection is opened presenting the first chosen SNI host
         Set<String> firstServedDnsSans = dnsSubjectAlternativeNamesOfServedCertificate(FIRST_SNI_HOST);
 
-        // then — the served certificate's SANs contain that (non-default) host, proving SNI propagation
-        assertThat("served certificate SANs should contain the first SNI host", firstServedDnsSans, hasItem(FIRST_SNI_HOST));
+        // then — the served certificate names that (non-default) host and nothing else
+        assertThat("served certificate SANs for the first SNI host", firstServedDnsSans, is(Collections.singleton(FIRST_SNI_HOST)));
 
         // when — a second, distinct SNI host is presented on the same running server
         Set<String> secondServedDnsSans = dnsSubjectAlternativeNamesOfServedCertificate(SECOND_SNI_HOST);
 
-        // then — the served certificate is regenerated per host and reflects the second host too
-        assertThat("served certificate SANs should contain the second SNI host", secondServedDnsSans, hasItem(SECOND_SNI_HOST));
+        // then — it gets its own certificate, naming only itself
+        assertThat("served certificate SANs for the second SNI host", secondServedDnsSans, is(Collections.singleton(SECOND_SNI_HOST)));
+    }
+
+    @Test
+    public void shouldPresentTheSharedCertificateToAClientThatSendsNoSni() throws Exception {
+        dnsSubjectAlternativeNamesOfServedCertificate(FIRST_SNI_HOST);
+
+        Set<String> servedDnsSans = dnsNames(servedLeafCertificate(null));
+
+        assertThat(servedDnsSans, hasItem("localhost"));
+        assertThat(servedDnsSans, not(hasItem(FIRST_SNI_HOST)));
+    }
+
+    @Test
+    public void shouldPresentOneCertificateToConcurrentFirstHandshakesForTheSameNewHost() throws Exception {
+        int handshakes = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(handshakes);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<X509Certificate>> served = new java.util.ArrayList<>();
+            for (int i = 0; i < handshakes; i++) {
+                served.add(executor.submit(() -> {
+                    start.await();
+                    return servedLeafCertificate("same-new-host.sni.example");
+                }));
+            }
+            start.countDown();
+            Set<java.math.BigInteger> serials = new HashSet<>();
+            for (Future<X509Certificate> certificate : served) {
+                serials.add(certificate.get(60, TimeUnit.SECONDS).getSerialNumber());
+            }
+            assertThat("certificates issued for one new host", serials.size(), is(1));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void shouldPresentTheTargetOfAConnectTunnelACertificateNamingOnlyThatHost() throws Exception {
+        String target = "connect-target.sni.example";
+        try (Socket socket = new Socket("127.0.0.1", mockServer.getPort())) {
+            socket.setSoTimeout(30_000);
+            OutputStream output = socket.getOutputStream();
+            output.write(("CONNECT " + target + ":443 HTTP/1.1\r\nHost: " + target + ":443\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            output.flush();
+            String statusLine = readConnectResponseHeaders(socket.getInputStream());
+            assertThat(statusLine, org.hamcrest.Matchers.startsWith("HTTP/1.1 200"));
+
+            try (SSLSocket tunnelled = (SSLSocket) trustAllSslContext().getSocketFactory().createSocket(socket, target, 443, false)) {
+                tunnelled.startHandshake();
+                X509Certificate served = (X509Certificate) tunnelled.getSession().getPeerCertificates()[0];
+                assertThat(dnsNames(served), is(Collections.singleton(target)));
+            }
+        }
+        assertThat("the shared certificate is not given the tunnel's target", dnsNames(servedLeafCertificate(null)), not(hasItem(target)));
+    }
+
+    @Test
+    public void shouldPresentTheSharedCertificateToAConnectTunnelToAnIpv6Address() throws Exception {
+        String target = "2001:db8::1";
+        ClientAndServer ipv6Server = ClientAndServer.startClientAndServer(configuration().sslSubjectAlternativeNameIps("127.0.0.1", target));
+        try (Socket socket = new Socket("127.0.0.1", ipv6Server.getPort())) {
+            socket.setSoTimeout(30_000);
+            OutputStream output = socket.getOutputStream();
+            output.write(("CONNECT [" + target + "]:443 HTTP/1.1\r\nHost: [" + target + "]:443\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            output.flush();
+            String statusLine = readConnectResponseHeaders(socket.getInputStream());
+            assertThat(statusLine, org.hamcrest.Matchers.startsWith("HTTP/1.1 200"));
+
+            try (SSLSocket tunnelled = (SSLSocket) trustAllSslContext().getSocketFactory().createSocket(socket, target, 443, false)) {
+                tunnelled.startHandshake();
+                X509Certificate served = (X509Certificate) tunnelled.getSession().getPeerCertificates()[0];
+                assertThat("the shared certificate", dnsNames(served), hasItem("localhost"));
+                assertThat(ipAddresses(served), hasItem(InetAddress.getByName(target)));
+            }
+        } finally {
+            stopQuietly(ipv6Server);
+        }
+    }
+
+    private static Set<InetAddress> ipAddresses(X509Certificate certificate) throws Exception {
+        Set<InetAddress> addresses = new HashSet<>();
+        Collection<List<?>> subjectAlternativeNames = certificate.getSubjectAlternativeNames();
+        if (subjectAlternativeNames != null) {
+            for (List<?> subjectAlternativeName : subjectAlternativeNames) {
+                if (Integer.valueOf(GENERAL_NAME_IP).equals(subjectAlternativeName.get(0))) {
+                    addresses.add(InetAddress.getByName((String) subjectAlternativeName.get(1)));
+                }
+            }
+        }
+        return addresses;
+    }
+
+    private static String readConnectResponseHeaders(InputStream input) throws Exception {
+        StringBuilder headers = new StringBuilder();
+        while (!headers.toString().endsWith("\r\n\r\n")) {
+            int read = input.read();
+            if (read < 0) {
+                break;
+            }
+            headers.append((char) read);
+        }
+        return headers.toString();
     }
 
     @Test
@@ -112,7 +218,7 @@ public class SniServerCertificateSelectionIntegrationTest {
                 }
                 start.countDown();
                 for (Map.Entry<String, Future<Set<String>>> entry : served.entrySet()) {
-                    assertThat("certificate served to " + entry.getKey(), entry.getValue().get(60, TimeUnit.SECONDS), hasItem(entry.getKey()));
+                    assertThat("certificate served to " + entry.getKey(), entry.getValue().get(60, TimeUnit.SECONDS), is(Collections.singleton(entry.getKey())));
                 }
             }
         } finally {
@@ -125,8 +231,8 @@ public class SniServerCertificateSelectionIntegrationTest {
         X509Certificate first = servedLeafCertificate(FIRST_SNI_HOST);
         for (int i = 0; i < 5; i++) {
             X509Certificate repeat = servedLeafCertificate(FIRST_SNI_HOST);
-            assertThat(dnsNames(repeat), hasItem(FIRST_SNI_HOST));
-            assertThat("no regeneration for an unchanged SAN set", repeat.getSerialNumber(), is(first.getSerialNumber()));
+            assertThat(dnsNames(repeat), is(Collections.singleton(FIRST_SNI_HOST)));
+            assertThat("no regeneration for a cached host", repeat.getSerialNumber(), is(first.getSerialNumber()));
         }
     }
 
@@ -144,10 +250,12 @@ public class SniServerCertificateSelectionIntegrationTest {
         // connect by IP so JSSE adds no implicit SNI, then set the chosen SNI host explicitly
         try (SSLSocket socket = (SSLSocket) socketFactory.createSocket("127.0.0.1", mockServer.getPort())) {
             socket.setSoTimeout(30_000);
-            SSLParameters sslParameters = socket.getSSLParameters();
-            List<SNIServerName> serverNames = Collections.singletonList(new SNIHostName(sniHost));
-            sslParameters.setServerNames(serverNames);
-            socket.setSSLParameters(sslParameters);
+            if (sniHost != null) {
+                SSLParameters sslParameters = socket.getSSLParameters();
+                List<SNIServerName> serverNames = Collections.singletonList(new SNIHostName(sniHost));
+                sslParameters.setServerNames(serverNames);
+                socket.setSSLParameters(sslParameters);
+            }
 
             socket.startHandshake();
 

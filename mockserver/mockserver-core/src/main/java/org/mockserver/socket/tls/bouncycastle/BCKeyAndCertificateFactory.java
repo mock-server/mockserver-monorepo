@@ -22,6 +22,7 @@ import org.mockserver.keys.AsymmetricKeyGenerator;
 import org.mockserver.keys.AsymmetricKeyPairAlgorithm;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.socket.tls.HostCertificate;
 import org.mockserver.socket.tls.KeyAndCertificateFactory;
 import org.slf4j.event.Level;
 
@@ -466,14 +467,21 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
                 // (defect C6), so a signing failure keeps the previous working pair rather than serving a
                 // torn one.
                 PrivateKey newPrivateKey = keyPair.getPrivate();
+                String domain = configuration.sslCertificateDomainName();
+                Set<String> subjectAlternativeNameDomains = configuration.sslSubjectAlternativeNameDomains();
+                List<String> dnsNames = new ArrayList<>();
+                if (subjectAlternativeNameDomains != null) {
+                    dnsNames.add(domain);
+                    dnsNames.addAll(subjectAlternativeNameDomains);
+                }
                 X509Certificate newX509Certificate = generateLeafCert(
                     keyGenerationAndSigningAlgorithm,
                     keyPair.getPublic(),
                     certificateAuthorityX509Certificate(),
                     certificateAuthorityPrivateKey(),
                     certificateAuthorityX509Certificate().getPublicKey(),
-                    configuration.sslCertificateDomainName(),
-                    configuration.sslSubjectAlternativeNameDomains(),
+                    domain,
+                    dnsNames,
                     configuration.sslSubjectAlternativeNameIps()
                 );
                 if (configuration.preventCertificateDynamicUpdate() || configuration.proactivelyInitialiseTLS()) {
@@ -504,6 +512,59 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
                 throw new RuntimeException("exception while generating private key and X509 certificate", e);
             }
         }
+    }
+
+    @Override
+    public boolean issuesHostCertificates() {
+        return true;
+    }
+
+    /**
+     * A leaf certificate naming only {@code hostname}, signed for the shared leaf key pair, so issuing one costs a
+     * signature. Never saved to disk: only the shared leaf is persisted.
+     */
+    @Override
+    public HostCertificate hostCertificate(String hostname) {
+        ensureProviderRegistered();
+        if (!shouldGenerateCertificates()) {
+            return null;
+        }
+        try {
+            if (dynamicallyUpdateCertificateAuthority()) {
+                buildAndSaveCertificateAuthorityPrivateKeyAndX509Certificate();
+            }
+            AsymmetricKeyPairAlgorithm keyGenerationAndSigningAlgorithm = KeyAndCertificateFactory.DEFAULT_KEY_GENERATION_AND_SIGNING_ALGORITHM;
+            KeyPair keyPair = leafKeyPair(keyGenerationAndSigningAlgorithm);
+            X509Certificate certificateAuthority = certificateAuthorityX509Certificate();
+            // RFC 5280 bounds a common name at 64 characters; the name a client checks is the SAN either way
+            String commonName = hostname.length() <= 64 ? hostname : configuration.sslCertificateDomainName();
+            X509Certificate leaf = generateLeafCert(
+                keyGenerationAndSigningAlgorithm,
+                keyPair.getPublic(),
+                certificateAuthority,
+                certificateAuthorityPrivateKey(),
+                certificateAuthority.getPublicKey(),
+                commonName,
+                Collections.singletonList(hostname),
+                Collections.emptySet()
+            );
+            if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
+                mockServerLogger.logEvent(
+                    new LogEntry()
+                        .setLogLevel(TRACE)
+                        .setMessageFormat("created new X509{}for host{}")
+                        .setArguments(leaf, hostname)
+                );
+            }
+            return new HostCertificate(keyPair.getPrivate(), Arrays.asList(leaf, certificateAuthority));
+        } catch (Exception e) {
+            throw new RuntimeException("exception while generating X509 certificate for host " + hostname, e);
+        }
+    }
+
+    @Override
+    public boolean hostCertificateNeedsRenewal(HostCertificate certificate) {
+        return renewalClock.getAsLong() >= certificate.renewAtMillis();
     }
 
     /**
@@ -565,7 +626,7 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
     /**
      * generate signed leaf certificate
      */
-    private X509Certificate generateLeafCert(AsymmetricKeyPairAlgorithm keyGenerationAndSigningAlgorithm, PublicKey publicKey, X509Certificate certificateAuthorityCert, PrivateKey certificateAuthorityPrivateKey, PublicKey certificateAuthorityPublicKey, String domain, Set<String> subjectAlternativeNameDomains, Set<String> subjectAlternativeNameIps) throws Exception {
+    private X509Certificate generateLeafCert(AsymmetricKeyPairAlgorithm keyGenerationAndSigningAlgorithm, PublicKey publicKey, X509Certificate certificateAuthorityCert, PrivateKey certificateAuthorityPrivateKey, PublicKey certificateAuthorityPublicKey, String domain, List<String> dnsNames, Set<String> subjectAlternativeNameIps) throws Exception {
 
         // signers name
         X500Name issuer = new X509CertificateHolder(certificateAuthorityCert.getEncoded()).getSubject();
@@ -630,11 +691,8 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
 
         // subject alternative name
         List<ASN1Encodable> subjectAlternativeNames = new ArrayList<>();
-        if (subjectAlternativeNameDomains != null) {
-            subjectAlternativeNames.add(new GeneralName(GeneralName.dNSName, domain));
-            for (String subjectAlternativeNameDomain : subjectAlternativeNameDomains) {
-                subjectAlternativeNames.add(new GeneralName(GeneralName.dNSName, subjectAlternativeNameDomain));
-            }
+        for (String dnsName : dnsNames) {
+            subjectAlternativeNames.add(new GeneralName(GeneralName.dNSName, dnsName));
         }
         if (subjectAlternativeNameIps != null) {
             for (String subjectAlternativeNameIp : subjectAlternativeNameIps) {

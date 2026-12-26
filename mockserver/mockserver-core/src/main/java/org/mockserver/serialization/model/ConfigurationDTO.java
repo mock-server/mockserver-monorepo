@@ -192,6 +192,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Set<String> sslSubjectAlternativeNameDomains;
     private Set<String> sslSubjectAlternativeNameIps;
     private Integer maxSubjectAlternativeNames;
+    private Integer maxPerHostCertificates;
     private Integer sslCertificateLeafValidityInDays;
     private String certificateAuthorityPrivateKey;
     private String certificateAuthorityCertificate;
@@ -613,6 +614,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.sslSubjectAlternativeNameDomains = configuration.sslSubjectAlternativeNameDomains();
             this.sslSubjectAlternativeNameIps = configuration.sslSubjectAlternativeNameIps();
             this.maxSubjectAlternativeNames = configuration.maxSubjectAlternativeNames();
+            this.maxPerHostCertificates = configuration.maxPerHostCertificates();
             this.sslCertificateLeafValidityInDays = configuration.sslCertificateLeafValidityInDays();
             this.certificateAuthorityPrivateKey = configuration.certificateAuthorityPrivateKey();
             this.certificateAuthorityCertificate = configuration.certificateAuthorityCertificate();
@@ -1148,6 +1150,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
             configuration.sslSubjectAlternativeNameIps(sslSubjectAlternativeNameIps);
         }
         configuration.maxSubjectAlternativeNames(maxSubjectAlternativeNames);
+        configuration.maxPerHostCertificates(maxPerHostCertificates);
         configuration.sslCertificateLeafValidityInDays(sslCertificateLeafValidityInDays);
         configuration.certificateAuthorityPrivateKey(maskFreeOrUnset(certificateAuthorityPrivateKey));
         configuration.certificateAuthorityCertificate(certificateAuthorityCertificate);
@@ -1965,6 +1968,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (maxSubjectAlternativeNames != null) {
             target.maxSubjectAlternativeNames(maxSubjectAlternativeNames);
+        }
+        if (maxPerHostCertificates != null) {
+            target.maxPerHostCertificates(maxPerHostCertificates);
         }
         if (sslCertificateLeafValidityInDays != null) {
             target.sslCertificateLeafValidityInDays(sslCertificateLeafValidityInDays);
@@ -3957,6 +3963,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setMaxSubjectAlternativeNames(Integer maxSubjectAlternativeNames) {
         this.maxSubjectAlternativeNames = maxSubjectAlternativeNames;
+        return this;
+    }
+
+    public Integer getMaxPerHostCertificates() {
+        return maxPerHostCertificates;
+    }
+
+    public ConfigurationDTO setMaxPerHostCertificates(Integer maxPerHostCertificates) {
+        this.maxPerHostCertificates = maxPerHostCertificates;
         return this;
     }
 

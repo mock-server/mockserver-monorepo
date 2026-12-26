@@ -520,6 +520,9 @@ The HTTP/3 server uses MockServer's configured TLS certificate material -- the s
 private key and certificate chain used by the HTTPS server. This is obtained via
 `KeyAndCertificateFactoryFactory.createKeyAndCertificateFactory()`, which respects
 the `privateKeyPath`, `x509CertificatePath`, and other TLS configuration properties.
+The `QuicSslContext` is built once at start from the shared certificate, so unlike the
+TCP listener HTTP/3 does not serve per-host certificates chosen by SNI (see
+[tls-and-security.md](tls-and-security.md#per-host-certificates-maxperhostcertificates)).
 
 If no configuration is provided (legacy/echo mode), the server falls back to
 generating a self-signed EC certificate using BouncyCastle. This certificate is

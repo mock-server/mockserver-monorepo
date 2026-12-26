@@ -121,6 +121,10 @@ public class ConfigurationEnforcementClassificationTest {
         // proven behaviourally rather than merely round-tripped through a getter.
         ENFORCEMENT_VERIFIED.put("maxSubjectAlternativeNames",
             "org.mockserver.socket.tls.CertificateHardeningResilienceTest#shouldEvictOldestDynamicSubjectAlternativeNameFirstAndNeverEvictConfigured");
+        // the per-host certificate cache reads the instance value as each certificate is added, so an
+        // instance-set limit drops the least recently used host's certificate
+        ENFORCEMENT_VERIFIED.put("maxPerHostCertificates",
+            "org.mockserver.socket.tls.PerHostServerCertificatesTest#shouldDropTheLeastRecentlyUsedHostPastTheLimitAndIssueItAgainOnReturn");
         // both resized in place on the running server by HttpState#applyConfigurationUpdate (the event-log
         // deque and the expectation store respectively), so a PUT /mockserver/configuration that lowers them
         // evicts immediately — proven end-to-end here rather than merely round-tripped through a getter.

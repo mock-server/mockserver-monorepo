@@ -119,6 +119,10 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
         return false;
     }
 
+    private static boolean isConnect(HttpRequest request) {
+        return request.getMethod() != null && "CONNECT".equals(request.getMethod().getValue());
+    }
+
     public static void setProxyingRequest(ChannelHandlerContext ctx, Boolean value) {
         if (ctx != null && ctx.channel() != null) {
             ctx.channel().attr(PROXYING).set(value);
@@ -283,7 +287,11 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
             ? new NettyResponseWriter(configuration, mockServerLogger, ctx, httpState.getScheduler(), inFlightRequest)
             : DataPlaneWriters.netty(configuration, mockServerLogger, ctx, httpState, inFlightRequest);
         try {
-            HostSubjectAlternativeNames.record(configuration, ctx.channel(), request.getFirstHeader(HOST.toString()));
+            String hostHeader = request.getFirstHeader(HOST.toString());
+            // a CONNECT's Host names its target, which the CONNECT branch below provides a certificate for
+            if (!isConnect(request) || configuration.perHostCertificateName(hostHeader) == null) {
+                HostSubjectAlternativeNames.record(configuration, ctx.channel(), hostHeader);
+            }
 
             if (!httpState.handle(request, responseWriter, false)) {
 
@@ -529,7 +537,7 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                     completeInFlight(inFlightRequest);
                     metricsHandler.renderMetrics(ctx, request);
 
-                } else if (request.getMethod().getValue().equals("CONNECT")) {
+                } else if (isConnect(request)) {
 
                     // ProxyAuthenticationValidator compares in constant time and removes the
                     // Proxy-Authorization header, so the 407's log entry never holds the credential
@@ -574,7 +582,9 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                         // CONNECT is historically an HTTPS tunnel, so a port-less CONNECT target keeps the
                         // long-standing 443 default; byte-driven detection still decides the actual protocol.
                         int port = hostParts.length > 1 ? Integer.parseInt(hostParts[1]) : 443;
-                        if (isNotBlank(connectHost)) {
+                        // a named target gets its own certificate when the tunnel's TLS starts, so only other
+                        // targets, such as an IP address, are added to the shared certificate
+                        if (isNotBlank(connectHost) && configuration.perHostCertificateName(connectHost) == null) {
                             server.getScheduler().submit(() -> configuration.addSubjectAlternativeName(connectHost));
                         }
                         // the tunnel outlives this exchange, and each request through it is counted on its own

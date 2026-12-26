@@ -36,38 +36,56 @@ Netty built-in"]
 
 ### Dynamic Certificate Generation
 
-When a TLS connection arrives:
+When a TLS connection arrives, the certificate is chosen by the host the client names through SNI:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant SNI as SniHandler
-    participant BCF as BCKeyAndCertificateFactory
     participant NSCF as NettySslContextFactory
+    participant BCF as BCKeyAndCertificateFactory
 
     C->>SNI: TLS ClientHello (SNI: api.example.com)
-    SNI->>SNI: Extract hostname from SNI extension
-    SNI->>BCF: Add SAN: api.example.com
-    BCF->>BCF: Generate leaf certificate signed by MockServer CA
-    BCF-->>NSCF: Private key + certificate chain
-    NSCF->>NSCF: Build SslContext (server-side, with ALPN)
-    NSCF-->>SNI: SslContext
+    SNI->>NSCF: cachedServerSslContext(api.example.com)
+    alt per-host context cached and valid
+        NSCF-->>SNI: SslContext, on the event loop
+    else first handshake for the host
+        SNI->>NSCF: createServerSslContext(api.example.com), off the event loop
+        NSCF->>BCF: hostCertificate(api.example.com)
+        BCF-->>NSCF: Leaf naming only that host, same key pair, signed by the CA
+        NSCF->>NSCF: Build SslContext and cache it (LRU, maxPerHostCertificates)
+        NSCF-->>SNI: SslContext
+    end
     SNI->>SNI: Replace self with SslHandler
-    SNI->>SNI: Store ALPN result on channel (HTTP_1_1 or HTTP_2)
     SNI-->>C: TLS ServerHello + Certificate
 ```
 
-The diagram shows the first handshake for a host. **In the steady state nothing is generated:** when the
-cached server `SslContext` is still valid, `SniHandler.lookup` returns it on the event loop as an
-already-completed future (`NettySslContextFactory.cachedServerSslContext()`). Only a miss — no context
-yet, a new SAN, a leaf past its renewal threshold, a changed TLS input, or a due re-check of a fixed
-certificate on disk (file I/O) — goes to the `mockserver-ssl-context-*` pool. Validity is checked with
-one `long` compare against `Configuration.serverTLSContextGeneration()`, which every TLS-input setter and
-every SAN add/clear/eviction advances (as does any global property change); only when it has moved is the
-full input signature recomputed and compared, so a no-op change does not rebuild. The SAN part of the
-signature is read *before* a build, so a SAN added while a build is in flight forces another build rather
-than being recorded as already present. SAN sets must be changed through `Configuration`'s methods — a
-direct mutation of the set returned by `sslSubjectAlternativeNameDomains()` is not seen.
+**Which certificate a handshake gets.**
+
+| The client names | Certificate served | Context |
+|---|---|---|
+| A DNS name through SNI that the shared certificate does not name | A per-host leaf whose only SAN (and, up to 64 characters, CN) is that name | Its own cached `SslContext` |
+| No name (no SNI), an IP address, a name that is not a valid DNS name, or a name the shared certificate already names (`localhost`, `sslSubjectAlternativeNameDomains`, an expectation's `Host`) | The shared leaf, as before | The shared `SslContext` |
+| The target of a CONNECT or SOCKS tunnel (`RelayConnectHandler`, which terminates the client's TLS itself) | Chosen by the same rules from the tunnel's target host | As above |
+
+Per-host certificates are off, and every name goes to the shared certificate as before, when
+`maxPerHostCertificates` is `0` or less, `preventCertificateDynamicUpdate` is set, MockServer serves a fixed
+certificate (`privateKeyPath` / `x509CertificatePath`, which includes the leaf `proactivelyInitialiseTLS`
+saved to disk), or a custom `KeyAndCertificateFactory` does not override `issuesHostCertificates()`.
+
+**In the steady state nothing is generated:** when the context for the handshake is still valid,
+`SniHandler.lookup` returns it on the event loop as an already-completed future
+(`NettySslContextFactory.cachedServerSslContext(String)`), which costs a map read and a timestamp write for a
+per-host context. Only a miss goes to the `mockserver-ssl-context-*` pool: for a per-host name, no context yet,
+a dropped one, or one past its renewal threshold; for the shared context, no context yet, a new SAN, a leaf
+past its renewal threshold, a changed TLS input, or a due re-check of a fixed certificate on disk (file I/O).
+Validity is checked with one `long` compare against `Configuration.serverTLSContextGeneration()`, which every
+TLS-input setter and every SAN add/clear/eviction advances (as does any global property change); only when it
+has moved is the full input signature recomputed and compared, so a no-op change does not rebuild. The SAN
+part of the shared signature is read *before* a build, so a SAN added while a build is in flight forces
+another build rather than being recorded as already present. SAN sets must be changed through
+`Configuration`'s methods — a direct mutation of the set returned by `sslSubjectAlternativeNameDomains()` is
+not seen.
 
 **The held ClientHello.** While a lookup runs, Netty's `SslClientHelloHandler` holds a retained slice of
 the ClientHello and releases it only when the lookup future notifies its listeners on the channel's event
@@ -106,9 +124,42 @@ To restore the previous long-lived leaf, set `mockserver.sslCertificateLeafValid
 
 **Proactive leaf renewal (self-healing cache).** The dynamic TLS certificate cache is expiry-aware: the leaf is proactively regenerated once **80% of its validity window has elapsed** (`KeyAndCertificateFactory.RENEWAL_ELAPSED_FRACTION = 0.8`), which for the 397-day default is ~318 days after issuance. A renewed leaf is minted with a fresh full validity window anchored to its new `notBefore`, so renewal happens once per window rather than thrashing on every handshake. The renewal instant is computed once per certificate instance (`BCKeyAndCertificateFactory.RenewalInstant`) because the check runs on every handshake and BouncyCastle re-parses a certificate's validity dates on each read; a renewed leaf is a new instance, so it gets its own instant. This is what makes the short leaf safe: a long-running server never keeps serving an expired leaf out of its cached `SslContext`. A dynamically-generated **CA** nearing its own expiry is *warned about once* rather than auto-rotated — silently rotating a CA would invalidate every client trust store that imported it, so rotation is left to the operator. User-supplied fixed certificates never self-renew; they are validated (and loudly rejected on expiry) by `CertificateConfigurationValidator`.
 
-**Bounded dynamic SAN list (`maxSubjectAlternativeNames`).** MockServer adds a Subject Alternative Name for every distinct SNI hostname and `Host` header it observes and re-signs the leaf (a connection records its `Host` value once, and again only when it changes or the SAN set has changed since — `HostSubjectAlternativeNames`). Without a cap a hostile client could grow the SAN list without bound (a memory denial-of-service, and eventually a certificate too large to fit a handshake). `maxSubjectAlternativeNames` (default `100`) caps the retained **dynamically-discovered** entries; eviction is FIFO and configured/default SANs (e.g. `localhost`, anything set via `sslSubjectAlternativeNameDomains` / `sslSubjectAlternativeNameIps`) are never evicted. Hostnames are normalised and validated before being added, and an eviction logs a WARN.
+**Bounded dynamic SAN list (`maxSubjectAlternativeNames`).** The shared certificate gains a Subject Alternative Name for each distinct host MockServer learns of that does not get a per-host certificate: a `Host` header (except one that names the connection's own SNI host, whose certificate was chosen at the handshake, and a CONNECT's `Host` when its target gets a per-host certificate), an expectation's `Host` header, an IP-address CONNECT or SOCKS target, and every SNI name while per-host certificates are off. Each one re-signs the shared leaf (a connection records its `Host` value once, and again only when it changes or the SAN set has changed since — `HostSubjectAlternativeNames`). Without a cap a hostile client could grow the SAN list without bound (a memory denial-of-service, and eventually a certificate too large to fit a handshake). `maxSubjectAlternativeNames` (default `100`) caps the retained **dynamically-discovered** entries; eviction is FIFO and configured/default SANs (e.g. `localhost`, anything set via `sslSubjectAlternativeNameDomains` / `sslSubjectAlternativeNameIps`) are never evicted. Hostnames are normalised and validated before being added, and an eviction logs a WARN.
 
-**One leaf key pair per factory instance.** `BCKeyAndCertificateFactory` generates the leaf key pair once (`leafKeyPair`) and signs every later leaf for it: a SAN added or evicted, before or after the cap, and a renewal. An RSA-2048 key generation costs tens of milliseconds and a signature about one, so a new name costs a signature, not a key generation; the cap bounds the SAN list's size, and this bounds the cost of each change to it. Each `KeyAndCertificateFactory` instance (one per `NettySslContextFactory`, with separate ones for HTTP/3 and `KeyStoreFactory`) has its own key pair, and none is static or shared. When the leaf is persisted (`preventCertificateDynamicUpdate` or `proactivelyInitialiseTLS`), `PKCS8PrivateKey.pem` and `Certificate.pem` are written from the same pair. The rest of a rebuild is unchanged: the server `SslContext` is still rebuilt for every SAN change. The leaf's DER size grows by about 33 bytes per 30-character name: about 4.2 KB at 100 dynamic names, 17 KB at 500 and 33 KB at 1000, past the 32 KB default of a Java client's `jdk.tls.maxHandshakeMessageSize`.
+**One leaf key pair per factory instance.** `BCKeyAndCertificateFactory` generates the leaf key pair once (`leafKeyPair`) and signs every later leaf for it: the shared leaf when a SAN is added or evicted, every per-host leaf, and every renewal. An RSA-2048 key generation costs tens of milliseconds and a signature about one, so a new name costs a signature, not a key generation. Each `KeyAndCertificateFactory` instance (one per `NettySslContextFactory`, with separate ones for HTTP/3 and `KeyStoreFactory`) has its own key pair, and none is static or shared. When the shared leaf is persisted (`preventCertificateDynamicUpdate` or `proactivelyInitialiseTLS`), `PKCS8PrivateKey.pem` and `Certificate.pem` are written from the same pair. The shared `SslContext` is still rebuilt for every change to its SAN set. The shared leaf's DER size grows by about 33 bytes per 30-character name: about 4.2 KB at 100 dynamic names, 17 KB at 500 and 33 KB at 1000, past the 32 KB default of a Java client's `jdk.tls.maxHandshakeMessageSize`; that growth is why names a client asks for by SNI get their own certificate instead.
+
+### Per-host certificates (`maxPerHostCertificates`)
+
+**Outcome.** A host a client names through SNI, or as a CONNECT or SOCKS tunnel target, is served a small certificate naming only that host, signed by the MockServer CA for the shared leaf key pair. The per-host contexts are held in a bounded LRU cache (`HostServerSslContexts`, default 1000, `maxPerHostCertificates`). Adding a name builds one context for that name and rebuilds nothing else.
+
+```mermaid
+flowchart LR
+    H["Handshake names host"] --> E{"Per-host on, DNS name,\nnot on the shared certificate?"}
+    E -->|No| S["Shared SslContext\n(name added to its SANs)"]
+    E -->|Yes| C{"Cached, same inputs,\nnot due for renewal?"}
+    C -->|Yes| P["Per-host SslContext"]
+    C -->|No| M["Sign leaf for host, build context,\nadd to LRU (drop least recently used)"]
+    M --> P
+```
+
+| Part | Role |
+|---|---|
+| `Configuration.perHostCertificateName(String)` / `perHostCertificatesEnabled()` / `sharedCertificateNames(String)` | The selection rules, used by `NettySslContextFactory` and by the CONNECT and SOCKS handlers (which skip adding a per-host target to the shared SANs) |
+| `KeyAndCertificateFactory.issuesHostCertificates()` / `hostCertificate(String)` / `hostCertificateNeedsRenewal(HostCertificate)` | Issue a `HostCertificate` (key, `[leaf, CA]` chain, renewal instant); defaults keep a custom factory on the shared certificate |
+| `NettySslContextFactory.cachedServerSslContext(String)` / `createServerSslContext(String)` | Non-blocking lookup for `SniHandler`; blocking get-or-build for the pool and for `RelayConnectHandler` |
+| `HostServerSslContexts` | `ConcurrentHashMap` of contexts with a per-entry last-use time; builds each host at most once at a time (other callers wait for that result and share it when it was built for their inputs, otherwise build again), keys entries by normalised name (so `api.example.com.` finds `api.example.com`), counts every hit as a use, and drops the least recently used past the limit |
+
+**Why a new property, not `maxSubjectAlternativeNames` with a higher default.** The two bound different things. `maxSubjectAlternativeNames` still bounds the shared certificate, which every no-SNI and IP-address client receives and whose size each name increases; at 1000 names it would pass a Java client's 32 KB handshake-message limit. `maxPerHostCertificates` bounds memory: one small `SslContext` per host, and each handshake carries only its own name. Keeping them separate leaves the old property's meaning and default unchanged, and `maxPerHostCertificates=0` restores the single-certificate behaviour.
+
+**Why a context per host rather than one context with an SNI-aware key manager.** With Netty's OpenSSL provider, the default server provider, a custom `X509ExtendedKeyManager` goes through `OpenSslKeyMaterialProvider`, which keeps only the last chain it encoded (Netty 4.2.22), so handshakes that alternate between hosts would re-encode a chain and key each time. Its caching variant (`OpenSslCachingX509KeyManagerFactory`) keeps material per alias for as long as the key manager knows the alias, so a certificate renewed or re-issued under the same alias would be served stale. A context per host keeps a cached-host handshake on exactly the path the shared context takes (`SslContext.newHandler`), and selects it with the `SniHandler.lookup` MockServer already has, in the way Netty's `SniHandler` `Mapping` does.
+
+**Invalidation and renewal.** Every per-host context is tagged with the inputs epoch it was built in (`HostContextEpoch`): the shared server signature without its SAN part (CA identity and paths, dynamic-CA flag and directory, mTLS settings, protocols, HTTP/2) plus whether per-host certificates are on. The epoch is re-read only when `serverTLSContextGeneration()` moves; if any of those inputs changed, the cache is cleared and each host's context is built again on its next handshake, so a CA rotation, including a newly created dynamic CA, reaches per-host certificates too. Before building, the CA is loaded so the dynamic CA's derived paths are already recorded. Each per-host certificate renews on its own at 80% of its validity (`HostCertificate.renewAtMillis`, against the same clock as the shared leaf): a handshake that finds it due rebuilds it with the same key pair. A dropped host is simply issued again when it returns. Per-host certificates are never written to disk; directory mode persists only the shared leaf, and with persistence on (`preventCertificateDynamicUpdate`, `proactivelyInitialiseTLS`) per-host certificates are off.
+
+**mTLS, protocols and ALPN.** Shared and per-host contexts are built by one method (`buildServerSslContext`) from the same `ServerTlsSettings` snapshot, so client authentication, trust, protocols, ciphers and ALPN match; only the certificate differs. The data-plane mTLS trust set is computed once per epoch for all per-host contexts, so issuing many does not re-read the chain file or repeat its WARN. HTTP/2 negotiates through the same contexts and needs nothing extra.
+
+**HTTP/3 (QUIC) is unchanged.** `Http3Server` builds its `QuicSslContext` once at start from the shared certificate and does not choose a certificate per SNI; it never did follow SAN changes. A QUIC client must therefore name a host the shared certificate holds at start.
+
+**Data-plane cost.** A handshake for a cached per-host name allocates nothing in MockServer's lookup (a check that the shared certificate does not name the host, a `ConcurrentHashMap` read, an identity compare, a renewal compare and a `System.nanoTime()` write); the lookup it replaces normalised the SNI name into a SAN on every handshake. `PerHostServerCertificateLookupCostTest` bounds it below 8 bytes per lookup (less than one object) and at no more than the shared lookup, in the parallel phase and in the C1-only `allocation-tests-without-c2` execution, where it also checks that one object per lookup would fail the bound. Measured on JDK 17 (in-process, loaded laptop): the cached per-host lookup allocated 0 bytes and took about 40 ns, against 264 bytes and 140 to 210 ns for the shared-certificate lookup it replaces, and a full in-memory handshake allocated and took the same with either context (about 1.31 MB and 1.5 to 1.9 ms each). A new name costs one signature plus one context build, about 25 ms in all, the same work a new name cost the shared certificate; it runs on the `mockserver-ssl-context-*` pool, except on the CONNECT and SOCKS relay path (`RelayConnectHandler`), which builds synchronously on the event loop, as it did when it rebuilt the shared context. Each cached per-host context holds about 18 KB of Java heap (its native OpenSSL context is not counted), so the default limit of 1000 bounds the heap at about 18 MB.
 
 Custom CA certificates can be loaded from PEM files via configuration.
 
@@ -141,7 +192,9 @@ The `--proxy-setup` CLI flag (property `mockserver.proxySetup`, env `MOCKSERVER_
 | `NettySslContextFactory` | `o.m.socket.tls` | Creates and caches Netty `SslContext` for server and client sides; supports mTLS, HTTP/2 ALPN; throws on failure instead of returning null |
 | `CertificateConfigurationValidator` | `o.m.socket.tls` | Validates TLS certificate configuration at startup: key/cert pairing, CA chain verification, expiry, file existence |
 | `KeyStoreFactory` | `o.m.socket.tls` | Creates JKS `KeyStore` and `SSLContext` for non-Netty use |
-| `SniHandler` | `o.m.socket.tls` | Extends Netty's `AbstractSniHandler`; extracts SNI hostname, provisions certificate, negotiates ALPN |
+| `SniHandler` | `o.m.socket.tls` | Extends Netty's `AbstractSniHandler`; extracts SNI hostname, chooses the per-host or shared context, negotiates ALPN |
+| `HostServerSslContexts` | `o.m.socket.tls` | Bounded LRU cache of per-host server `SslContext`s; builds each host at most once at a time |
+| `HostCertificate` | `o.m.socket.tls` | A per-host leaf's private key, chain and renewal instant |
 | `PEMToFile` | `o.m.socket.tls` | PEM format utilities (read/write private keys and X.509 chains); properly closes InputStreams |
 
 ### BouncyCastle FIPS Support

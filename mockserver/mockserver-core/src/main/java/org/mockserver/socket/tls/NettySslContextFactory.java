@@ -68,6 +68,10 @@ public class NettySslContextFactory {
     private final Map<String, X509Certificate[]> forwardProxyCertificateChainCache = new ConcurrentHashMap<>();
     private final AtomicReference<ServerContextState> serverContextState = new AtomicReference<>();
     private final Object sslContextLock = new Object();
+    private final HostServerSslContexts hostServerSslContexts = new HostServerSslContexts();
+    private final Object hostContextInputsLock = new Object();
+    private volatile HostContextInputs hostContextInputs;
+    private final AtomicBoolean hostCertificateEvictionLogged = new AtomicBoolean(false);
     private Function<SslContextBuilder, SslContext> instanceClientSslContextBuilderFunction = clientSslContextBuilderFunction;
     private final boolean forServer;
     private final boolean forMockServerClient;
@@ -856,28 +860,7 @@ public class NettySslContextFactory {
                 new CertificateConfigurationValidator(configuration, mockServerLogger).validate();
                 keyAndCertificateFactory.buildAndSavePrivateKeyAndX509Certificate();
                 logUsedCertificateData();
-                boolean mutualAuthenticationRequired = Boolean.TRUE.equals(settings.tlsMutualAuthenticationRequired());
-                final SslContextBuilder sslContextBuilder = SslContextBuilder
-                    .forServer(
-                        keyAndCertificateFactory.privateKey(),
-                        keyAndCertificateFactory.certificateChain()
-                    )
-                    .protocols(effectiveTlsProtocols(settings.tlsProtocols(), settings.tlsAllowInsecureProtocols()))
-                    .clientAuth(mutualAuthenticationRequired ? ClientAuth.REQUIRE : ClientAuth.OPTIONAL);
-                configureALPN(sslContextBuilder, Boolean.TRUE.equals(settings.http2Enabled()));
-                if (isNotBlank(settings.tlsMutualAuthenticationCertificateChain()) || mutualAuthenticationRequired) {
-                    sslContextBuilder.trustManager(DataPlaneMutualTlsTrust.clientCertificateTrust(
-                        settings.tlsMutualAuthenticationCertificateChain(),
-                        keyAndCertificateFactory.certificateAuthorityX509Certificate(),
-                        Boolean.TRUE.equals(configuration.tlsMutualAuthenticationAllowBundledCa()),
-                        mockServerLogger
-                    ));
-                } else {
-                    sslContextBuilder.trustManager(InsecureTrustManagerFactory.INSTANCE);
-                }
-                SslContext built = sslServerContextBuilderCustomizer
-                    .apply(sslContextBuilder)
-                    .build();
+                SslContext built = buildServerSslContext(settings, keyAndCertificateFactory.privateKey(), keyAndCertificateFactory.certificateChain(), clientCertificateTrust(settings));
                 // record the inputs this context was built from, from the same snapshot (SANs read BEFORE
                 // the build), so a later change to any of them forces a rebuild without a consumable flag.
                 // Derived paths are taken from after the build unless an update landed mid-build.
@@ -900,6 +883,252 @@ public class NettySslContextFactory {
             }
             return serverContextState.get().sslContext;
         }
+    }
+
+    /**
+     * A server context for {@code privateKey} and {@code certificateChain} with every other server TLS setting from
+     * {@code settings}, so the shared and per-host contexts differ only in the certificate they present.
+     *
+     * @param clientCertificateTrust {@link #clientCertificateTrust(ServerTlsSettings)}
+     */
+    private SslContext buildServerSslContext(ServerTlsSettings settings, PrivateKey privateKey, List<X509Certificate> certificateChain, X509Certificate[] clientCertificateTrust) throws SSLException {
+        boolean mutualAuthenticationRequired = Boolean.TRUE.equals(settings.tlsMutualAuthenticationRequired());
+        final SslContextBuilder sslContextBuilder = SslContextBuilder
+            .forServer(privateKey, certificateChain)
+            .protocols(effectiveTlsProtocols(settings.tlsProtocols(), settings.tlsAllowInsecureProtocols()))
+            .clientAuth(mutualAuthenticationRequired ? ClientAuth.REQUIRE : ClientAuth.OPTIONAL);
+        configureALPN(sslContextBuilder, Boolean.TRUE.equals(settings.http2Enabled()));
+        if (clientCertificateTrust != null) {
+            sslContextBuilder.trustManager(clientCertificateTrust);
+        } else {
+            sslContextBuilder.trustManager(InsecureTrustManagerFactory.INSTANCE);
+        }
+        return sslServerContextBuilderCustomizer
+            .apply(sslContextBuilder)
+            .build();
+    }
+
+    /**
+     * The certificates a data-plane client certificate must chain to, or {@code null} when mTLS is not configured
+     * and any client certificate is accepted.
+     */
+    private X509Certificate[] clientCertificateTrust(ServerTlsSettings settings) {
+        if (isNotBlank(settings.tlsMutualAuthenticationCertificateChain()) || Boolean.TRUE.equals(settings.tlsMutualAuthenticationRequired())) {
+            return DataPlaneMutualTlsTrust.clientCertificateTrust(
+                settings.tlsMutualAuthenticationCertificateChain(),
+                keyAndCertificateFactory.certificateAuthorityX509Certificate(),
+                Boolean.TRUE.equals(configuration.tlsMutualAuthenticationAllowBundledCa()),
+                mockServerLogger
+            );
+        }
+        return null;
+    }
+
+    /**
+     * The server context for a TLS client that sent {@code hostname} through SNI, if it is ready, without
+     * blocking: {@code null} means the caller must call {@link #createServerSslContext(String)} off the event
+     * loop. A host that gets its own certificate is served that; any other host is added to the shared
+     * certificate, as {@link #cachedServerSslContext()} serves it.
+     */
+    SslContext cachedServerSslContext(String hostname) {
+        if (isBlank(hostname)) {
+            return cachedServerSslContext();
+        }
+        HostContextInputs current = hostContextInputs();
+        if (current.epoch.enabled) {
+            // first, so a host added to the shared certificate at runtime is served it here as on the blocking path
+            if (configuration.sharedCertificateNames(hostname)) {
+                return cachedServerSslContext();
+            }
+            SslContext cached = validHostServerSslContext(hostname, current);
+            if (cached != null) {
+                return cached;
+            }
+            String host = configuration.perHostCertificateName(hostname);
+            if (host != null) {
+                // cached under its normalised name, such as without a trailing dot
+                return host.equals(hostname) ? null : validHostServerSslContext(host, current);
+            }
+        }
+        configuration.addSubjectAlternativeName(hostname);
+        return cachedServerSslContext();
+    }
+
+    /**
+     * The server context for a TLS client that named {@code hostname}, through SNI or as the target of a CONNECT or
+     * SOCKS tunnel: a context presenting a certificate for that host alone when it gets one (see
+     * {@link Configuration#perHostCertificateName(String)}), building it if needed; otherwise the shared context of
+     * {@link #createServerSslContext()}, with {@code hostname} added to its certificate. May block while a
+     * certificate is issued, so call it off the event loop where possible.
+     */
+    public SslContext createServerSslContext(String hostname) {
+        if (isNotBlank(hostname)) {
+            // reading the inputs also drops every per-host context once per-host certificates are turned off
+            String host = hostContextInputs().epoch.enabled ? configuration.perHostCertificateName(hostname) : null;
+            if (host != null) {
+                SslContext sslContext = hostServerSslContext(host);
+                if (sslContext != null) {
+                    return sslContext;
+                }
+            }
+            configuration.addSubjectAlternativeName(hostname);
+        }
+        return createServerSslContext();
+    }
+
+    private SslContext hostServerSslContext(String host) {
+        try {
+            // the dynamic CA's paths are recorded on the configuration as it is first loaded, which changes the
+            // inputs; load it first so a certificate is not built for inputs that are about to change
+            keyAndCertificateFactory.certificateAuthorityX509Certificate();
+            HostContextInputs current = hostContextInputs();
+            if (!current.epoch.enabled) {
+                return null;
+            }
+            HostServerSslContexts.Entry entry = hostServerSslContexts.getOrBuild(
+                host,
+                candidate -> valid(candidate, current),
+                name -> buildHostServerSslContext(name, current.epoch),
+                current.max,
+                dropped -> logHostCertificateEviction(current.max)
+            );
+            return entry != null ? entry.sslContext : null;
+        } catch (Error | DataPlaneMutualTlsConfigurationException error) {
+            throw error;
+        } catch (Exception exception) {
+            throw new RuntimeException(
+                "Exception creating SSL context for server for host \"" + host + "\""
+                    + " and certificateAuthorityCertificate=\"" + ServerTlsSettings.of(configuration).certificateAuthorityCertificate() + "\""
+                    + (exception.getMessage() != null ? " - " + exception.getMessage() : ""),
+                exception
+            );
+        }
+    }
+
+    private HostServerSslContexts.Entry buildHostServerSslContext(String host, HostContextEpoch epoch) {
+        HostCertificate certificate = keyAndCertificateFactory.hostCertificate(host);
+        if (certificate == null) {
+            return null;
+        }
+        try {
+            SslContext sslContext = buildServerSslContext(epoch.settings, certificate.privateKey(), certificate.certificateChain(), epoch.clientCertificateTrust(this));
+            if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.DEBUG)) {
+                mockServerLogger.logEvent(
+                    new LogEntry()
+                        .setLogLevel(Level.DEBUG)
+                        .setMessageFormat("created certificate for host:{}with serial:{}")
+                        .setArguments(host, certificate.leafCertificate().getSerialNumber())
+                );
+            }
+            return new HostServerSslContexts.Entry(sslContext, certificate, epoch);
+        } catch (SSLException sslException) {
+            throw new RuntimeException(sslException);
+        }
+    }
+
+    private SslContext validHostServerSslContext(String host, HostContextInputs current) {
+        HostServerSslContexts.Entry entry = hostServerSslContexts.get(host);
+        if (entry != null && valid(entry, current)) {
+            entry.used();
+            return entry.sslContext;
+        }
+        return null;
+    }
+
+    private boolean valid(HostServerSslContexts.Entry entry, HostContextInputs current) {
+        return entry.inputs == current.epoch && !keyAndCertificateFactory.hostCertificateNeedsRenewal(entry.certificate);
+    }
+
+    private void logHostCertificateEviction(int max) {
+        if (hostCertificateEvictionLogged.compareAndSet(false, true) && mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("per-host certificate limit ({}) reached, so the least recently used certificates are dropped and issued again if their host returns; increase mockserver.maxPerHostCertificates if this is expected")
+                    .setArguments(max)
+            );
+        }
+    }
+
+    /**
+     * The per-host context inputs as of the configuration generation they were read at. When the generation moves,
+     * they are read again; if any input other than a Subject Alternative Name changed, every per-host context is
+     * dropped and built again on its next use.
+     */
+    private HostContextInputs hostContextInputs() {
+        // read the generation BEFORE the values it guards
+        long generation = configuration.serverTLSContextGeneration();
+        HostContextInputs current = hostContextInputs;
+        if (current != null && current.generation == generation) {
+            return current;
+        }
+        synchronized (hostContextInputsLock) {
+            generation = configuration.serverTLSContextGeneration();
+            current = hostContextInputs;
+            if (current != null && current.generation == generation) {
+                return current;
+            }
+            ServerTlsSettings settings = ServerTlsSettings.of(configuration);
+            boolean enabled = keyAndCertificateFactory.issuesHostCertificates() && configuration.perHostCertificatesEnabled();
+            String signature = serverContextSignature(settings, settings, "");
+            HostContextEpoch epoch = current != null && current.epoch.enabled == enabled && current.epoch.signature.equals(signature) ? current.epoch : null;
+            if (epoch == null) {
+                hostServerSslContexts.clear();
+                epoch = new HostContextEpoch(enabled, signature, settings);
+            }
+            Integer max = configuration.maxPerHostCertificates();
+            current = new HostContextInputs(generation, epoch, max != null ? max : 0);
+            hostContextInputs = current;
+            return current;
+        }
+    }
+
+    /**
+     * The inputs every per-host context in one epoch is built from: per-host contexts tagged with another epoch are
+     * stale.
+     */
+    private static final class HostContextEpoch {
+        private final boolean enabled;
+        private final String signature;
+        private final ServerTlsSettings settings;
+        // guarded by this
+        private boolean clientCertificateTrustResolved;
+        // guarded by this
+        private X509Certificate[] clientCertificateTrust;
+
+        private HostContextEpoch(boolean enabled, String signature, ServerTlsSettings settings) {
+            this.enabled = enabled;
+            this.signature = signature;
+            this.settings = settings;
+        }
+
+        // read once per epoch, so issuing many host certificates does not read the mTLS chain, or log about it, each time
+        private synchronized X509Certificate[] clientCertificateTrust(NettySslContextFactory factory) {
+            if (!clientCertificateTrustResolved) {
+                clientCertificateTrust = factory.clientCertificateTrust(settings);
+                clientCertificateTrustResolved = true;
+            }
+            return clientCertificateTrust;
+        }
+    }
+
+    private static final class HostContextInputs {
+        private final long generation;
+        private final HostContextEpoch epoch;
+        private final int max;
+
+        private HostContextInputs(long generation, HostContextEpoch epoch, int max) {
+            this.generation = generation;
+            this.epoch = epoch;
+            this.max = max;
+        }
+    }
+
+    /**
+     * @return the number of per-host server contexts held, for tests
+     */
+    int hostServerSslContextCount() {
+        return hostServerSslContexts.size();
     }
 
     private boolean fixedServerCertificateRecheckDue() {

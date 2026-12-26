@@ -83,7 +83,7 @@ public class SniHandlerTest {
     // ---- lookup ----
 
     @Test
-    public void lookupShouldAddNonBlankHostnameToSubjectAlternativeNames() {
+    public void lookupShouldNotAddAHostThatGetsItsOwnCertificateToTheSharedCertificate() throws Exception {
         // given
         Configuration configuration = configuration();
         NettySslContextFactory nettySslContextFactory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
@@ -92,9 +92,29 @@ public class SniHandlerTest {
         ChannelHandlerContext ctx = channel.pipeline().context(sniHandler);
 
         // when
+        io.netty.util.concurrent.Future<SslContext> result = sniHandler.lookup(ctx, "example.com");
+
+        // then — the host is served its own certificate, and the shared one is left as it was
+        awaitDone(result);
+        assertThat(result.isSuccess(), is(true));
+        assertThat(result.getNow(), is(sameInstance(nettySslContextFactory.cachedServerSslContext("example.com"))));
+        assertThat(configuration.sslSubjectAlternativeNameDomains(), not(hasItem("example.com")));
+        channel.close();
+    }
+
+    @Test
+    public void lookupShouldAddTheHostToTheSharedCertificateWhenPerHostCertificatesAreOff() {
+        // given
+        Configuration configuration = configuration().maxPerHostCertificates(0);
+        NettySslContextFactory nettySslContextFactory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
+        SniHandler sniHandler = new SniHandler(configuration, nettySslContextFactory);
+        EmbeddedChannel channel = new EmbeddedChannel(sniHandler);
+        ChannelHandlerContext ctx = channel.pipeline().context(sniHandler);
+
+        // when
         sniHandler.lookup(ctx, "example.com");
 
-        // then — hostname should have been added as a SAN domain
+        // then — hostname should have been added as a SAN domain, as before per-host certificates
         assertThat(configuration.sslSubjectAlternativeNameDomains(), hasItem("example.com"));
         channel.close();
     }
@@ -186,7 +206,7 @@ public class SniHandlerTest {
     }
 
     @Test
-    public void lookupShouldProvisionANewContextWhenANewHostInvalidatesTheCachedOne() throws Exception {
+    public void lookupShouldProvisionAContextForANewHostWithoutRebuildingTheSharedOne() throws Exception {
         // given
         Configuration configuration = configuration();
         NettySslContextFactory nettySslContextFactory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
@@ -202,7 +222,8 @@ public class SniHandlerTest {
         awaitDone(result);
         assertThat(result.isSuccess(), is(true));
         assertThat(result.getNow(), is(not(sameInstance(cached))));
-        assertThat(result.getNow(), is(sameInstance(nettySslContextFactory.cachedServerSslContext())));
+        assertThat(result.getNow(), is(sameInstance(nettySslContextFactory.cachedServerSslContext("new-host.sni.test"))));
+        assertThat(nettySslContextFactory.cachedServerSslContext(), is(sameInstance(cached)));
         channel.close();
     }
 
@@ -233,9 +254,11 @@ public class SniHandlerTest {
                 assertThat(result.getNow(), is(notNullValue()));
             }
             for (int i = 0; i < lookups; i++) {
-                assertThat(configuration.sslSubjectAlternativeNameDomains(), hasItem("concurrent-" + i + ".sni.test"));
+                String host = "concurrent-" + i + ".sni.test";
+                assertThat(submitted.get(i).get().getNow(), is(sameInstance(nettySslContextFactory.cachedServerSslContext(host))));
+                assertThat(configuration.sslSubjectAlternativeNameDomains(), not(hasItem(host)));
             }
-            assertThat(nettySslContextFactory.cachedServerSslContext(), is(sameInstance(nettySslContextFactory.createServerSslContext())));
+            assertThat(nettySslContextFactory.hostServerSslContextCount(), is(lookups));
         } finally {
             executor.shutdownNow();
         }

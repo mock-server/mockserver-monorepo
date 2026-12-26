@@ -6,6 +6,7 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.model.BinaryProxyListener;
 import org.mockserver.model.Delay;
 import org.mockserver.model.Header;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.model.ProxyPassMapping;
 import org.mockserver.proxyconfiguration.ForwardTargetHostPolicy;
 import org.mockserver.proxyconfiguration.ProxyProtocolTrustedSources;
@@ -30,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.apache.commons.lang3.StringUtils.substringBefore;
 import static org.mockserver.configuration.ConfigurationProperties.fileExists;
@@ -474,6 +476,7 @@ public class Configuration {
     private final Deque<String> dynamicSanDomainOrder = new ConcurrentLinkedDeque<>();
     private final Deque<String> dynamicSanIpOrder = new ConcurrentLinkedDeque<>();
     private volatile Integer maxSubjectAlternativeNames;
+    private volatile Integer maxPerHostCertificates;
     private volatile Integer sslCertificateLeafValidityInDays;
 
     // inbound - fixed CA
@@ -6929,9 +6932,10 @@ public class Configuration {
     }
 
     /**
-     * Maximum number of dynamically-added Subject Alternative Name (SAN) entries retained for the
-     * auto-generated TLS certificate. MockServer adds a SAN for every distinct SNI hostname and
-     * {@code Host} header it sees; without a cap a hostile client can force the leaf certificate to be
+     * Maximum number of dynamically-added Subject Alternative Name (SAN) entries retained for the shared
+     * auto-generated TLS certificate. MockServer adds a SAN for each distinct host it learns of that does not
+     * get its own per-host certificate (see {@link #maxPerHostCertificates(Integer)}), such as a {@code Host}
+     * header or an IP address; without a cap a hostile client can force the leaf certificate to be
      * re-minted with an unbounded SAN list (a memory/CPU DoS, defect C3). When the cap is reached the
      * oldest dynamically-discovered entry is evicted first (FIFO) with a WARN; configured and default
      * SANs (e.g. localhost and anything set via {@link #sslSubjectAlternativeNameDomains(Set)} /
@@ -6941,6 +6945,29 @@ public class Configuration {
      */
     public Configuration maxSubjectAlternativeNames(Integer maxSubjectAlternativeNames) {
         this.maxSubjectAlternativeNames = maxSubjectAlternativeNames;
+        return this;
+    }
+
+    public Integer maxPerHostCertificates() {
+        if (maxPerHostCertificates == null) {
+            return ConfigurationProperties.maxPerHostCertificates();
+        }
+        return maxPerHostCertificates;
+    }
+
+    /**
+     * Maximum number of per-host server certificates kept. A TLS client that names a host through SNI (or a
+     * CONNECT or SOCKS tunnel to a named host) is served a certificate for that host alone, signed by the
+     * MockServer CA, instead of having the host added to the one shared certificate. When the limit is reached
+     * the least recently used certificate is dropped, and is issued again if that host returns. 0 or less
+     * turns per-host certificates off, so every host is added to the shared certificate, capped by
+     * {@link #maxSubjectAlternativeNames(Integer)}. Default is 1000.
+     *
+     * @param maxPerHostCertificates maximum per-host server certificates kept, or 0 to turn them off
+     */
+    public Configuration maxPerHostCertificates(Integer maxPerHostCertificates) {
+        this.maxPerHostCertificates = maxPerHostCertificates;
+        serverTLSContextInputChanged();
         return this;
     }
 
@@ -8468,6 +8495,71 @@ public class Configuration {
                 }
             }
         }
+    }
+
+    /**
+     * True when MockServer issues per-host server certificates: {@link #maxPerHostCertificates()} is positive,
+     * {@link #preventCertificateDynamicUpdate()} is off, and MockServer generates its own leaf certificate
+     * (no {@code privateKeyPath} / {@code x509CertificatePath}).
+     */
+    public boolean perHostCertificatesEnabled() {
+        Integer max = maxPerHostCertificates();
+        if (max == null || max <= 0) {
+            return false;
+        }
+        ServerTlsSettings settings = ServerTlsSettings.of(this);
+        return !Boolean.TRUE.equals(settings.preventCertificateDynamicUpdate())
+            && (isBlank(settings.privateKeyPath()) || isBlank(settings.x509CertificatePath()));
+    }
+
+    /**
+     * The host name, normalised, when {@code host} should get its own server certificate, or {@code null} when
+     * it is served the shared certificate: per-host certificates are off, {@code host} is blank, an IP address or
+     * not a valid DNS name, or the shared certificate already names it.
+     */
+    public String perHostCertificateName(String host) {
+        if (isBlank(host) || !perHostCertificatesEnabled()) {
+            return null;
+        }
+        String trimmed = host.trim();
+        // a bare IPv6 address has colons of its own, so it is recognised before any port is split off
+        if (InetAddresses.isInetAddress(trimmed)) {
+            return null;
+        }
+        String[] hostAndPort = HttpRequest.splitHostPort(trimmed);
+        String hostWithoutPort = hostAndPort.length > 0 ? hostAndPort[0] : null;
+        if (isBlank(hostWithoutPort) || InetAddresses.isInetAddress(hostWithoutPort)) {
+            return null;
+        }
+        String normalised = normaliseSubjectAlternativeNameDomain(hostWithoutPort);
+        // a wildcard is never a name a client connects to, so it is not issued a certificate of its own
+        if (normalised == null || normalised.startsWith("*") || sharedCertificateNames(normalised)) {
+            return null;
+        }
+        return normalised;
+    }
+
+    /**
+     * True when the shared server certificate names {@code host} exactly, as its common name or one of its
+     * Subject Alternative Name domains. Reads without locking or normalising, so it is cheap on every handshake.
+     */
+    public boolean sharedCertificateNames(String host) {
+        if (host == null) {
+            return false;
+        }
+        Set<String> domains = sslSubjectAlternativeNameDomains;
+        if (domains == null) {
+            domains = pinnedSubjectAlternativeNameDomains();
+        }
+        return domains.contains(host) || host.equals(sslCertificateDomainName());
+    }
+
+    private synchronized Set<String> pinnedSubjectAlternativeNameDomains() {
+        // the same pinning addSslSubjectAlternativeNameDomains does, so the set is not re-read from the properties each time
+        if (sslSubjectAlternativeNameDomains == null) {
+            sslSubjectAlternativeNameDomains = sslSubjectAlternativeNameDomains();
+        }
+        return sslSubjectAlternativeNameDomains;
     }
 
     public synchronized void addSslSubjectAlternativeNameIps(String... additionalSubjectAlternativeNameIps) {

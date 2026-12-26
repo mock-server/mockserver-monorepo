@@ -25,6 +25,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.cert.X509Certificate;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
@@ -45,6 +46,7 @@ import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockserver.configuration.Configuration.configuration;
+import static org.mockserver.socket.tls.InMemoryTlsHandshake.servedLeafCertificate;
 import static org.mockserver.socket.tls.NettySslContextFactoryTestAccess.cachedServerSslContext;
 
 /**
@@ -140,6 +142,30 @@ public class CertificateHardeningGlobalStateTest {
         assertTrue("renewed leaf must have a later notBefore", renewedLeaf.getNotBefore().after(firstLeaf.getNotBefore()));
         assertThat("renewal re-signs for the same key pair", renewedLeaf.getPublicKey(), is(firstLeaf.getPublicKey()));
         renewedLeaf.verify(sharedFactory.certificateAuthorityX509Certificate().getPublicKey());
+    }
+
+    @Test
+    public void shouldIssueAPerHostCertificateAgainOnceItHasCrossedItsRenewalThreshold() throws Exception {
+        NettySslContextFactory nettySslContextFactory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
+        String host = "renewal.per-host.test";
+        SslContext first = nettySslContextFactory.createServerSslContext(host);
+        X509Certificate firstLeaf = servedLeafCertificate(first, host);
+        assertThat(cachedServerSslContext(nettySslContextFactory, host), is(sameInstance(first)));
+        long firstNotBefore = firstLeaf.getNotBefore().getTime();
+        long validityWindow = firstLeaf.getNotAfter().getTime() - firstNotBefore;
+
+        BCKeyAndCertificateFactory.renewalClock = () -> firstNotBefore + (long) (validityWindow * 0.85);
+        assertThat("due for renewal, so it is built again off the event loop", cachedServerSslContext(nettySslContextFactory, host), is(nullValue()));
+        SslContext renewed = nettySslContextFactory.createServerSslContext(host);
+        BCKeyAndCertificateFactory.renewalClock = originalRenewalClock;
+
+        X509Certificate renewedLeaf = servedLeafCertificate(renewed, host);
+        assertThat(renewed, is(not(sameInstance(first))));
+        assertThat(renewedLeaf.getSerialNumber(), is(not(firstLeaf.getSerialNumber())));
+        assertThat("renewal re-signs for the same key pair", renewedLeaf.getPublicKey(), is(firstLeaf.getPublicKey()));
+        assertThat(dnsNames(renewedLeaf), is(Collections.singleton(host)));
+        renewedLeaf.verify(sharedFactory.certificateAuthorityX509Certificate().getPublicKey());
+        assertThat(cachedServerSslContext(nettySslContextFactory, host), is(sameInstance(renewed)));
     }
 
     // --- a near-expiry CA must NOT drive a permanent leaf-regeneration loop ---

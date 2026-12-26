@@ -183,9 +183,9 @@
 
 <button id="button_configuration_max_subject_alternative_names" class="accordion title"><strong>Maximum Dynamic Subject Alternative Names</strong></button>
 <div class="panel title">
-    <p>The maximum number of dynamically-discovered Subject Alternative Names (SANs) the auto-generated server certificate will accumulate. MockServer adds a SAN for each new hostname it observes via SNI or the <span class="inline_code">Host</span> header and re-signs the leaf certificate each time, keeping the same key pair. Without a cap, a client sending many distinct hostnames could grow the SAN list without bound, causing unbounded memory use and eventually producing a certificate too large to complete a TLS handshake.</p>
+    <p>The maximum number of dynamically-discovered Subject Alternative Names (SANs) the shared auto-generated server certificate will accumulate. This is the certificate clients get when they do not name a host through SNI, connect to an IP address, or name a host the certificate already holds. A host a client names through SNI gets its own certificate instead (see <a href="#button_configuration_max_per_host_certificates">maxPerHostCertificates</a>), so it is not added here. MockServer adds a SAN for each other new hostname or IP address it observes, such as a <span class="inline_code">Host</span> header or an expectation's <span class="inline_code">Host</span> header, and re-signs the shared certificate each time, keeping the same key pair. Without a cap, a client sending many distinct hostnames could grow the SAN list without bound, causing unbounded memory use and eventually producing a certificate too large to complete a TLS handshake.</p>
     <p>When the cap is reached, the oldest dynamically-discovered entry is evicted and a warning is logged. Explicitly configured names — including the default <span class="this_value">localhost</span> and any names set via <a href="#button_configuration_ssl_subject_alternative_name_domains">sslSubjectAlternativeNameDomains</a> or <a href="#button_configuration_ssl_subject_alternative_name_ips">sslSubjectAlternativeNameIps</a> — are never evicted.</p>
-    <p>Raise this value if you are proxying more than 100 distinct hostnames in a single MockServer instance and are seeing eviction warnings or intermittent certificate name-mismatch errors for hosts used earlier in a long-running session. Each name adds about 30 to 40 bytes to the certificate. With around 1000 hostnames of typical length the certificate passes 32 KB, the largest handshake message Java clients accept by default (<span class="inline_code">jdk.tls.maxHandshakeMessageSize</span>), so keep the value well below that.</p>
+    <p>Raise this value if clients that send no SNI use more than 100 distinct hostnames in a single MockServer instance and you are seeing eviction warnings or intermittent certificate name-mismatch errors for hosts used earlier in a long-running session. Each name adds about 30 to 40 bytes to the certificate. With around 1000 hostnames of typical length the certificate passes 32 KB, the largest handshake message Java clients accept by default (<span class="inline_code">jdk.tls.maxHandshakeMessageSize</span>), so keep the value well below that.</p>
     <p>Type: <span class="keyword">integer</span> Default: <span class="this_value">100</span></p>
     <p>Java Code:</p>
     <pre class="code" style="padding: 2px;"><code class="code">ConfigurationProperties.maxSubjectAlternativeNames(int maxSubjectAlternativeNames)</code></pre>
@@ -197,6 +197,24 @@
     <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxSubjectAlternativeNames=...</code></pre>
     <p>Example:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxSubjectAlternativeNames=200</code></pre>
+</div>
+
+<button id="button_configuration_max_per_host_certificates" class="accordion title"><strong>Maximum Per-Host Certificates</strong></button>
+<div class="panel title">
+    <p>The maximum number of per-host server certificates MockServer keeps. When a client names a host through SNI (Server Name Indication, which almost every HTTPS client sends), or opens a CONNECT or SOCKS tunnel to a named host, MockServer presents a small certificate for that host alone, signed by the MockServer Certificate Authority. This keeps every TLS handshake small however many hosts you use, unlike adding every host to one shared certificate.</p>
+    <p>Clients that send no SNI, connect to an IP address, or name a host already on the shared certificate (such as <span class="this_value">localhost</span> or a name set via <a href="#button_configuration_ssl_subject_alternative_name_domains">sslSubjectAlternativeNameDomains</a>) get the shared certificate, exactly as before. Per-host certificates are only used while MockServer generates its own certificates: with a fixed certificate (<a href="#button_configuration_tls_private_key">privateKeyPath</a> and <a href="#button_configuration_tls_X509_certificate">x509CertificatePath</a>), <a href="#button_configuration_prevent_dynamic_tls_update">preventCertificateDynamicUpdate</a> or <a href="#button_configuration_proactively_initialise_tls">proactivelyInitialiseTLS</a>, every host uses the one certificate. Per-host certificates are kept in memory only and are renewed automatically before they expire. HTTP/3 always uses the shared certificate.</p>
+    <p>When the limit is reached, the certificate least recently used is dropped and a warning is logged once; if that host returns, MockServer issues it a new certificate. Each kept certificate uses about 20 KB of Java heap (about 20 MB at the default limit), not counting the native memory its TLS context uses, so raise this value only if you use more than 1000 distinct hosts at once. Set it to <span class="this_value">0</span> to turn per-host certificates off, so every host is added to the shared certificate as in earlier versions, capped by <a href="#button_configuration_max_subject_alternative_names">maxSubjectAlternativeNames</a>.</p>
+    <p>Type: <span class="keyword">integer</span> Default: <span class="this_value">1000</span></p>
+    <p>Java Code:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">ConfigurationProperties.maxPerHostCertificates(int maxPerHostCertificates)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxPerHostCertificates=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MAX_PER_HOST_CERTIFICATES=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxPerHostCertificates=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxPerHostCertificates=5000</code></pre>
 </div>
 
 <button id="button_configuration_ssl_certificate_leaf_validity_in_days" class="accordion title"><strong>Inbound X.509 Certificate Validity (Days)</strong></button>
