@@ -1497,6 +1497,22 @@ These bounds do not scale with the heap and are not configurable. Each evicts le
 | Scenario isolation-key tracker (`ScenarioManager`) | 16 Mi characters of isolated-state keys shared by every scenario (each key charged its length plus 64), and 10,000 isolated sessions per scenario, per node | An evicted session's state is removed and starts again from `Started`; state without an isolation value is not counted. Eviction runs to the bounds; one use retries at most 8 earlier failed removals, so while removals fail the store can exceed the bound until they succeed again. See [llm-mocking.md → Session Isolation](llm-mocking.md#session-isolation) |
 | LLM completion cache (`LlmCompletionService`) | 16 MiB of estimated key and completion characters, and 10,000 entries | An entry larger than the byte bound is not cached. See [llm-mocking.md → Semantic prompt matching](llm-mocking.md#semantic-prompt-matching-opt-in-exploratory) |
 
+## Parsed Schema Caches
+
+Parsing an OpenAPI document or a JSON Schema builds a swagger object model many times the size of its text (about 18 bytes of heap per character for a schema of plain properties), so where a parse is kept matters as much as how many are kept.
+
+| Cache | Holds | Bound | Who decides what goes in |
+|-------|-------|-------|--------------------------|
+| OpenAPI spec cache (`OpenAPIParser`, `LRUCache`) | Specs loaded by URL, file path or inline payload (OpenAPI expectations, matchers, imports) | 250 entries, 30 minutes since last read | Spec imports; importing a URL or file spec again drops its entry first, so the current content is read |
+| Inline JSON Schema cache (`OpenAPIParser`, `WeightedLRUCache`) | Parses of `generateFromSchema` schemas, used when a response is generated | 250 entries **and** 524,288 characters of wrapped schema in total, 30 minutes since last read | Each data-plane response with `generateFromSchema` |
+| Structured-output template cache (`StructuredOutputTemplate`) | Built `outputSchema` templates | 64 entries, 1 hour | Each expectation with a `completion.generate` `outputSchema` |
+
+**Template builds keep no parse.** Building a structured-output template parses the schema with `JsonSchemaResponseSynthesizer.withoutParseCache()`, so the parse is garbage once the skeleton is built. Only the finished template is kept, in the template cache, and a schema rejected during the build (no paddable field, too many string fields, a failed check) leaves nothing behind.
+
+**`generateFromSchema` parses are weighed by length.** The inline cache is a `WeightedLRUCache`: each entry weighs the length of the wrapped schema's text, not the size of its parse, and adding one evicts the least recently used entries until both bounds hold. A schema heavier than the whole budget is never cached, so it is parsed on each request that uses it. At the budget the cache holds about 9 MB of parses (measured with 100 distinct 600-property schemas), where the shared spec cache held up to 250 of them. The worst case measured is about 42 bytes of heap per character, for schemas built from empty subschemas or empty `items`, so a full budget holds at most about 22 MB. The cache is still bounded. The 250-entry bound matches the spec cache, so up to 250 small schemas used in rotation stay cached as before. A cache hit costs what it did before: the same key is built and looked up, and the key is hashed before the cache's lock is taken.
+
+**Tests.** `StructuredOutputTemplateRetainedHeapTest` measures with `RetainedHeap.measureLeftBehindPerRun` that a dropped or rejected template build leaves almost nothing reachable; `InlineJsonSchemaParseCacheTest` checks the inline cache's budget and that spec loads stay out of it; `WeightedLRUCacheTest` checks eviction by weight.
+
 ## How the Estimates Were Chosen
 
 The per-entry estimates (8 KB for log entries, 10 KB for expectations) are based on the field-level analysis in the sections above. They target the **realistic weighted average** for typical API mocking workloads (small-to-medium JSON bodies, a handful of headers), with a modest safety margin.

@@ -71,6 +71,7 @@ public class JsonSchemaResponseSynthesizer {
 
     private final MockServerLogger mockServerLogger;
     private final Configuration configuration;
+    private final boolean cacheParses;
 
     public JsonSchemaResponseSynthesizer(MockServerLogger mockServerLogger) {
         this(mockServerLogger, null);
@@ -81,8 +82,21 @@ public class JsonSchemaResponseSynthesizer {
      *                      generateRealisticExampleValues applies unless the generation options choose; null for the global properties
      */
     public JsonSchemaResponseSynthesizer(MockServerLogger mockServerLogger, Configuration configuration) {
+        this(mockServerLogger, configuration, true);
+    }
+
+    private JsonSchemaResponseSynthesizer(MockServerLogger mockServerLogger, Configuration configuration, boolean cacheParses) {
         this.mockServerLogger = mockServerLogger;
         this.configuration = configuration;
+        this.cacheParses = cacheParses;
+    }
+
+    /**
+     * This synthesizer, but parsing each schema afresh instead of keeping its parse in the shared cache: for a
+     * caller that caches what it builds from the response itself, so the parse would only be a second copy.
+     */
+    public JsonSchemaResponseSynthesizer withoutParseCache() {
+        return new JsonSchemaResponseSynthesizer(mockServerLogger, configuration, false);
     }
 
     /**
@@ -115,7 +129,7 @@ public class JsonSchemaResponseSynthesizer {
             return null;
         }
         try {
-            OpenAPI openAPI = OpenAPIParser.buildOpenAPIForInlineJsonSchema(wrapInOpenAPIDocument(jsonSchema), mockServerLogger, configuration);
+            OpenAPI openAPI = OpenAPIParser.buildOpenAPIForInlineJsonSchema(wrapInOpenAPIDocument(jsonSchema), mockServerLogger, configuration, cacheParses);
             Map<String, Schema> schemas = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
             if (schemas == null || !schemas.containsKey(ROOT_SCHEMA_NAME)) {
                 return null;

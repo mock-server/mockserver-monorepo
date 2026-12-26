@@ -709,8 +709,9 @@ public final class StructuredOutputTemplate {
         JsonNode skeleton = null;
         try {
             // with every definition inlined, a discriminator mapping can only name the root, which the
-            // synthesizer would expand again at each position; validation does not use discriminator
-            String synthesized = new JsonSchemaResponseSynthesizer(LOGGER, configuration)
+            // synthesizer would expand again at each position; validation does not use discriminator.
+            // The parse is not cached: CACHE keeps the built template, and a rejected schema keeps nothing.
+            String synthesized = new JsonSchemaResponseSynthesizer(LOGGER, configuration).withoutParseCache()
                 .synthesizeResponse(MAPPER.writeValueAsString(without(view, DISCRIMINATOR)), options, MAX_CHARS);
             skeleton = synthesized != null ? MAPPER.readTree(synthesized) : null;
         } catch (JsonSchemaResponseSynthesisException e) {

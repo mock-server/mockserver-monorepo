@@ -2,6 +2,9 @@ package org.mockserver.test;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.Assert.assertThrows;
@@ -46,6 +49,35 @@ public class RetainedHeapTest {
             containsString("estimated 512 bytes"),
             containsString("measured 1417837 bytes")
         ));
+    }
+
+    @Test
+    public void shouldMeasureWhatEachRunLeavesReachable() {
+        List<byte[]> kept = new ArrayList<>();
+
+        long perRun = RetainedHeap.measureLeftBehindPerRun(index -> kept.add(new byte[SIXTEEN_KILOBYTES]), COPIES);
+
+        assertThat(perRun, allOf(
+            greaterThanOrEqualTo((long) (SIXTEEN_KILOBYTES * 0.9)),
+            lessThanOrEqualTo((long) (SIXTEEN_KILOBYTES * 1.1))
+        ));
+        assertThat(kept.size(), is(COPIES));
+    }
+
+    @Test
+    public void shouldMeasureLittleForARunThatKeepsNothing() {
+        long perRun = RetainedHeap.measureLeftBehindPerRun(index -> {
+            byte[] dropped = new byte[SIXTEEN_KILOBYTES];
+            dropped[index % SIXTEEN_KILOBYTES] = 1;
+        }, COPIES);
+
+        assertThat(perRun, lessThan((long) SIXTEEN_KILOBYTES / 10));
+    }
+
+    @Test
+    public void shouldRejectFewerThanOneRun() {
+        assertThrows(IllegalArgumentException.class, () -> RetainedHeap.measureLeftBehindPerRun(index -> {
+        }, 0));
     }
 
     @Test

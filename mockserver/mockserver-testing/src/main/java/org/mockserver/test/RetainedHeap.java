@@ -6,6 +6,7 @@ import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
 
 /**
@@ -45,6 +46,23 @@ public final class RetainedHeap {
         long after = settledUsedHeap();
         Reference.reachabilityFence(retained);
         return Math.max(0, after - before) / copies;
+    }
+
+    /**
+     * Runs {@code work} {@code runs} times (given the index of each run, so it can make each one distinct),
+     * keeping nothing it returns, and returns the average heap each run leaves reachable afterwards, such
+     * as entries it added to a static cache. Use enough runs that the total is many megabytes.
+     */
+    public static long measureLeftBehindPerRun(IntConsumer work, int runs) {
+        if (runs < 1) {
+            throw new IllegalArgumentException("runs must be at least 1 but was " + runs);
+        }
+        long before = settledUsedHeap();
+        for (int i = 0; i < runs; i++) {
+            work.accept(i);
+        }
+        long after = settledUsedHeap();
+        return Math.max(0, after - before) / runs;
     }
 
     /**

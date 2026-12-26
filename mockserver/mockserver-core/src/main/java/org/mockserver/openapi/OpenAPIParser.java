@@ -17,6 +17,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.mockserver.cache.LRUCache;
+import org.mockserver.cache.WeightedLRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -41,6 +42,12 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 public class OpenAPIParser {
 
     private final static LRUCache<CacheKey, LoadedSpec> openAPILRUCache = new LRUCache<>(new MockServerLogger(), 250, MINUTES.toMillis(30));
+    // inline JSON Schemas (generateFromSchema) are sized by whoever creates the expectation, so their parses are
+    // kept apart from spec loads and bounded by the total length of the schemas they hold
+    static final int INLINE_JSON_SCHEMA_CACHE_ENTRIES = 250;
+    static final long INLINE_JSON_SCHEMA_CACHE_CHARACTERS = 512 * 1024;
+    private final static WeightedLRUCache<CacheKey, LoadedSpec> inlineJsonSchemaCache = new WeightedLRUCache<>(
+        INLINE_JSON_SCHEMA_CACHE_ENTRIES, INLINE_JSON_SCHEMA_CACHE_CHARACTERS, MINUTES.toMillis(30), key -> key.specUrlOrPayload().length());
 
     public static final String OPEN_API_LOAD_ERROR = "Unable to load API spec";
     private static final String SPEC_PROBLEMS = "loaded OpenAPI spec with problems that may stop parts of it working as expected, {}";
@@ -115,9 +122,35 @@ public class OpenAPIParser {
     /**
      * For a JSON Schema the synthesizer wrapped in an OpenAPI document: the user loaded no spec, and valid JSON Schema
      * such as {@code $schema}, {@code const} or a list of types breaks OpenAPI 3.0 rules, so problems are not a WARN.
+     * The parse is cached apart from spec loads, in a cache bounded by the schemas' total length, unless
+     * {@code cache} is false, for a caller that caches its own result and so needs no copy of the parse kept.
      */
+    static OpenAPI buildOpenAPIForInlineJsonSchema(String wrappedJsonSchema, MockServerLogger mockServerLogger, @Nullable Configuration configuration, boolean cache) {
+        CacheKey cacheKey = new CacheKey(wrappedJsonSchema, InetAddressValidator.isEnabled(configuration), InetAddressValidator.hostPolicy(configuration), true, OpenAPIExpansionLimits.of(configuration));
+        if (!cache || wrappedJsonSchema == null) {
+            return parseGuarded(cacheKey, mockServerLogger).openAPI();
+        }
+        return inlineJsonSchemaCache.getOrCompute(cacheKey, key -> parseGuarded(key, mockServerLogger)).openAPI();
+    }
+
     static OpenAPI buildOpenAPIForInlineJsonSchema(String wrappedJsonSchema, MockServerLogger mockServerLogger, @Nullable Configuration configuration) {
-        return loadOpenAPI(wrappedJsonSchema, mockServerLogger, configuration, true).openAPI();
+        return buildOpenAPIForInlineJsonSchema(wrappedJsonSchema, mockServerLogger, configuration, true);
+    }
+
+    /** Test seam: the total length of the inline JSON Schemas whose parses are cached. */
+    static long inlineJsonSchemaCacheCharacters() {
+        return inlineJsonSchemaCache.totalWeight();
+    }
+
+    /** Test seam: forget every cached inline JSON Schema parse. */
+    static void clearInlineJsonSchemaCache() {
+        inlineJsonSchemaCache.deleteIf(key -> true);
+    }
+
+    private static LoadedSpec parseGuarded(CacheKey key, MockServerLogger mockServerLogger) {
+        return SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> key.specUrlOrPayload() == null
+            ? parseOpenAPI(null, mockServerLogger, key.inlineJsonSchema(), key.limits())
+            : BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits())));
     }
 
     private static LoadedSpec loadOpenAPI(String specUrlOrPayload, MockServerLogger mockServerLogger, @Nullable Configuration configuration, boolean inlineJsonSchema) {

@@ -847,6 +847,8 @@
                         <!-- Mutate global ConfigurationProperties.llmProvider/llmApiKey/llmModel/llmBaseUrl/llmBackendsConfig -->
                         <exclude>**/LlmBackendResolverTest.java</exclude>
                         <exclude>**/LlmProviderSnifferTest.java</exclude>
+                        <exclude>**/StructuredOutputTemplateRetainedHeapTest.java</exclude>
+                        <exclude>**/InlineJsonSchemaParseCacheTest.java</exclude>
                         <exclude>**/ForwardPathGenAiSpansTest.java</exclude>
                         <!-- Installs/removes the process-wide tracer in GenAiSpans/RequestSpans + mutates otelTracesEnabled -->
                         <exclude>**/GenAiSpanExporterTest.java</exclude>
@@ -1114,6 +1116,8 @@
                                 <include>**/RecordedRequestsFileSystemPersistenceTest.java</include>
                                 <include>**/LlmBackendResolverTest.java</include>
                                 <include>**/LlmProviderSnifferTest.java</include>
+                                <include>**/StructuredOutputTemplateRetainedHeapTest.java</include>
+                                <include>**/InlineJsonSchemaParseCacheTest.java</include>
                                 <include>**/ForwardPathGenAiSpansTest.java</include>
                                 <include>**/GenAiSpanExporterTest.java</include>
                                 <include>**/BreakpointConfigurationTest.java</include>
