@@ -4,9 +4,16 @@ import org.junit.After;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.Assert.*;
+import static org.mockito.Mockito.mock;
 
 public class StateBackendFactoryTest {
 
@@ -180,6 +187,78 @@ public class StateBackendFactoryTest {
             .dynamicallyCreateCertificateAuthorityCertificate(true);
 
         assertFalse(StateBackendFactory.isClusteredWithDynamicCertificateAuthority(config));
+    }
+
+    @Test
+    public void shouldWarnWhenExpectationByteBudgetIsSetOnABackendThatIgnoresIt() {
+        StateBackend clusteredBackend = mock(StateBackend.class);
+        Configuration config = Configuration.configuration()
+            .maxExpectations(50)
+            .maxExpectationsSizeInBytes(1_048_576L);
+
+        List<String> warnings = captureFactoryWarnings(() -> StateBackendFactory.warnIfExpectationByteBudgetIgnored(config, clusteredBackend));
+
+        assertThat(warnings, hasItem(allOf(
+            containsString("maxExpectationsSizeInBytes=1048576 is ignored"),
+            containsString("maxExpectations count (50) only")
+        )));
+    }
+
+    @Test
+    public void shouldNotWarnWhenExpectationByteBudgetIsSetOnTheInMemoryBackend() {
+        Configuration config = Configuration.configuration()
+            .maxExpectations(50)
+            .maxExpectationsSizeInBytes(1_048_576L);
+
+        List<String> warnings = captureFactoryWarnings(() -> StateBackendFactory.create(config).close());
+
+        assertThat(warnings, not(hasItem(containsString("maxExpectationsSizeInBytes"))));
+    }
+
+    @Test
+    public void shouldNotWarnWhenExpectationByteBudgetIsOff() {
+        StateBackend clusteredBackend = mock(StateBackend.class);
+
+        assertFalse(StateBackendFactory.ignoresExpectationByteBudget(
+            Configuration.configuration().maxExpectationsSizeInBytes(0L), clusteredBackend));
+        assertTrue(StateBackendFactory.ignoresExpectationByteBudget(
+            Configuration.configuration().maxExpectationsSizeInBytes(1L), clusteredBackend));
+    }
+
+    private static List<String> captureFactoryWarnings(Runnable action) {
+        Logger julLogger = Logger.getLogger(StateBackendFactory.class.getName());
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel() == java.util.logging.Level.WARNING) {
+                    Object[] parameters = record.getParameters();
+                    String message = record.getMessage();
+                    if (parameters != null) {
+                        message = org.slf4j.helpers.MessageFormatter.arrayFormat(message, parameters).getMessage();
+                    }
+                    warnings.add(message);
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        java.util.logging.Level originalLevel = julLogger.getLevel();
+        julLogger.addHandler(handler);
+        julLogger.setLevel(java.util.logging.Level.ALL);
+        try {
+            action.run();
+        } finally {
+            julLogger.removeHandler(handler);
+            julLogger.setLevel(originalLevel);
+        }
+        return warnings;
     }
 
     @Test

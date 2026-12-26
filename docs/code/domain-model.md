@@ -947,6 +947,18 @@ Each field uses the appropriate body matcher type:
 | Body (by type) | `JsonStringMatcher`, `XmlStringMatcher`, `RegexStringMatcher`, `BinaryMatcher`, etc. |
 | keepAlive, secure | `BooleanMatcher` |
 
+**Body nesting depth.** Each structured body matcher refuses a deeply nested body before it can recurse, so the result is a non-match rather than a `StackOverflowError` caught as one. `DeepNestingBodyMatcherTest` pins this for each matcher on a 512 KiB stack. `XmlStringMatcher` also logs a WARN when an expectation's own XML is deeper than its limit, because such an expectation can never match.
+
+| Matcher | Limit | Enforced by |
+|---------|-------|-------------|
+| `JsonStringMatcher` | 1,000 levels | Jackson `StreamReadConstraints` default |
+| `JsonPathMatcher` | 400 levels | json-smart `JSONParserBase.MAX_DEPTH` |
+| `JsonSchemaMatcher` | 500 levels | the validator's Jackson parser |
+| `XmlStringMatcher` | 256 elements (`MAX_ELEMENT_DEPTH`, the same as `XmlXPathTemplateHelper.MAX_FORMAT_DEPTH`) | `jdk.xml.maxElementDepth` on the shared XMLUnit `DocumentBuilderFactory`. XMLUnit strips whitespace and compares recursively, so without it a body 400 elements deep overflowed a 512 KiB stack, and 1,500 overflowed the default stack |
+| JSON, JSON Schema or JSONPath matcher given an XML body | 256 elements (`XmlStringMatcher.MAX_ELEMENT_DEPTH`) | `JsonSchemaBodyDecoder.xmlToMap` counts the depth as it recurses and throws `IllegalArgumentException` past the limit; the body is then matched as its raw text, so it does not match |
+| `XmlSchemaMatcher` | none needed | validation does not recurse per element: a 20,000-deep body validates on a 512 KiB stack |
+| `XPathMatcher` | none needed | parsing and XPath evaluation do not recurse per level |
+
 ### Matcher values: plain strings, directives and matcher objects
 
 A header, cookie, query-string or path-parameter value is matched in one of two ways:

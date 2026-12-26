@@ -482,6 +482,7 @@ $client-&gt;when(
                 see <a target="_blank" href="https://github.com/xmlunit/user-guide/wiki/Placeholders" rel="noopener noreferrer">XMLUnit documentation</a> for full details
             </li>
         </ul>
+        An XML body nested more than 256 elements deep never matches, so a negated (<span class="inline_code">not</span>) matcher always matches it. This also applies when a JSON, JSON Schema or JsonPath matcher is matched against an XML body.
     </li>
     <li><strong><a href="#button_match_request_by_body_with_xml_schema">XML Schema</a></strong> - see <a target="_blank" href="https://www.w3.org/standards/xml/schema.html" rel="noopener noreferrer">XML Schema documentation</a></li>
     <li><strong><a href="#button_match_request_by_body_with_xpath">XPath</a></strong> - matches if at least one value returned by expression, or, with a <a href="#body_date_time_matching">date-time comparison</a>, if the text of a returned node is a matching date-time, see <a target="_blank" href="https://www.w3.org/TR/2017/REC-xpath-31-20170321/" rel="noopener noreferrer">XPath specification</a></li>

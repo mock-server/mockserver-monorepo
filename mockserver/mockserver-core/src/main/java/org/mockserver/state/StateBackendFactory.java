@@ -136,7 +136,27 @@ public final class StateBackendFactory {
         if ("infinispan".equalsIgnoreCase(backendName) && !isCustomFactoryRegistered()) {
             discoverInfinispanBackend();
         }
-        return factory.create(configuration);
+        StateBackend backend = factory.create(configuration);
+        warnIfExpectationByteBudgetIgnored(configuration, backend);
+        return backend;
+    }
+
+    /**
+     * Whether {@code maxExpectationsSizeInBytes} is set but {@code backend} will not enforce it. Only
+     * {@link InMemoryStateBackend} applies the byte budget; any other backend inherits the no-op
+     * {@link KeyValueStore#setMaxBytes(long)}, so the budget is accepted and bounds nothing.
+     */
+    static boolean ignoresExpectationByteBudget(Configuration configuration, StateBackend backend) {
+        Long maxBytes = configuration.maxExpectationsSizeInBytes();
+        return maxBytes != null && maxBytes > 0 && !(backend instanceof InMemoryStateBackend);
+    }
+
+    static void warnIfExpectationByteBudgetIgnored(Configuration configuration, StateBackend backend) {
+        if (ignoresExpectationByteBudget(configuration, backend)) {
+            LOG.warn("maxExpectationsSizeInBytes={} is ignored by the {} state backend, which bounds expectations "
+                    + "by the maxExpectations count ({}) only. The byte budget is applied only by the default memory backend.",
+                configuration.maxExpectationsSizeInBytes(), backend.getClass().getSimpleName(), configuration.maxExpectations());
+        }
     }
 
     /**

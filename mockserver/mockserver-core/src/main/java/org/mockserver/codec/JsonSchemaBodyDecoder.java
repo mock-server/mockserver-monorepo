@@ -10,6 +10,7 @@ import org.mockserver.matchers.BodyMatcher;
 import org.mockserver.matchers.BodyMatching;
 import org.mockserver.matchers.BodySource;
 import org.mockserver.matchers.JsonSchemaMatcher;
+import org.mockserver.matchers.XmlStringMatcher;
 import org.mockserver.xml.StringToXmlDocumentParser;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.*;
@@ -124,7 +125,7 @@ public class JsonSchemaBodyDecoder {
                         .setArguments(bodyAsString, bodyMatcher, prettyPrint(errorEntry.getKey()) + ": " + errorEntry.getValue())
                 );
             }
-            Object objectMap = xmlToMap(document.getFirstChild());
+            Object objectMap = xmlToMap(document.getFirstChild(), 1);
             return ObjectMapperFactory.createObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(objectMap);
         } catch (Throwable throwable) {
             // The request path keeps the historical message (reporting the actual request and the
@@ -137,11 +138,13 @@ public class JsonSchemaBodyDecoder {
                     .setExpectation(this.expectation);
                 if (requestForLogging != null) {
                     logEntry
+                        .setThrowable(throwable)
                         .setHttpRequest(requestForLogging)
                         .setMessageFormat("exception parsing xml body for{}while matching against request{}")
                         .setArguments(requestForLogging, this.httpRequest);
                 } else {
                     logEntry
+                        .setThrowable(throwable)
                         .setMessageFormat("exception parsing xml response body{}while matching against body matcher{}")
                         .setArguments(bodyAsString, bodyMatcher);
                 }
@@ -165,32 +168,48 @@ public class JsonSchemaBodyDecoder {
         }
     }
 
+    // recursive, so the depth is bounded like XmlStringMatcher's, before the recursion can overflow the stack
     @SuppressWarnings({"unchecked"})
-    private Object xmlToMap(Node node) {
+    private Object xmlToMap(Node node, int depth) {
         Map<String, Object> objectMap = new HashMap<>();
         NodeList childNodes = node.getChildNodes();
         JsonNode content = null;
         for (int i = 0; i < childNodes.getLength(); i++) {
             Node item = childNodes.item(i);
+            if (item.getNodeType() == Node.ELEMENT_NODE && depth + 1 > XmlStringMatcher.MAX_ELEMENT_DEPTH) {
+                throw new XmlTooDeepException();
+            }
             if (item.getChildNodes().getLength() > 0) {
                 if (objectMap.containsKey(item.getNodeName())) {
                     Object object = objectMap.get(item.getNodeName());
                     if (object instanceof List) {
-                        ((List<Object>) object).add(xmlToMap(item));
+                        ((List<Object>) object).add(xmlToMap(item, depth + 1));
                     } else if (object != null) {
                         List<Object> list = new ArrayList<>();
                         list.add(object);
-                        list.add(xmlToMap(item));
+                        list.add(xmlToMap(item, depth + 1));
                         objectMap.put(item.getNodeName(), list);
                     }
                 } else {
-                    objectMap.put(item.getNodeName(), xmlToMap(item));
+                    objectMap.put(item.getNodeName(), xmlToMap(item, depth + 1));
                 }
             } else if (item.getNodeType() == Node.TEXT_NODE) {
                 content = toJsonObject(item.getTextContent().trim());
             }
         }
         return objectMap.size() > 0 ? objectMap : content;
+    }
+
+    // stackless: it is thrown for every request whose body is too deep, and the message says all there is to know
+    private static final class XmlTooDeepException extends IllegalArgumentException {
+        private XmlTooDeepException() {
+            super("xml body is nested more than " + XmlStringMatcher.MAX_ELEMENT_DEPTH + " elements deep");
+        }
+
+        @Override
+        public synchronized Throwable fillInStackTrace() {
+            return this;
+        }
     }
 
     private static JsonNode toJsonObject(final Collection<String> values) {

@@ -1,5 +1,6 @@
 package org.mockserver.templates.engine.helpers;
 
+import org.mockserver.matchers.XmlStringMatcher;
 import org.mockserver.xml.StringToXmlDocumentParser;
 import org.w3c.dom.Document;
 import org.w3c.dom.Node;
@@ -68,7 +69,7 @@ public class XmlXPathTemplateHelper {
         }
     }
 
-    static final int MAX_FORMAT_DEPTH = 256;
+    static final int MAX_FORMAT_DEPTH = XmlStringMatcher.MAX_ELEMENT_DEPTH;
     private static final int MIN_FORMAT_OUTPUT_CHARS = 64 * 1024;
 
     /**
