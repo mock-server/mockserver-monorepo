@@ -355,11 +355,13 @@ describe('the request timeout', {timeout: 30000}, function () {
 /*
  * TLS with no CA path downloads MockServer's CA certificate into the working directory. Each test sends
  * that download to a local HTTP server answering with `answer(req, res)`, from an empty working directory
- * of its own; `downloads` counts the downloads that reached it.
+ * of its own; `downloads` counts the downloads that reached it, and `controlPlaneCas` holds the `ca` option of
+ * each control-plane request.
  */
 async function withCaDownload(answer, test) {
     var sockets = new Set();
     var downloads = {count: 0};
+    var controlPlaneCas = [];
     var server = http.createServer(function (req, res) {
         downloads.count++;
         answer(req, res);
@@ -376,13 +378,14 @@ async function withCaDownload(answer, test) {
         if (options.host === 'raw.githubusercontent.com') {
             return http.request({host: '127.0.0.1', port: server.address().port, method: options.method, path: options.path});
         }
-        return http.request(Object.assign({}, options, {protocol: 'http:', host: '127.0.0.1', port: 1}));
+        controlPlaneCas.push(options.ca);
+        return http.request({protocol: 'http:', host: '127.0.0.1', port: 1, method: options.method, path: options.path});
     };
     var originalDirectory = process.cwd();
     var directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mockserver-ca-download-'));
     process.chdir(directory);
     try {
-        await test(directory, downloads);
+        await test(directory, downloads, controlPlaneCas);
     } finally {
         process.chdir(originalDirectory);
         https.request = originalRequest;
@@ -465,28 +468,16 @@ describe('downloading the CA certificate for a control-plane request', {timeout:
             setTimeout(function () {
                 res.end(CA_PEM.substring(500));
             }, 200);
-        }, async function (directory, downloads) {
-            var originalHttpRequest = http.request;
-            var cas = [];
-            http.request = function (options) {
-                if (options.path && options.path.indexOf('/mockserver/') === 0) {
-                    cas.push(options.ca);
-                }
-                return originalHttpRequest.apply(http, arguments);
-            };
-            try {
-                var client = mockServerClient('127.0.0.1', 1080, undefined, true);
-                var outcomes = await Promise.all([1, 2, 3, 4, 5].map(function () {
-                    return settledWithin(client.reset(), 5000);
-                }));
-                outcomes.forEach(function (outcome) {
-                    // the certificate was read, so each request went on to MockServer
-                    assert.ok(outcome.rejected !== undefined, JSON.stringify(outcome));
-                    assert.doesNotMatch(String(outcome.rejected), /Fetching|ENOENT|certificate/);
-                });
-            } finally {
-                http.request = originalHttpRequest;
-            }
+        }, async function (directory, downloads, cas) {
+            var client = mockServerClient('127.0.0.1', 1080, undefined, true);
+            var outcomes = await Promise.all([1, 2, 3, 4, 5].map(function () {
+                return settledWithin(client.reset(), 5000);
+            }));
+            outcomes.forEach(function (outcome) {
+                // the certificate was read, so each request went on to MockServer
+                assert.ok(outcome.rejected !== undefined, JSON.stringify(outcome));
+                assert.doesNotMatch(String(outcome.rejected), /Fetching|ENOENT|certificate/);
+            });
             assert.equal(downloads.count, 1);
             assert.equal(cas.length, 5);
             cas.forEach(function (ca) {

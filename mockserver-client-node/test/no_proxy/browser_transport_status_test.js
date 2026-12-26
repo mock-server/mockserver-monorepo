@@ -163,6 +163,21 @@ describe('browser transport answer handling', function () {
         });
     });
 
+    it('sends no context path for a context path of only slashes', async function () {
+        var browser = browserClient({status: 200, body: ''}, '///');
+        await outcomeOf(browser.client.clear('/somePath'));
+        assert.equal(browser.sent[0].url, 'http://localhost:1080/mockserver/clear');
+    });
+
+    it('trims a context path with a long run of slashes quickly, keeping the inner slashes', async function () {
+        var slashes = '/'.repeat(200000);
+        var started = Date.now();
+        var browser = browserClient({status: 200, body: ''}, slashes + 'a' + slashes + 'b' + slashes);
+        assert.ok(Date.now() - started < 1000, 'took ' + (Date.now() - started) + 'ms');
+        await outcomeOf(browser.client.clear('/somePath'));
+        assert.equal(browser.sent[0].url, 'http://localhost:1080/a' + slashes + 'b/mockserver/clear');
+    });
+
     it('waits 60000ms by default, or requestTimeoutMillis, for an answer', async function () {
         var browser = browserClient({status: 200, body: ''});
         await outcomeOf(browser.client.clear('/somePath'));

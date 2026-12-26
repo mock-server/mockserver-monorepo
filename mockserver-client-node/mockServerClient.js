@@ -493,9 +493,19 @@ var mockServerClient;
         };
 
         // The context path as a prefix for MockServer's own paths: '' when there is none, otherwise one leading
-        // slash and no trailing slash, so '/api', 'api' and '/api/' all give '/api'.
+        // slash and no trailing slash, so '/api', 'api' and '/api/' all give '/api'. Trimmed by index, not with
+        // /\/+$/, which takes quadratic time on a long run of '/' that does not end the string.
         var contextPathPrefix = (function (contextPath) {
-            var trimmed = (contextPath ? String(contextPath) : '').replace(/^\/+/, '').replace(/\/+$/, '');
+            var value = contextPath ? String(contextPath) : '';
+            var start = 0;
+            var end = value.length;
+            while (start < end && value.charAt(start) === '/') {
+                start++;
+            }
+            while (end > start && value.charAt(end - 1) === '/') {
+                end--;
+            }
+            var trimmed = value.substring(start, end);
             return trimmed ? '/' + trimmed : '';
         })(contextPath);
 
