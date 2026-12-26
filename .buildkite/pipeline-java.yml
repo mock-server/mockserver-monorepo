@@ -288,6 +288,20 @@ steps:
         - exit_status: 255  # agent forced shutdown
           limit: 2
 
+  # Compile or syntax-check the code the server generates for retrieve?format=java|javascript|python|
+  # ruby|php|go|rust|csharp and curl, over the golden corpus and test-fixtures/expectations, each
+  # language in its own image, in parallel. Fails on a missing toolchain, a shrunken corpus or a
+  # stale known gap. In this parallel group, so it adds no critical-path time.
+  - label: ":test_tube: server generated-code compile gate"
+    command: ".buildkite/scripts/steps/server-codegen-compile.sh"
+    timeout_in_minutes: 30
+    retry:
+      automatic:
+        - exit_status: -1   # agent lost (e.g. Spot reclamation)
+          limit: 2
+        - exit_status: 255  # agent forced shutdown
+          limit: 2
+
   # Container tests need only the fat jar, the docker jar and the WAR, so a test-free package step feeds
   # them and they run alongside ":maven: build" rather than after it. They sit before the
   # wait below; depends_on, not the wait, orders them after their jars.

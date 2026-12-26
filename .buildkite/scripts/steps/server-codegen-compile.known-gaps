@@ -1,0 +1,13 @@
+# Generated code that server-codegen-compile.sh knows does not compile or parse.
+# One "<language> <case> <reason>" per line, reason "syntax error" or "does not compile";
+# one line per defect. Each listed case is checked on its own and must still fail for
+# that reason; once it is fixed the gate fails until its line is removed.
+java fixture_matcher_request_openapi does not compile
+java variant_openapi_spec_url does not compile
+java fixture_matcher_request_binary_data syntax error
+java fixture_action_dns_response_secondary syntax error
+java fixture_top_steps syntax error
+java fixture_action_forward_override_modifiers does not compile
+java fixture_action_forward_template_file does not compile
+java fixture_action_response_template_file does not compile
+curl golden_binary syntax error

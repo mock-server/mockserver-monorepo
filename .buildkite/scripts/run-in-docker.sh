@@ -31,6 +31,7 @@ CACHE_SAVE=false
 HARDEN=false
 CAP_ADDS=()
 BANNER_COMMAND=""
+REPO_MOUNT_MODE=""
 
 usage() {
   cat <<EOF
@@ -55,6 +56,7 @@ Options:
   --harden                 Add no-new-privileges + cap-drop=ALL (agents already userns-remap)
   --cap-add CAP            With --harden, add a Linux capability back
   --banner-command TEXT    Show TEXT instead of the command in the logged banner
+  --read-only-repo         Mount the repo at /build read-only (add -v mounts for writable dirs)
   -h, --help               Show this help
 
 Environment:
@@ -89,6 +91,7 @@ while [[ $# -gt 0 ]]; do
     --harden)     HARDEN=true; shift ;;
     --cap-add)    CAP_ADDS+=("$2"); shift 2 ;;
     --banner-command) BANNER_COMMAND="$2"; shift 2 ;;
+    --read-only-repo) REPO_MOUNT_MODE=":ro"; shift ;;
     -h|--help)    usage ;;
     --)           shift; COMMAND_ARGS=("$@"); break ;;
     *)            COMMAND_ARGS=("$@"); break ;;
@@ -106,7 +109,7 @@ if [[ ${#COMMAND_ARGS[@]} -eq 0 ]]; then
 fi
 
 DOCKER_ARGS+=(--rm)
-DOCKER_ARGS+=(-v "$REPO_ROOT:/build")
+DOCKER_ARGS+=(-v "$REPO_ROOT:/build${REPO_MOUNT_MODE}")
 DOCKER_ARGS+=(-w "$WORKDIR")
 
 # ---------------------------------------------------------------------------
@@ -350,12 +353,12 @@ done
 FULL_CMD="docker run ${DISPLAY_ARGS[*]} $IMAGE ${DISPLAY_CMD_ARGS[*]}"
 
 # Log to stderr so callers can still capture the wrapped command's stdout.
-# --banner-command replaces the command for a wrapped call (in_docker --secret-env)
-# whose real command points at a staged directory that is gone after the run.
+# --banner-command replaces the command with the caller's summary of it: a long
+# generated script, or one pointing at a staged directory that is gone after the run.
 if [[ -n "$BANNER_COMMAND" ]]; then
   {
     echo "┌──────────────────────────────────────────────────────────────────"
-    echo "│ Docker Command (credentials staged by the caller; not reproducible verbatim):"
+    echo "│ Docker Command (command summarised by the caller; not reproducible verbatim):"
     echo "│"
     echo "│   docker run ${DISPLAY_ARGS[*]} $IMAGE $BANNER_COMMAND"
     echo "│"

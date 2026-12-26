@@ -76,9 +76,9 @@ public class HttpRequestToJavaSerializer implements ToJavaSerializer<HttpRequest
                     appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output);
                     output.append(".withBody(");
                     if (jsonBody.isMatchNumbersAsStrings()) {
-                        output.append("JsonBody.json(\"").appendEscaped(jsonBody.getValue()).append("\", JsonBodyMatchType.").append(jsonBody.getMatchType()).append(", true)");
+                        output.append("JsonBody.json(\"").appendEscaped(jsonBody.getValue()).append("\", MatchType.").append(jsonBody.getMatchType()).append(", true)");
                     } else {
-                        output.append("new JsonBody(\"").appendEscaped(jsonBody.getValue()).append("\", JsonBodyMatchType.").append(jsonBody.getMatchType()).append(")");
+                        output.append("new JsonBody(\"").appendEscaped(jsonBody.getValue()).append("\", MatchType.").append(jsonBody.getMatchType()).append(")");
                     }
                     output.append(")");
                 } else if (request.getBody() instanceof JsonPathBody jsonPathBody) {

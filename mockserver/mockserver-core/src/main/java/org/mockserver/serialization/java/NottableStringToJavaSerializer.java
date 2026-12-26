@@ -38,7 +38,7 @@ public class NottableStringToJavaSerializer {
      */
     static boolean needsNottableKey(Iterable<NottableString> values) {
         for (NottableString value : values) {
-            if (value instanceof NottableDateTimeString) {
+            if (!serialize(value, false).startsWith("\"")) {
                 return true;
             }
         }

@@ -58,4 +58,18 @@ public class ParameterToJavaSerializerTest {
                 "        new Parameter(optional(\"requestParameterNameTwo\"), not(\"requestParameterValueTwo\"))"));
     }
 
+    @Test
+    public void shouldWritePlainNameAsNottableStringWhenAValueNeedsOne() {
+        // Parameter has no (String, NottableString...) constructor, so a plain name must be written as string(...)
+        assertThat(
+            new ParameterToJavaSerializer().serializeAsJava(1, Arrays.asList(
+                new Parameter(string("flag"), string("?not-optional", false)),
+                new Parameter(string("negated"), not("forbidden"), string("plain"))
+            ))
+        , is(NEW_LINE +
+                "        new Parameter(string(\"flag\"), string(\"?not-optional\", false))," +
+                NEW_LINE +
+                "        new Parameter(string(\"negated\"), not(\"forbidden\"), string(\"plain\"))"));
+    }
+
 }

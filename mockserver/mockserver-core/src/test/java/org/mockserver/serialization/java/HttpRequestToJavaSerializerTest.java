@@ -233,7 +233,7 @@ public class HttpRequestToJavaSerializerTest {
                 "        \\\"isbn\\\": \\\"0345372050\\\"," + StringEscapeUtils.escapeJava(NEW_LINE) +
                 "        \\\"publicationDate\\\": \\\"1990\\\"" + StringEscapeUtils.escapeJava(NEW_LINE) +
                 "    }" + StringEscapeUtils.escapeJava(NEW_LINE) +
-                "]\", JsonBodyMatchType.ONLY_MATCHING_FIELDS))"));
+                "]\", MatchType.ONLY_MATCHING_FIELDS))"));
     }
 
     @Test

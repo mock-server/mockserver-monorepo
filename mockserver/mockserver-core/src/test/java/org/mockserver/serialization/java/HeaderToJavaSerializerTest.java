@@ -58,4 +58,21 @@ public class HeaderToJavaSerializerTest {
                 "        new Header(optional(\"requestHeaderNameTwo\"), not(\"requestHeaderValueTwo\"))"));
     }
 
+    @Test
+    public void shouldWritePlainNameAsNottableStringWhenAValueNeedsOne() {
+        // Header has no (String, NottableString...) constructor, so a plain name must be written as string(...)
+        assertThat(
+            new HeaderToJavaSerializer().serializeAsJava(1, Arrays.asList(
+                new Header(string("X-Literal"), string("!not-negated", false)),
+                new Header(string("X-Negated"), not("forbidden")),
+                new Header(string("X-Optional"), optional("maybe"), string("plain"))
+            ))
+        , is(NEW_LINE +
+                "        new Header(string(\"X-Literal\"), string(\"!not-negated\", false))," +
+                NEW_LINE +
+                "        new Header(string(\"X-Negated\"), not(\"forbidden\"))," +
+                NEW_LINE +
+                "        new Header(string(\"X-Optional\"), optional(\"maybe\"), string(\"plain\"))"));
+    }
+
 }

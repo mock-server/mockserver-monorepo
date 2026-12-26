@@ -930,6 +930,37 @@ A **coverage floor** asserts at least 23 emitted samples — a regression that s
 
 **Ratchet ledger:** `test-fixtures/expectations/known-gaps.json` tracks accepted per-language JSON-path gaps in the cross-language round-trip fidelity tests. A stale entry (one that no longer excuses any diff) fails CI — the ratchet re-arms as client models are completed. This file conflicts on every rebase when multiple worktrees are active; always resolve from `origin/master` after a rebase.
 
+#### Server Generated-Code Compile Gate
+
+**Script:** `.buildkite/scripts/steps/server-codegen-compile.sh` (step `:test_tube: server generated-code compile gate` in `pipeline-java.yml`, in the build's parallel group, so it adds no critical-path time)
+
+**What it proves:** the client code the server returns for `retrieve?format=java|javascript|python|ruby|php|go|rust|csharp`, and the cURL it writes for recorded requests, compiles or parses. `GeneratedCodeGoldenTest` pins only digests of that code, so nothing else runs it through a compiler.
+
+```mermaid
+flowchart LR
+    E["emit (maven image)
+    compile core + client-java
+    ServerCodegenSampleEmitter"]
+    F["fetch: go, rust, csharp deps
+    network on, generated code hidden"] --> G
+    F --> R
+    F --> C
+    E --> J["java: javac vs client-java"]
+    E --> G["go: go vet vs mockserver-client-go"]
+    E --> R["rust: cargo check vs mockserver-client-rust"]
+    E --> C["csharp: dotnet build vs MockServer.Client"]
+    E --> S["python, ruby, javascript, php, curl:
+    py_compile, ruby -c, node --check, php -l, bash -n"]
+```
+
+- **Corpus.** `ServerCodegenSampleEmitter` (mockserver-core test sources) writes one file per case: each `GeneratedCodeGoldenTest` expectation and each schema-valid `test-fixtures/expectations` fixture on its own, plus each set all together, which is what a retrieve of several expectations returns, and an OpenAPI matcher with a plain spec URL. The Java generator writes statements, so each Java case is wrapped in a class with the imports its output names, and Java has no all-together cases.
+- **Parallelism.** After the emit, the nine language checks run at once, each in its own image through `run-in-docker.sh`, and their logs print in order at the end.
+- **Isolation.** Every check runs with `--network none` and the repo mounted read-only (`run-in-docker.sh --read-only-repo`), writing only to `.tmp/server-codegen-gate`. Each check first fails the gate if `/build` is writable or a network interface other than `lo` is up. Go, Rust and C# first fetch their dependencies in a separate step that has the network but mounts only its own `.tmp/server-codegen-gate/deps-<language>` directory, so it sees neither the generated code nor another language's copy of it: `go mod download` for `mockserver-client-go`, `cargo fetch` from a copy of `mockserver-client-rust/Cargo.lock` (which may add no crate the client does not pin), and `dotnet restore` of a copy of `MockServer.Client`. The checks then run `GOPROXY=off go vet`, `cargo check --offline --locked` and `dotnet build --no-restore`.
+- **Fail-closed.** Every language must find as many files as the emitter's `manifest.txt` lists, and at least its floor in the script (88 for Java, 83 for cURL, 90 for the rest). The emitter fails on two cases with one name, and on a schema-invalid fixture it does not list as skipped. A missing toolchain or image fails its check.
+- **Known gaps.** `server-codegen-compile.known-gaps` lists the cases known not to compile, one `<language> <case> <reason>` line per defect, where the reason is `syntax error` or `does not compile`. For Java, a `syntax error` case must fail javac's parser, and a `does not compile` case must parse and then fail to compile. Every line is validated before any check: a known language, a valid reason, and no case listed twice. Each case is checked on its own and must still fail, and its first error location is logged. A listed case that compiles, one that names no generated case, or a Go, Rust or C# case that fails for a dependency or network reason, fails the gate.
+- **Locally.** `server-codegen-compile.sh` runs everything; `emit` and `check <language>` run one phase. `CODEGEN_COMPILE_USE_DOCKER=false` uses host toolchains. Behind a TLS-inspection proxy, set `LOCAL_DOCKER_CA_BUNDLE` for the Go, Rust and .NET dependency downloads.
+- **Not checked.** The dynamic-language checks are syntax only, as in the dashboard gate. Client-only changes (for example a Go client rename) run that client's pipeline, not this one, so they are caught on the next `mockserver/` change.
+
 ### AI Eval Gate
 
 **File:** `.buildkite/scripts/steps/validate-ai-evals.sh` (runs in both `pipeline-infra.yml` and `pipeline-java.yml`)

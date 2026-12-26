@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fixture tests for run-in-docker.sh's handling of a container a cancelled job left running
-# on the same checkout, with `docker` stubbed on PATH. Nothing touches Docker.
+# on the same checkout, and of its repo mount, with `docker` stubbed on PATH. Nothing touches Docker.
 # Run: .buildkite/scripts/test/run-in-docker-orphan-test.sh
 set -euo pipefail
 
@@ -62,6 +62,13 @@ hasnt "does not list containers" "ps " "$T/local.log"
 hasnt "does not remove containers" "rm -f" "$T/local.log"
 hasnt "does not force --init" "--init" "$T/local.log"
 hasnt "does not label" "--label" "$T/local.log"
+
+echo "--- repo mount: read-write by default, read-only with --read-only-repo"
+run "$T/rw.log"
+has "mounts the repo read-write by default" "-v $REPO_ROOT:/build -w " "$T/rw.log"
+hasnt "does not mount it read-only by default" "$REPO_ROOT:/build:ro" "$T/rw.log"
+RID_FLAGS=--read-only-repo run "$T/ro.log"
+has "mounts the repo read-only with --read-only-repo" "-v $REPO_ROOT:/build:ro -w " "$T/ro.log"
 
 if [ "$FAILS" -ne 0 ]; then
   echo "+++ $FAILS check(s) failed" >&2
