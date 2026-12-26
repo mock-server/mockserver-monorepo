@@ -13,7 +13,7 @@
         var Q = require('q');
         var resolveAuthorization = require('./sendRequest').resolveAuthorization;
         var clientCertificateOptions = require('./sendRequest').clientCertificateOptions;
-        var fs = require('fs');
+        var downloadCACert = require('./sendRequest').downloadCACert;
 
         var defer = function () {
             var promise = (global.protractor && global.protractor.promise.USE_PROMISE_MANAGER !== false)
@@ -25,92 +25,6 @@
                 deferred.resolve = deferred.fulfill;
             }
             return deferred;
-        };
-
-        // calls back once, with the CA certificates or with (null, reason) when they cannot be had; returns the
-        // download request, if one was made, so it can be abandoned
-        var downloadCACert = function (tls, caCertPath, callback) {
-            // https://raw.githubusercontent.com/mock-server/mockserver-monorepo/master/mockserver/mockserver-core/src/main/resources/org/mockserver/socket/CertificateAuthorityCertificate.pem
-
-            var dest = "CertificateAuthorityCertificate.pem";
-            var done = false;
-            var failed = function (reason) {
-                if (!done) {
-                    done = true;
-                    callback(null, reason);
-                }
-            };
-            var readCACert = function (certPath) {
-                var ca;
-                try {
-                    ca = tls ? [fs.readFileSync(certPath, {encoding: 'utf-8'})] : [];
-                } catch (e) {
-                    failed(e.message || String(e));
-                    return;
-                }
-                done = true;
-                callback(ca);
-            };
-
-            if (!(tls && !caCertPath && !fs.existsSync('./' + dest))) {
-                readCACert(caCertPath || "./" + dest);
-                return null;
-            }
-
-            var options = {
-                protocol: 'https:',
-                method: 'GET',
-                host: "raw.githubusercontent.com",
-                path: "/mock-server/mockserver-monorepo/master/mockserver/mockserver-core/src/main/resources/org/mockserver/socket/CertificateAuthorityCertificate.pem",
-                port: 443,
-            };
-            var req = require('https').request(options);
-
-            req.once('error', function (error) {
-                failed('Fetching ' + JSON.stringify(options, null, 2) + ' failed with error ' + error);
-            });
-
-            req.once('response', function (res) {
-                if (res.statusCode < 200 || res.statusCode >= 300) {
-                    res.resume();
-                    failed('Fetching ' + JSON.stringify(options, null, 2) + ' failed with HTTP status code ' + res.statusCode);
-                } else {
-                    // written beside its destination and renamed into place only when complete, so a download
-                    // that is cut off or abandoned never leaves a truncated certificate for later runs to trust
-                    var tempPath = dest.replace(/\.pem$/, '') + '.' + process.pid + '.' + Date.now() + '.tmp.pem';
-                    var writeStream = fs.createWriteStream(tempPath);
-                    var discard = function (reason) {
-                        writeStream.destroy();
-                        fs.unlink(tempPath, function () {
-                        });
-                        failed(reason);
-                    };
-                    res.once('aborted', function () {
-                        discard('Fetching ' + JSON.stringify(options, null, 2) + ' was cut off');
-                    });
-                    res.once('error', function (error) {
-                        discard('Fetching ' + JSON.stringify(options, null, 2) + ' failed with error ' + error);
-                    });
-                    writeStream.once('error', function (error) {
-                        discard('Saving ' + dest + ' failed with error ' + error);
-                    });
-                    // 'finish' follows only the end of a complete response
-                    writeStream.once('finish', function () {
-                        fs.rename(tempPath, dest, function (error) {
-                            if (error) {
-                                discard('Saving ' + dest + ' failed with error ' + error);
-                            } else if (!done) {
-                                console.log('Saved ' + dest + ' from ' + JSON.stringify(options, null, 2));
-                                readCACert("./" + dest);
-                            }
-                        });
-                    });
-                    res.pipe(writeStream);
-                }
-            });
-
-            req.end();
-            return req;
         };
 
         var MAX_RECONNECT_ATTEMPTS = 3;

@@ -233,6 +233,21 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         assert.ok(!(r2.headers["Cache-Control"] || r2.headers["cache-control"]));
     });
 
+    it('should treat a null request matcher as match-all for clear and retrieve', async function () {
+        await client.mockSimpleResponse('/nullMatcherPath', {name: 'value'}, 203);
+        var r = await sendRequest("POST", mockServerHost, mockServerPort, "/nullMatcherPath", "someBody");
+        assert.equal(r.statusCode, 203);
+
+        assert.equal((await client.retrieveRecordedRequests(null)).length, 1);
+        assert.equal((await client.retrieveRecordedRequestsAndResponses(null)).length, 1);
+        assert.equal((await client.retrieveActiveExpectations(null)).length, 1);
+        await client.clear(null, 'LOG');
+        assert.equal((await client.retrieveRecordedRequests(null)).length, 0);
+        assert.equal((await client.retrieveActiveExpectations(null)).length, 1);
+        await client.clear(null);
+        assert.equal((await client.retrieveActiveExpectations(null)).length, 0);
+    });
+
     it('should expose server validation failure', async function () {
         try {
             await client.mockAnyResponse({
@@ -244,15 +259,16 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             });
             assert.fail("should have thrown");
         } catch (error) {
+            assert.equal(error.statusCode, 400, "should be MockServer's 400, got: " + error);
             // Use substring matching — the server's schema validation message
             // varies across versions.
-            assert.ok(error.indexOf("incorrect expectation json format for:") !== -1,
+            assert.ok(String(error).indexOf("incorrect expectation json format for:") !== -1,
                 "should contain preamble, got: " + error);
-            assert.ok(error.indexOf("\"paths\" : \"/somePath\"") !== -1,
+            assert.ok(String(error).indexOf("\"paths\" : \"/somePath\"") !== -1,
                 "should echo the invalid field, got: " + error);
-            assert.ok(error.indexOf("$.httpRequest.paths: is not defined in the schema") !== -1,
+            assert.ok(String(error).indexOf("$.httpRequest.paths: is not defined in the schema") !== -1,
                 "should flag the unknown property, got: " + error);
-            assert.ok(error.indexOf("Documentation: https://mock-server.com/mock_server/creating_expectations.html") !== -1,
+            assert.ok(String(error).indexOf("Documentation: https://mock-server.com/mock_server/creating_expectations.html") !== -1,
                 "should link to documentation, got: " + error);
         }
     });
@@ -767,7 +783,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'path': '/verifyDefaultNever' });
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(message, "Request not found at least once");
+            assert.equal(String(message), "Request not found at least once");
         }
     });
 
@@ -792,7 +808,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'path': '/someOtherPath' }, 1);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(message, "Request not found at least once");
+            assert.equal(String(message), "Request not found at least once");
         }
     });
 
@@ -805,7 +821,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'method': 'POST', 'path': '/somePath', 'body': 'someBody' }, 2, 3);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(message, "Request not found between 2 and 3 times");
+            assert.equal(String(message), "Request not found between 2 and 3 times");
         }
     });
 
@@ -818,7 +834,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'method': 'POST', 'path': '/somePath', 'body': 'someBody' }, 2);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(message, "Request not found at least 2 times");
+            assert.equal(String(message), "Request not found at least 2 times");
         }
     });
 
@@ -847,7 +863,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         }
 
         assert.equal(successHandlerRan, false, "the success handler must not run for a FAILED verification");
-        assert.equal(rejection, "Request not found at least once",
+        assert.equal(String(rejection), "Request not found at least once",
             "a failed verification consumed with a single-argument then must reject, not silently resolve");
     });
 
@@ -883,7 +899,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
                 await client.verify({ 'path': '/someOtherPath' }, 1);
             },
             function (message) {
-                assert.equal(message, "Request not found at least once");
+                assert.equal(String(message), "Request not found at least once");
                 return true;
             }
         );
@@ -906,7 +922,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         });
 
         assert.equal(outcome.handler, 'error', "the error callback must run for a FAILED verification");
-        assert.equal(outcome.message, "Request not found at least once");
+        assert.equal(String(outcome.message), "Request not found at least once");
     });
 
     it('should reject when a failed verifySLO is consumed with a single-argument then', async function () {
@@ -986,7 +1002,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             );
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(message, "Request sequence not found");
+            assert.equal(String(message), "Request sequence not found");
         }
     });
 
@@ -1006,7 +1022,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             );
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(message, "Request sequence not found");
+            assert.equal(String(message), "Request sequence not found");
         }
     });
 
@@ -1979,7 +1995,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         await assert.rejects(
             client.uploadGrpcDescriptor(Buffer.from("not a valid descriptor set")),
             function (err) {
-                return typeof err === "string" && /gRPC descriptor/i.test(err);
+                return err instanceof mockServer.MockServerError && err.statusCode === 400 && /gRPC descriptor/i.test(err.message);
             }
         );
     });
@@ -2011,7 +2027,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verifyById({ 'id': 'test-verify-by-id-fail' }, 1);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.ok(typeof message === 'string', "error should be a string");
+            assert.ok(message instanceof mockServer.MockServerError && message.statusCode === 406, "error should be a MockServerError with status 406, got: " + message);
         }
     });
 
@@ -2118,7 +2134,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verifyZeroInteractions();
             assert.fail("should have thrown");
         } catch (message) {
-            assert.ok(typeof message === 'string', "error should be a string");
+            assert.ok(message instanceof mockServer.MockServerError && message.statusCode === 406, "error should be a MockServerError with status 406, got: " + message);
         }
     });
 
@@ -2140,7 +2156,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verifyResponse({ 'statusCode': 404 }, 1);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.ok(typeof message === 'string', "error should be a string");
+            assert.ok(message instanceof mockServer.MockServerError && message.statusCode === 406, "error should be a MockServerError with status 406, got: " + message);
         }
     });
 
@@ -2168,7 +2184,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             );
             assert.fail("should have thrown");
         } catch (message) {
-            assert.ok(typeof message === 'string', "error should be a string");
+            assert.ok(message instanceof mockServer.MockServerError && message.statusCode === 406, "error should be a MockServerError with status 406, got: " + message);
         }
     });
 
@@ -2202,7 +2218,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             ]);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.ok(typeof message === 'string', "error should be a string");
+            assert.ok(message instanceof mockServer.MockServerError && message.statusCode === 406, "error should be a MockServerError with status 406, got: " + message);
         }
     });
 
@@ -2235,7 +2251,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             var text = await client.scrapeMetrics();
             assert.ok(typeof text === 'string', "scrapeMetrics should resolve a string when enabled");
         } catch (err) {
-            assert.equal(err, "404 Not Found", "scrapeMetrics should 404 when metrics disabled");
+            assert.equal(err.statusCode, 404, "scrapeMetrics should 404 when metrics disabled");
         }
     });
 

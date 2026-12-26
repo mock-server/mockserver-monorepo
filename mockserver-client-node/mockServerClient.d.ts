@@ -75,6 +75,30 @@ export interface MockServerClientOptions {
      * Defaults to 10000 (10 seconds).
      */
     callbackWebSocketTimeoutMillis?: number;
+
+    /**
+     * How long a control-plane request waits, with no data arriving, for
+     * MockServer to answer before it rejects. Defaults to 60000 (60 seconds);
+     * 0 waits for ever. Under TLS with no CA certificate path, the first
+     * download of MockServer's CA certificate is bounded by it too.
+     */
+    requestTimeoutMillis?: number;
+}
+
+/**
+ * The rejection for a control-plane request that MockServer gave an answer the
+ * method could not use (usually 4xx or 5xx; a diagnostic or pactVerify answer
+ * whose body is not a usable report can be 2xx). `message`, and `String(error)`, is the text such a
+ * rejection carried before: "404 Not Found" for a 404, otherwise the body or the
+ * method's own explanation of it. A request that gets no answer rejects with a
+ * string instead.
+ */
+export declare class MockServerError extends Error {
+    constructor(message: string, statusCode: number, body: string);
+    /** MockServer's status code, for example 400, 404, 406 or 500 */
+    statusCode: number;
+    /** MockServer's response body, which can be empty */
+    body: string;
 }
 // Retains backwards compatability.
 export type KeysToMultiValues = KeyToMultiValue;
@@ -538,7 +562,8 @@ export interface MockServerClient {
 
     /**
      * Scrape the Prometheus exposition text (GET /mockserver/metrics). Rejects
-     * with "404 Not Found" when metrics are disabled (metricsEnabled=false).
+     * with a MockServerError with statusCode 404 when metrics are disabled
+     * (metricsEnabled=false).
      */
     scrapeMetrics(): Promise<string>;
 
@@ -610,7 +635,8 @@ export interface MockServerClient {
 
     /**
      * Delete a file from the in-memory file store (PUT /mockserver/files/delete).
-     * An unknown file rejects with the server's 404 text body.
+     * An unknown file rejects with a MockServerError with statusCode 404, whose
+     * `body` is the server's text.
      */
     deleteFile(name: string): Promise<RequestResponse>;
 

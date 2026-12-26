@@ -12,6 +12,7 @@
     var client = require('./mockServerClient');
     var mockServerClient = client.mockServerClient;
     var MockMode = client.MockMode;
+    var MockServerError = client.MockServerError;
     var setupMockServer = require('./setupMockServer').setupMockServer;
     var llm = require('./llm');
     var mcpMock = require('./mcpMockBuilder').mcpMock;
@@ -22,6 +23,7 @@
     module.exports = {
         mockServerClient: mockServerClient,
         MockMode: MockMode,
+        MockServerError: MockServerError,
         setupMockServer: setupMockServer,
         llm: llm,
         mcpMock: mcpMock,

@@ -532,6 +532,46 @@ const client = mockServerClient('localhost', 1080, undefined, false, undefined, 
 });
 ```
 
+### Errors and timeouts
+
+When MockServer gives an answer the method could not use (usually 4xx or 5xx), the
+promise rejects with a `MockServerError`. Its `statusCode` and `body` are MockServer's
+answer, so you can tell a rejected matcher (`400`) from a failed verification
+(`406`) or a server error (`500`). Its `message`, and `String(error)`, is the text
+the rejection carried before: `"404 Not Found"` for a 404, otherwise the body or
+the method's explanation of it, such as `"Request not found at least once"`.
+
+```js
+const { mockServerClient, MockServerError } = require('mockserver-client');
+
+try {
+    await mockServerClient('localhost', 1080).verify({ path: '/somePath' });
+} catch (error) {
+    if (error instanceof MockServerError && error.statusCode === 406) {
+        console.log('verification failed: ' + error.message);
+    } else {
+        throw error;
+    }
+}
+```
+
+A request that gets no answer rejects with a string instead, for example when the
+connection is refused. A request also rejects if MockServer sends nothing for 60
+seconds. Change that limit with the `requestTimeoutMillis` option, or set it to `0`
+to wait for ever:
+
+```js
+const client = mockServerClient('localhost', 1080, undefined, false, undefined, {
+    requestTimeoutMillis: 10000
+});
+```
+
+With `tls` set and no CA certificate path, the client downloads MockServer's CA
+certificate into `CertificateAuthorityCertificate.pem` in the working directory
+before its first request. If that download fails, the request rejects with a
+message naming the download. Requests made while the download is running wait for
+that one download.
+
 ## Start / Launch MockServer
 
 This package (`mockserver-client`) is the REST/WebSocket client for communicating with a running MockServer. To **download and launch** a local MockServer instance (no Java or Docker required), use the companion [`mockserver-node`](https://www.npmjs.org/package/mockserver-node) package:

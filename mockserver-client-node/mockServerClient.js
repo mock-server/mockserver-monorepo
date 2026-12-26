@@ -381,6 +381,36 @@ var mockServerClient;
         return null;
     };
 
+    /**
+     * The rejection for a control-plane request whose answer the method could not use (usually 4xx or 5xx):
+     * statusCode and body are MockServer's answer. Its message, and String(error), is the text such a rejection
+     * carried before it had a status: "404 Not Found" for a 404, otherwise the body or the method's own
+     * explanation of it.
+     */
+    var MockServerError = function (message, statusCode, body) {
+        this.name = 'MockServerError';
+        this.message = message;
+        this.statusCode = statusCode;
+        this.body = body;
+        if (Error.captureStackTrace) {
+            Error.captureStackTrace(this, MockServerError);
+        } else {
+            this.stack = new Error(message).stack;
+        }
+    };
+    MockServerError.prototype = Object.create(Error.prototype);
+    MockServerError.prototype.constructor = MockServerError;
+    MockServerError.prototype.toString = function () {
+        return this.message;
+    };
+
+    // options.requestTimeoutMillis when it is a number zero or more (zero waits for ever), else 60000; used by
+    // the browser transport here and the Node transport in sendRequest.js
+    var requestTimeoutMillis = function (options) {
+        var value = options && options.requestTimeoutMillis;
+        return (typeof value === 'number' && isFinite(value) && value >= 0) ? value : 60000;
+    };
+
     // the callback WebSockets the clients of each MockServer have opened in this process, by its address
     var callbackWebSockets = {};
 
@@ -403,7 +433,8 @@ var mockServerClient;
      *            basicAuthPassword,      // control-plane HTTP Basic password; a bearer token wins when both are set
      *            clientCertPemFilePath,  // PEM client certificate for mutual TLS
      *            clientKeyPemFilePath,   // PEM private key for mutual TLS
-     *            callbackWebSocketTimeoutMillis // how long a callback or breakpoint waits for its WebSocket's client id (default 10000)
+     *            callbackWebSocketTimeoutMillis, // how long a callback or breakpoint waits for its WebSocket's client id (default 10000)
+     *            requestTimeoutMillis    // how long a control-plane request waits for MockServer to answer (default 60000, 0 for ever)
      *        }
      */
     mockServerClient = function (host, port, contextPath, tls, caCertPemFilePath, options) {
@@ -461,13 +492,22 @@ var mockServerClient;
             }
         };
 
+        // The context path as a prefix for MockServer's own paths: '' when there is none, otherwise one leading
+        // slash and no trailing slash, so '/api', 'api' and '/api/' all give '/api'.
+        var contextPathPrefix = (function (contextPath) {
+            var trimmed = (contextPath ? String(contextPath) : '').replace(/^\/+/, '').replace(/\/+$/, '');
+            return trimmed ? '/' + trimmed : '';
+        })(contextPath);
+
         var _browserUrl = function (host, port, path) {
-            return (tls ? 'https' : 'http') + '://' + host + ':' + port + (contextPath ? (contextPath.indexOf("/") === 0 ? contextPath : "/" + contextPath) : "") + path;
+            return (tls ? 'https' : 'http') + '://' + host + ':' + port + contextPathPrefix + path;
         };
 
+        var _requestTimeoutMillis = requestTimeoutMillis(options);
+
         // The browser (XMLHttpRequest) transport, settling as the Node transport in sendRequest.js does: a 4xx or
-        // 5xx rejects ("404 Not Found" for a 404, otherwise the response body) and never reaches the success
-        // callback, unless resolveEveryStatus; and a request that gets no response rejects.
+        // 5xx rejects with a MockServerError and never reaches the success callback, unless resolveEveryStatus;
+        // and a request that gets no response, or none within the request timeout, rejects.
         var _browserRequest = function (method, host, port, path, contentType, body, resolveEveryStatus) {
             return {
                 then: function (sucess, error) {
@@ -476,7 +516,7 @@ var mockServerClient;
                         xmlhttp.addEventListener("load", function () {
                             if (!resolveEveryStatus && this.status >= 400 && this.status < 600) {
                                 if (error) {
-                                    error(this.status === 404 ? "404 Not Found" : this.responseText);
+                                    error(new MockServerError(this.status === 404 ? "404 Not Found" : this.responseText, this.status, this.responseText));
                                 }
                             } else if (sucess) {
                                 sucess({
@@ -490,7 +530,13 @@ var mockServerClient;
                                 error("Can't connect to MockServer running on host: \"" + host + "\" and port: \"" + port + "\"");
                             }
                         });
+                        xmlhttp.addEventListener("timeout", function () {
+                            if (error) {
+                                error("MockServer running on host: \"" + host + "\" and port: \"" + port + "\" did not answer " + method + " " + path + " within " + _requestTimeoutMillis + "ms");
+                            }
+                        });
                         xmlhttp.open(method, _browserUrl(host, port, path));
+                        xmlhttp.timeout = _requestTimeoutMillis;
                         if (contentType) {
                             xmlhttp.setRequestHeader("Content-Type", contentType);
                         }
@@ -505,45 +551,38 @@ var mockServerClient;
             };
         };
 
-        var makeRequest = (runningInNode() ? require('./sendRequest').sendRequest(tls, caCertPemFilePath, options) : function (host, port, path, jsonBody) {
+        // The Node transport, sending each request under the context path
+        var _nodeTransport = function (name) {
+            var send = require('./sendRequest')[name](tls, caCertPemFilePath, options);
+            return function (host, port, path) {
+                return send.apply(null, [host, port, contextPathPrefix + path].concat(Array.prototype.slice.call(arguments, 3)));
+            };
+        };
+
+        var makeRequest = (runningInNode() ? _nodeTransport('sendRequest') : function (host, port, path, jsonBody) {
             var body = (typeof jsonBody === "string" ? jsonBody : JSON.stringify(jsonBody || ""));
             return _browserRequest('PUT', host, port, path, "application/json; charset=utf-8", body);
         });
 
-        var makeGetRequest = (runningInNode() ? require('./sendRequest').sendGetRequest(tls, caCertPemFilePath, options) : function (host, port, path) {
+        var makeGetRequest = (runningInNode() ? _nodeTransport('sendGetRequest') : function (host, port, path) {
             return _browserRequest('GET', host, port, path);
         });
 
-        var makeBinaryRequest = (runningInNode() ? require('./sendRequest').sendBinaryRequest(tls, caCertPemFilePath, options) : function (host, port, path, bodyBuffer, contentType) {
+        var makeBinaryRequest = (runningInNode() ? _nodeTransport('sendBinaryRequest') : function (host, port, path, bodyBuffer, contentType) {
             return _browserRequest('PUT', host, port, path, contentType || "application/octet-stream", bodyBuffer);
         });
 
-        var makeDeleteRequest = (runningInNode() ? require('./sendRequest').sendDeleteRequest(tls, caCertPemFilePath, options) : function (host, port, path) {
+        var makeDeleteRequest = (runningInNode() ? _nodeTransport('sendDeleteRequest') : function (host, port, path) {
             return _browserRequest('DELETE', host, port, path);
         });
 
         // PUT that resolves {statusCode, body} for EVERY status (never rejects on
         // 4xx). Used by control-plane helpers whose non-2xx responses are expected
         // outcomes carrying a meaningful body (files/retrieve 404, pact/verify 406).
-        var makeRawRequest = (runningInNode() ? require('./sendRequest').sendRawRequest(tls, caCertPemFilePath, options) : function (host, port, path, body, contentType) {
+        var makeRawRequest = (runningInNode() ? _nodeTransport('sendRawRequest') : function (host, port, path, body, contentType) {
             var requestBody = (typeof body === "string" ? body : JSON.stringify(body || ""));
             return _browserRequest('PUT', host, port, path, contentType || "application/json; charset=utf-8", requestBody, true);
         });
-
-        var cleanedContextPath = (function (contextPath) {
-            if (contextPath) {
-                if (!contextPath.endsWith("/")) {
-                    contextPath += "/";
-                }
-                if (!contextPath.startsWith("/")) {
-                    contextPath = "/" + contextPath;
-                }
-                return contextPath;
-            } else {
-                return '';
-            }
-        })(contextPath);
-
         /**
          * The default headers added to to the mocked response when using mockSimpleResponse(...)
          */
@@ -810,14 +849,14 @@ var mockServerClient;
             };
         });
 
-        var callbackWebSocketKey = host + ":" + port + cleanedContextPath;
+        var callbackWebSocketKey = host + ":" + port + contextPathPrefix;
 
         /*
          * Opens a callback WebSocket and records it, so close() and reset() can close it. One that is
          * closed before it has opened is closed as it opens, and is not handed to the caller.
          */
         var openCallbackWebSocket = function () {
-            var opening = new WebSocketClient(host, port, cleanedContextPath);
+            var opening = new WebSocketClient(host, port, contextPathPrefix);
             var entry = {closed: false, handle: null, settled: null};
             (callbackWebSockets[callbackWebSocketKey] = callbackWebSockets[callbackWebSocketKey] || []).push(entry);
             return {
@@ -954,7 +993,7 @@ var mockServerClient;
                 requestMatcher = {
                     path: pathOrRequestMatcher
                 };
-            } else if (typeof pathOrRequestMatcher === "object") {
+            } else if (pathOrRequestMatcher !== null && typeof pathOrRequestMatcher === "object") {
                 requestMatcher = pathOrRequestMatcher;
             } else {
                 requestMatcher = {};
@@ -1600,14 +1639,15 @@ var mockServerClient;
         var respondWithGrpcStream = function (requestMatcher, grpcStreamResponse, times, priority, timeToLive, id) {
             return mockAnyResponse(createAdvancedResponseExpectation("grpcStreamResponse", requestMatcher, grpcStreamResponse, times, priority, timeToLive, id));
         };
-        var simplifyVerificationError = function (message) {
-            if (typeof message === "string") {
+        var simplifyVerificationError = function (failure) {
+            var simplify = function (message) {
                 var idx = message.indexOf(", expected:<");
-                if (idx !== -1) {
-                    return message.substring(0, idx);
-                }
+                return idx !== -1 ? message.substring(0, idx) : message;
+            };
+            if (failure instanceof MockServerError) {
+                return new MockServerError(simplify(String(failure.message)), failure.statusCode, failure.body);
             }
-            return message;
+            return typeof failure === "string" ? simplify(failure) : failure;
         };
         // With no count, times is left out and the server checks at least once.
         var verificationTimes = function (atLeast, atMost) {
@@ -2289,7 +2329,7 @@ var mockServerClient;
                             }
                             if (result.statusCode !== 200 || parsed === null) {
                                 if (error) {
-                                    error(failurePrefix + ((parsed && parsed.error) || result.body || ("status " + result.statusCode)));
+                                    error(new MockServerError(failurePrefix + ((parsed && parsed.error) || result.body || ("status " + result.statusCode)), result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -2435,8 +2475,8 @@ var mockServerClient;
         /**
          * Scrape the Prometheus exposition text (GET /mockserver/metrics). Distinct
          * from retrieveMetrics() (the JSON snapshot) — this returns the raw
-         * Prometheus/OpenMetrics text. Rejects with "404 Not Found" when metrics
-         * are disabled (metricsEnabled=false).
+         * Prometheus/OpenMetrics text. Rejects with a MockServerError with statusCode
+         * 404 when metrics are disabled (metricsEnabled=false).
          *
          * @return promise resolving to the Prometheus exposition text string
          */
@@ -2615,7 +2655,7 @@ var mockServerClient;
                             var isReport = (result.statusCode >= 200 && result.statusCode < 300) || result.statusCode === 406;
                             if (!isReport || parsed === null) {
                                 if (error) {
-                                    error((parsed && parsed.error) || result.body || ("pactVerify failed with status " + result.statusCode));
+                                    error(new MockServerError((parsed && parsed.error) || result.body || ("pactVerify failed with status " + result.statusCode), result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -2713,7 +2753,7 @@ var mockServerClient;
                         .then(function (result) {
                             if (result.statusCode >= 400) {
                                 if (error) {
-                                    error(new Error(result.body || ("file not found: " + name)));
+                                    error(new MockServerError(result.body || ("file not found: " + name), result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -2748,8 +2788,8 @@ var mockServerClient;
         };
         /**
          * Delete a file from the in-memory file store
-         * (PUT /mockserver/files/delete). An unknown file rejects with the server's
-         * 404 text body.
+         * (PUT /mockserver/files/delete). An unknown file rejects with a MockServerError
+         * with statusCode 404, whose body is the server's text.
          *
          * @param name  the file name/key (required)
          * @return promise resolving to {statusCode, body}
@@ -2912,7 +2952,7 @@ var mockServerClient;
                         .then(function (result) {
                             if (result.statusCode >= 400) {
                                 if (error) {
-                                    error(result.body);
+                                    error(new MockServerError(result.body, result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -2985,9 +3025,9 @@ var mockServerClient;
          * 400 for malformed criteria.
          *
          * The returned promise RESOLVES with the parsed SloVerdict object
-         * (result PASS or INCONCLUSIVE) on 200, and REJECTS on FAIL (406) — the
-         * rejection value is a string carrying the verdict body so callers can
-         * inspect the per-objective results. A 403 rejects with a message
+         * (result PASS or INCONCLUSIVE) on 200, and REJECTS on FAIL (406) with a
+         * MockServerError whose `body` is the verdict, so callers can inspect the
+         * per-objective results. A 403 rejects with a message
          * explaining how to enable SLO tracking; a 400 rejects naming the
          * criteria as invalid.
          *
@@ -3006,12 +3046,13 @@ var mockServerClient;
                                 sucess(result.body ? JSON.parse(result.body) : result);
                             }
                         }, function (err) {
-                            // The transport rejects on any >= 400 with the response
-                            // body string. A FAIL verdict (406) carries a SloVerdict
+                            // The transport rejects on any >= 400 with a MockServerError
+                            // carrying the body. A FAIL verdict (406) carries a SloVerdict
                             // JSON body with result:"FAIL"; a disabled/invalid
                             // request (403 disabled / 400 malformed) carries an
                             // {"error": "..."} body naming which.
-                            var body = (typeof err === "string") ? err : "";
+                            var answered = err instanceof MockServerError;
+                            var body = answered ? err.body : ((typeof err === "string") ? err : "");
                             var parsed = null;
                             try {
                                 parsed = JSON.parse(body);
@@ -3031,13 +3072,14 @@ var mockServerClient;
                             if (parsed && parsed.result === "FAIL") {
                                 failure = "SLO verdict FAIL: " + body;
                             } else if (parsed && parsed.error) {
-                                // The server already distinguishes 403 (SLO tracking disabled) from
-                                // 400 (malformed criteria) in its own error message, and this
-                                // transport rejects with the body alone - no status is in scope here
-                                // - so surface the server's message verbatim rather than guess.
+                                // the server's message already says whether SLO tracking is disabled (403)
+                                // or the criteria are malformed (400)
                                 failure = "verifySLO failed: " + parsed.error;
                             } else {
                                 failure = "invalid SLO criteria: " + body;
+                            }
+                            if (answered) {
+                                failure = new MockServerError(failure, err.statusCode, err.body);
                             }
                             // As with verify*, a FAILED verdict must stay failed: hand it
                             // to the error callback when one was supplied, otherwise
@@ -3202,9 +3244,8 @@ var mockServerClient;
                             }
                         }, function (err) {
                             if (error) {
-                                var message = (typeof err === "string") ? err : "";
-                                if (message.toLowerCase().indexOf("load generation not enabled") !== -1) {
-                                    error("load generation is not enabled on this MockServer - start it with loadGenerationEnabled=true to use load scenarios");
+                                if (err instanceof MockServerError && String(err.body).toLowerCase().indexOf("load generation not enabled") !== -1) {
+                                    error(new MockServerError("load generation is not enabled on this MockServer - start it with loadGenerationEnabled=true to use load scenarios", err.statusCode, err.body));
                                 } else {
                                     error(err);
                                 }
@@ -3909,6 +3950,9 @@ var mockServerClient;
         module.exports = {
             mockServerClient: mockServerClient,
             MockMode: MockMode,
+            MockServerError: MockServerError,
+            // for sendRequest.js, so both transports read the option the same way
+            requestTimeoutMillis: requestTimeoutMillis,
             llm: llmModule,
             mcpMock: mcpMockFactory,
             a2aMock: a2aMockFactory,

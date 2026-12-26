@@ -191,7 +191,7 @@ test.describe('mockServerClient browser client', () => {
           }).then(function () {
             resolve({ failed: false });
           }, function (error) {
-            resolve({ failed: true, error: error });
+            resolve({ failed: true, error: String(error), statusCode: error.statusCode });
           });
         });
       }, [MOCKSERVER_HOST, MOCKSERVER_PORT]);
@@ -201,6 +201,7 @@ test.describe('mockServerClient browser client', () => {
       // The exact phrasing varies by MockServer version ("not allowed by the schema" in older
       // versions, "is not defined in the schema" in newer), so we check for both the field
       // name and the general concept of a schema violation.
+      expect(result.statusCode).toBe(400);
       expect(result.error).toContain('paths');
       expect(result.error).toMatch(/schema/);
     } finally {
@@ -921,7 +922,7 @@ test.describe('mockServerClient browser client', () => {
               }, 1, 1).then(function () {
                 resolve({ verified: true });
               }, function (err) {
-                resolve({ verified: false, error: err });
+                resolve({ verified: false, error: String(err), statusCode: err.statusCode });
               });
             };
             xhr.open("POST", "http://" + host + ":" + port + "/somePath");
@@ -956,7 +957,7 @@ test.describe('mockServerClient browser client', () => {
                   }, 1).then(function () {
                     resolve({ verified: true });
                   }, function (err) {
-                    resolve({ verified: false, error: err });
+                    resolve({ verified: false, error: String(err), statusCode: err.statusCode });
                   });
                 };
                 xhr2.open("POST", "http://" + host + ":" + port + "/somePath");
@@ -991,7 +992,7 @@ test.describe('mockServerClient browser client', () => {
               client.verify({ 'path': '/someOtherPath' }, 1).then(function () {
                 resolve({ verified: true });
               }, function (error) {
-                resolve({ verified: false, error: error });
+                resolve({ verified: false, error: String(error), statusCode: error.statusCode });
               });
             };
             xhr.open("POST", "http://" + host + ":" + port + "/somePath");
@@ -1003,6 +1004,7 @@ test.describe('mockServerClient browser client', () => {
 
       expect(result.verified).toBe(false);
       expect(result.error).toBe("Request not found at least once");
+      expect(result.statusCode).toBe(406);
     } finally {
       await context.close();
     }
@@ -1024,7 +1026,7 @@ test.describe('mockServerClient browser client', () => {
               }, 2, 3).then(function () {
                 resolve({ verified: true });
               }, function (error) {
-                resolve({ verified: false, error: error });
+                resolve({ verified: false, error: String(error), statusCode: error.statusCode });
               });
             };
             xhr.open("POST", "http://" + host + ":" + port + "/somePath");
@@ -1057,7 +1059,7 @@ test.describe('mockServerClient browser client', () => {
               }, 2).then(function () {
                 resolve({ verified: true });
               }, function (error) {
-                resolve({ verified: false, error: error });
+                resolve({ verified: false, error: String(error), statusCode: error.statusCode });
               });
             };
             xhr.open("POST", "http://" + host + ":" + port + "/somePath");
@@ -1097,7 +1099,7 @@ test.describe('mockServerClient browser client', () => {
                     ).then(function () {
                       resolve({ verified: true });
                     }, function (error) {
-                      resolve({ verified: false, error: error });
+                      resolve({ verified: false, error: String(error), statusCode: error.statusCode });
                     });
                   };
                   xhr3.open("GET", "http://" + host + ":" + port + "/somePathTwo");
@@ -1145,7 +1147,7 @@ test.describe('mockServerClient browser client', () => {
                     ).then(function () {
                       resolve({ verified: true });
                     }, function (error) {
-                      resolve({ verified: false, error: error });
+                      resolve({ verified: false, error: String(error), statusCode: error.statusCode });
                     });
                   };
                   xhr3.open("GET", "http://" + host + ":" + port + "/somePathTwo");
@@ -1194,7 +1196,7 @@ test.describe('mockServerClient browser client', () => {
                     ).then(function () {
                       resolve({ verified: true });
                     }, function (error) {
-                      resolve({ verified: false, error: error });
+                      resolve({ verified: false, error: String(error), statusCode: error.statusCode });
                     });
                   };
                   xhr3.open("GET", "http://" + host + ":" + port + "/somePathTwo");

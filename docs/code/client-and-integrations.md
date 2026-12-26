@@ -836,6 +836,21 @@ setup. All follow the same shape: start (or connect to) a server, hand back a re
 
 The Node.js client (`mockserver-client-node/`) mirrors the Java client's API surface in JavaScript/TypeScript. The primary factory is `mockServerClient(host, port, contextPath?, tls?, caCertPemFilePath?, options?)`, which returns a `MockServerClient` object.
 
+### Control-plane transport
+
+`sendRequest.js` is the Node transport and `_browserRequest` in `mockServerClient.js` the browser one; both settle the same way:
+
+| Outcome | Rejection |
+|---------|-----------|
+| MockServer gives an answer the method could not use (usually 4xx or 5xx; a 2xx `explain`, `debugMismatch`, `explainUnmatched` or `pactVerify` answer whose body is not a usable report too) | `MockServerError` (exported from the package) with `statusCode`, `body`, and a `message` (also `String(error)`) that is `"404 Not Found"` for a 404, otherwise the body. Methods that explain a failure (verify, `verifySLO`, `explain`, `pactVerify`, `startLoadScenarios`) reject with a `MockServerError` that keeps the status and body but carries their own message |
+| No answer within `requestTimeoutMillis` (default 60000 ms of socket idle time, `0` waits for ever) | a string naming the method, path and limit |
+| Connection refused, or another transport failure | a string, as before |
+| TLS, no `caCertPemFilePath`, and the CA certificate cannot be downloaded | the download's failure, a string starting `Fetching` |
+
+The context path is normalised once (`'/api'`, `'api'` and `'/api/'` all become `/api`) and prefixes every control-plane path, in Node and in the browser, and the callback WebSocket path (`/api/_mockserver_callback_websocket`). A `null` request matcher is sent as `{}`, as `undefined` is, so `clear(null)` and `retrieve*(null)` match everything.
+
+The download of `CertificateAuthorityCertificate.pem` is in `sendRequest.js` and shared with `webSocketClient.js`: a request that needs it while it is in flight waits for that one download rather than starting another, and a caller that stops waiting (its request timeout or WebSocket registration timeout) leaves it running for the others; the last caller to leave abandons it. `test/no_proxy/control_plane_transport_test.js` covers each case against fake servers.
+
 ### Fluent `when()` DSL
 
 The client exposes a `when(requestMatcher, times?, timeToLive?, priority?)` method that returns a `ForwardChainExpectation` — a fluent builder mirroring Java's `ForwardChainExpectation`. The optional builder methods refine the expectation before a terminal action sends it to MockServer:

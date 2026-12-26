@@ -11,6 +11,7 @@ var http = require('http');
 var path = require('path');
 var yaml = require('js-yaml');
 var mockServerClient = require('../../').mockServerClient;
+var MockServerError = require('../../').MockServerError;
 
 function startStubServer(statusCode, body) {
     return new Promise(function (resolve) {
@@ -32,8 +33,8 @@ function startStubServer(statusCode, body) {
     });
 }
 
-// Settles with {resolved: value} or {rejected: reason}, or {pending: true} when
-// neither callback fires within the deadline.
+// Settles with {resolved: value}, {rejected: reason} ({rejected: message, statusCode}
+// for a MockServerError), or {pending: true} when neither callback fires within the deadline.
 function outcomeOf(thenable) {
     return new Promise(function (resolve) {
         var timer = setTimeout(resolve, 5000, {pending: true});
@@ -42,7 +43,7 @@ function outcomeOf(thenable) {
             resolve({resolved: value});
         }, function (reason) {
             clearTimeout(timer);
-            resolve({rejected: reason});
+            resolve(reason instanceof MockServerError ? {rejected: String(reason), statusCode: reason.statusCode} : {rejected: reason});
         });
     });
 }
@@ -104,14 +105,14 @@ describe('explain(correlationId)', function () {
         var result = await callAgainst(404, JSON.stringify({error: 'no request is recorded with correlationId unknown'}), function (client) {
             return client.explain('unknown');
         });
-        assert.deepEqual(result.outcome, {rejected: 'explain failed for correlationId "unknown": no request is recorded with correlationId unknown'});
+        assert.deepEqual(result.outcome, {rejected: 'explain failed for correlationId "unknown": no request is recorded with correlationId unknown', statusCode: 404});
     });
 
     it('rejects with the body when the answer is not JSON', async function () {
         var result = await callAgainst(500, 'boom', function (client) {
             return client.explain('abc');
         });
-        assert.deepEqual(result.outcome, {rejected: 'explain failed for correlationId "abc": boom'});
+        assert.deepEqual(result.outcome, {rejected: 'explain failed for correlationId "abc": boom', statusCode: 500});
     });
 
     it('throws for a blank correlation id without calling the server', function () {
@@ -152,7 +153,7 @@ describe('debugMismatch(requestDefinition)', function () {
         var result = await callAgainst(400, JSON.stringify({error: 'debugMismatch only supports HttpRequest definitions'}), function (client) {
             return client.debugMismatch({specUrlOrPayload: 'x'});
         });
-        assert.deepEqual(result.outcome, {rejected: 'debugMismatch failed: debugMismatch only supports HttpRequest definitions'});
+        assert.deepEqual(result.outcome, {rejected: 'debugMismatch failed: debugMismatch only supports HttpRequest definitions', statusCode: 400});
     });
 
     it('throws for a missing request definition', function () {
@@ -197,7 +198,7 @@ describe('explainUnmatched(options)', function () {
         var result = await callAgainst(500, 'failure', function (client) {
             return client.explainUnmatched();
         });
-        assert.deepEqual(result.outcome, {rejected: 'explainUnmatched failed: failure'});
+        assert.deepEqual(result.outcome, {rejected: 'explainUnmatched failed: failure', statusCode: 500});
     });
 });
 

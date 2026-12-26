@@ -7,6 +7,7 @@ var { describe, it } = require('node:test');
 var assert = require('node:assert/strict');
 var http = require('http');
 var mockServerClient = require('../../').mockServerClient;
+var MockServerError = require('../../').MockServerError;
 
 function startStubServer(statusCode, contentType, body) {
     return new Promise(function (resolve) {
@@ -23,8 +24,8 @@ function startStubServer(statusCode, contentType, body) {
     });
 }
 
-// Settles with {resolved: value} or {rejected: reason}, or {pending: true} when
-// neither callback fires within the deadline.
+// Settles with {resolved: value}, {rejected: reason} ({rejected: message, statusCode}
+// for a MockServerError), or {pending: true} when neither callback fires within the deadline.
 function outcomeOf(thenable) {
     return new Promise(function (resolve) {
         var timer = setTimeout(resolve, 5000, {pending: true});
@@ -33,7 +34,7 @@ function outcomeOf(thenable) {
             resolve({resolved: value});
         }, function (reason) {
             clearTimeout(timer);
-            resolve({rejected: reason});
+            resolve(reason instanceof MockServerError ? {rejected: String(reason), statusCode: reason.statusCode} : {rejected: reason});
         });
     });
 }
@@ -50,27 +51,27 @@ async function pactVerifyAgainst(statusCode, contentType, body) {
 describe('pactVerify answer handling', function () {
     it('rejects with the body when MockServer answers 500 with plain text', async function () {
         var outcome = await pactVerifyAgainst(500, 'text/plain', 'java.lang.IllegalStateException: boom');
-        assert.deepEqual(outcome, {rejected: 'java.lang.IllegalStateException: boom'});
+        assert.deepEqual(outcome, {rejected: 'java.lang.IllegalStateException: boom', statusCode: 500});
     });
 
     it('rejects with the body when MockServer answers 401 with plain text', async function () {
         var outcome = await pactVerifyAgainst(401, 'text/plain', 'Unauthorized for control plane');
-        assert.deepEqual(outcome, {rejected: 'Unauthorized for control plane'});
+        assert.deepEqual(outcome, {rejected: 'Unauthorized for control plane', statusCode: 401});
     });
 
     it('rejects with the error message when MockServer answers 400 with an error report', async function () {
         var outcome = await pactVerifyAgainst(400, 'application/json', JSON.stringify({error: 'invalid pact'}));
-        assert.deepEqual(outcome, {rejected: 'invalid pact'});
+        assert.deepEqual(outcome, {rejected: 'invalid pact', statusCode: 400});
     });
 
     it('rejects when MockServer answers 202 with a body that is not JSON', async function () {
         var outcome = await pactVerifyAgainst(202, 'text/plain', 'not a report');
-        assert.deepEqual(outcome, {rejected: 'not a report'});
+        assert.deepEqual(outcome, {rejected: 'not a report', statusCode: 202});
     });
 
     it('rejects naming the status when MockServer answers 500 with no body', async function () {
         var outcome = await pactVerifyAgainst(500, 'text/plain', '');
-        assert.deepEqual(outcome, {rejected: 'pactVerify failed with status 500'});
+        assert.deepEqual(outcome, {rejected: 'pactVerify failed with status 500', statusCode: 500});
     });
 
     it('resolves with the report when MockServer answers 202', async function () {

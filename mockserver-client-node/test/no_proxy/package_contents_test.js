@@ -20,10 +20,10 @@ function client() {
 
 packageContents.registerTests(PACKAGE_ROOT, {
     // mockServerClient.js also exports the three builders the index gets from their own modules,
-    // and three internals for this package's tests
+    // three internals for this package's tests, and the request-timeout reader sendRequest.js shares
     acceptedUndeclaredExports: {
         'mockServerClient.d.ts': ['llm', 'mcpMock', 'a2aMock',
-            'routeBreakpointMessage', 'extractBreakpointHeaders', 'NON_HTTP_RESPONSE_ACTION_KEYS']
+            'routeBreakpointMessage', 'extractBreakpointHeaders', 'NON_HTTP_RESPONSE_ACTION_KEYS', 'requestTimeoutMillis']
     },
     // each object a caller reaches through the client, compared with the interface that types it
     builtObjects: [

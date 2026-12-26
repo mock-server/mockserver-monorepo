@@ -1,4 +1,4 @@
-import {mockServerClient, ClockStatus, ExpectationFilter, RecordedExpectationsOptions, GrpcService, Har, MockServerClient, ScenarioHandle, ScenarioList, ScenarioState, llm as llmFactory, mcpMock, a2aMock} from '../index';
+import {mockServerClient, MockServerError, ClockStatus, ExpectationFilter, RecordedExpectationsOptions, GrpcService, Har, MockServerClient, ScenarioHandle, ScenarioList, ScenarioState, llm as llmFactory, mcpMock, a2aMock} from '../index';
 import {RequestResponse} from '../mockServerClient';
 import {ChaosExperiment, CrossProtocolScenario, Expectation, ExpectationStep, GenerateLoadScenarioFromOpenAPIRequest, GenerateLoadScenarioFromRecordingRequest, HttpChaosProfile, HttpOverrideForwardedRequest, HttpRequest, HttpResponse, LoadScenario, LoadScenarioEntry, LoadScenarioGenerationResult, LoadScenarioList, LoadScenarioRegistration, LoadScenarioReport, LoadScenarioStartResult, LoadScenarioStopResult, RequestDefinition, SloCriteria, SloVerdict, RequestExplanation, ExplainedExpectation, DebugMismatchResult, ExplainUnmatchedResult, ArrivalForwardFailure} from '../mockServer';
 
@@ -603,4 +603,19 @@ async function test() {
         .build();
     requestResponse = await client.a2aMock('/a2a').withStreamingMethod('tasks/sendSubscribe').applyTo();
     requestResponse = await a2aMock('/other-a2a').withAgentCardPath('/card').applyTo(client);
+}
+
+// a control-plane request bounded by requestTimeoutMillis, and a rejection carrying MockServer's status and body
+async function mockServerErrorUsage() {
+    const timed: MockServerClient = mockServerClient('mockhttp', 1080, '/api', false, undefined, {requestTimeoutMillis: 5000});
+    try {
+        await timed.clear(null, 'ALL');
+    } catch (error) {
+        if (error instanceof MockServerError) {
+            const statusCode: number = error.statusCode;
+            const body: string = error.body;
+            const message: string = error.message;
+            console.log(statusCode, body, message);
+        }
+    }
 }

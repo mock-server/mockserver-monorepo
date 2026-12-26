@@ -385,6 +385,27 @@ const client = mockServerClient("localhost", 1080, undefined, false, undefined, 
     callbackWebSocketTimeoutMillis: 30000
 });</code></pre>
 
+<h3>Errors and the request timeout</h3>
+
+<p>When MockServer gives an answer the method could not use (usually 4xx or 5xx), the promise rejects with a <span class="inline_code">MockServerError</span>. Its <span class="inline_code">statusCode</span> and <span class="inline_code">body</span> are MockServer's answer, so a test can tell a rejected request matcher (<span class="inline_code">400</span>) from a failed verification (<span class="inline_code">406</span>) or a server error (<span class="inline_code">500</span>). Its <span class="inline_code">message</span>, and <span class="inline_code">String(error)</span>, is the text the rejection carried before: <span class="inline_code">"404 Not Found"</span> for a 404, otherwise the body or the method's explanation of it, such as <span class="inline_code">"Request not found at least once"</span>. A request that gets no answer, for example because the connection is refused, rejects with a string.</p>
+
+<p>A request also rejects if MockServer sends nothing for 60 seconds. Set <span class="inline_code">requestTimeoutMillis</span> in <span class="inline_code">options</span> to change that, or to <span class="inline_code">0</span> to wait for ever. With <span class="inline_code">tls</span> set and no CA certificate path, the client first downloads MockServer's CA certificate into <span class="inline_code">CertificateAuthorityCertificate.pem</span> in the working directory; if that download fails, the request rejects with a message naming it.</p>
+
+<pre class="prettyprint lang-javascript code"><code class="code">const { mockServerClient, MockServerError } = require('mockserver-client');
+
+const client = mockServerClient("localhost", 1080, undefined, false, undefined, {
+    requestTimeoutMillis: 10000
+});
+try {
+    await client.verify({ path: "/somePath" });
+} catch (error) {
+    if (error instanceof MockServerError &amp;&amp; error.statusCode === 406) {
+        console.log("verification failed: " + error.message);
+    } else {
+        throw error;
+    }
+}</code></pre>
+
 <h3>Package exports and module imports</h3>
 
 <p>Since 9.0.0 the package's <span class="inline_code">package.json</span> resolves every importable path through an explicit <a href="https://nodejs.org/api/packages.html#exports" target="_blank" rel="noopener noreferrer"><span class="inline_code">exports</span> map</a> rather than a bare <span class="inline_code">main</span> field — <span class="inline_code">require</span>/<span class="inline_code">import</span> of anything not listed there (e.g. an undocumented deep path into the package) now fails to resolve, where it may previously have worked by accident. The supported subpaths are <span class="inline_code">mockserver-client</span> (or <span class="inline_code">mockserver-client/index</span>), <span class="inline_code">mockserver-client/mockServerClient</span> (the module directly, bypassing the top-level <span class="inline_code">index.js</span> re-export), <span class="inline_code">mockserver-client/llm</span>, <span class="inline_code">mockserver-client/mcpMockBuilder</span>, <span class="inline_code">mockserver-client/a2aMockBuilder</span>, <span class="inline_code">mockserver-client/setupMockServer</span>, <span class="inline_code">mockserver-client/sendRequest</span>, <span class="inline_code">mockserver-client/webSocketClient</span>, and the types-only <span class="inline_code">mockserver-client/mockServer</span> / <span class="inline_code">mockserver-client/llmTypes</span>.</p> <!-- version-ref:keep -->

@@ -12,8 +12,8 @@ var vm = require('vm');
 
 var clientSource = fs.readFileSync(path.resolve(__dirname, '..', '..', 'mockServerClient.js'), 'utf-8');
 
-// answer: {status, body} for a response, or {networkError: true}
-function browserClient(answer) {
+// answer: {status, body} for a response, {networkError: true} or {timeout: true}
+function browserClient(answer, contextPath, options) {
     var sent = [];
     function FakeXMLHttpRequest() {
         this.listeners = {};
@@ -31,9 +31,11 @@ function browserClient(answer) {
     };
     FakeXMLHttpRequest.prototype.send = function (body) {
         var xhr = this;
-        sent.push({method: xhr.method, url: xhr.url, headers: xhr.headers, body: body});
+        sent.push({method: xhr.method, url: xhr.url, headers: xhr.headers, body: body, timeout: xhr.timeout});
         setImmediate(function () {
-            if (answer.networkError) {
+            if (answer.timeout) {
+                xhr.listeners.timeout.call(xhr);
+            } else if (answer.networkError) {
                 if (xhr.listeners.error) {
                     xhr.listeners.error.call(xhr);
                 }
@@ -47,7 +49,7 @@ function browserClient(answer) {
     var context = vm.createContext({XMLHttpRequest: FakeXMLHttpRequest, setTimeout: setTimeout, console: console});
     vm.runInContext(clientSource, context);
     assert.equal(typeof context.require, 'undefined');
-    return {client: context.mockServerClient('localhost', 1080), sent: sent};
+    return {client: context.mockServerClient('localhost', 1080, contextPath, false, undefined, options), sent: sent};
 }
 
 function settledWithin(thenable) {
@@ -92,20 +94,24 @@ describe('browser transport answer handling', function () {
     Object.keys(calls).forEach(function (name) {
         var call = calls[name];
 
-        it(name + ' rejects with "404 Not Found" when MockServer answers 404', async function () {
+        it(name + ' rejects with a MockServerError "404 Not Found", with the status and body, when MockServer answers 404', async function () {
             var browser = browserClient({status: 404, body: 'no such thing'});
-            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: '404 Not Found'});
+            var outcome = await settledWithin(call(browser.client));
+            assert.equal(String(outcome.rejected), '404 Not Found');
+            assert.equal(outcome.rejected.name, 'MockServerError');
+            assert.equal(outcome.rejected.statusCode, 404);
+            assert.equal(outcome.rejected.body, 'no such thing');
             assert.equal(browser.sent.length, 1);
         });
 
-        it(name + ' rejects with the body when MockServer answers 500', async function () {
+        it(name + ' rejects with a MockServerError carrying the body when MockServer answers 500', async function () {
             var browser = browserClient({status: 500, body: 'java.lang.IllegalStateException: boom'});
-            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: 'java.lang.IllegalStateException: boom'});
+            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: {name: 'MockServerError', message: 'java.lang.IllegalStateException: boom', statusCode: 500, body: 'java.lang.IllegalStateException: boom'}});
         });
 
-        it(name + ' rejects with the body when MockServer answers 401', async function () {
+        it(name + ' rejects with a MockServerError carrying the body when MockServer answers 401', async function () {
             var browser = browserClient({status: 401, body: 'Unauthorized for control plane'});
-            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: 'Unauthorized for control plane'});
+            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: {name: 'MockServerError', message: 'Unauthorized for control plane', statusCode: 401, body: 'Unauthorized for control plane'}});
         });
 
         it(name + ' rejects when the request gets no response', async function () {
@@ -147,5 +153,27 @@ describe('browser transport answer handling', function () {
     it('pactVerify still receives a 406 report, whose transport resolves every status', async function () {
         var browser = browserClient({status: 406, body: JSON.stringify({verified: false, interactions: []})});
         assert.deepEqual(await outcomeOf(browser.client.pactVerify({consumer: {name: 'c'}})), {resolved: {verified: false, interactions: []}});
+    });
+
+    ['/api', 'api/'].forEach(function (contextPath) {
+        it('sends requests under the context path "' + contextPath + '" with a single slash', async function () {
+            var browser = browserClient({status: 200, body: ''}, contextPath);
+            await outcomeOf(browser.client.clear('/somePath'));
+            assert.equal(browser.sent[0].url, 'http://localhost:1080/api/mockserver/clear');
+        });
+    });
+
+    it('waits 60000ms by default, or requestTimeoutMillis, for an answer', async function () {
+        var browser = browserClient({status: 200, body: ''});
+        await outcomeOf(browser.client.clear('/somePath'));
+        assert.equal(browser.sent[0].timeout, 60000);
+        var configured = browserClient({status: 200, body: ''}, undefined, {requestTimeoutMillis: 250});
+        await outcomeOf(configured.client.clear('/somePath'));
+        assert.equal(configured.sent[0].timeout, 250);
+    });
+
+    it('rejects when the request times out', async function () {
+        var browser = browserClient({timeout: true}, undefined, {requestTimeoutMillis: 250});
+        assert.deepEqual(await outcomeOf(browser.client.clear('/somePath')), {rejected: "MockServer running on host: \"localhost\" and port: \"1080\" did not answer PUT /mockserver/clear within 250ms"});
     });
 });
