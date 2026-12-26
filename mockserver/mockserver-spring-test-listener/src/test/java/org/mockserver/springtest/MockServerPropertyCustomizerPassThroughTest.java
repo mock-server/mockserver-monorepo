@@ -14,6 +14,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -49,7 +50,9 @@ public class MockServerPropertyCustomizerPassThroughTest {
     public void shouldApplyEveryConfigurationSetterOrListItAsUnsupported() throws Exception {
         Configuration defaults = configuration();
         // the path properties check that the file exists, and any other string property accepts a path
-        String existingFile = File.createTempFile("pass-through", ".txt").getAbsolutePath();
+        File tempFile = Files.createTempFile("pass-through", ".txt").toFile();
+        tempFile.deleteOnExit();
+        String existingFile = tempFile.getAbsolutePath();
         List<String> notApplied = new ArrayList<>();
         for (String name : setterNames()) {
             if (MockServerPropertyCustomizer.UNSUPPORTED_PROPERTIES.contains(name) || MockServerPropertyCustomizer.NOT_PROPERTIES.contains(name)) {
