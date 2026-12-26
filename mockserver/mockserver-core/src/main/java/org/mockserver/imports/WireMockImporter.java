@@ -3,6 +3,8 @@ package org.mockserver.imports;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.MissingNode;
+import org.mockserver.configuration.Configuration;
+import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.fixture.FixtureRedactor;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.AfterAction;
@@ -34,9 +36,14 @@ import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.model.HttpResponseDTO;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -85,8 +92,10 @@ import static org.mockserver.model.HttpResponse.response;
  * <p>The {@code response} maps to an {@link HttpResponse} (status/headers/body/{@code base64Body}/
  * {@code jsonBody}; {@code fixedDelayMilliseconds} and {@code delayDistribution} → delay;
  * {@code chunkedDribbleDelay} → chunked {@link ConnectionOptions}; {@code bodyFileName} → {@link FileBody}
- * when a files directory is supplied). A {@code response-template} transformer whose template only uses
- * simple request references maps to a Mustache {@link HttpTemplate}. {@code fault} maps to an
+ * when a files directory is supplied). A {@code base64Body} is served byte for byte: as text when it is text in
+ * the charset it is served in, otherwise as a {@link BinaryBody}. A {@code response-template} transformer whose
+ * template only uses simple request references maps to a Mustache {@link HttpTemplate}; a templated body file is
+ * inlined only up to {@code maxRequestBodySize} bytes. {@code fault} maps to an
  * {@link HttpError}; a {@code proxyBaseUrl} response maps to an {@link HttpForward}; webhooks
  * ({@code postServeActions} / {@code serveEventListeners}) map to after-actions. WireMock
  * scenarios ({@code scenarioName}/{@code requiredScenarioState}/{@code newScenarioState}) map
@@ -108,6 +117,28 @@ public class WireMockImporter {
     private static final byte[] WIREMOCK_GARBAGE = "lskdu018973t09sylgasjkfg1][]'./.sdlv".getBytes(StandardCharsets.UTF_8);
     private static final Pattern PATH_TEMPLATE_NAME = Pattern.compile("\\{([^/{}]+)}");
     private static final Pattern URL_PARTS = Pattern.compile("^(https?)://([^/?#]+)([^?#]*)(?:\\?([^#]*))?.*$", Pattern.CASE_INSENSITIVE);
+
+    private final long maxInlinedTemplateFileBytes;
+
+    public WireMockImporter() {
+        this((Configuration) null);
+    }
+
+    /**
+     * @param configuration supplies {@code maxRequestBodySize}, the largest templated {@code bodyFileName} inlined as a
+     *                      template; when null, the system-wide value is used
+     */
+    public WireMockImporter(Configuration configuration) {
+        this(configuration != null ? configuration.maxRequestBodySize() : ConfigurationProperties.maxRequestBodySize());
+    }
+
+    /**
+     * @param maxInlinedTemplateFileBytes the largest templated {@code bodyFileName} inlined as a template, normally
+     *                                    {@code maxRequestBodySize}; a larger file is served from disk unrendered
+     */
+    public WireMockImporter(long maxInlinedTemplateFileBytes) {
+        this.maxInlinedTemplateFileBytes = Math.max(1, maxInlinedTemplateFileBytes);
+    }
 
     public ImportResult importExpectations(String wireMockJson) {
         return importExpectations(wireMockJson, ImportRedaction.Options.enabled());
@@ -636,16 +667,14 @@ public class WireMockImporter {
             httpResponse.withBody(body);
         } else if (base64Body != null && !base64Body.isEmpty()) {
             try {
-                // Decode to a text body (mirrors HarImporter) so the generated expectation carries
-                // readable content; a binary body would re-encode to Base64 on serialization.
-                httpResponse.withBody(new String(Base64.getDecoder().decode(base64Body), StandardCharsets.UTF_8));
+                httpResponse.withBody(DecodedBody.of(Base64.getDecoder().decode(base64Body), httpResponse.getFirstHeader("Content-Type")));
             } catch (IllegalArgumentException e) {
                 warnings.add(new ImportWarning(locator, "response.base64Body", "invalid Base64 — response body omitted"));
             }
         } else if (bodyFileName != null) {
             Path file = resolveBodyFile(bodyFileName, filesRoot, locator, warnings);
             if (file != null) {
-                templateBody = templated ? readTemplatedFile(file) : null;
+                templateBody = templated ? readTemplatedFile(file, bodyFileName, locator, warnings) : null;
                 if (templateBody != null) {
                     httpResponse.withBody(templateBody);
                 } else {
@@ -858,7 +887,14 @@ public class WireMockImporter {
                 "bodyFileName '" + bodyFileName + "' is not resolved because no files directory was given; pass the WireMock __files directory as filesDirectory, or inline the body"));
             return null;
         }
-        Path file = filesRoot.resolve(bodyFileName).normalize();
+        Path file;
+        try {
+            file = filesRoot.resolve(bodyFileName).normalize();
+        } catch (InvalidPathException e) {
+            warnings.add(new ImportWarning(locator, "response.bodyFileName",
+                "bodyFileName is not a valid file name (" + e.getReason() + ") — response body omitted"));
+            return null;
+        }
         if (!file.startsWith(filesRoot)) {
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
                 "bodyFileName '" + bodyFileName + "' resolves outside the files directory — response body omitted"));
@@ -894,13 +930,32 @@ public class WireMockImporter {
 
     /**
      * A templated body file is inlined so its references can be translated; returns null when the file has
-     * no template references, so it is served from disk.
+     * no template references, or is larger than {@code maxInlinedTemplateFileBytes}, so it is served from disk.
      */
-    private static String readTemplatedFile(Path file) {
-        try {
-            String content = Files.readString(file, StandardCharsets.UTF_8);
-            return WireMockTemplateTranslator.hasTags(content) ? content : null;
+    private String readTemplatedFile(Path file, String bodyFileName, String locator, List<ImportWarning> warnings) {
+        byte[] bytes;
+        try (InputStream in = Files.newInputStream(file)) {
+            // at most one byte past the limit, so a file that grows after it was resolved is still refused
+            bytes = in.readNBytes((int) Math.min(maxInlinedTemplateFileBytes + 1, Integer.MAX_VALUE - 8));
         } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        if (bytes.length > maxInlinedTemplateFileBytes) {
+            long size = fileSize(file);
+            warnings.add(new ImportWarning(locator, "response.bodyFileName",
+                "bodyFileName '" + bodyFileName + "' is " + (size > maxInlinedTemplateFileBytes ? size + " bytes" : "more than " + maxInlinedTemplateFileBytes + " bytes")
+                    + ", larger than the " + maxInlinedTemplateFileBytes + "-byte maxRequestBodySize limit for a body file inlined as a response template;"
+                    + " it is served from disk without rendering its template references. To render them, raise maxRequestBodySize"));
+            return null;
+        }
+        try {
+            String content = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+            return WireMockTemplateTranslator.hasTags(content) ? content : null;
+        } catch (CharacterCodingException e) {
             return null;
         }
     }

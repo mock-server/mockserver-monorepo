@@ -290,4 +290,124 @@ public class ImportRedactionTest {
         assertThat(redactedJson.isNot(), is(true));
         assertThat(((HttpRequest) redacted.get(1).getHttpRequest()).getBody(), is(XPathBody.xpath("//password[text()='x']")));
     }
+
+    private static final String TOKEN_JSON = "{\"access_token\":\"OCTETHUNTER123\",\"user\":\"bob\"}";
+
+    // a PNG header with "pwd" inside it twice, as arbitrary binary data holds short field names by chance
+    private static final byte[] BINARY_WITH_FIELD_NAMES = {
+        (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 'p', 'w', 'd', (byte) 0xff, 'P', 'W', 'D', ' ', (byte) 0x80, (byte) 0xc3
+    };
+
+    private static String harWithBase64Body(String contentType, byte[] bytes) {
+        return "{\"log\":{\"entries\":[{\"request\":{\"method\":\"GET\",\"url\":\"http://example.com/token\"},\"response\":{\"status\":200," +
+            "\"headers\":[{\"name\":\"Content-Type\",\"value\":\"" + contentType + "\"}]," +
+            "\"content\":{\"mimeType\":\"" + contentType + "\",\"text\":\"" + java.util.Base64.getEncoder().encodeToString(bytes) + "\",\"encoding\":\"base64\"}}}]}}";
+    }
+
+    private static String wireMockWithBase64Body(String contentType, byte[] bytes) {
+        return "{\"request\":{\"urlPath\":\"/token\"},\"response\":{\"status\":200,\"headers\":{\"Content-Type\":\"" + contentType + "\"}," +
+            "\"base64Body\":\"" + java.util.Base64.getEncoder().encodeToString(bytes) + "\"}}";
+    }
+
+    @Test
+    public void harJsonSentAsOctetStreamHasItsSecretRedactedAndStaysBinary() {
+        HttpResponse response = new HarImporter().importExpectations(harWithBase64Body("application/octet-stream", TOKEN_JSON.getBytes(UTF_8))).get(0).getHttpResponse();
+
+        assertThat(response.getBody(), instanceOf(BinaryBody.class));
+        assertThat(new String(response.getBody().getRawBytes(), UTF_8), is("{\"access_token\":\"" + PLACEHOLDER + "\",\"user\":\"bob\"}"));
+        assertThat(response.getBody().getContentType(), is("application/octet-stream"));
+    }
+
+    @Test
+    public void wireMockJsonBase64BodySentAsProtobufHasItsSecretRedactedAndStaysBinary() {
+        HttpResponse response = new WireMockImporter().importExpectations(wireMockWithBase64Body("application/x-protobuf", TOKEN_JSON.getBytes(UTF_8)))
+            .getExpectations().get(0).getHttpResponse();
+
+        assertThat(response.getBody(), instanceOf(BinaryBody.class));
+        assertThat(new String(response.getBody().getRawBytes(), UTF_8), is("{\"access_token\":\"" + PLACEHOLDER + "\",\"user\":\"bob\"}"));
+    }
+
+    @Test
+    public void aMessagePackHarBodyLosesItsSecret() {
+        byte[] map = {(byte) 0x81, (byte) 0xa8, 'p', 'a', 's', 's', 'w', 'o', 'r', 'd', (byte) 0xa6, 'S', '3', 'C', 'R', '3', 'T'};
+        HttpResponse response = new HarImporter().importExpectations(harWithBase64Body("application/msgpack", map)).get(0).getHttpResponse();
+
+        assertThat(response.getBody(), instanceOf(BinaryBody.class));
+        assertThat(new String(response.getBody().getRawBytes(), UTF_8), is(FixtureRedactor.UNPARSEABLE_BODY_PLACEHOLDER));
+    }
+
+    @Test
+    public void aShortFieldWrittenAsAKeyInANonUtf8HarBodyLosesItsSecret() {
+        byte[] pwd = {'p', 'w', 'd'};
+        byte[] secret = {'H', 'U', 'N', 'T', 'E', 'R', '2', 'X', 'Q'};
+        byte[][] bodies = {
+            concatBytes(new byte[]{(byte) 0xa1, 0x63}, pwd, new byte[]{0x69}, secret),
+            concatBytes(new byte[]{(byte) 0x81, (byte) 0xa3}, pwd, new byte[]{(byte) 0xa9}, secret),
+            concatBytes(new byte[]{(byte) 0x9a, 0, 0, 0, 0x02}, pwd, new byte[]{0, 0x0a, 0, 0, 0}, secret, new byte[]{0, 0}),
+            "https://x/login?pwd=HUNTER2XQ&u=café".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
+            "db.pwd=HUNTER2XQ\nname=café\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
+            "X-Pwd: HUNTER2XQ\nname: café\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
+            concatBytes(new byte[]{0x0a, 0x13, 0x0a, 0x03}, pwd, new byte[]{0x12, 0x09}, secret),
+            "user,pwd\r\njosé,HUNTER2XQ\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
+            "café --pwd HUNTER2XQ".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
+            "# café\nuser bob\npwd HUNTER2XQ\nhost x\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)
+        };
+        for (byte[] body : bodies) {
+            HttpResponse response = new HarImporter().importExpectations(harWithBase64Body("application/octet-stream", body)).get(0).getHttpResponse();
+
+            assertThat(new String(response.getBody().getRawBytes(), java.nio.charset.StandardCharsets.ISO_8859_1), not(containsString("HUNTER2XQ")));
+        }
+    }
+
+    private static byte[] concatBytes(byte[]... parts) {
+        java.io.ByteArrayOutputStream joined = new java.io.ByteArrayOutputStream();
+        for (byte[] part : parts) {
+            joined.writeBytes(part);
+        }
+        return joined.toByteArray();
+    }
+
+    @Test
+    public void aBinaryHarBodyThatHappensToContainFieldNamesIsKeptByteForByte() {
+        HttpResponse response = new HarImporter().importExpectations(harWithBase64Body("image/png", BINARY_WITH_FIELD_NAMES)).get(0).getHttpResponse();
+
+        assertThat(response.getBody().getRawBytes(), is(BINARY_WITH_FIELD_NAMES));
+    }
+
+    @Test
+    public void aTruncatedJsonHarBodySentAsOctetStreamIsReplacedByThePlaceholderAndStaysBinary() {
+        byte[] truncated = "{\"user\":\"bob\",\"access_token\":\"OCTETHUNTER123\"".getBytes(UTF_8);
+
+        HttpResponse response = new HarImporter().importExpectations(harWithBase64Body("application/octet-stream", truncated)).get(0).getHttpResponse();
+
+        assertThat(response.getBody(), instanceOf(BinaryBody.class));
+        assertThat(new String(response.getBody().getRawBytes(), UTF_8), is(FixtureRedactor.UNPARSEABLE_BODY_PLACEHOLDER));
+    }
+
+    @Test
+    public void aLatin1XmlWireMockBodySentAsOctetStreamIsReplacedByThePlaceholder() {
+        byte[] xml = "<login><user>böb</user><password>OCTETHUNTER123</password></login>".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+
+        HttpResponse response = new WireMockImporter().importExpectations(wireMockWithBase64Body("application/octet-stream", xml))
+            .getExpectations().get(0).getHttpResponse();
+
+        assertThat(new String(response.getBody().getRawBytes(), UTF_8), is(FixtureRedactor.UNPARSEABLE_BODY_PLACEHOLDER));
+    }
+
+    @Test
+    public void newlineDelimitedJsonInAHarBodySentAsOctetStreamLosesItsTrailingSecret() {
+        byte[] ndjson = "{\"user\":\"bob\"}\n{\"password\":\"OCTETHUNTER123\"}\n".getBytes(UTF_8);
+
+        HttpResponse response = new HarImporter().importExpectations(harWithBase64Body("application/octet-stream", ndjson)).get(0).getHttpResponse();
+
+        assertThat(new String(response.getBody().getRawBytes(), UTF_8), not(containsString("OCTETHUNTER123")));
+    }
+
+    @Test
+    public void aBinaryWireMockBodyThatHappensToContainFieldNamesIsKeptByteForByte() {
+        HttpResponse response = new WireMockImporter().importExpectations(wireMockWithBase64Body("application/octet-stream", BINARY_WITH_FIELD_NAMES))
+            .getExpectations().get(0).getHttpResponse();
+
+        assertThat(response.getBody().getRawBytes(), is(BINARY_WITH_FIELD_NAMES));
+    }
 }

@@ -3664,6 +3664,9 @@ public class ConfigurationProperties {
      * <p>
      * It is also the largest WebSocket message a client may send to a mocked WebSocket, and the largest frame it
      * may send through a proxied one; a larger one closes the WebSocket with 1009.
+     * <p>
+     * It is also the largest templated WireMock body file a {@code PUT /mockserver/import} inlines as a response
+     * template; a larger one is served from disk without rendering its template references.
      *
      * @param size maximum inbound request body size in bytes
      */

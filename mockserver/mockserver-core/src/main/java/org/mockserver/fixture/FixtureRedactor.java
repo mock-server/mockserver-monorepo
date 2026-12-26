@@ -11,6 +11,7 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.model.*;
 import org.mockserver.serialization.ObjectMapperFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
@@ -95,6 +96,7 @@ public class FixtureRedactor {
     private final Set<String> sensitiveHeaders;
     private final Set<String> sensitiveBodyFields;
     private final Set<String> sensitiveQueryParams;
+    private final SensitiveFieldByteScanner bodyFieldScanner;
 
     /**
      * Create a redactor with the default sensitive header list and no body-field
@@ -104,6 +106,7 @@ public class FixtureRedactor {
         this.sensitiveHeaders = DEFAULT_SENSITIVE_HEADERS;
         this.sensitiveBodyFields = Collections.emptySet();
         this.sensitiveQueryParams = DEFAULT_SENSITIVE_QUERY_PARAMS;
+        this.bodyFieldScanner = new SensitiveFieldByteScanner(this.sensitiveBodyFields);
     }
 
     /**
@@ -146,6 +149,7 @@ public class FixtureRedactor {
         if (sensitiveBodyFields != null) {
             this.sensitiveBodyFields.addAll(sensitiveBodyFields);
         }
+        this.bodyFieldScanner = new SensitiveFieldByteScanner(this.sensitiveBodyFields);
         this.sensitiveQueryParams = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         if (sensitiveQueryParams != null) {
             this.sensitiveQueryParams.addAll(sensitiveQueryParams);
@@ -313,7 +317,7 @@ public class FixtureRedactor {
             redacted.withCookies(redactCookies(redacted.getCookieList()));
         }
         redactQueryStringIfNeeded(redacted);
-        redactBodyIfNeeded(redacted.getBody(), request.getFirstHeader("Content-Type"), redacted::withBody);
+        redactBodyIfNeeded(redacted.getBody(), request.getFirstHeader("Content-Type"), redacted::withBody, redacted::withBody);
         return redacted;
     }
 
@@ -366,7 +370,7 @@ public class FixtureRedactor {
         if (sensitiveHeaders.contains("Set-Cookie") && !redacted.getCookieList().isEmpty()) {
             redacted.withCookies(redactCookies(redacted.getCookieList()));
         }
-        redactBodyIfNeeded(redacted.getBody(), response.getFirstHeader("Content-Type"), redacted::withBody);
+        redactBodyIfNeeded(redacted.getBody(), response.getFirstHeader("Content-Type"), redacted::withBody, redacted::withBody);
         return redacted;
     }
 
@@ -533,7 +537,7 @@ public class FixtureRedactor {
             values.addAll(kept.values);
             return;
         }
-        String bodyString = bodyText(body, contentTypeHeader);
+        String bodyString = bodyText(body);
         if (bodyString == null || bodyString.isEmpty()) {
             return;
         }
@@ -692,7 +696,8 @@ public class FixtureRedactor {
      *       configured fields inside each {@code data:} JSON payload individually
      *       and re-emit the SSE structure. Non-JSON {@code data:} markers such as
      *       {@code [DONE]} are left intact.</li>
-     *   <li>An unstructured body (plain text, HTML, decoded binary, …) — left
+     *   <li>A binary body — see {@link #redactBinaryBodyIfNeeded}.</li>
+     *   <li>An unstructured body (plain text, HTML, …) — left
      *       unchanged, because there are no named fields to redact. The single
      *       exception is when the raw text still mentions a configured field name
      *       (e.g. a truncated/malformed JSON payload containing {@code "api_key":…}
@@ -700,15 +705,20 @@ public class FixtureRedactor {
      *       replace the whole body with {@value #UNPARSEABLE_BODY_PLACEHOLDER}
      *       rather than risk leaking a credential we could not mask structurally.</li>
      * </ol>
-     * Note: the redacted body is re-applied as a string body. For recorded
-     * fixtures (captured traffic) bodies are already string bodies, so this does
-     * not change match semantics.
+     * Note: a redacted text body is re-applied as a string body (for recorded
+     * fixtures, captured traffic, bodies are already string bodies, so this does
+     * not change match semantics); a binary body with a content type stays binary.
      */
-    private void redactBodyIfNeeded(Body<?> body, String contentTypeHeader, java.util.function.Consumer<String> setter) {
+    private void redactBodyIfNeeded(Body<?> body, String contentTypeHeader, java.util.function.Consumer<String> setter,
+                                    java.util.function.Consumer<BinaryBody> binarySetter) {
         if (sensitiveBodyFields.isEmpty() || body == null) {
             return;
         }
-        String bodyString = bodyText(body, contentTypeHeader);
+        if (body instanceof BinaryBody) {
+            redactBinaryBodyIfNeeded((BinaryBody) body, contentTypeHeader, setter, binarySetter);
+            return;
+        }
+        String bodyString = bodyText(body);
         if (bodyString == null || bodyString.isEmpty()) {
             return;
         }
@@ -741,12 +751,177 @@ public class FixtureRedactor {
     }
 
     /**
-     * The body as the text a reader sees: a binary body sent with no Content-Type as lenient UTF-8 (base64
-     * would hide its field names and values from redaction), anything else read without caching, because
-     * the clone shares the original's body, which may be retained in the event log.
+     * A binary body is searched for the configured field names in its raw bytes, and again with any JSON Unicode
+     * escapes decoded, since an escaped key can spell a field. Valid UTF-8 gets the text rule of
+     * {@link #redactBodyIfNeeded}: a JSON document or SSE stream is redacted, and any other text that mentions a
+     * configured field is replaced by the placeholder. Other bytes get the same rule, except that a field name shorter
+     * than {@value SensitiveFieldByteScanner#SHORT_FIELD_LENGTH} characters counts only when written as a key, because
+     * binary data contains such names by chance, unless the content type declares text. A JSON document must stand
+     * alone, with no comments or trailing content.
+     * A content type whose charset is not ASCII-compatible, such as UTF-16, is also searched in that charset. A binary
+     * body with a content type stays binary; one with none at all becomes text, as a text body is.
      */
-    private static String bodyText(Body<?> body, String contentTypeHeader) {
-        return body instanceof BinaryBody ? BinaryBody.matchableString(body, contentTypeHeader) : body.toStringWithoutCaching();
+    private void redactBinaryBodyIfNeeded(BinaryBody body, String contentTypeHeader, java.util.function.Consumer<String> setter,
+                                          java.util.function.Consumer<BinaryBody> binarySetter) {
+        byte[] bytes = body.getRawBytes();
+        if (bytes == null || bytes.length == 0) {
+            return;
+        }
+        SensitiveFieldByteScanner.Hit hit = bodyFieldScanner.scan(bytes);
+        if (hit != SensitiveFieldByteScanner.Hit.STRONG) {
+            byte[] unescaped = withJsonUnicodeEscapesDecoded(bytes);
+            if (unescaped != null && bodyFieldScanner.scan(unescaped) == SensitiveFieldByteScanner.Hit.STRONG) {
+                hit = SensitiveFieldByteScanner.Hit.STRONG;
+            }
+        }
+        String declaredType = body.getContentType() != null ? body.getContentType() : contentTypeHeader;
+        boolean strong = hit == SensitiveFieldByteScanner.Hit.STRONG
+            || (hit == SensitiveFieldByteScanner.Hit.SHORT_NAME && declaresText(declaredType))
+            || mentionsFieldInDeclaredCharset(bytes, declaredType);
+        String strictText = null;
+        if (strong) {
+            strictText = strictUtf8(bytes);
+        } else if (hit != SensitiveFieldByteScanner.Hit.SHORT_NAME || (strictText = strictUtf8(bytes)) == null) {
+            return;
+        }
+        String text = strictText != null ? strictText : new String(bytes, StandardCharsets.UTF_8);
+        String redactedText = null;
+        boolean parsed = false;
+        try {
+            JsonNode root = SINGLE_DOCUMENT_READER.readValue(text);
+            parsed = true;
+            if (root != null && (root.isObject() || root.isArray()) && redactJsonNode(root)) {
+                redactedText = OBJECT_MAPPER.writeValueAsString(root);
+            }
+        } catch (Exception notSingleJsonDocument) {
+            if (isServerSentEventStream(text)) {
+                parsed = true;
+                String sse = redactSseBody(text);
+                redactedText = sse.equals(text) ? null : sse;
+            }
+        }
+        if (redactedText == null && !parsed) {
+            redactedText = UNPARSEABLE_BODY_PLACEHOLDER;
+        }
+        if (redactedText == null) {
+            return;
+        }
+        if (body.getContentType() == null && (contentTypeHeader == null || contentTypeHeader.isBlank())) {
+            // binary only because it was not valid UTF-8 (BodyDecoderEncoder.bytesToBody): redacted, it is shown as text
+            setter.accept(redactedText);
+        } else {
+            MediaType redactedType = body.getContentType() != null ? MediaType.parse(body.getContentType()) : null;
+            BinaryBody redacted = new BinaryBody(redactedText.getBytes(StandardCharsets.UTF_8), redactedType);
+            redacted.withOptional(body.getOptional());
+            redacted.setNot(body.getNot());
+            binarySetter.accept(redacted);
+        }
+    }
+
+    private static boolean declaresText(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return false;
+        }
+        try {
+            return MediaType.parse(contentType).isString();
+        } catch (RuntimeException unparseableContentType) {
+            return false;
+        }
+    }
+
+    /** A copy of {@code bytes} with each JSON Unicode escape written as UTF-8, or null if there is none. */
+    private static byte[] withJsonUnicodeEscapesDecoded(byte[] bytes) {
+        java.io.ByteArrayOutputStream decoded = null;
+        int copiedTo = 0;
+        for (int at = 0; at + 5 < bytes.length; at++) {
+            if (bytes[at] != '\\' || bytes[at + 1] != 'u') {
+                continue;
+            }
+            int codeUnit = 0;
+            for (int digit = at + 2; digit < at + 6 && codeUnit >= 0; digit++) {
+                int value = Character.digit(bytes[digit], 16);
+                codeUnit = value < 0 ? -1 : codeUnit * 16 + value;
+            }
+            if (codeUnit < 0) {
+                continue;
+            }
+            if (decoded == null) {
+                decoded = new java.io.ByteArrayOutputStream(bytes.length);
+            }
+            decoded.write(bytes, copiedTo, at - copiedTo);
+            char character = Character.isSurrogate((char) codeUnit) ? '?' : (char) codeUnit;
+            decoded.writeBytes(String.valueOf(character).getBytes(StandardCharsets.UTF_8));
+            copiedTo = at + 6;
+            at += 5;
+        }
+        if (decoded == null) {
+            return null;
+        }
+        decoded.write(bytes, copiedTo, bytes.length - copiedTo);
+        return decoded.toByteArray();
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectReader SINGLE_DOCUMENT_READER = OBJECT_MAPPER.readerFor(JsonNode.class)
+        .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .without(com.fasterxml.jackson.core.JsonParser.Feature.ALLOW_COMMENTS)
+        .without(com.fasterxml.jackson.core.JsonParser.Feature.ALLOW_YAML_COMMENTS);
+
+    private static String strictUtf8(byte[] bytes) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString();
+        } catch (java.nio.charset.CharacterCodingException notUtf8) {
+            return null;
+        }
+    }
+
+    /**
+     * True if {@code contentType} declares a charset in which ASCII field names are not written as ASCII bytes (UTF-16,
+     * UTF-32, EBCDIC, …) and the body, read in that charset, mentions a configured field. UTF-16 and UTF-32 without a
+     * byte-order mark are read both big- and little-endian.
+     */
+    private boolean mentionsFieldInDeclaredCharset(byte[] bytes, String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return false;
+        }
+        java.nio.charset.Charset charset;
+        try {
+            charset = MediaType.parse(contentType).getCharset();
+        } catch (RuntimeException unparseableContentType) {
+            return false;
+        }
+        if (charset == null || (charset.canEncode() && Arrays.equals("az_".getBytes(charset), "az_".getBytes(StandardCharsets.US_ASCII)))) {
+            return false;
+        }
+        List<java.nio.charset.Charset> readings = new ArrayList<>(List.of(charset));
+        if (charset.name().startsWith("UTF-16")) {
+            readings.addAll(List.of(StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE));
+        } else if (charset.name().startsWith("UTF-32")
+            && java.nio.charset.Charset.isSupported("UTF-32LE") && java.nio.charset.Charset.isSupported("UTF-32BE")) {
+            readings.addAll(List.of(java.nio.charset.Charset.forName("UTF-32LE"), java.nio.charset.Charset.forName("UTF-32BE")));
+        }
+        for (java.nio.charset.Charset reading : readings) {
+            if (mentionsSensitiveBodyField(new String(bytes, reading))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The body as the text a reader sees: a binary body as lenient UTF-8 (base64 would hide its field names and
+     * values from redaction), anything else read without caching, because the clone shares the original's body,
+     * which may be retained in the event log.
+     */
+    private static String bodyText(Body<?> body) {
+        if (body instanceof BinaryBody) {
+            byte[] bytes = body.getRawBytes();
+            return bytes != null ? new String(bytes, StandardCharsets.UTF_8) : null;
+        }
+        return body.toStringWithoutCaching();
     }
 
     /**
@@ -772,11 +947,12 @@ public class FixtureRedactor {
      * the single-document path first.
      */
     private boolean isServerSentEventStream(String body) {
-        for (String segment : body.split("\n", -1)) {
-            String line = segment.endsWith("\r") ? segment.substring(0, segment.length() - 1) : segment;
-            if (line.startsWith("data:")) {
+        for (int lineStart = 0; lineStart >= 0; ) {
+            if (body.startsWith("data:", lineStart)) {
                 return true;
             }
+            int newline = body.indexOf('\n', lineStart);
+            lineStart = newline < 0 ? -1 : newline + 1;
         }
         return false;
     }
@@ -834,8 +1010,11 @@ public class FixtureRedactor {
     /**
      * Recursively replace the value of any field whose name is in
      * {@link #sensitiveBodyFields} with the placeholder.
+     *
+     * @return true if any field was redacted
      */
-    private void redactJsonNode(JsonNode node) {
+    private boolean redactJsonNode(JsonNode node) {
+        boolean redacted = false;
         if (node.isObject()) {
             ObjectNode object = (ObjectNode) node;
             Iterator<String> names = object.fieldNames();
@@ -845,17 +1024,19 @@ public class FixtureRedactor {
                 if (sensitiveBodyFields.contains(name)) {
                     toRedact.add(name);
                 } else {
-                    redactJsonNode(object.get(name));
+                    redacted |= redactJsonNode(object.get(name));
                 }
             }
             for (String name : toRedact) {
                 object.put(name, REDACTED_PLACEHOLDER);
             }
+            redacted |= !toRedact.isEmpty();
         } else if (node.isArray()) {
             for (JsonNode child : node) {
-                redactJsonNode(child);
+                redacted |= redactJsonNode(child);
             }
         }
+        return redacted;
     }
 
     private HttpSseResponse redactSseResponse(HttpSseResponse sseResponse) {

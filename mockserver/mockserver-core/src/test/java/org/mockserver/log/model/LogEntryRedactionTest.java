@@ -242,6 +242,54 @@ public class LogEntryRedactionTest {
         }
     }
 
+    @Test
+    public void shouldRedactNonUtf8XmlBodyWithoutContentTypeOnEveryLogEntrySurfaceWhenFlagOn() throws Exception {
+        assertNoBodySecretOnAnyLogEntrySurface("<login><user>José</user><password>hunter2-xml</password></login>".getBytes(ISO_8859_1));
+    }
+
+    @Test
+    public void shouldRedactCborMapBodyWithoutContentTypeOnEveryLogEntrySurfaceWhenFlagOn() throws Exception {
+        byte[] map = {(byte) 0xa1, 0x68, 'p', 'a', 's', 's', 'w', 'o', 'r', 'd', 0x6b, 'h', 'u', 'n', 't', 'e', 'r', '2', '-', 'x', 'm', 'l'};
+        assertNoBodySecretOnAnyLogEntrySurface(map);
+    }
+
+    @Test
+    public void shouldRedactJsonWithASecretInACommentOnEveryLogEntrySurfaceWhenFlagOn() throws Exception {
+        assertNoBodySecretOnAnyLogEntrySurface("{\"user\":\"José\"} // password=hunter2-xml".getBytes(ISO_8859_1));
+    }
+
+    private void assertNoBodySecretOnAnyLogEntrySurface(byte[] responseBytes) throws Exception {
+        ConfigurationProperties.redactSecretsInLog(true);
+        String originalFields = ConfigurationProperties.fixtureBodyRedactFields();
+        ConfigurationProperties.fixtureBodyRedactFields("password");
+        try {
+            HttpRequest httpRequest = request("/login");
+            HttpResponse httpResponse = response().withBody(new BodyDecoderEncoder().bytesToBody(responseBytes, null));
+            LogEntry logEntry = new LogEntry()
+                .setType(FORWARDED_REQUEST)
+                .setHttpRequest(httpRequest)
+                .setHttpResponse(httpResponse)
+                .setMessageFormat("returning response:{}for forwarded request:{}")
+                .setArguments(httpResponse, httpRequest);
+
+            java.util.Map<String, String> surfaces = new java.util.LinkedHashMap<>();
+            surfaces.put("updated response", logEntry.getHttpUpdatedResponse(null).toString());
+            surfaces.put("serialized log entry", ObjectMapperFactory.createObjectMapper().writeValueAsString(logEntry));
+            surfaces.put("message", logEntry.getMessage());
+            surfaces.put("arguments", java.util.Arrays.toString(logEntry.getArguments(null)));
+
+            List<String> leaks = new java.util.ArrayList<>();
+            for (java.util.Map.Entry<String, String> surface : surfaces.entrySet()) {
+                if (surface.getValue().contains("hunter2-xml") || surface.getValue().contains(java.util.Base64.getEncoder().encodeToString(responseBytes))) {
+                    leaks.add(surface.getKey());
+                }
+            }
+            assertThat(leaks, is(java.util.Collections.emptyList()));
+        } finally {
+            ConfigurationProperties.fixtureBodyRedactFields(originalFields);
+        }
+    }
+
     private static List<String> bodySecretLeaks(String surface, String rendered, byte[] requestBytes, byte[] responseBytes) {
         List<String> leaks = new java.util.ArrayList<>();
         if (!rendered.contains(FixtureRedactor.REDACTED_PLACEHOLDER)) {

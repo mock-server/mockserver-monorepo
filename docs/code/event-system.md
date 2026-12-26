@@ -698,6 +698,17 @@ added for HAR/Postman/Pact). `?consolidate=true` / `?parameterize=true` now run 
 engine over the imported expectations before they are upserted, so a HAR that captured one endpoint
 many times collapses into a compact reusable mock set.
 
+**Base64 bodies.** A `content.encoding: "base64"` response body is decoded to bytes and passed to
+`DecodedBody.of(bytes, contentType)` (shared with `WireMockImporter`'s `base64Body`). It is a
+`StringBody` only when the `Content-Type` is text (or absent) and the bytes decode strictly, and
+re-encode identically, in the charset `BodyDecoderEncoder` writes under that header; otherwise it is a
+`BinaryBody` with that content type. A text type with no `charset` that defaults to ISO-8859-1 is a
+`StringBody` only for ASCII bytes, so UTF-8 is not shown garbled or hidden from field redaction. A
+charset that does not write ASCII as ASCII (UTF-16, UTF-32) always gives a `BinaryBody`, so 8-bit bytes
+mislabelled that way are searched as they are, not as a garbage decoding. So the bytes served equal the bytes in the HAR, which
+`HarImportFidelityTest` checks through a `HarConverter` export and import. HAR 1.2 `postData` has no
+`encoding`, so a binary request body exported as base64 is imported as its base64 text.
+
 **Import ids.** HAR and Postman expectations get ids from `ImportIds.fromRequestMatchers`: the format
 prefix (`har`, or `postman-<request name>`) plus the first 12 hex digits of a SHA-256 of the redacted
 request matcher, with `-2`, `-3`, ... for a request repeated within one file. Re-importing a file, or

@@ -7,6 +7,8 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.model.Header;
 import org.mockserver.model.Parameter;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -14,6 +16,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
@@ -25,10 +28,13 @@ import static org.mockserver.model.HttpResponse.response;
  * string parameters) and a response (status, filtered headers, body). The generated matchers
  * are intentionally permissive: volatile headers (Date, Set-Cookie, etc.) are excluded from
  * request matching, and request body matching is only applied when {@code postData.text} is
- * present and reasonably sized.
+ * present and reasonably sized. A {@code content.encoding: "base64"} response body is served byte for
+ * byte: as text when it is text in the charset it is served in, otherwise as a binary body.
  */
 public class HarImporter {
 
+    private static final Logger LOG = LoggerFactory.getLogger(HarImporter.class);
+    private static final Pattern CONTROL_CHARACTERS = Pattern.compile("[\\p{Cntrl}\\x{85}\\x{2028}\\x{2029}]");
     private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
 
     /**
@@ -219,12 +225,14 @@ public class HarImporter {
                 String encoding = textOrNull(content, "encoding");
                 if ("base64".equalsIgnoreCase(encoding)) {
                     try {
-                        bodyText = new String(Base64.getDecoder().decode(bodyText));
-                    } catch (IllegalArgumentException ignored) {
-                        // leave as-is if base64 decode fails
+                        httpResponse.withBody(DecodedBody.of(Base64.getDecoder().decode(bodyText), httpResponse.getFirstHeader("Content-Type")));
+                    } catch (IllegalArgumentException e) {
+                        LOG.warn("HAR entry {} {} has a response body marked base64 that is not valid base64 ({}); it is served as the text written in the HAR", printable(method), printable(path), e.getMessage());
+                        httpResponse.withBody(bodyText);
                     }
+                } else {
+                    httpResponse.withBody(bodyText);
                 }
-                httpResponse.withBody(bodyText);
             }
         }
 
@@ -284,6 +292,13 @@ public class HarImporter {
             return null;
         }
         return child.asText();
+    }
+
+    /**
+     * The HAR's own text with control characters (including line breaks) replaced, so it cannot forge log lines.
+     */
+    private static String printable(String text) {
+        return text == null ? null : CONTROL_CHARACTERS.matcher(text).replaceAll("?");
     }
 
     private static String decodeComponent(String s) {

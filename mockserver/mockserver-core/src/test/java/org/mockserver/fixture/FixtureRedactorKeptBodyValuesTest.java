@@ -107,7 +107,7 @@ public class FixtureRedactorKeptBodyValuesTest {
 
     @Test
     public void shouldFindUnderEachContentTypeWhatAFreshSearchFinds() {
-        // with no Content-Type a binary body is searched as UTF-8 text, with one as base64, where no field is found
+        // a binary body is searched as UTF-8 text whatever its Content-Type, and the kept values are keyed on it
         byte[] bytes = json(2 * LARGE).getBytes(StandardCharsets.UTF_8);
         for (List<String> order : Arrays.asList(Arrays.asList("application/octet-stream", null), Arrays.asList(null, "application/octet-stream"))) {
             BinaryBody shared = new BinaryBody(bytes);

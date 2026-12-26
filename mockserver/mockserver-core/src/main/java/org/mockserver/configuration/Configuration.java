@@ -2998,6 +2998,9 @@ public class Configuration {
      * <p>
      * The default is 10,485,760 bytes (10 MiB). The smallest limit is 1 byte: zero or a negative
      * value is read as 1, never as "no limit".
+     * <p>
+     * It is also the largest templated WireMock body file a {@code PUT /mockserver/import} inlines as a response
+     * template; a larger one is served from disk without rendering its template references.
      *
      * @param maxRequestBodySize maximum inbound request body size in bytes
      */
