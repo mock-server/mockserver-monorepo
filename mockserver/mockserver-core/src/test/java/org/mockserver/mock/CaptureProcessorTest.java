@@ -9,19 +9,26 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.CaptureRule;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.model.HttpResponseDTO;
 import org.mockserver.templates.engine.ScenarioStateTemplateTestLock;
 import org.mockserver.templates.engine.javascript.JavaScriptTemplateEngine;
+import org.mockserver.templates.engine.velocity.VelocityTemplateEngine;
 import org.slf4j.event.Level;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.Assume.assumeThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.MockitoAnnotations.openMocks;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -50,6 +57,7 @@ public class CaptureProcessorTest {
 
     private ScenarioManager scenarioManager;
     private ScenarioManager previousScenarioManager;
+    private final List<HttpState> httpStates = new ArrayList<>();
 
     @Before
     public void setupTestFixture() {
@@ -66,6 +74,7 @@ public class CaptureProcessorTest {
     @After
     public void restoreScenarioManager() {
         try {
+            httpStates.forEach(HttpState::stop);
             CrossProtocolEventBus.getInstance().setScenarioManager(previousScenarioManager);
         } finally {
             ScenarioStateTemplateTestLock.LOCK.unlock();
@@ -244,5 +253,80 @@ public class CaptureProcessorTest {
 
         assertThat(scenarioManager.getState("user"), is(ScenarioManager.STARTED));
         assertThat(scenarioManager.getAllStates().get("user"), is(nullValue()));
+    }
+
+    @Test
+    public void shouldNotLeakCaptureFromStoppedServerIntoNextServer() {
+        List<CaptureRule> captureRules = Collections.singletonList(CaptureRule.capture(header, "X-User", "user"));
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+        try {
+            // given - a server captures a value while it is running
+            HttpState first = newHttpState(executor);
+            try {
+                ScenarioManager firstScenarioManager = first.getRequestMatchers().getScenarioManager();
+                CaptureProcessor.process(captureRules, request().withPath("/login").withHeader("X-User", "alice"));
+                assertThat(firstScenarioManager.getState("user"), is("alice"));
+            } finally {
+                first.stop();
+            }
+
+            // when - the next server starts in the same JVM
+            HttpState second = newHttpState(executor);
+            try {
+                // then - neither its scenario state nor its templates see the stopped server's capture
+                assertThat(second.getRequestMatchers().getScenarioManager().getState("user"), is(ScenarioManager.STARTED));
+                assertThat(renderScenarioUser(), is(ScenarioManager.STARTED));
+            } finally {
+                second.stop();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void shouldCaptureIntoRunningServerStateOnceNewerServerStops() {
+        List<CaptureRule> captureRules = Collections.singletonList(CaptureRule.capture(header, "X-User", "user"));
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+        try {
+            // given - two servers start in the same JVM, then the newer one stops
+            HttpState older = newHttpState(executor);
+            try {
+                HttpState newer = newHttpState(executor);
+                ScenarioManager newerScenarioManager = newer.getRequestMatchers().getScenarioManager();
+                newer.stop();
+
+                // when - the server still running captures a value
+                CaptureProcessor.process(captureRules, request().withPath("/login").withHeader("X-User", "bob"));
+
+                // then - it lands in that server's own scenario state, read by its templates and matchers
+                ScenarioManager olderScenarioManager = older.getRequestMatchers().getScenarioManager();
+                assertThat(olderScenarioManager.getState("user"), is("bob"));
+                assertThat(olderScenarioManager.matchesState("user", "bob"), is(true));
+                assertThat(renderScenarioUser(), is("bob"));
+                // and - not in the stopped server's
+                assertThat(newerScenarioManager.getState("user"), is(ScenarioManager.STARTED));
+            } finally {
+                older.stop();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private HttpState newHttpState(ScheduledExecutorService executor) {
+        Configuration serverConfiguration = configuration().logLevel(Level.WARN);
+        Scheduler scheduler = mock(Scheduler.class);
+        when(scheduler.getExecutorService()).thenReturn(executor);
+        HttpState httpState = new HttpState(serverConfiguration, new MockServerLogger(serverConfiguration, CaptureProcessorTest.class), scheduler);
+        httpStates.add(httpState);
+        return httpState;
+    }
+
+    private String renderScenarioUser() {
+        String template = "{ 'statusCode': 200, 'body': \"$scenario.get('user')\" }";
+        HttpResponse response = new VelocityTemplateEngine(mockServerLogger, configuration)
+            .executeTemplate(template, request().withPath("/resource"), HttpResponseDTO.class);
+        return response.getBodyAsString();
     }
 }
