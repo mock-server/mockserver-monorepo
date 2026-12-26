@@ -31,43 +31,56 @@ public class BodyDecoderEncoder {
         }
     }
 
+    /**
+     * The most chunks one response body is cut into. Each chunk costs a slice, an HTTP content message and, once
+     * encoded, its chunk-size line and outbound-buffer entries, a few hundred bytes of heap whatever its size, so
+     * a body that would need more is cut into chunks of {@code ceil(length / MAX_CHUNKS)} bytes instead.
+     */
+    public static final int MAX_CHUNKS = 16_384;
+
     public ByteBuf[] bodyToByteBuf(Body body, String contentTypeHeader, int chunkSize) {
-        byte[] bytes = bodyToBytes(body, contentTypeHeader);
-        if (bytes == null) {
-            return new ByteBuf[]{Unpooled.EMPTY_BUFFER};
-        }
-        byte[][] chunks = split(bytes, chunkSize);
-        ByteBuf[] byteBufs = new ByteBuf[chunks.length];
-        for (int i = 0; i < chunks.length; i++) {
-            if (chunks[i] != null) {
-                byteBufs[i] = Unpooled.wrappedBuffer(chunks[i]);
-            } else {
-                byteBufs[i] = Unpooled.EMPTY_BUFFER;
-            }
-        }
-        return byteBufs;
+        return chunks(bodyToByteBuf(body, contentTypeHeader), chunkSize);
     }
 
-    public static byte[][] split(byte[] array, int chunkSize) {
-        if (array == null) {
-            return new byte[][]{new byte[0]};
+    /**
+     * Cuts {@code body} into chunks of {@link #effectiveChunkSize} bytes, the last one shorter, as retained slices
+     * of it, so no body byte is copied. Takes ownership of {@code body}: each chunk holds a reference to it, and it
+     * is freed once every chunk is released.
+     */
+    public static ByteBuf[] chunks(ByteBuf body, int chunkSize) {
+        int length = body.readableBytes();
+        if (chunkSize <= 0 || length <= chunkSize) {
+            return new ByteBuf[]{body};
         }
-        if (chunkSize < array.length) {
-            int numOfChunks = (array.length + chunkSize - 1) / chunkSize;
-            byte[][] output = new byte[numOfChunks][];
-
-            for (int i = 0; i < numOfChunks; ++i) {
-                int start = i * chunkSize;
-                int length = Math.min(array.length - start, chunkSize);
-
-                byte[] temp = new byte[length];
-                System.arraycopy(array, start, temp, 0, length);
-                output[i] = temp;
+        int size = effectiveChunkSize(length, chunkSize);
+        int count = (int) (((long) length + size - 1) / size);
+        ByteBuf[] chunks = new ByteBuf[count];
+        try {
+            int start = body.readerIndex();
+            for (int i = 0; i < count; i++) {
+                int offset = i * size;
+                chunks[i] = body.retainedSlice(start + offset, Math.min(size, length - offset));
             }
-            return output;
-        } else {
-            return new byte[][]{array};
+        } catch (Throwable throwable) {
+            for (ByteBuf chunk : chunks) {
+                if (chunk != null) {
+                    chunk.release();
+                }
+            }
+            throw throwable;
+        } finally {
+            body.release();
         }
+        return chunks;
+    }
+
+    /**
+     * The chunk size a body of {@code bodyLength} bytes is cut with: {@code chunkSize}, raised only as far as needed
+     * to cut it into at most {@link #MAX_CHUNKS} chunks.
+     */
+    public static int effectiveChunkSize(int bodyLength, int chunkSize) {
+        int floor = (int) (((long) bodyLength + MAX_CHUNKS - 1) / MAX_CHUNKS);
+        return Math.max(chunkSize, floor);
     }
 
     /**

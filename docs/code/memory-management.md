@@ -539,6 +539,25 @@ An HTTP/1.1 CONNECT or SOCKS tunnel has a gate on its client leg as well, with t
 
 `heldCostLimit` is a single aggregate budget over everything currently held, not a per-request allowance: `heldCost` only grows as objects are held and is reset to zero once `held` empties, so the 1,024-request count is reachable only when each held request's own share of the cost is small. So the worst case per pipelining connection is about `maxRequestBodySize` (default 10 MiB) of heap and pinned direct memory, plus at most one more socket read's worth of buffers already in hand when the limit is crossed (the pause takes effect from the next read), not 1,024 times that: the 128 B of per-object overhead is already inside that same budget, not added on top of it. This is on top of the one outstanding request any connection can hold (bounded by `maxRequestBodySize` on its own account) and is additional to, not a replacement for, the per-connection bounds above: `maxInboundConnections` still caps how many connections can pipeline at once.
 
+### Chunked Responses (`connectionOptions.chunkSize`)
+
+**A response is sent in at most 16,384 chunks (`BodyDecoderEncoder.MAX_CHUNKS`), and its chunks are slices of
+one body buffer, so a chunked response costs its body plus a few MB at most, whatever `chunkSize` is.** Each
+chunk costs a few hundred bytes of heap whatever its size: a slice, a content message, and once encoded its
+chunk-size line and its outbound entries. Before this bound, `chunkSize: 1` on a 10–50 MB body built one copied
+array and one message per byte, well over 1 GB for each request.
+
+| Part | Behaviour |
+|------|-----------|
+| Validation | None: the schema accepts any integer. `0` or less sends the whole body as one chunk, so it never reaches the cut. A floor was rejected: small sizes are documented (`chunkSize: 10`) and used to dribble small bodies, and a fixed floor bounds nothing for a large body |
+| Chunk count | A body that would need more chunks is cut at `ceil(length / 16,384)` bytes instead, with a `WARN` naming both sizes. This clamps rather than refusing, because the body's size is known only when the response is written (templates, callbacks, forwarded responses with `responseOverride`) |
+| Copying | `MockServerHttpResponseToFullHttpResponse` reuses the buffer it computed the headers from, and `BodyDecoderEncoder.chunks` cuts it into retained slices, so no body byte is copied |
+| `chunkDelay` | `NettyResponseWriter` schedules only the next chunk, from the task that writes the previous one, instead of one task per chunk up front. Each chunk is due one delay after the previous one was due, counted on the event loop's ticker from when the head was written. The delay applies per chunk actually sent, so a body clamped by the chunk limit finishes sooner than its `chunkSize` implies |
+
+Up to the limit the chunks and the bytes on the wire are unchanged (`ChunkedResponseMappingTest` compares every
+body length up to 300 bytes at chunk sizes 1–40 with the old copying cut). A response without `chunkSize`
+does not reach this code.
+
 ### Timing Sensitivity
 
 `heapAvailableInKB()` derives its budget from the heap **ceiling** (`-Xmx`), which is fixed for the JVM's lifetime, so the computed default does **not** depend on when the property is first read or on allocation history.

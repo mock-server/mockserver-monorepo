@@ -1300,6 +1300,10 @@ outbound bytes, so a frame queued behind a paced write would be invisible to tha
 **Bodies up to 64 KB are not paced.** They pass through with one `instanceof` and a size check. A body
 between the high-water mark and 64 KB still lands in the outbound buffer whole, as before.
 
+**A response with `connectionOptions.chunkSize` is written as at most 16,384 chunks.** Each chunk is its own
+set of encoded writes, so the chunk count, not the body size, sets how many entries a chunked response queues
+here and in the outbound buffer. See [memory-management.md → Chunked Responses](memory-management.md#chunked-responses-connectionoptionschunksize).
+
 ## Streaming Relay
 
 When `streamingResponsesEnabled` is `true` (default), the `HttpObjectAggregator` in the **forward-path client pipeline** (inside `NettyHttpClient`) and in the relay pipelines inside `RelayConnectHandler` is replaced by `StreamingAwareHttpObjectAggregator`.

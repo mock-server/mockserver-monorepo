@@ -133,6 +133,24 @@ public class JsonSchemaExpectationValidatorTest {
     }
 
     @Test
+    public void shouldAcceptAChunkSizeOfZeroOrLess() {
+        for (int chunkSize : new int[]{Integer.MIN_VALUE, -1, 0}) {
+            assertThat(String.valueOf(chunkSize), jsonSchemaValidator.isValid(
+                "{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpResponse\" : { \"body\" : \"some body\", \"connectionOptions\" : { \"chunkSize\" : " + chunkSize + " } } }"), is(""));
+        }
+        assertThat(jsonSchemaValidator.isValid(
+            "{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpOverrideForwardedRequest\" : { \"responseOverride\" : { \"connectionOptions\" : { \"chunkSize\" : 0 } } } }"), is(""));
+    }
+
+    @Test
+    public void shouldAcceptAChunkSizeOfOneOrMore() {
+        for (int chunkSize : new int[]{1, 10, Integer.MAX_VALUE}) {
+            assertThat(String.valueOf(chunkSize), jsonSchemaValidator.isValid(
+                "{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpResponse\" : { \"body\" : \"some body\", \"connectionOptions\" : { \"chunkSize\" : " + chunkSize + " } } }"), is(""));
+        }
+    }
+
+    @Test
     public void shouldRejectAnOutOfRangeStatusCodeInAFallbackSequenceOrSseResponse() {
         assertThat(jsonSchemaValidator.isValid("{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpForwardWithFallback\" : { \"httpForward\" : { \"host\" : \"localhost\", \"port\" : 1 }, \"fallbackResponse\" : { \"statusCode\" : 0 } } }"),
             containsString("$.httpForwardWithFallback.fallbackResponse.statusCode: must have a minimum value of 100"));

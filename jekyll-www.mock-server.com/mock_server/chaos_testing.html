@@ -207,7 +207,7 @@ schema_faq:
         <tr>
             <td><code class="inline code">slowResponseChunkSize</code></td>
             <td>integer</td>
-            <td>Dribble the response body in chunks of this many bytes (chunked transfer-encoding). Combine with <code class="inline code">slowResponseChunkDelay</code> to trickle the body slowly and test read timeouts. Applies to the real (non-error) response only and is skipped for streaming bodies.</td>
+            <td>Dribble the response body in chunks of this many bytes (chunked transfer-encoding). Combine with <code class="inline code">slowResponseChunkDelay</code> to trickle the body slowly and test read timeouts. Applies to the real (non-error) response only and is skipped for streaming bodies. A response is sent in at most 16,384 chunks, so a body that would need more is sent in larger chunks, just big enough to fit, and finishes sooner.</td>
             <td>&ge; 1 (default: omitted = no dribble)</td>
         </tr>
         <tr>
@@ -1434,7 +1434,7 @@ PUT /mockserver/serviceChaos
 
 <button id="button_chaos_slow_response" class="accordion">dribble the response body one byte per second</button>
 <div class="panel">
-    <p>Trickle the response body to the client one byte at a time with a one-second delay between chunks, instead of sending it all at once. Both <code class="inline code">slowResponseChunkSize</code> (bytes per chunk) <em>and</em> <code class="inline code">slowResponseChunkDelay</code> (the delay between chunks) are required for the slow response to take effect. Useful for exercising read timeouts.</p>
+    <p>Trickle the response body to the client one byte at a time with a one-second delay between chunks, instead of sending it all at once. Both <code class="inline code">slowResponseChunkSize</code> (bytes per chunk) <em>and</em> <code class="inline code">slowResponseChunkDelay</code> (the delay between chunks) are required for the slow response to take effect. Useful for exercising read timeouts. A response is sent in at most 16,384 chunks, so a body that would need more is sent in larger chunks, just big enough to fit, and the delay applies to each chunk actually sent: a 1 MiB body here goes out in 16,384 chunks of 64 bytes, and finishes in about 4.5 hours rather than 12 days.</p>
     <button class="accordion inner">Java</button>
     <div class="panel">
         <pre class="prettyprint lang-java code"><code class="code">new MockServerClient("localhost", 1080)

@@ -77,8 +77,12 @@ public class ConnectionOptions extends ObjectWithJsonToString {
     /**
      * Specifies the size of chunks in a response:
      * <p>
-     * If null (the default value), zero or negative then response will not be chunked
-     * If positive and non-null the response will have "Transfer-Encoding: chunked" header and will be chunked into chunks of the size specified (as long as the body is large enough)
+     * If null (the default value) the response is not chunked.
+     * If zero or negative the response has a "Transfer-Encoding: chunked" header and no computed "Content-Length" (unless
+     * contentLengthHeaderOverride or an explicit Content-Length header is set), and its whole body is sent as a single
+     * chunk; any {@code chunkDelay} is not applied.
+     * If positive the response has a "Transfer-Encoding: chunked" header and is cut into chunks of this many bytes, the
+     * last one shorter; a body that would need more than 16,384 chunks is cut into larger chunks, just big enough to fit.
      *
      * @param chunkSize the size of response chunks, if null response will not be chunked
      */

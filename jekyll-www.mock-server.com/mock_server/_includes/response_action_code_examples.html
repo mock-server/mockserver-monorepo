@@ -3600,6 +3600,7 @@ curl_close($ch);</code></pre>
 </div>
 <button id="button_response_literal_with_chunked_dribble_delay" class="accordion">literal response with chunked dribble delay</button>
 <div class="panel">
+    <p><span class="inline_code">chunkSize</span> sends the body with <span class="inline_code">Transfer-Encoding: chunked</span>, in chunks of that many bytes, and <span class="inline_code">chunkDelay</span> waits before sending each chunk. A <span class="inline_code">chunkSize</span> of 0 or less sends the whole body as one chunk. Every chunk costs memory whatever its size, so a response is sent in at most 16,384 chunks: if the body is too large for that at the chunk size you set, MockServer uses larger chunks, just big enough to fit, and logs a warning. For example, a 1 MiB (1,048,576 byte) body with a <span class="inline_code">chunkSize</span> of 10 is sent in 64-byte chunks. The <span class="inline_code">chunkDelay</span> applies to each chunk actually sent, so a response that hits this limit has fewer chunks and finishes sooner than its <span class="inline_code">chunkSize</span> suggests.</p>
     <button class="accordion inner">Java</button>
     <div class="panel">
         <pre class="prettyprint lang-java code"><code class="code">new MockServerClient("localhost", 1080)

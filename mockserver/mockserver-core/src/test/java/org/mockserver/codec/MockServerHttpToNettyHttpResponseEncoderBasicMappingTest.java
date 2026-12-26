@@ -193,11 +193,12 @@ public class MockServerHttpToNettyHttpResponseEncoderBasicMappingTest {
         assertThat(responseHeaders.protocolVersion(), is(HttpVersion.HTTP_1_1));
         assertThat(responseHeaders.headers().getAll("transfer-encoding"), containsInAnyOrder("chunked"));
         DefaultHttpContent chunkOne = (DefaultHttpContent) output.get(1);
-        assertThat(new String(chunkOne.content().array()), is("som"));
+        // each chunk is a slice of the one body buffer, so read its readable bytes, not its backing array
+        assertThat(chunkOne.content().toString(UTF_8), is("som"));
         DefaultHttpContent chunkTwo = (DefaultHttpContent) output.get(2);
-        assertThat(new String(chunkTwo.content().array()), is("ebo"));
+        assertThat(chunkTwo.content().toString(UTF_8), is("ebo"));
         DefaultLastHttpContent lastChunk = (DefaultLastHttpContent) output.get(3);
-        assertThat(new String(lastChunk.content().array()), is("dy"));
+        assertThat(lastChunk.content().toString(UTF_8), is("dy"));
     }
 
     @Test

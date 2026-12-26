@@ -4,6 +4,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.codec.http.cookie.DefaultCookie;
+import io.netty.util.ReferenceCountUtil;
 import org.mockserver.codec.BodyDecoderEncoder;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -45,37 +46,7 @@ public class MockServerHttpResponseToFullHttpResponse {
                 return mapResponseWithTrailers(httpResponse, connectionOptions, contentTypeHeader);
             }
             if (chunkedBySize) {
-                List<DefaultHttpObject> httpMessages = new ArrayList<>();
-                ByteBuf body = getBody(httpResponse, contentTypeHeader);
-                DefaultHttpResponse defaultHttpResponse = new DefaultHttpResponse(
-                    HttpVersion.HTTP_1_1,
-                    getStatus(httpResponse)
-                );
-                // body is only read for its length here; release it even if setHeaders throws
-                // so the ByteBuf cannot leak on the exception path (refcount stays at one).
-                try {
-                    setHeaders(httpResponse, defaultHttpResponse, body, contentTypeHeader);
-                } finally {
-                    body.release();
-                }
-                HttpUtil.setTransferEncodingChunked(defaultHttpResponse, true);
-                if (hasTrailers) {
-                    addTrailerHeader(httpResponse, defaultHttpResponse);
-                }
-                setCookies(httpResponse, defaultHttpResponse);
-                httpMessages.add(defaultHttpResponse);
-
-                ByteBuf[] chunks = bodyDecoderEncoder.bodyToByteBuf(httpResponse.getBody(), contentTypeHeader, connectionOptions.getChunkSize());
-                for (int i = 0; i < chunks.length - 1; i++) {
-                    DefaultHttpContent defaultHttpContent = new DefaultHttpContent(chunks[i]);
-                    httpMessages.add(defaultHttpContent);
-                }
-                DefaultLastHttpContent lastContent = new DefaultLastHttpContent(chunks[chunks.length - 1]);
-                if (hasTrailers) {
-                    setTrailers(httpResponse, lastContent);
-                }
-                httpMessages.add(lastContent);
-                return httpMessages;
+                return mapChunkedResponse(httpResponse, connectionOptions.getChunkSize(), hasTrailers, contentTypeHeader);
             } else {
                 ByteBuf body = getBody(httpResponse, contentTypeHeader);
                 DefaultFullHttpResponse defaultFullHttpResponse = new DefaultFullHttpResponse(
@@ -110,6 +81,62 @@ public class MockServerHttpResponseToFullHttpResponse {
             DefaultFullHttpResponse errorResponse = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, getStatus(httpResponse));
             Http2StreamIds.stamp(errorResponse, httpResponse.getStreamId());
             return Collections.singletonList(errorResponse);
+        }
+    }
+
+    /**
+     * Map a response cut into chunks of {@code connectionOptions.chunkSize} bytes: a chunked head, then one
+     * content message per chunk, the last carrying any trailers. The chunks are slices of the one body buffer the
+     * head's headers were computed from, so no body byte is copied; a body needing more than
+     * {@link BodyDecoderEncoder#MAX_CHUNKS} chunks gets larger chunks, with a warning, so one response cannot hold
+     * millions of chunk messages.
+     */
+    private List<DefaultHttpObject> mapChunkedResponse(HttpResponse httpResponse, int chunkSize, boolean hasTrailers, String contentTypeHeader) {
+        ByteBuf body = getBody(httpResponse, contentTypeHeader);
+        DefaultHttpResponse defaultHttpResponse = new DefaultHttpResponse(HttpVersion.HTTP_1_1, getStatus(httpResponse));
+        try {
+            setHeaders(httpResponse, defaultHttpResponse, body, contentTypeHeader);
+            HttpUtil.setTransferEncodingChunked(defaultHttpResponse, true);
+            if (hasTrailers) {
+                addTrailerHeader(httpResponse, defaultHttpResponse);
+            }
+            setCookies(httpResponse, defaultHttpResponse);
+        } catch (Throwable throwable) {
+            body.release();
+            throw throwable;
+        }
+        int effectiveChunkSize = BodyDecoderEncoder.effectiveChunkSize(body.readableBytes(), chunkSize);
+        if (effectiveChunkSize != chunkSize) {
+            warnChunkSizeRaised(httpResponse, body.readableBytes(), chunkSize, effectiveChunkSize);
+        }
+        ByteBuf[] chunks = BodyDecoderEncoder.chunks(body, effectiveChunkSize);
+        List<DefaultHttpObject> httpMessages = new ArrayList<>(chunks.length + 1);
+        httpMessages.add(defaultHttpResponse);
+        for (int i = 0; i < chunks.length - 1; i++) {
+            httpMessages.add(new DefaultHttpContent(chunks[i]));
+        }
+        DefaultLastHttpContent lastContent = new DefaultLastHttpContent(chunks[chunks.length - 1]);
+        httpMessages.add(lastContent);
+        if (hasTrailers) {
+            try {
+                setTrailers(httpResponse, lastContent);
+            } catch (Throwable throwable) {
+                httpMessages.forEach(ReferenceCountUtil::release);
+                throw throwable;
+            }
+        }
+        return httpMessages;
+    }
+
+    private void warnChunkSizeRaised(HttpResponse httpResponse, int bodyLength, int chunkSize, int effectiveChunkSize) {
+        if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.WARN)
+                    .setHttpResponse(httpResponse)
+                    .setMessageFormat("chunkSize {} would cut the {} byte response body into more than {} chunks, so it is sent in chunks of {} bytes")
+                    .setArguments(chunkSize, bodyLength, BodyDecoderEncoder.MAX_CHUNKS, effectiveChunkSize)
+            );
         }
     }
 

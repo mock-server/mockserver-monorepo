@@ -654,33 +654,51 @@ public class NettyResponseWriter extends ResponseWriter {
                 completeInFlightOnFlush(headerFuture);
                 return;
             }
-            long cumulativeDelayMs = 0;
-            for (int i = 1; i < httpObjects.size(); i++) {
-                final DefaultHttpObject chunk = httpObjects.get(i);
-                final boolean isLast = (i == httpObjects.size() - 1);
-                cumulativeDelayMs += chunkDelay.sampleValueMillis();
-                ctx.executor().schedule(() -> {
-                    if (ctx.channel().isActive()) {
-                        ChannelFuture chunkFuture = ctx.writeAndFlush(chunk);
-                        if (isLast) {
-                            // The final chunk is the terminal write of a chunked response — release
-                            // the in-flight token once it flushes so the drain waits for the whole
-                            // body, not just the head.
-                            addCloseSocketListener(chunkFuture, connectionOptions, closeChannel, lifecycleProfile);
-                            completeInFlightOnFlush(chunkFuture);
-                        }
-                    } else {
-                        ReferenceCountUtil.release(chunk);
-                        if (isLast) {
-                            // Channel died before the final chunk could be written: no bytes remain to
-                            // flush, so release the token directly (the close-future net also covers
-                            // this, but completing here keeps the token from lingering until close).
-                            completeInFlightOnFlush(null);
-                        }
-                    }
-                }, cumulativeDelayMs, TimeUnit.MILLISECONDS);
-            }
+            scheduleChunk(ctx, httpObjects, 1, ctx.executor().ticker().nanoTime(), 0, chunkDelay, connectionOptions, closeChannel, lifecycleProfile);
         });
+    }
+
+    /**
+     * Schedules one chunk, which schedules the next once written, so a response has one pending task however many
+     * chunks it has. Each chunk is due {@code chunkDelay} after the previous one was due, counted from when the head
+     * was written, so the timing matches scheduling every chunk up front.
+     */
+    private void scheduleChunk(
+        final ChannelHandlerContext ctx,
+        List<DefaultHttpObject> httpObjects,
+        int index,
+        long startNanos,
+        long previousDueMs,
+        Delay chunkDelay,
+        ConnectionOptions connectionOptions,
+        boolean closeChannel,
+        TcpChaosProfile lifecycleProfile
+    ) {
+        long dueMs = previousDueMs + chunkDelay.sampleValueMillis();
+        long waitNanos = Math.max(0, startNanos + TimeUnit.MILLISECONDS.toNanos(dueMs) - ctx.executor().ticker().nanoTime());
+        ctx.executor().schedule(() -> {
+            boolean isLast = index == httpObjects.size() - 1;
+            if (ctx.channel().isActive()) {
+                ChannelFuture chunkFuture = ctx.writeAndFlush(httpObjects.get(index));
+                if (isLast) {
+                    // The final chunk is the terminal write of a chunked response — release
+                    // the in-flight token once it flushes so the drain waits for the whole
+                    // body, not just the head.
+                    addCloseSocketListener(chunkFuture, connectionOptions, closeChannel, lifecycleProfile);
+                    completeInFlightOnFlush(chunkFuture);
+                } else {
+                    scheduleChunk(ctx, httpObjects, index + 1, startNanos, dueMs, chunkDelay, connectionOptions, closeChannel, lifecycleProfile);
+                }
+            } else {
+                for (int i = index; i < httpObjects.size(); i++) {
+                    ReferenceCountUtil.release(httpObjects.get(i));
+                }
+                // Channel died before the final chunk could be written: no bytes remain to
+                // flush, so release the token directly (the close-future net also covers
+                // this, but completing here keeps the token from lingering until close).
+                completeInFlightOnFlush(null);
+            }
+        }, waitNanos, TimeUnit.NANOSECONDS);
     }
 
     /**

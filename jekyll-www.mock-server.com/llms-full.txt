@@ -636,7 +636,8 @@ Connection options:
 - `suppressContentLengthHeader` (boolean): don't send content-length
 - `contentLengthHeaderOverride` (integer): override content-length value
 - `suppressConnectionHeader` (boolean): don't send connection header
-- `chunkSize` (integer): chunk response body
+- `chunkSize` (integer): chunk response body into chunks of this many bytes (at most 16,384 chunks; a larger body gets larger chunks; 0 or less sends one chunk)
+- `chunkDelay` (Delay): delay before each chunk actually sent
 
 ### Forward (httpForward)
 

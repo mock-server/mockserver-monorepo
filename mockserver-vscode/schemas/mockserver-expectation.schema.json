@@ -3344,7 +3344,8 @@
           "type": "boolean"
         },
         "chunkSize": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Send the response body with chunked transfer-encoding, in chunks of this many bytes; a body that would need more than 16,384 chunks is sent in larger chunks, and 0 or less sends the whole body as one chunk"
         },
         "chunkDelay": {
           "$ref": "#/definitions/delay"
