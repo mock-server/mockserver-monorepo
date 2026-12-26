@@ -95,6 +95,7 @@ public class OpenAPIConverter {
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
         // one total for every example of this call, so many operations cannot add up without limit
         GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), null, configuration);
+        boolean selectsOperations = selectsOperations(operationsAndResponses);
         Map<String, org.mockserver.model.HttpRequest> exampleRequests = new LinkedHashMap<>();
         Map<String, io.swagger.v3.oas.models.PathItem> pathItems = new LinkedHashMap<>();
         if (openAPI.getPaths() != null) {
@@ -111,7 +112,7 @@ public class OpenAPIConverter {
             for (org.apache.commons.lang3.tuple.Pair<String, io.swagger.v3.oas.models.Operation> methodOp : org.mockserver.openapi.OpenAPIParser.mapOperations(pathEntry.getValue())) {
                 String method = methodOp.getLeft();
                 io.swagger.v3.oas.models.Operation operation = methodOp.getRight();
-                if (operationsAndResponses != null && !operationsAndResponses.containsKey(operation.getOperationId())) {
+                if (selectsOperations && !operationsAndResponses.containsKey(operation.getOperationId())) {
                     continue;
                 }
                 try {
@@ -196,6 +197,7 @@ public class OpenAPIConverter {
         // Optional per-run example-generation options (seed + per-field overrides) embedded under a
         // reserved namespaced key in operationsAndResponses; null when neither is supplied.
         GenerationOptions generationOptions = GenerationOptions.forImport(GenerationOptions.fromOperationsMap(operationsAndResponses), importTotal, configuration);
+        boolean selectsOperations = selectsOperations(operationsAndResponses);
         // Track how many times each operationId appears so we can disambiguate
         // when the same operationId maps to multiple expectations (e.g. multiple response codes)
         Map<String, Integer> operationIdCounts = new HashMap<>();
@@ -218,7 +220,7 @@ public class OpenAPIConverter {
                 .flatMap(pathItem -> pathItem.readOperations().stream());
         }
         return java.util.stream.Stream.concat(pathOperations, webhookOperations)
-            .filter(operation -> operationsAndResponses == null || operationsAndResponses.containsKey(operation.getOperationId()))
+            .filter(operation -> !selectsOperations || operationsAndResponses.containsKey(operation.getOperationId()))
             .map(operation -> {
                 String apiResponseKey = null;
                 String exampleName = null;
@@ -254,6 +256,15 @@ public class OpenAPIConverter {
                 return expectation;
             })
             .collect(Collectors.toList());
+    }
+
+    /**
+     * @return whether {@code operationsAndResponses} limits the import to the operations it names; a map whose only key
+     * is {@link GenerationOptions#OPERATIONS_KEY} carries generation options and names no operation, so it does not
+     */
+    private static boolean selectsOperations(Map<String, Object> operationsAndResponses) {
+        return operationsAndResponses != null
+            && !(operationsAndResponses.size() == 1 && operationsAndResponses.containsKey(GenerationOptions.OPERATIONS_KEY));
     }
 
     private List<AfterAction> buildAfterActions(OpenAPI openAPI, io.swagger.v3.oas.models.Operation operation, GenerationOptions generationOptions) {

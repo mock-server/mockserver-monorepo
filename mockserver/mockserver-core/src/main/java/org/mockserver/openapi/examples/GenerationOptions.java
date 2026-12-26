@@ -13,8 +13,9 @@ import java.util.Map;
  * <p>Two knobs are supported, both optional and backward-compatible:</p>
  * <ul>
  *   <li><b>seed</b> — a caller-chosen seed threaded into {@link SampleDataGenerator} so a given
- *       spec produces identical realistic output across runs. When {@code null} the generator
- *       falls back to its historic fixed seed (42), so existing behaviour is unchanged.</li>
+ *       spec produces identical realistic output across runs; with realistic values off it seeds the
+ *       {@code pattern} and {@code time} values. When {@code null} the generator falls back to its
+ *       historic fixed seed (42).</li>
  *   <li><b>fieldOverrides</b> — a map of property name to fixed value. Whenever a schema property
  *       whose name matches a key is generated, the fixed value is emitted instead of a generated
  *       one. For example {@code {"userId": "system-user-123"}} pins every {@code userId} field.</li>
@@ -184,6 +185,35 @@ public class GenerationOptions {
      */
     public GenerationBudget getBudget() {
         return budget;
+    }
+
+    /**
+     * @return the generator for the {@code pattern} and {@code time} values of a run whose realistic values are off,
+     * seeded with {@link #getSeed()} or the historic fixed seed (42) when the run first asks, so a schema and seed give
+     * the same values in every run. It comes from {@link SampleDataGeneratorPool#SHARED}, reseeded, so a run allocates
+     * none when one is pooled, and it is the run's alone until {@link #endRun()} gives it back: a run that starts on
+     * the same thread meanwhile takes another, so it cannot move this run's values.
+     */
+    SampleDataGenerator placeholderPatternGenerator() {
+        if (budget == null) {
+            throw new IllegalStateException("options not bound to a run have no generator");
+        }
+        if (budget.placeholderGenerator == null) {
+            budget.placeholderGenerator = SampleDataGeneratorPool.SHARED.take(seed != null ? seed : SampleDataGenerator.FIXED_SEED);
+        }
+        return budget.placeholderGenerator;
+    }
+
+    /**
+     * Ends the run these options were created for, giving its placeholder generator, if it took one, back to the pool.
+     */
+    void endRun() {
+        if (budget != null && budget.placeholderGenerator != null) {
+            SampleDataGenerator generator = budget.placeholderGenerator;
+            // cleared first, so a second call cannot give one generator to two runs
+            budget.placeholderGenerator = null;
+            SampleDataGeneratorPool.SHARED.giveBack(generator);
+        }
     }
 
     public long getMaxNodes() {

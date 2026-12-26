@@ -2654,6 +2654,29 @@ public class McpToolRegistryTest {
         assertThat(schema.path("properties").path("specKey").path("type").asText(), is("string"));
     }
 
+    @Test
+    public void shouldPassTheGenerationOptionsOfAnOpenApiImportThrough() {
+        String spec = "openapi: 3.0.0\ninfo:\n  title: \"" + java.util.UUID.randomUUID() + "\"\n  version: \"1\"\npaths:\n" +
+            "  /code:\n    get:\n      operationId: getCode\n      responses:\n        \"200\":\n          description: ok\n" +
+            "          content:\n            application/json:\n              schema:\n                type: string\n                pattern: \"^[A-Z]{12}$\"\n" +
+            "  /other:\n    get:\n      operationId: getOther\n      responses:\n        \"200\":\n          description: ok\n";
+        java.util.function.Function<Integer, String> bodyForSeed = seed -> new org.mockserver.openapi.OpenAPIConverter(new MockServerLogger(), configuration().generateRealisticExampleValues(false))
+            .buildExpectations(spec, Map.of(org.mockserver.openapi.examples.GenerationOptions.OPERATIONS_KEY, Map.of("seed", seed))).stream()
+            .filter(expectation -> expectation.getId().endsWith(":getCode")).findFirst().orElseThrow().getHttpResponse().getBodyAsString();
+        httpState.getConfiguration().generateRealisticExampleValues(false);
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("specUrlOrPayload", spec);
+        params.putObject("operationsAndResponses").putObject("__generationOptions__").put("seed", 7);
+
+        JsonNode result = toolRegistry.callTool("create_expectation_from_openapi", params);
+
+        assertThat(result.toString(), result.path("count").asInt(), is(2));
+        String body = httpState.getRequestMatchers().retrieveActiveExpectations(null).stream()
+            .filter(expectation -> expectation.getId().endsWith(":getCode")).findFirst().orElseThrow().getHttpResponse().getBodyAsString();
+        assertThat(body, is(bodyForSeed.apply(7)));
+        assertThat(body, is(org.hamcrest.Matchers.not(bodyForSeed.apply(987654))));
+    }
+
     // ---- per-tool read/mutate classification (control-plane authorization) ----
 
     @Test

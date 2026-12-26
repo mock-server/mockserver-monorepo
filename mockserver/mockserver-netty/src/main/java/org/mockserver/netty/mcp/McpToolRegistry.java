@@ -46,6 +46,7 @@ import org.mockserver.openapi.OpenApiContractTest;
 import org.mockserver.openapi.OpenApiResiliencyTest;
 import org.mockserver.openapi.OpenApiSyncPlanner;
 import org.mockserver.openapi.OpenApiTrafficValidator;
+import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.proxyconfiguration.InetAddressValidator;
 import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.ExpectationSerializer;
@@ -1979,7 +1980,9 @@ public class McpToolRegistry {
         schema.put("type", "object");
         ObjectNode properties = schema.putObject("properties");
         properties.putObject("specUrlOrPayload").put("type", "string").put("description", "OpenAPI spec URL or JSON/YAML payload");
-        properties.putObject("operationsAndResponses").put("type", "object").put("description", "Map of operationId to response status code (string) or object with statusCode and optional exampleName");
+        properties.putObject("operationsAndResponses").put("type", "object").put("description", "Map of operationId to response status code (string) or object with statusCode and optional exampleName. "
+            + "An optional " + GenerationOptions.OPERATIONS_KEY + " key holds options for the generated examples instead of naming an operation: "
+            + "seed (integer), fieldOverrides (property name to fixed value) and realisticValues (boolean); with only that key every operation is imported");
         properties.putObject("contextPathPrefix").put("type", "string").put("description", "Optional path prefix to prepend to all OpenAPI spec paths");
         properties.putObject("specKey").put("type", "string").put("description", "Optional key naming this spec's namespace: re-importing a changed spec under the same key replaces the previous version's expectations, "
             + "even for an inline spec; give each different spec its own key. 1 to 64 characters, each a letter, digit, '.', '_' or '-', starting with a letter or digit");
@@ -2006,7 +2009,10 @@ public class McpToolRegistry {
                 Iterator<Map.Entry<String, JsonNode>> fields = opsNode.fields();
                 while (fields.hasNext()) {
                     Map.Entry<String, JsonNode> entry = fields.next();
-                    if (entry.getValue().isTextual()) {
+                    if (GenerationOptions.OPERATIONS_KEY.equals(entry.getKey())) {
+                        // the options are not an operation, so pass them on whole for the import to read
+                        operationsAndResponses.put(entry.getKey(), objectMapper.convertValue(entry.getValue(), Object.class));
+                    } else if (entry.getValue().isTextual()) {
                         operationsAndResponses.put(entry.getKey(), entry.getValue().asText());
                     } else if (entry.getValue().isObject()) {
                         Map<String, Object> richValue = new LinkedHashMap<>();

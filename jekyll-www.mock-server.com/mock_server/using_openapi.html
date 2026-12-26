@@ -318,6 +318,14 @@ curl_close($ch);</code></pre>
             <li>specified which response body when multiple response bodies are specified (i.e. different status codes), if not specified the first response body is used</li>
             <li>fields names are <strong>operationId</strong> indicating the operation in the OpenAPI specification</li>
             <li>field values are a string <strong>statusCode</strong> (such as "200", "400" or "default") indicating the response body for the specified operation</li>
+            <li>an optional <strong>__generationOptions__</strong> field holds options for the generated examples instead of naming an operation, so when it is the only field all operations are included. Its options are:
+                <ul>
+                    <li><strong>seed</strong> (integer, or a string holding one): the same specification and seed always give the same generated values</li>
+                    <li><strong>fieldOverrides</strong> (object): a fixed value for every property with that name, at any depth, such as <span class="inline_code">{"userId": "system-user-123"}</span></li>
+                    <li><strong>realisticValues</strong> (boolean, or the string <span class="inline_code">true</span> or <span class="inline_code">false</span>): generates realistic values for this import only, overriding <a href="/mock_server/configuration_properties.html#button_configuration_generate_realistic_example_values"><span class="inline_code">generateRealisticExampleValues</span></a></li>
+                </ul>
+                for example <span class="inline_code">"operationsAndResponses": {"__generationOptions__": {"seed": 7, "realisticValues": true}}</span>
+            </li>
         </ul>
     </li>
 </ul>
@@ -331,7 +339,7 @@ curl_close($ch);</code></pre>
     <li><strong>action</strong>
         <ul>
             <li>a <a href="/mock_server/creating_expectations.html#response_action"><strong>response</strong></a> action is added to each expectation using <a target="_blank" href="https://swagger.io/docs/specification/adding-examples/" rel="noopener noreferrer">examples provided in the specification</a></li>
-            <li>if no examples are provided in the specification then the <a href="/mock_server/creating_expectations.html#response_action"><strong>response</strong></a> is auto-generated from schema definitions for response body and headers of the operation</li>
+            <li>if no examples are provided in the specification then the <a href="/mock_server/creating_expectations.html#response_action"><strong>response</strong></a> is auto-generated from schema definitions for response body and headers of the operation; a value with a <strong>pattern</strong> is generated to match it, and loading the same specification with the same <strong>seed</strong> gives the same values every time</li>
             <li>if multiple response bodies are specified for an operation (i.e. different status codes) the first response body is used by default, however this can be controlled by using <strong>operationsAndResponses</strong></li>
         </ul>
     </li>

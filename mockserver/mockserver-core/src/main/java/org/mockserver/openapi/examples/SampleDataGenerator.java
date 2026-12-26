@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class SampleDataGenerator {
 
-    private static final long FIXED_SEED = 42L;
+    static final long FIXED_SEED = 42L;
 
     static final long UNSUPPORTED_PATTERN = -1L;
     private static final int MAX_CACHED_PATTERNS = 512;
@@ -39,6 +39,14 @@ public class SampleDataGenerator {
     public SampleDataGenerator(long seed) {
         this.random = new Random(seed);
         this.faker = new Faker(random);
+    }
+
+    /**
+     * Restarts the generator's sequence, so it produces what {@code new SampleDataGenerator(seed)} would, without
+     * allocating a new {@link Faker}.
+     */
+    void reseed(long seed) {
+        random.setSeed(seed);
     }
 
     // --- String formats ---

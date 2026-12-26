@@ -77,6 +77,9 @@ public final class GenerationBudget {
     private Map<String, long[]> referenceCosts;
     // schemas (or their author examples) this run has already used once
     private Set<Object> usedSchemas;
+    // the pooled generator this run's pattern and time values come from, see GenerationOptions#placeholderPatternGenerator;
+    // held here, not on the options, because the options are copied more often and this field fits the budget's padding
+    SampleDataGenerator placeholderGenerator;
 
     GenerationBudget(long maxNodes, long maxCharacters, GenerationBudget importTotal) {
         this(maxNodes, maxCharacters, Long.MAX_VALUE, importTotal, false, false);

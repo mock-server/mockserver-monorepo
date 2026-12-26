@@ -5618,6 +5618,27 @@ components:
           - type: object
         operationsAndResponses:
           type: object
+          properties:
+            __generationOptions__:
+              description: "options for the generated examples, not an operation; a map holding only this key imports every operation"
+              type: object
+              additionalProperties: false
+              properties:
+                seed:
+                  description: "seeds the generated values, so the same spec and seed give the same examples; a number or a string holding an integer"
+                  oneOf:
+                  - type: integer
+                  - type: string
+                    pattern: '^\s*-?[0-9]+\s*$'
+                fieldOverrides:
+                  description: "fixed values for properties, by property name, at any depth"
+                  type: object
+                realisticValues:
+                  description: "generates realistic values for this import, overriding generateRealisticExampleValues; a boolean or the string true or false"
+                  oneOf:
+                  - type: boolean
+                  - type: string
+                    pattern: '^\s*([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee])\s*$'
           additionalProperties:
             type: string
             oneOf:

@@ -135,7 +135,12 @@ public class ExampleBuilder {
         // a fresh budget per run bounds the generated example's size; see GenerationBudget. The run is
         // single-threaded and processedModels must accept null: a $ref whose model yields no example is
         // recorded as processed-with-no-example, which alreadyProcessedRefExample and the cycle guard rely on
-        return fromProperty(null, property, definitions, new HashMap<>(), new HashSet<>(), new StringBuilder(), generator, GenerationOptions.forRun(generationOptions), direction);
+        GenerationOptions run = GenerationOptions.forRun(generationOptions);
+        try {
+            return fromProperty(null, property, definitions, new HashMap<>(), new HashSet<>(), new StringBuilder(), generator, run, direction);
+        } finally {
+            run.endRun();
+        }
     }
 
     public static Example fromProperty(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location) {
@@ -148,7 +153,12 @@ public class ExampleBuilder {
 
     private static Example fromProperty(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location, SampleDataGenerator generator, GenerationOptions generationOptions, Direction direction) {
         if (generationOptions == null || generationOptions.getBudget() == null) {
-            generationOptions = GenerationOptions.forRun(generationOptions);
+            GenerationOptions run = GenerationOptions.forRun(generationOptions);
+            try {
+                return fromProperty(name, property, definitions, processedModels, modelsStartedProcessing, location, generator, run, direction);
+            } finally {
+                run.endRun();
+            }
         }
         // extend the location in place and restore it on return: copying it per value made the heap
         // grow with nesting depth times path length when property names are long
@@ -289,7 +299,7 @@ public class ExampleBuilder {
                 if (defaultValue == null) {
                     // honour a pattern (regex) or time format before any generic generation, even when
                     // the realistic-values flag is off, so constrained fields produce valid example data
-                    output = constrainedStringExample(stringSchema, generator, budget);
+                    output = constrainedStringExample(stringSchema, generator, generationOptions);
                     if (output == null) {
                         if (generator != null) {
                             String format = stringSchema.getFormat();
@@ -1029,10 +1039,6 @@ public class ExampleBuilder {
     // requested via minProperties tend to be modest but more than a handful.
     private static final int PROPERTY_CAP = 10;
 
-    // Reusable deterministic generator (fixed seed) for honouring pattern/time constraints when the
-    // realistic-values flag is off, so a Faker instance is not allocated per field.
-    private static final SampleDataGenerator STATIC_GENERATOR = new SampleDataGenerator();
-
     /**
      * Static-mode integer sample that respects effective (exclusive-folded) bounds: returns the
      * {@code fallback} sample when it lies within the bounds, otherwise the nearest in-bounds value.
@@ -1121,24 +1127,26 @@ public class ExampleBuilder {
     /**
      * Generates a {@link StringExample} that satisfies a {@code pattern} (regex) or {@code time}
      * format constraint, or {@code null} when neither applies or the constraint cannot be honoured
-     * (the caller then keeps its existing default behaviour). A deterministic generator is used even
-     * when the realistic-values flag is off so pattern/time fields still produce valid example data.
+     * (the caller then keeps its existing default behaviour). When the realistic-values flag is off the
+     * run's own seeded generator is used, so pattern/time fields still produce valid, repeatable example data.
      * <p>
      * A {@code pattern} takes priority over a recognised string {@code format} (uri/hostname/ipv4/ipv6):
      * a pattern is the more specific constraint and a format-shaped value may not satisfy it.
      */
-    private static StringExample constrainedStringExample(Schema<?> property, SampleDataGenerator generator, GenerationBudget budget) {
-        // reuse the shared deterministic generator when the realistic-values flag is off, rather than
-        // allocating a Faker per field
-        SampleDataGenerator effectiveGenerator = generator != null ? generator : STATIC_GENERATOR;
+    private static StringExample constrainedStringExample(Schema<?> property, SampleDataGenerator generator, GenerationOptions generationOptions) {
         String pattern = property.getPattern();
+        boolean time = "time".equals(property.getFormat());
+        if (!isNotBlank(pattern) && !time) {
+            return null;
+        }
+        SampleDataGenerator effectiveGenerator = generator != null ? generator : generationOptions.placeholderPatternGenerator();
         if (isNotBlank(pattern)) {
-            String generated = effectiveGenerator.regexify(pattern, budget.remainingCharacters());
+            String generated = effectiveGenerator.regexify(pattern, generationOptions.getBudget().remainingCharacters());
             if (generated != null) {
                 return new StringExample(generated);
             }
         }
-        if ("time".equals(property.getFormat())) {
+        if (time) {
             return new StringExample(effectiveGenerator.timeString());
         }
         return null;
@@ -1511,7 +1519,7 @@ public class ExampleBuilder {
                 }
                 // pattern (and the time format) take priority over a recognised format — but after an
                 // explicit default/enum — matching the typed StringSchema branch's priority order
-                StringExample patternOrTime = constrainedStringExample(property, generator, budget);
+                StringExample patternOrTime = constrainedStringExample(property, generator, generationOptions);
                 if (patternOrTime != null) {
                     yield patternOrTime;
                 }
