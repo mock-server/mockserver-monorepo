@@ -212,7 +212,7 @@ connection.setSSLSocketFactory(sslContext.getSocketFactory());</code></pre>
 
 <h2>Hostname Validation</h2>
 
-<p>MockServer is able to mock the behaviour of multiple hostnames (i.e. servers) and present a valid X.509 Certificates for them.  MockServer achieves this by dynamically generating its X.509 Certificate using an in-memory list of hostnames and ip addresses.  When the list of hostnames or ips addresses changes a new certificate is generated.  The list of hostnames is updated, when:</p>
+<p>MockServer is able to mock the behaviour of multiple hostnames (i.e. servers) and present a valid X.509 Certificates for them.  MockServer achieves this by dynamically generating its X.509 Certificate using an in-memory list of hostnames and ip addresses.  When the list of hostnames or ips addresses changes a new certificate is generated, signed for the same key pair.  The list of hostnames is updated, when:</p>
 
 <ul>
   <li>configuration for SAN hostnames or SAN IP addresses is specified</li>

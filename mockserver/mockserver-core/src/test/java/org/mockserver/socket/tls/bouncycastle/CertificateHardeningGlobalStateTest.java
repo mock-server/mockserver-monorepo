@@ -118,6 +118,30 @@ public class CertificateHardeningGlobalStateTest {
         assertTrue("fresh leaf must not already be expired", secondLeaf.getNotAfter().after(new Date()));
     }
 
+    @Test
+    public void shouldKeepTheLeafKeyPairWhenTheLeafIsRenewed() throws Exception {
+        NettySslContextFactory nettySslContextFactory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
+        nettySslContextFactory.createServerSslContext();
+        X509Certificate firstLeaf = sharedFactory.x509Certificate();
+        long firstNotBefore = firstLeaf.getNotBefore().getTime();
+        long validityWindow = firstLeaf.getNotAfter().getTime() - firstNotBefore;
+
+        // X.509 validity has one-second precision, so wait until a renewal would get a later notBefore
+        while (System.currentTimeMillis() - TimeUnit.DAYS.toMillis(5) < firstNotBefore + 1000) {
+            Thread.sleep(20);
+        }
+        BCKeyAndCertificateFactory.renewalClock = () -> firstNotBefore + (long) (validityWindow * 0.85);
+        assertTrue("factory should report the leaf needs renewal", sharedFactory.certificateNeedsRenewal());
+        nettySslContextFactory.createServerSslContext();
+        X509Certificate renewedLeaf = sharedFactory.x509Certificate();
+        BCKeyAndCertificateFactory.renewalClock = originalRenewalClock;
+
+        assertThat(renewedLeaf.getSerialNumber(), is(not(firstLeaf.getSerialNumber())));
+        assertTrue("renewed leaf must have a later notBefore", renewedLeaf.getNotBefore().after(firstLeaf.getNotBefore()));
+        assertThat("renewal re-signs for the same key pair", renewedLeaf.getPublicKey(), is(firstLeaf.getPublicKey()));
+        renewedLeaf.verify(sharedFactory.certificateAuthorityX509Certificate().getPublicKey());
+    }
+
     // --- a near-expiry CA must NOT drive a permanent leaf-regeneration loop ---
 
     @Test

@@ -81,8 +81,8 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
     }
 
     // Published from Netty event-loop threads (SNI provisioning) and read from others, so every mutable
-    // field is volatile and each is published only once fully built (see buildAndSave* below) to remove
-    // the null-then-assign / torn-state races (defects C6, C7).
+    // field is volatile or guarded, and each is published only once fully built (see buildAndSave* below)
+    // to remove the null-then-assign / torn-state races (defects C6, C7).
     private volatile PrivateKey privateKey;
     private volatile X509Certificate x509Certificate;
     private volatile List<X509Certificate> x509CertificateChain;
@@ -92,6 +92,8 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
     // above was loaded from. When it changes at runtime (CA rotation) the memoised CA is discarded and
     // reloaded rather than being pinned for the JVM lifetime (defect C9).
     private volatile String loadedCertificateAuthoritySignature;
+    // guarded by this; read and written only in leafKeyPair()
+    private KeyPair leafKeyPair;
 
     /**
      * Time source consulted by {@link #certificateNeedsRenewal()} only. Package-private and overridable
@@ -459,12 +461,10 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
                     buildAndSaveCertificateAuthorityPrivateKeyAndX509Certificate();
                 }
                 AsymmetricKeyPairAlgorithm keyGenerationAndSigningAlgorithm = KeyAndCertificateFactory.DEFAULT_KEY_GENERATION_AND_SIGNING_ALGORITHM;
-                KeyPair keyPair = AsymmetricKeyGenerator.createKeyPair(keyGenerationAndSigningAlgorithm);
-                // Build the new key AND certificate into locals first and publish them together only on
-                // success (defect C6). Assigning the field-by-field as we went left a new key paired with
-                // the OLD certificate if signing threw mid-flight — every subsequent handshake then failed
-                // permanently. On failure we keep the previous working pair and propagate so the caller
-                // fails loudly / retries, rather than swallowing the error and serving a torn pair.
+                KeyPair keyPair = leafKeyPair(keyGenerationAndSigningAlgorithm);
+                // Build the certificate into a local first and publish it with its key only on success
+                // (defect C6), so a signing failure keeps the previous working pair rather than serving a
+                // torn one.
                 PrivateKey newPrivateKey = keyPair.getPrivate();
                 X509Certificate newX509Certificate = generateLeafCert(
                     keyGenerationAndSigningAlgorithm,
@@ -504,6 +504,18 @@ public class BCKeyAndCertificateFactory implements KeyAndCertificateFactory {
                 throw new RuntimeException("exception while generating private key and X509 certificate", e);
             }
         }
+    }
+
+    /**
+     * The leaf key pair, generated once per factory instance. Every later leaf, for a changed SAN set or a
+     * renewal, is signed for this same key, so a new name costs a signature rather than a key generation,
+     * and concurrent builds always pair a certificate with the key it was issued for.
+     */
+    private synchronized KeyPair leafKeyPair(AsymmetricKeyPairAlgorithm keyGenerationAndSigningAlgorithm) {
+        if (leafKeyPair == null) {
+            leafKeyPair = AsymmetricKeyGenerator.createKeyPair(keyGenerationAndSigningAlgorithm);
+        }
+        return leafKeyPair;
     }
 
     /**
