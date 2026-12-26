@@ -13,14 +13,21 @@ import org.slf4j.event.Level;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 public class MockServerExtension implements ParameterResolver, BeforeAllCallback, BeforeEachCallback, AfterAllCallback {
     private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(MockServerExtension.class);
     private static final String CLIENT_KEY = "clientAndServer";
     private static final String OWNER_KEY = "ownerExtension";
+    // the store lookup also finds a value an enclosing class's context put, so a @Nested class needs this to tell
+    // the server it started from the one it inherited
+    private static final String OWNER_CONTEXT_KEY = "ownerContextUniqueId";
     private static final MockServerLogger MOCK_SERVER_LOGGER = new MockServerLogger(MockServerExtension.class);
     private static final AtomicBoolean DEV_MODE_DEFAULT_LOGGED = new AtomicBoolean(false);
+    private static final Set<String> PORT_WARNINGS_LOGGED = ConcurrentHashMap.newKeySet();
     /**
      * Single switch for whether the JUnit integration turns dev mode on by default.
      * {@code true} = on by default (current): the integration forces dev mode on
@@ -38,6 +45,7 @@ public class MockServerExtension implements ParameterResolver, BeforeAllCallback
     protected ClientAndServer clientAndServer;
     protected boolean perTestSuite;
     protected boolean resetBeforeEach;
+    private String testClassName;
 
     public MockServerExtension() {
 
@@ -82,6 +90,7 @@ public class MockServerExtension implements ParameterResolver, BeforeAllCallback
             return;
         }
         List<Integer> ports = new ArrayList<>();
+        testClassName = context.getTestClass().map(Class::getName).orElse(null);
         Optional<MockServerSettings> mockServerSettingsOptional = retrieveAnnotationFromTestClass(context);
         if (mockServerSettingsOptional.isPresent()) {
             MockServerSettings mockServerSettings = mockServerSettingsOptional.get();
@@ -94,6 +103,7 @@ public class MockServerExtension implements ParameterResolver, BeforeAllCallback
         clientAndServer = instantiateClient(ports);
         store.put(CLIENT_KEY, clientAndServer);
         store.put(OWNER_KEY, this);
+        store.put(OWNER_CONTEXT_KEY, context.getUniqueId());
     }
 
     ClientAndServer instantiateClient(List<Integer> ports) {
@@ -103,6 +113,8 @@ public class MockServerExtension implements ParameterResolver, BeforeAllCallback
                 if (perTestSuiteClientAndServer == null) {
                     perTestSuiteClientAndServer = ClientAndServer.startClientAndServer(ports);
                     Runtime.getRuntime().addShutdownHook(new Scheduler.SchedulerThreadFactory("MockServer Test Extension ShutdownHook").newThread(() -> perTestSuiteClientAndServer.stop()));
+                } else {
+                    warnIfPortsIgnored(perTestSuiteClientAndServer, ports, testClassName);
                 }
                 return perTestSuiteClientAndServer;
             } else if (customClientAndServer != null) {
@@ -110,6 +122,26 @@ public class MockServerExtension implements ParameterResolver, BeforeAllCallback
             } else {
                 return ClientAndServer.startClientAndServer(ports);
             }
+        }
+    }
+
+    /**
+     * The per-test-suite server keeps the ports of the class that started it, so name any port a later class asked
+     * for that it does not listen on, once per test class.
+     */
+    private static void warnIfPortsIgnored(ClientAndServer running, List<Integer> requested, String testClass) {
+        List<Integer> runningPorts = running.getLocalPorts();
+        List<Integer> ignored = requested.stream()
+            .filter(port -> port != null && port != 0 && !runningPorts.contains(port))
+            .collect(Collectors.toList());
+        if (!ignored.isEmpty() && PORT_WARNINGS_LOGGED.add(testClass + ignored)) {
+            MOCK_SERVER_LOGGER.logEvent(
+                new LogEntry()
+                    .setType(LogEntry.LogMessageType.WARN)
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("the per-test-suite MockServer is already running on port(s) {} started by an earlier test class, so port(s) {} requested by @MockServerSettings(perTestSuite = true) on {} are not used; use the same ports in every perTestSuite class, or perTestSuite = false for a server of its own")
+                    .setArguments(runningPorts, ignored, testClass)
+            );
         }
     }
 
@@ -172,10 +204,15 @@ public class MockServerExtension implements ParameterResolver, BeforeAllCallback
     @Override
     public void afterAll(ExtensionContext extensionContext) {
         ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
-        if (!perTestSuite && this == store.get(OWNER_KEY) && clientAndServer != null && clientAndServer.isRunning()) {
+        if (!perTestSuite
+            && this == store.get(OWNER_KEY)
+            && extensionContext.getUniqueId().equals(store.get(OWNER_CONTEXT_KEY))
+            && clientAndServer != null
+            && clientAndServer.isRunning()) {
             clientAndServer.stop();
             store.remove(CLIENT_KEY);
             store.remove(OWNER_KEY);
+            store.remove(OWNER_CONTEXT_KEY);
         }
     }
 

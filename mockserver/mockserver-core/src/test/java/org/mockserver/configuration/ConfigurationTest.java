@@ -116,6 +116,23 @@ public class ConfigurationTest {
         }
     }
 
+    @Test
+    public void shouldAcceptALogLevelPropertyInAnyCase() {
+        String original = ConfigurationProperties.logLevel().name();
+        try {
+            ConfigurationProperties.logLevel(" debug ");
+
+            assertThat(ConfigurationProperties.logLevel().name(), equalTo("DEBUG"));
+            assertThat(System.getProperty("mockserver.logLevel"), equalTo("DEBUG"));
+
+            ConfigurationProperties.logLevel("warning");
+
+            assertThat(ConfigurationProperties.logLevel().name(), equalTo("WARN"));
+        } finally {
+            ConfigurationProperties.logLevel(original);
+        }
+    }
+
     /**
      * {@code MockServerLogger.isEnabledForInstance} resolves the effective level through
      * {@code Configuration.logLevel()} 5-10 times per request. That getter memoises the JVM-wide

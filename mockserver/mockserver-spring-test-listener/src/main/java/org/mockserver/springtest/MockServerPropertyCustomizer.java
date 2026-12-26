@@ -14,6 +14,9 @@ import org.springframework.test.context.ContextCustomizer;
 import org.springframework.test.context.MergedContextConfiguration;
 import org.springframework.test.context.support.TestPropertySourceUtils;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.net.InetSocketAddress;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -26,8 +29,24 @@ public class MockServerPropertyCustomizer implements ContextCustomizer {
     private static final Pattern MOCK_SERVER_PORT_PATTERN = Pattern.compile("\\$\\{mockServerPort}");
     private static final String MOCKSERVER_PROPERTY_PREFIX = "mockserver.";
     private static final MockServerLogger LOGGER = new MockServerLogger(MockServerPropertyCustomizer.class);
+    /**
+     * Configuration properties whose value is a map or a list of structured entries, which a single annotation string
+     * cannot express; each is warned about and ignored.
+     */
+    static final Set<String> UNSUPPORTED_PROPERTIES = Collections.unmodifiableSet(new TreeSet<>(Arrays.asList(
+        "logLevelOverrides", "controlPlaneJWTAuthenticationMatchingClaims", "proxyPass", "proxyPassMappings"
+    )));
+    /**
+     * {@link Configuration} setters that are not configuration properties: they trigger an action or take a Java
+     * object (a listener, a delay, a test stub) rather than a value.
+     */
+    static final Set<String> NOT_PROPERTIES = Collections.unmodifiableSet(new TreeSet<>(Arrays.asList(
+        "rebuildTLSContext", "rebuildServerTLSContext", "logEventListener", "binaryProxyListener", "connectionDelay", "extensionTemplateHelperStub"
+    )));
+    private static final Map<String, Method> SIMPLE_SETTERS = simpleSetters();
 
     private static volatile ClientAndServer clientAndServer;
+    private static volatile List<String> clientAndServerProperties = Collections.emptyList();
 
     private final List<String> properties;
     private final List<String> springProperties;
@@ -60,8 +79,31 @@ public class MockServerPropertyCustomizer implements ContextCustomizer {
                 serverToStop.stop();
                 clientAndServer = null;
             }));
+            clientAndServerProperties = new ArrayList<>(mockServerProperties);
+        } else {
+            warnIfPropertiesIgnored(clientAndServerProperties, mockServerProperties);
         }
         return clientAndServer;
+    }
+
+    /**
+     * The JVM has one {@code @MockServerTest} server, configured by the first class that starts it. Names (never
+     * values, which may be credentials) the {@code mockserver.*} keys a later class asked for that do not apply.
+     */
+    static void warnIfPropertiesIgnored(List<String> startedWith, List<String> requested) {
+        Set<String> started = startedWith.stream().map(MockServerPropertyCustomizer::normalised).collect(Collectors.toSet());
+        Set<String> ignored = requested.stream()
+            .filter(property -> !started.contains(normalised(property)))
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (!ignored.isEmpty()) {
+            String keys = ignored.stream()
+                .map(property -> property.contains("=") ? property.substring(0, property.indexOf('=')).trim() : property)
+                .distinct()
+                .collect(Collectors.joining(", "));
+            logWarning("the shared @MockServerTest server is already running with the mockserver.* properties of the first test class that started it,"
+                + " so these properties of a later test class are ignored: " + keys
+                + "; give every @MockServerTest class the same mockserver.* properties, or use @MockServerInstance for a server with its own settings");
+        }
     }
 
     @Override
@@ -519,19 +561,83 @@ public class MockServerPropertyCustomizer implements ContextCustomizer {
                 config.controlPlaneJWTAuthenticationRequiredClaims(
                     new HashSet<>(Arrays.asList(splitAndTrim(value))));
                 break;
-
-            // --- Unsupported complex types ---
-            case "logLevelOverrides":
-            case "controlPlaneJWTAuthenticationMatchingClaims":
-            case "proxyPass":
-                logWarning("property mockserver." + key + " cannot be set via @MockServerTest"
-                    + " (complex type not supported); use ConfigurationProperties or a properties file instead");
+            case "controlPlaneOidcRequiredScopes":
+                config.controlPlaneOidcRequiredScopes(new HashSet<>(Arrays.asList(splitAndTrim(value))));
+                break;
+            case "loadGenerationMetricLabels":
+                config.loadGenerationMetricLabels(Arrays.stream(splitAndTrim(value)).filter(label -> !label.isEmpty()).collect(Collectors.toList()));
                 break;
 
             default:
-                logWarning("unknown mockserver property: mockserver." + key);
+                if (UNSUPPORTED_PROPERTIES.contains(key)) {
+                    logWarning("property mockserver." + key + " cannot be set via @MockServerTest"
+                        + " (complex type not supported); use ConfigurationProperties or a properties file instead");
+                } else if (!applyWithSetter(config, key, value)) {
+                    logWarning("mockserver." + key + " is ignored: it is not a per-instance setting that @MockServerTest can apply;"
+                        + " if it is a MockServer property that applies to the whole JVM, set it as a system property or in mockserver.properties");
+                }
                 break;
         }
+    }
+
+    /**
+     * Applies a property with a single-argument {@link Configuration} setter of the same name whose parameter is a
+     * String, boolean, integer, long or double. Returns false when there is no such setter.
+     */
+    private static boolean applyWithSetter(Configuration config, String key, String value) {
+        Method setter = SIMPLE_SETTERS.get(key);
+        if (setter == null) {
+            return false;
+        }
+        Class<?> type = setter.getParameterTypes()[0];
+        Object argument;
+        if (type == String.class) {
+            argument = value;
+        } else if (type == Boolean.class || type == boolean.class) {
+            argument = parseStrictBoolean(value, key);
+        } else if (type == Integer.class || type == int.class) {
+            argument = Integer.valueOf(value);
+        } else if (type == Long.class || type == long.class) {
+            argument = Long.valueOf(value);
+        } else {
+            argument = Double.valueOf(value);
+        }
+        try {
+            setter.invoke(config, argument);
+        } catch (IllegalAccessException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        } catch (InvocationTargetException e) {
+            // thrown as the explicit cases' setters throw it: an invalid value is warned about, anything else fails
+            if (e.getCause() instanceof RuntimeException) {
+                throw (RuntimeException) e.getCause();
+            }
+            if (e.getCause() instanceof Error) {
+                throw (Error) e.getCause();
+            }
+            throw new IllegalArgumentException(String.valueOf(e.getCause()), e.getCause());
+        }
+        return true;
+    }
+
+    private static Map<String, Method> simpleSetters() {
+        List<Class<?>> simpleTypes = Arrays.asList(String.class, Boolean.class, boolean.class, Integer.class, int.class, Long.class, long.class, Double.class, double.class);
+        Map<String, Method> setters = new HashMap<>();
+        for (Method method : Configuration.class.getMethods()) {
+            if (method.getDeclaringClass() == Configuration.class
+                && !Modifier.isStatic(method.getModifiers())
+                && method.getReturnType() == Configuration.class
+                && method.getParameterCount() == 1
+                && simpleTypes.contains(method.getParameterTypes()[0])
+                && !NOT_PROPERTIES.contains(method.getName())) {
+                setters.putIfAbsent(method.getName(), method);
+            }
+        }
+        return Collections.unmodifiableMap(setters);
+    }
+
+    private static String normalised(String property) {
+        int equalsIndex = property.indexOf('=');
+        return equalsIndex < 0 ? property.trim() : property.substring(0, equalsIndex).trim() + "=" + property.substring(equalsIndex + 1).trim();
     }
 
     private static boolean parseStrictBoolean(String value, String propertyName) {

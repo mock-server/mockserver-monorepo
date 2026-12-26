@@ -1,0 +1,10 @@
+[
+  {
+    "httpRequest": {
+      "path": "/from-initializer"
+    },
+    "httpResponse": {
+      "body": "initialized"
+    }
+  }
+]

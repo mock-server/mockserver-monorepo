@@ -449,9 +449,15 @@ public class MyTest {
 ```
 
 **Modes:**
-- `new MockServerRule(this)` — auto-allocates port, per-test-class lifecycle
-- `new MockServerRule(this, true)` — per-test-suite (static, shared across tests)
+- `new MockServerRule(this)` — auto-allocates port, per-test-suite (the one-argument constructor delegates with `perTestSuite = true`)
+- `new MockServerRule(this, true)` / `new MockServerRule(this, false)` — per-test-suite, or a server per test (a `@Rule` statement wraps each test method)
 - `new MockServerRule(this, 1080)` — specific port, per-test-suite
+
+The per-test-suite server is one static `ClientAndServer` for the JVM, started on the ports of the first rule to run
+and reset at the start of every later test. A later rule constructed with explicit ports that the server does not
+listen on gets the shared server anyway; `warnIfPortsIgnored` logs one WARN per test class naming those ports
+(`MockServerRulePerTestSuitePortsTest`). The constructors without ports pick a free port, which is not a request, so
+they never warn.
 
 `getPort()`/`getPorts()` give the TCP ports and `getDnsPort()` the DNS mock's UDP port (-1 while DNS mocking is off, null before a server has started); the JUnit 5 extension's injected `ClientAndServer` has the same `getDnsPort()`.
 
@@ -477,7 +483,16 @@ class MyTest {
 **Lifecycle:**
 - `beforeAll`: Creates `ClientAndServer`, optionally registers JVM shutdown hook
 - `beforeEach`: Calls `reset()` when `resetBeforeEach = true`
-- `afterAll`: Stops server (unless per-test-suite mode)
+- `afterAll`: Stops server (unless per-test-suite mode), only in the context that started it
+
+A `@Nested` class inherits the enclosing class's extension instance, and `ExtensionContext.Store.get` also returns
+values an enclosing context stored, so the extension records the owning context's unique ID next to the server. A
+nested class's `afterAll` sees a different ID and leaves the server running for the next nested class
+(`MockServerExtensionNestedClassTest`).
+
+With `perTestSuite = true`, the static per-test-suite server keeps the ports of the first class that starts it. A later
+class whose `@MockServerSettings(ports)` names a port it does not listen on is given it anyway, with one WARN naming
+the ports (`MockServerExtensionPerTestSuitePortsTest`).
 
 ### Spring Test Integration
 
@@ -530,10 +545,15 @@ class MyTest {
 
 **How it works:**
 1. `MockServerTestCustomizerFactory` (loaded via `spring.factories`) scans for `@MockServerTest`
-2. `MockServerPropertyCustomizer` splits annotation properties: `mockserver.*`-prefixed properties are applied to a per-instance `Configuration` object; other properties go to the Spring `Environment`
+2. `MockServerPropertyCustomizer` splits annotation properties: `mockserver.*`-prefixed properties are applied to a per-instance `Configuration` object; other properties go to the Spring `Environment`. `buildConfiguration` (shared with `@MockServerInstance`) has explicit cases for properties whose name differs from the setter, whose value is a set, list, address or enum, or that were removed; any other key is applied through the `Configuration` setter of the same name when that setter takes a `String`, boolean, integer, long or double. `UNSUPPORTED_PROPERTIES` (map-valued: `logLevelOverrides`, `controlPlaneJWTAuthenticationMatchingClaims`, `proxyPass`) and `NOT_PROPERTIES` (setters that take a Java object or trigger an action) are warned about and skipped, as is a key with no setter, such as the JVM-wide `candidateIndexThreshold`. `MockServerPropertyCustomizerPassThroughTest` enumerates every `Configuration` setter and fails unless it changes the matching getter or is on one of those two lists
 3. `MockServerPropertyCustomizer` creates a `ClientAndServer` with the `Configuration` on a free port and injects `mockServerPort` and `mockServerDnsPort` (the DNS mock's UDP port, -1 while DNS mocking is off; `@MockServerDnsPort`) into the Spring `Environment`
 4. `MockServerTestExecutionListener` injects the `ClientAndServer` into `MockServerClient` fields
 5. After each test, `reset()` clears state
+
+The `@MockServerTest` server is one static `ClientAndServer` for the JVM, configured by the first class that starts it
+and reset after every test method, so `@MockServerTest` classes cannot run in parallel. A later class whose
+`mockserver.*` properties are not among the first class's gets one WARN naming the ignored keys, never their values
+(`warnIfPropertiesIgnored`).
 
 #### Named instances (`@MockServerInstance`)
 
@@ -616,8 +636,12 @@ sequenceDiagram
 |----------|---------|---------|
 | `mockserver.enabled` | `false` | Master switch — start MockServer and register the bean |
 | `mockserver.port` | `0` | Bind port; `0` picks a free ephemeral port (read the actual port from the bean) |
-| `mockserver.initialization-json` | — | Path to an initialization JSON file of expectations to preload |
-| `mockserver.log-level` | — | MockServer log level (e.g. `WARN`, `INFO`, `DEBUG`, `OFF`) |
+| `mockserver.initialization-json` | — | Classpath resource or file path of an initialization JSON file of expectations to preload; a Spring `classpath:` prefix is removed, because MockServer tries the classpath first |
+| `mockserver.log-level` | — | MockServer log level, any case, SLF4J or Java Logger name (`Configuration.logLevel(String)` maps it as the `mockserver.logLevel` property does; `OFF` becomes `ERROR`); an unknown level fails the context |
+
+Only these four keys are bound. Other MockServer properties in `application.properties` are not read, even though
+they share the `mockserver.` prefix; they must be system properties, environment variables or `mockserver.properties`
+entries.
 
 **Usage:**
 

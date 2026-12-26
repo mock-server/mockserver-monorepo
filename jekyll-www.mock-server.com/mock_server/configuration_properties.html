@@ -523,7 +523,7 @@ mockserver.enableCORSForAllResponses=false</code></pre>
     <li>environment variable (lowest precedence)</li>
 </ol>
 <p>Each level overrides the levels below it. For example, a system property overrides the same key in a property file, which in turn overrides an environment variable.</p>
-<p>When using <code>@MockServerTest</code>, properties prefixed with <code>mockserver.</code> (e.g. <code>mockserver.initializationClass=...</code>) are applied to the per-instance <code>Configuration</code> object, not to global system properties. This makes them safe for parallel test execution.</p>
+<p>When using <code>@MockServerTest</code>, properties prefixed with <code>mockserver.</code> (e.g. <code>mockserver.initializationClass=...</code>) are applied to the per-instance <code>Configuration</code> object, not to global system properties, so they do not change the settings of other MockServer instances in the same JVM. It does not make <code>@MockServerTest</code> classes safe to run in parallel: they share one server, which is reset after every test method (see <a href="/mock_server/running_mock_server.html#spring_test_exec_listener">Spring TestExecutionListener</a>).</p>
 <p>Some properties need to be set before MockServer starts because they are only read at start-up, for example, <code>nioEventLoopThreadCount</code>.</p>
 <p>Other values are read continuously and so can be changed at any time, for example, <code>logLevel</code>.</p>
 

@@ -600,7 +600,7 @@ public class Configuration {
      * @param level the log level, which can be TRACE, DEBUG, INFO, WARN, ERROR, OFF, FINEST, FINE, INFO, WARNING, SEVERE
      */
     public Configuration logLevel(String level) {
-        this.logLevel = Level.valueOf(level);
+        this.logLevel = ConfigurationProperties.slf4jLevel(level);
         this.resolvedLogLevel = null;
         return this;
     }
@@ -6264,6 +6264,16 @@ public class Configuration {
         this.controlPlaneScopeMapping = controlPlaneScopeMapping;
         publishControlPlaneAuthenticationSettings();
         return this;
+    }
+
+    /**
+     * Sets the scope-to-role mapping from the {@code mockserver.controlPlaneScopeMapping} property format: a comma
+     * separated list of value=role pairs, for example: platform-admins=admin,qa-team=mutate,viewers=read
+     *
+     * @param controlPlaneScopeMapping value=role pairs; pairs with an unknown role or no value are skipped
+     */
+    public Configuration controlPlaneScopeMapping(String controlPlaneScopeMapping) {
+        return controlPlaneScopeMapping(ConfigurationProperties.parseScopeMapping(controlPlaneScopeMapping));
     }
 
     public Boolean controlPlaneBasicAuthenticationRequired() {

@@ -2,6 +2,7 @@ package org.mockserver.springboot;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockserver.client.MockServerClient;
 import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.integration.ClientAndServer;
@@ -20,6 +21,8 @@ import java.net.StandardProtocolFamily;
 import java.net.URL;
 import java.nio.channels.DatagramChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -82,6 +85,49 @@ class MockServerAutoConfigurationTest {
 
         ClientAndServer server = context.getBean(ClientAndServer.class);
         assertEquals(fixedPort, server.getPort().intValue());
+    }
+
+    @Test
+    void loadsTheExpectationsOfTheInitializationJsonProperty() throws Exception {
+        context = run(Map.of("mockserver.enabled", "true", "mockserver.initializationJson", "org/mockserver/springboot/starter-initializer.json"));
+
+        assertEquals("initialized", httpGet("http://127.0.0.1:" + context.getBean(ClientAndServer.class).getPort() + "/from-initializer"));
+    }
+
+    @Test
+    void loadsAnInitializationJsonGivenAsASpringClasspathLocation() throws Exception {
+        context = run(Map.of("mockserver.enabled", "true", "mockserver.initialization-json", "classpath:/org/mockserver/springboot/starter-initializer.json"));
+
+        assertEquals("initialized", httpGet("http://127.0.0.1:" + context.getBean(ClientAndServer.class).getPort() + "/from-initializer"));
+    }
+
+    @Test
+    void loadsAnInitializationJsonGivenAsAFilePath(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("expectations.json");
+        Files.writeString(file, "[{\"httpRequest\":{\"path\":\"/from-file\"},\"httpResponse\":{\"body\":\"from file\"}}]");
+
+        context = run(Map.of("mockserver.enabled", "true", "mockserver.initializationJson", file.toString()));
+
+        assertEquals("from file", httpGet("http://127.0.0.1:" + context.getBean(ClientAndServer.class).getPort() + "/from-file"));
+    }
+
+    @Test
+    void startsWithALogLevelInLowerCase() {
+        context = run(Map.of("mockserver.enabled", "true", "mockserver.log-level", "debug"));
+
+        assertTrue(context.getBean(ClientAndServer.class).isRunning(), "MockServer should be running");
+    }
+
+    @Test
+    void failsTheApplicationContextNamingTheLegalLevelsWhenTheLogLevelIsUnknown() {
+        BeanCreationException failed = assertThrows(BeanCreationException.class, () -> context = run(Map.of("mockserver.enabled", "true", "mockserver.logLevel", "VERBOSE")));
+
+        Throwable cause = failed;
+        while (cause != null && !(cause instanceof IllegalArgumentException)) {
+            cause = cause.getCause();
+        }
+        assertNotNull(cause, "the context fails because the log level is not legal: " + failed);
+        assertTrue(cause.getMessage().contains("log level \"VERBOSE\" is not legal it must be one of SL4J levels"), cause.getMessage());
     }
 
     @Test

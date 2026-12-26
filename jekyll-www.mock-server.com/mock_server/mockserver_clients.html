@@ -286,8 +286,16 @@ mockserver.port=1080
     <tr><td><span class="inline_code">mockserver.enabled</span></td><td><span class="inline_code">false</span></td><td>Master switch — start MockServer and register the bean</td></tr>
     <tr><td><span class="inline_code">mockserver.port</span></td><td><span class="inline_code">0</span></td><td>Port to bind; <span class="inline_code">0</span> picks a free ephemeral port (read the real port from the bean via <span class="inline_code">getPort()</span>)</td></tr>
     <tr><td><span class="inline_code">mockserver.initialization-json</span></td><td>&nbsp;</td><td>Path to an initialization JSON file of expectations to preload</td></tr>
-    <tr><td><span class="inline_code">mockserver.log-level</span></td><td>&nbsp;</td><td>MockServer log level (<span class="inline_code">WARN</span>, <span class="inline_code">INFO</span>, <span class="inline_code">DEBUG</span>, <span class="inline_code">OFF</span>)</td></tr>
+    <tr><td><span class="inline_code">mockserver.log-level</span></td><td>&nbsp;</td><td>MockServer log level, in any case: <span class="inline_code">TRACE</span>, <span class="inline_code">DEBUG</span>, <span class="inline_code">INFO</span>, <span class="inline_code">WARN</span>, <span class="inline_code">ERROR</span>, or the Java Logger names <span class="inline_code">FINEST</span>, <span class="inline_code">FINE</span>, <span class="inline_code">WARNING</span>, <span class="inline_code">SEVERE</span>. <span class="inline_code">OFF</span> logs errors only, as it does for the <span class="inline_code">mockserver.logLevel</span> property. Any other value stops the application context from starting, with an error that lists these levels.</td></tr>
 </table>
+
+<p>These four are the only properties the starter reads. Other MockServer
+    <a href="/mock_server/configuration_properties.html">configuration properties</a>, such as
+    <span class="inline_code">mockserver.maxExpectations</span>, are not taken from
+    <span class="inline_code">application.properties</span>, even though they share the
+    <span class="inline_code">mockserver.</span> prefix: set them as JVM system properties, environment variables or
+    in a <span class="inline_code">mockserver.properties</span> file, or declare your own
+    <span class="inline_code">ClientAndServer</span> bean built from a <span class="inline_code">Configuration</span>.</p>
 
 <p>Then inject the client anywhere in your application context:</p>
 

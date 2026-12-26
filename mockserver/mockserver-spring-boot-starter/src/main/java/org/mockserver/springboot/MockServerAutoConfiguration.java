@@ -37,6 +37,7 @@ import static org.mockserver.configuration.Configuration.configuration;
 public class MockServerAutoConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MockServerAutoConfiguration.class);
+    private static final String CLASSPATH_PREFIX = "classpath:";
 
     /**
      * Starts a MockServer instance and exposes it as a {@link ClientAndServer} bean. Because
@@ -51,7 +52,7 @@ public class MockServerAutoConfiguration {
     public ClientAndServer mockServerClientAndServer(MockServerProperties properties) {
         Configuration configuration = configuration();
         if (StringUtils.hasText(properties.getInitializationJson())) {
-            configuration.initializationJsonPath(properties.getInitializationJson());
+            configuration.initializationJsonPath(withoutClasspathPrefix(properties.getInitializationJson()));
         }
         if (StringUtils.hasText(properties.getLogLevel())) {
             configuration.logLevel(properties.getLogLevel());
@@ -60,5 +61,17 @@ public class MockServerAutoConfiguration {
         ClientAndServer clientAndServer = ClientAndServer.startClientAndServer(configuration, port);
         LOGGER.info("Started MockServer via Spring Boot starter on port {}", clientAndServer.getPort());
         return clientAndServer;
+    }
+
+    /**
+     * MockServer looks a path up on the classpath before the file system, so a Spring-style {@code classpath:}
+     * location is the same resource without its prefix.
+     */
+    static String withoutClasspathPrefix(String location) {
+        String trimmed = location.trim();
+        if (trimmed.startsWith(CLASSPATH_PREFIX)) {
+            return trimmed.substring(CLASSPATH_PREFIX.length()).replaceFirst("^/+", "");
+        }
+        return trimmed;
     }
 }

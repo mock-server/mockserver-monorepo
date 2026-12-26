@@ -13,8 +13,12 @@ import org.mockserver.socket.PortFactory;
 import org.slf4j.event.Level;
 
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 @SuppressWarnings("FieldMayBeFinal")
 public class MockServerRule implements TestRule {
@@ -23,6 +27,7 @@ public class MockServerRule implements TestRule {
     static ClientAndServer perTestSuiteClientAndServer;
     private static final MockServerLogger MOCK_SERVER_LOGGER = new MockServerLogger(MockServerRule.class);
     private static final AtomicBoolean DEV_MODE_DEFAULT_LOGGED = new AtomicBoolean(false);
+    private static final Set<String> PORT_WARNINGS_LOGGED = ConcurrentHashMap.newKeySet();
     /**
      * Single switch for whether the JUnit integration turns dev mode on by default.
      * {@code true} = on by default (current): the integration forces dev mode on
@@ -38,6 +43,7 @@ public class MockServerRule implements TestRule {
     private final Object target;
     private final Integer[] ports;
     private final boolean perTestSuite;
+    private final boolean portsRequested;
     private ClientAndServerFactory clientAndServerFactory;
     private ClientAndServer clientAndServer;
 
@@ -50,7 +56,7 @@ public class MockServerRule implements TestRule {
      * @param target an instance of the test being executed
      */
     public MockServerRule(Object target) {
-        this(target, PortFactory.findFreePort());
+        this(target, true, false, PortFactory.findFreePort());
     }
 
     /**
@@ -65,7 +71,7 @@ public class MockServerRule implements TestRule {
      *                     if false one instance per test class is created
      */
     public MockServerRule(Object target, boolean perTestSuite) {
-        this(target, perTestSuite, PortFactory.findFreePort());
+        this(target, perTestSuite, false, PortFactory.findFreePort());
     }
 
     /**
@@ -94,9 +100,14 @@ public class MockServerRule implements TestRule {
      * @param ports        the HTTP(S) port for the proxy
      */
     public MockServerRule(Object target, boolean perTestSuite, Integer... ports) {
+        this(target, perTestSuite, true, ports);
+    }
+
+    private MockServerRule(Object target, boolean perTestSuite, boolean portsRequested, Integer... ports) {
         this.ports = ports;
         this.target = target;
         this.perTestSuite = perTestSuite;
+        this.portsRequested = portsRequested;
         this.clientAndServerFactory = new ClientAndServerFactory(ports);
     }
 
@@ -140,6 +151,9 @@ public class MockServerRule implements TestRule {
                         if (perTestSuiteClientAndServer == null) {
                             perTestSuiteClientAndServer = clientAndServerFactory.newClientAndServer();
                         } else {
+                            if (portsRequested) {
+                                warnIfPortsIgnored(perTestSuiteClientAndServer, ports, target);
+                            }
                             perTestSuiteClientAndServer.reset();
                         }
                     }
@@ -158,6 +172,28 @@ public class MockServerRule implements TestRule {
 
             }
         };
+    }
+
+    /**
+     * The per-test-suite server keeps the ports of the rule that started it, so name any port a later rule asked for
+     * that it does not listen on, once per test class.
+     */
+    @VisibleForTesting
+    static void warnIfPortsIgnored(ClientAndServer running, Integer[] requested, Object target) {
+        List<Integer> runningPorts = running.getLocalPorts();
+        List<Integer> ignored = Arrays.stream(requested)
+            .filter(port -> port != null && port != 0 && !runningPorts.contains(port))
+            .collect(Collectors.toList());
+        String testClass = (target instanceof Class ? (Class<?>) target : target.getClass()).getName();
+        if (!ignored.isEmpty() && PORT_WARNINGS_LOGGED.add(testClass + ignored)) {
+            MOCK_SERVER_LOGGER.logEvent(
+                new LogEntry()
+                    .setType(LogEntry.LogMessageType.WARN)
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("the per-test-suite MockServer is already running on port(s) {} started by an earlier test class, so port(s) {} requested by {} are not used; use the same ports in every per-test-suite MockServerRule, or pass perTestSuite false for a server of its own")
+                    .setArguments(runningPorts, ignored, testClass)
+            );
+        }
     }
 
     private void setMockServerClient(Object target, ClientAndServer clientAndServer) {
