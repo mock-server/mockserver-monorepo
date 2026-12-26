@@ -20,7 +20,8 @@
 
 <button id="button_configuration_wasm_max_memory_pages" class="accordion title"><strong>WASM Maximum Memory Pages</strong></button>
 <div class="panel title">
-    <p>Maximum number of WASM linear memory pages allowed per module. Each page is 64 KiB, so the default of 256 pages allows up to 16 MiB of linear memory per WASM module. Increase this if your WASM modules need to process large request bodies.</p>
+    <p>Maximum number of WASM linear memory pages allowed per module. Each page is 64 KiB, so the default of 256 pages allows up to 16 MiB of linear memory per WASM module. Increase this if your WASM modules need to process large request bodies. The limits on what a module may declare (locals, tables, globals) and on how deeply its functions may call each other scale with this value.</p>
+    <p>The value must be between <code>1</code> and <code>65536</code> (65536 pages is 4 GiB, the most a WASM module can address). A value outside that range set in Java code on a <code>Configuration</code> object, or with <code>PUT /mockserver/configuration</code>, is refused with an error. Set as a system property, environment variable or property file entry, it is logged as an error and the default of 256 is used.</p>
     <p>Type: <span class="keyword">int</span> Default: <span class="this_value">256</span></p>
     <p>Java Code:</p>
     <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.wasmMaxMemoryPages(int pages)</code></pre>

@@ -2086,7 +2086,30 @@ paths:
                   moduleName:
                     type: string
         '400':
-          description: missing 'name' query parameter or empty module body
+          description: >-
+            missing 'name' query parameter, empty module body, or the body is not a valid WebAssembly module
+            or declares more than the server's limits allow
+          content:
+            text/plain:
+              schema:
+                type: string
+        '413':
+          description: >-
+            the module is larger than the per-module size limit, loading it would take the server past its
+            limit on the number, total size or total parsed weight of loaded modules, or it is too large or
+            complex to check; remove a module, or raise the heap, and try again
+          content:
+            text/plain:
+              schema:
+                type: string
+        '503':
+          description: >-
+            another module is being checked, every WASM worker is busy, or other checks hold the heap set aside
+            for them, so this one could not start in time; try again
+          content:
+            text/plain:
+              schema:
+                type: string
       requestBody:
         content:
           application/octet-stream:
@@ -2185,6 +2208,26 @@ paths:
                 type: string
         '404':
           description: no WASM module is loaded under the supplied 'moduleName'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '413':
+          description: the inline 'module' is larger than the per-module size limit, or too large or complex to check
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '503':
+          description: >-
+            another module is being checked, every WASM worker is busy, or other checks hold the heap set aside
+            for them, so the inline 'module' could not start in time; try again
           content:
             application/json:
               schema:

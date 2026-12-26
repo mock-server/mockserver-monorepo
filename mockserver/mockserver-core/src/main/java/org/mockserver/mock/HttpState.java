@@ -3877,10 +3877,39 @@ public class HttpState {
                             } else {
                                 byte[] bodyBytes = request.getBodyAsRawBytes();
                                 if (bodyBytes != null && bodyBytes.length > 0) {
-                                    org.mockserver.wasm.WasmStore.getInstance().put(moduleName, bodyBytes);
-                                    responseWriter.writeResponse(request, withDashboardCORS(request, response()
-                                        .withStatusCode(CREATED.code())
-                                        .withBody("{\"status\":\"loaded\",\"moduleName\":\"" + moduleName + "\"}", MediaType.JSON_UTF_8)), true);
+                                    io.netty.handler.codec.http.HttpResponseStatus rejection = null;
+                                    String rejectionReason = null;
+                                    org.mockserver.wasm.WasmStore store = org.mockserver.wasm.WasmStore.getInstance();
+                                    try {
+                                        store.checkCanStore(moduleName, bodyBytes.length);
+                                        // parsed outside the shared cache, and cached only while the store holds it
+                                        org.mockserver.wasm.WasmRuntime upload = org.mockserver.wasm.WasmRuntime.unshared(bodyBytes, configuration);
+                                        try {
+                                            long weight = upload.checkBeforeParse();
+                                            store.checkCanStore(moduleName, bodyBytes.length, weight);
+                                            upload.validateWithinBudget();
+                                            store.put(moduleName, bodyBytes, weight);
+                                            store.ifStored(moduleName, bodyBytes, upload::cacheParsedModule);
+                                        } finally {
+                                            upload.release();
+                                        }
+                                    } catch (org.mockserver.wasm.WasmStore.WasmModuleLimitException overLimit) {
+                                        rejection = REQUEST_ENTITY_TOO_LARGE;
+                                        rejectionReason = overLimit.getMessage();
+                                    } catch (org.mockserver.wasm.WasmRuntime.WasmValidationException refused) {
+                                        rejection = wasmValidationStatus(refused);
+                                        rejectionReason = refused.getMessage();
+                                    }
+                                    if (rejection != null) {
+                                        responseWriter.writeResponse(request, rejection, rejectionReason, MediaType.create("text", "plain").toString());
+                                    } else {
+                                        responseWriter.writeResponse(request, withDashboardCORS(request, response()
+                                            .withStatusCode(CREATED.code())
+                                            .withBody(ObjectMapperFactory.createObjectMapper().createObjectNode()
+                                                .put("status", "loaded")
+                                                .put("moduleName", moduleName)
+                                                .toString(), MediaType.JSON_UTF_8)), true);
+                                    }
                                 } else {
                                     responseWriter.writeResponse(request, BAD_REQUEST, "WASM module body is empty", MediaType.create("text", "plain").toString());
                                 }
@@ -4343,6 +4372,17 @@ public class HttpState {
 
     }
 
+    private static io.netty.handler.codec.http.HttpResponseStatus wasmValidationStatus(org.mockserver.wasm.WasmRuntime.WasmValidationException refused) {
+        switch (refused.getReason()) {
+            case TOO_LARGE:
+                return REQUEST_ENTITY_TOO_LARGE;
+            case BUSY:
+                return SERVICE_UNAVAILABLE;
+            default:
+                return BAD_REQUEST;
+        }
+    }
+
     /**
      * Test a WASM module against a sample request without a live expectation.
      * <p>
@@ -4352,6 +4392,8 @@ public class HttpState {
      */
     private HttpResponse handleWasmTest(HttpRequest request) {
         com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
+        // an inline module is parsed outside the shared cache, so testing it never displaces a stored module
+        org.mockserver.wasm.WasmRuntime inlineRuntime = null;
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
@@ -4369,6 +4411,25 @@ public class HttpState {
                     return response()
                         .withStatusCode(BAD_REQUEST.code())
                         .withBody(objectMapper.createObjectNode().put("error", "'module' must be base64-encoded WASM bytes").toString(), MediaType.JSON_UTF_8);
+                }
+                try {
+                    org.mockserver.wasm.WasmStore.checkModuleSize(wasmBytes.length);
+                    inlineRuntime = org.mockserver.wasm.WasmRuntime.unshared(wasmBytes, configuration);
+                    inlineRuntime.validateWithinBudget();
+                } catch (org.mockserver.wasm.WasmStore.WasmModuleLimitException tooLarge) {
+                    return response()
+                        .withStatusCode(REQUEST_ENTITY_TOO_LARGE.code())
+                        .withBody(objectMapper.createObjectNode().put("error", tooLarge.getMessage()).toString(), MediaType.JSON_UTF_8);
+                } catch (org.mockserver.wasm.WasmRuntime.WasmValidationException refused) {
+                    // an invalid inline module reports matched=false, as live matching fails closed
+                    if (refused.getReason() == org.mockserver.wasm.WasmRuntime.WasmValidationException.Reason.INVALID) {
+                        return response()
+                            .withStatusCode(OK.code())
+                            .withBody(objectMapper.createObjectNode().put("matched", false).toString(), MediaType.JSON_UTF_8);
+                    }
+                    return response()
+                        .withStatusCode(wasmValidationStatus(refused).code())
+                        .withBody(objectMapper.createObjectNode().put("error", refused.getMessage()).toString(), MediaType.JSON_UTF_8);
                 }
             } else if (node.has("moduleName") && !node.get("moduleName").isNull()) {
                 String moduleName = node.get("moduleName").asText();
@@ -4409,7 +4470,8 @@ public class HttpState {
                 wasmRequest = org.mockserver.wasm.WasmRequest.ofBody(sampleBody);
             }
 
-            boolean matched = new org.mockserver.wasm.WasmRuntime(wasmBytes).callMatch(wasmRequest);
+            org.mockserver.wasm.WasmRuntime runtime = inlineRuntime != null ? inlineRuntime : new org.mockserver.wasm.WasmRuntime(wasmBytes, configuration);
+            boolean matched = runtime.callMatch(wasmRequest);
             com.fasterxml.jackson.databind.node.ObjectNode result = objectMapper.createObjectNode();
             result.put("matched", matched);
             // Optionally exercise the shape_response export (ABI v3): when the caller supplies a candidate
@@ -4417,7 +4479,7 @@ public class HttpState {
             // / opts out / fails), so IDEs can preview response shaping without a live expectation.
             com.fasterxml.jackson.databind.JsonNode candidateResponseNode = node.get("response");
             if (candidateResponseNode != null && candidateResponseNode.isObject()) {
-                addWasmShapedResponse(result, wasmBytes, wasmRequest, candidateResponseNode);
+                addWasmShapedResponse(result, runtime, wasmRequest, candidateResponseNode);
             }
             return response()
                 .withStatusCode(OK.code())
@@ -4429,6 +4491,11 @@ public class HttpState {
             return response()
                 .withStatusCode(BAD_REQUEST.code())
                 .withBody(objectMapper.createObjectNode().put("error", "failed to test WASM module: " + e.getMessage()).toString(), MediaType.JSON_UTF_8);
+        } finally {
+            // the response holds only JSON, so the inline parsed form is not needed once it is built
+            if (inlineRuntime != null) {
+                inlineRuntime.release();
+            }
         }
     }
 
@@ -4438,7 +4505,7 @@ public class HttpState {
      * not shape, opts out, or fails — the endpoint stays fail-safe). Used by {@code POST /wasm/test}.
      */
     private static void addWasmShapedResponse(com.fasterxml.jackson.databind.node.ObjectNode result,
-                                              byte[] wasmBytes,
+                                              org.mockserver.wasm.WasmRuntime runtime,
                                               org.mockserver.wasm.WasmRequest wasmRequest,
                                               com.fasterxml.jackson.databind.JsonNode responseNode) {
         try {
@@ -4466,7 +4533,7 @@ public class HttpState {
                     headers.put(name, values);
                 }
             }
-            org.mockserver.wasm.WasmResponse shaped = new org.mockserver.wasm.WasmRuntime(wasmBytes)
+            org.mockserver.wasm.WasmResponse shaped = runtime
                 .callShape(wasmRequest, new org.mockserver.wasm.WasmResponse(statusCode, headers, body));
             if (shaped == null) {
                 result.putNull("shaped");

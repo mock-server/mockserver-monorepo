@@ -37,8 +37,8 @@ import static org.slf4j.event.Level.WARN;
 public class WasmResponseShaper {
 
     /**
-     * Modules (keyed by name) already warned about, so each broken module logs at most once. Static so the
-     * dedup holds across the short-lived {@code WasmResponseShaper} instances created per response.
+     * Modules (keyed by name) already warned about, so each broken module logs at most once per upload. Static
+     * so the dedup holds across the short-lived {@code WasmResponseShaper} instances created per response.
      */
     private static final Set<String> WARNED_MODULES = ConcurrentHashMap.newKeySet();
 
@@ -139,10 +139,18 @@ public class WasmResponseShaper {
     }
 
     /**
-     * Clear the once-per-module warning dedup. Intended for tests that assert warn-once behaviour across
-     * separate cases; not used on the request path.
+     * Clear the once-per-module warning dedup. Called by {@link WasmStore#reset()}; not used on the request path.
      */
     public static void resetWarnings() {
         WARNED_MODULES.clear();
+    }
+
+    /**
+     * Forget that a module was warned about, so a re-uploaded module warns again on its first failure.
+     * Called by {@link WasmStore} when a module is stored or removed, which also keeps the dedup set no
+     * larger than the store.
+     */
+    static void forgetWarning(String moduleName) {
+        WARNED_MODULES.remove(moduleName == null ? "" : moduleName);
     }
 }

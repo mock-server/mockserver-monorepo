@@ -12,6 +12,7 @@ import org.junit.Test;
 import org.junit.rules.ExpectedException;
 import org.mockito.InjectMocks;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.file.FilePath;
 import org.mockserver.file.FileReader;
 import org.mockserver.fixture.FixtureRedactor;
@@ -4289,6 +4290,29 @@ public class HttpStateTest {
     }
 
     @Test
+    public void shouldReleaseTheHeapReservedForAnInlineOrUploadedModule() throws java.io.IOException {
+        boolean original = configuration.wasmEnabled();
+        String name = "released-" + java.util.UUID.randomUUID();
+        try {
+            configuration.wasmEnabled(true);
+            String module = matchRequestModuleBase64();
+            int total = org.mockserver.wasm.WasmTestModules.unsharedWeightTotal();
+            assertThat(org.mockserver.wasm.WasmTestModules.unsharedWeightAvailable(), is(total));
+
+            FakeResponseWriter tested = new FakeResponseWriter();
+            httpState.handle(request("/mockserver/wasm/test").withMethod("POST").withBody("{\"module\":\"" + module + "\",\"request\":{\"method\":\"GET\",\"path\":\"/\"}}"), tested, false);
+            assertThat(tested.response.getStatusCode(), is(200));
+            assertThat("an inline test gives back its reservation", org.mockserver.wasm.WasmTestModules.unsharedWeightAvailable(), is(total));
+
+            assertThat(uploadWasmModule(name, java.util.Base64.getDecoder().decode(module)).response.getStatusCode(), is(201));
+            assertThat("an upload gives back its reservation once cached", org.mockserver.wasm.WasmTestModules.unsharedWeightAvailable(), is(total));
+        } finally {
+            org.mockserver.wasm.WasmStore.getInstance().remove(name);
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
     public void shouldTestWasmModuleAndReturnMatchedFalse() throws java.io.IOException {
         // given
         boolean original = configuration.wasmEnabled();
@@ -4529,6 +4553,214 @@ public class HttpStateTest {
             assertThat(responseWriter.response.getBodyAsString(), is("{\"matched\":true}"));
         } finally {
             org.mockserver.wasm.WasmStore.getInstance().reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void shouldApplyLiveConfigurationExecutionBudgetToWasmTest() {
+        // given - a short budget on the server's Configuration and a much longer static default
+        boolean original = configuration.wasmEnabled();
+        Long originalBudget = configuration.wasmExecutionTimeoutMillis();
+        long staticBudget = ConfigurationProperties.wasmExecutionTimeoutMillis();
+        try {
+            configuration.wasmEnabled(true);
+            configuration.wasmExecutionTimeoutMillis(200L);
+            ConfigurationProperties.wasmExecutionTimeoutMillis(10_000L);
+            String module = java.util.Base64.getEncoder().encodeToString(org.mockserver.wasm.WasmRuntimeExecutionBudgetTest.infiniteLoopMatchModule());
+            HttpRequest testRequest = request("/mockserver/wasm/test").withMethod("POST").withBody("{\"module\":\"" + module + "\"}");
+            FakeResponseWriter responseWriter = new FakeResponseWriter();
+
+            // when
+            long start = System.currentTimeMillis();
+            httpState.handle(testRequest, responseWriter, false);
+            long elapsed = System.currentTimeMillis() - start;
+
+            // then
+            assertThat(responseWriter.response.getBodyAsString(), is("{\"matched\":false}"));
+            assertThat("the server's own wasmExecutionTimeoutMillis must bound /wasm/test, not the static default",
+                elapsed, lessThan(5_000L));
+        } finally {
+            ConfigurationProperties.wasmExecutionTimeoutMillis(staticBudget);
+            configuration.wasmExecutionTimeoutMillis(originalBudget);
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    private FakeResponseWriter uploadWasmModule(String name, byte[] moduleBytes) {
+        HttpRequest upload = request("/mockserver/wasm/modules").withMethod("PUT")
+            .withQueryStringParameter("name", name)
+            .withBody(org.mockserver.model.BinaryBody.binary(moduleBytes));
+        FakeResponseWriter responseWriter = new FakeResponseWriter();
+        httpState.handle(upload, responseWriter, false);
+        return responseWriter;
+    }
+
+    @Test
+    public void shouldLoadWasmModuleAndEscapeItsNameInTheResponse() throws java.io.IOException {
+        // given
+        boolean original = configuration.wasmEnabled();
+        String name = "say \"hi\" \\ there";
+        try {
+            configuration.wasmEnabled(true);
+            byte[] moduleBytes = java.util.Base64.getDecoder().decode(matchRequestModuleBase64());
+
+            // when
+            FakeResponseWriter responseWriter = uploadWasmModule(name, moduleBytes);
+
+            // then
+            assertThat(responseWriter.response.getStatusCode(), is(201));
+            com.fasterxml.jackson.databind.JsonNode json = ObjectMapperFactory.createObjectMapper().readTree(responseWriter.response.getBodyAsString());
+            assertThat(json.get("status").asText(), is("loaded"));
+            assertThat(json.get("moduleName").asText(), is(name));
+            assertThat(org.mockserver.wasm.WasmStore.getInstance().contains(name), is(true));
+        } finally {
+            org.mockserver.wasm.WasmStore.getInstance().reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
+    public void shouldRejectUploadOfBytesThatAreNotAWasmModule() {
+        // given
+        boolean original = configuration.wasmEnabled();
+        try {
+            configuration.wasmEnabled(true);
+
+            // when
+            FakeResponseWriter responseWriter = uploadWasmModule("garbage", "this is not webassembly".getBytes(UTF_8));
+
+            // then
+            assertThat(responseWriter.response.getStatusCode(), is(400));
+            assertThat(responseWriter.response.getBodyAsString(), containsString("not a valid WASM module"));
+            assertThat(org.mockserver.wasm.WasmStore.getInstance().contains("garbage"), is(false));
+        } finally {
+            org.mockserver.wasm.WasmStore.getInstance().reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
+    public void shouldRejectAnAmplifyingUploadAndStayHealthy() throws java.io.IOException {
+        // given
+        boolean original = configuration.wasmEnabled();
+        try {
+            configuration.wasmEnabled(true);
+            // a few kilobytes whose declarations would expand to gigabytes once parsed
+            byte[] amplifying = org.mockserver.wasm.WasmTestModules.manyLocalsModule(2_000, 50_000);
+
+            // when
+            FakeResponseWriter rejected = uploadWasmModule("amplifying", amplifying);
+
+            // then
+            assertThat(rejected.response.getStatusCode(), is(400));
+            assertThat(rejected.response.getBodyAsString(), containsString("locals"));
+            assertThat(org.mockserver.wasm.WasmStore.getInstance().contains("amplifying"), is(false));
+            FakeResponseWriter healthy = uploadWasmModule("healthy", java.util.Base64.getDecoder().decode(matchRequestModuleBase64()));
+            assertThat(healthy.response.getStatusCode(), is(201));
+        } finally {
+            org.mockserver.wasm.WasmStore.getInstance().reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
+    public void shouldRejectAnUploadThatAllocatesGcObjects() {
+        // given
+        boolean original = configuration.wasmEnabled();
+        try {
+            configuration.wasmEnabled(true);
+
+            // when
+            FakeResponseWriter responseWriter = uploadWasmModule("gc", org.mockserver.wasm.WasmTestModules.gcStructModule());
+
+            // then
+            assertThat(responseWriter.response.getStatusCode(), is(400));
+            assertThat(responseWriter.response.getBodyAsString(), is("not a valid WASM module: GC struct and array types are not supported"));
+            assertThat(org.mockserver.wasm.WasmStore.getInstance().contains("gc"), is(false));
+        } finally {
+            org.mockserver.wasm.WasmStore.getInstance().reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
+    public void shouldNotEchoUnexpectedParserDetailInTheUploadRejection() {
+        // given
+        boolean original = configuration.wasmEnabled();
+        try {
+            configuration.wasmEnabled(true);
+
+            // when
+            FakeResponseWriter responseWriter = uploadWasmModule("garbage", "this is not webassembly".getBytes(UTF_8));
+
+            // then
+            assertThat(responseWriter.response.getBodyAsString(), is("not a valid WASM module: missing the WASM magic number"));
+        } finally {
+            org.mockserver.wasm.WasmStore.getInstance().reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
+    public void shouldCheckStoreCapacityBeforeParsingAnUpload() {
+        // given
+        boolean original = configuration.wasmEnabled();
+        org.mockserver.wasm.WasmStore store = org.mockserver.wasm.WasmStore.getInstance();
+        try {
+            configuration.wasmEnabled(true);
+            byte[] filler = new byte[1];
+            for (int i = 0; i < org.mockserver.wasm.WasmStore.MAX_MODULES; i++) {
+                store.put("filler-" + i, filler);
+            }
+
+            // when: bytes that would be rejected as invalid if they were parsed
+            FakeResponseWriter responseWriter = uploadWasmModule("one-too-many", "this is not webassembly".getBytes(UTF_8));
+
+            // then: the capacity refusal comes first
+            assertThat(responseWriter.response.getStatusCode(), is(413));
+            assertThat(store.contains("one-too-many"), is(false));
+        } finally {
+            store.reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
+    public void shouldRejectUploadOfWasmModuleOverTheSizeLimit() {
+        // given
+        boolean original = configuration.wasmEnabled();
+        try {
+            configuration.wasmEnabled(true);
+
+            // when
+            FakeResponseWriter responseWriter = uploadWasmModule("huge", new byte[org.mockserver.wasm.WasmStore.MAX_MODULE_BYTES + 1]);
+
+            // then
+            assertThat(responseWriter.response.getStatusCode(), is(413));
+            assertThat(org.mockserver.wasm.WasmStore.getInstance().contains("huge"), is(false));
+        } finally {
+            org.mockserver.wasm.WasmStore.getInstance().reset();
+            configuration.wasmEnabled(original);
+        }
+    }
+
+    @Test
+    public void shouldRejectWasmTestOfInlineModuleOverTheSizeLimit() {
+        // given
+        boolean original = configuration.wasmEnabled();
+        try {
+            configuration.wasmEnabled(true);
+            String module = java.util.Base64.getEncoder().encodeToString(new byte[org.mockserver.wasm.WasmStore.MAX_MODULE_BYTES + 1]);
+            HttpRequest testRequest = request("/mockserver/wasm/test").withMethod("POST").withBody("{\"module\":\"" + module + "\"}");
+            FakeResponseWriter responseWriter = new FakeResponseWriter();
+
+            // when
+            httpState.handle(testRequest, responseWriter, false);
+
+            // then
+            assertThat(responseWriter.response.getStatusCode(), is(413));
+        } finally {
             configuration.wasmEnabled(original);
         }
     }

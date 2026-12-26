@@ -1591,7 +1591,15 @@ public class Configuration {
         return wasmMaxMemoryPages;
     }
 
+    /**
+     * Maximum WASM linear memory, in 64 KiB pages, a module instance may use.
+     *
+     * @param wasmMaxMemoryPages 1 to 65536, or null to use the property value
+     */
     public Configuration wasmMaxMemoryPages(Integer wasmMaxMemoryPages) {
+        if (wasmMaxMemoryPages != null && !ConfigurationProperties.isWasmMaxMemoryPages(wasmMaxMemoryPages)) {
+            throw new IllegalArgumentException("wasmMaxMemoryPages must be between 1 and " + ConfigurationProperties.WASM_MAX_MEMORY_PAGES_UPPER_BOUND + ", got: " + wasmMaxMemoryPages);
+        }
         this.wasmMaxMemoryPages = wasmMaxMemoryPages;
         return this;
     }

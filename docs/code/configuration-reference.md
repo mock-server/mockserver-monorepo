@@ -155,7 +155,7 @@ A runtime change reaches enforcement only because every part of a server holds t
 | Forward credentials | `forwardCredentialHeadersByHost` (startup-only and write-only; per-host headers valued from environment variables read once at startup, added only to the copy of a forwarded request that is written upstream — see [`forwardCredentialHeadersByHost`](#forwardcredentialheadersbyhost)) |
 | Protocol selection | `tlsProtocols` (default `TLSv1.2,TLSv1.3`), `tlsAllowInsecureProtocols` (default `false`; honour deprecated TLSv1/TLSv1.1), `proactivelyInitialiseTLS`, `useBouncyCastleForKeyAndCertificateGeneration`, `useSemicolonAsQueryParameterSeparator` |
 | MCP | `mcpEnabled` |
-| WASM rules | `wasmEnabled`, `wasmMaxMemoryPages` |
+| WASM rules | `wasmEnabled`, `wasmMaxMemoryPages`, `wasmExecutionTimeoutMillis` |
 | gRPC | `grpcEnabled`, `grpcDescriptorDirectory`, `grpcProtoDirectory`, `grpcProtocPath` (startup-only) |
 | DNS | `dnsEnabled`, `dnsPort` |
 | HTTP/3 (QUIC) | `http3Port`, `http3AltSvcMaxAge`, `http3AdvertiseAltSvc`, `http3ConnectUdpEnabled`, `http3MaxIdleTimeout`, `http3InitialMaxData`, `http3InitialMaxStreamDataBidirectional`, `http3InitialMaxStreamsBidirectional`, `http3QpackMaxTableCapacity` |

@@ -888,6 +888,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         if (webSocketProxyIdleTimeoutSeconds != null && (webSocketProxyIdleTimeoutSeconds < 0 || webSocketProxyIdleTimeoutSeconds > 86400)) {
             throw new IllegalArgumentException("webSocketProxyIdleTimeoutSeconds must be between 0 and 86400, got: " + webSocketProxyIdleTimeoutSeconds);
         }
+        if (wasmMaxMemoryPages != null && !ConfigurationProperties.isWasmMaxMemoryPages(wasmMaxMemoryPages)) {
+            throw new IllegalArgumentException("wasmMaxMemoryPages must be between 1 and " + ConfigurationProperties.WASM_MAX_MEMORY_PAGES_UPPER_BOUND + ", got: " + wasmMaxMemoryPages);
+        }
         if (binaryMessageFraming != null) {
             parseBinaryMessageFraming(binaryMessageFraming);
         }

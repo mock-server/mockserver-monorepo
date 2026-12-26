@@ -2,9 +2,11 @@ package org.mockserver.wasm;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.slf4j.event.Level;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -13,6 +15,11 @@ import java.io.InputStream;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
@@ -110,5 +117,30 @@ public class WasmResponseShaperTest {
             shaper.shape(response, shapeRequest(), "broken", new byte[]{0x00, 0x01});
         }
         assertThat(response.getStatusCode(), is(201));
+    }
+
+    @Test
+    public void shouldWarnAgainAfterAFailingModuleIsUploadedAgain() {
+        MockServerLogger logger = mock(MockServerLogger.class);
+        when(logger.isEnabledForInstance(Level.WARN)).thenReturn(true);
+        WasmResponseShaper warningShaper = new WasmResponseShaper(logger);
+        WasmStore store = new WasmStore();
+        String name = "reuploaded-" + java.util.UUID.randomUUID();
+        byte[] broken = new byte[]{0x00, 0x01, 0x02, 0x03};
+        HttpResponse response = response().withStatusCode(201);
+
+        store.put(name, broken);
+        warningShaper.shape(response, shapeRequest(), name, broken);
+        warningShaper.shape(response, shapeRequest(), name, broken);
+        verify(logger, times(1)).logEvent(any(LogEntry.class));
+
+        store.put(name, broken);
+        warningShaper.shape(response, shapeRequest(), name, broken);
+        verify(logger, times(2)).logEvent(any(LogEntry.class));
+
+        store.remove(name);
+        store.put(name, broken);
+        warningShaper.shape(response, shapeRequest(), name, broken);
+        verify(logger, times(3)).logEvent(any(LogEntry.class));
     }
 }

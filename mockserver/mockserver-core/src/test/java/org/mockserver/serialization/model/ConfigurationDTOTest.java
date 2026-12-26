@@ -1054,6 +1054,8 @@ public class ConfigurationDTOTest {
                 return 424244;          // validated 0..1000000
             case "webSocketProxyIdleTimeoutSeconds":
                 return 4245;            // validated 0..86400
+            case "wasmMaxMemoryPages":
+                return 4246;            // validated 1..65536
             case "driftSampleRate":
                 return 0.5d;            // valid drift sample rate in [0.0, 1.0], non-default (default 1.0)
             case "driftAlertSeverityThreshold":

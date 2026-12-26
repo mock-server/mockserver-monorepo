@@ -3,13 +3,20 @@ package org.mockserver.wasm;
 import com.dylibso.chicory.runtime.ExportFunction;
 import com.dylibso.chicory.runtime.Instance;
 import com.dylibso.chicory.runtime.Memory;
+import com.dylibso.chicory.runtime.TableInstance;
+import com.dylibso.chicory.wasm.ChicoryException;
+import com.dylibso.chicory.wasm.InvalidException;
+import com.dylibso.chicory.wasm.MalformedException;
 import com.dylibso.chicory.wasm.Parser;
 import com.dylibso.chicory.wasm.WasmModule;
 import com.dylibso.chicory.wasm.types.MemoryLimits;
+import com.dylibso.chicory.wasm.types.Table;
+import com.dylibso.chicory.wasm.types.TableLimits;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.slf4j.Logger;
@@ -23,15 +30,19 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * Thin wrapper around a compiled chicory WASM instance.
@@ -89,6 +100,8 @@ public class WasmRuntime {
     static final String MATCH_REQUEST = "match_request";
     /** Optional response-shaping export name (ABI v3). */
     static final String SHAPE_RESPONSE = "shape_response";
+    /** Operation name used in logs for {@link #validate}. */
+    static final String VALIDATE = "validate";
 
     /**
      * Version of the JSON envelope passed to {@link #SHAPE_RESPONSE} (the <strong>ABI v3</strong>
@@ -131,24 +144,41 @@ public class WasmRuntime {
     static final int MODULE_CACHE_MAX = 256;
 
     /**
-     * Cache of parsed {@link WasmModule}s keyed by a hex SHA-256 of the module bytes. The parsed
-     * module is immutable and reusable, so the same bytes are parsed/validated at most once. A
-     * content hash (rather than the user-chosen module name) is the key so that re-uploading
-     * identical bytes — or two names pointing at the same module — share a single parsed entry, and
-     * so a stale entry can never be wrong (the same hash always means the same bytes). Wrapped in a
-     * synchronized access-ordered LRU bounded at {@link #MODULE_CACHE_MAX}.
-     * <p>
-     * The cache is keyed by content, so correctness does not depend on invalidation; it is cleared
-     * via {@link #invalidate(byte[])}/{@link #invalidateAll()} from {@link WasmStore} remove/reset
-     * purely to release memory promptly when modules are unloaded.
+     * Upper bound on the estimated heap the parse cache may retain: a tenth of the maximum heap. An entry's
+     * weight is {@link #parsedWeight}, an estimate of its parsed form. A module heavier than this is refused,
+     * and {@link WasmStore} admits stored modules only while their weights fit within it, so every stored
+     * module stays cached.
      */
-    static final Map<String, WasmModule> MODULE_CACHE = Collections.synchronizedMap(
-        new LinkedHashMap<String, WasmModule>(16, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, WasmModule> eldest) {
-                return size() > MODULE_CACHE_MAX;
-            }
-        });
+    static final long MODULE_CACHE_MAX_WEIGHT = Math.max(1L, Runtime.getRuntime().maxMemory() / 10);
+
+    /**
+     * Cache of parsed {@link WasmModule}s keyed by {@link #cacheKey}: a hex SHA-256 of the module bytes
+     * plus the memory limit. The parsed module is reused across calls; everything chicory mutates while running (memory, tables, globals) is created
+     * per {@link Instance} in {@link #buildInstance}. Keyed by content, so an entry is never stale and
+     * correctness does not depend on invalidation: {@link #invalidate(byte[])}/{@link #invalidateAll()}
+     * only release memory promptly. An access-ordered LRU bounded by {@link #MODULE_CACHE_MAX} entries and
+     * {@link #MODULE_CACHE_MAX_WEIGHT}.
+     */
+    static final ModuleCache MODULE_CACHE = new ModuleCache(MODULE_CACHE_MAX, MODULE_CACHE_MAX_WEIGHT);
+
+    /**
+     * One parse at a time, process-wide. A parse needs many times the module's size in heap while it runs,
+     * so concurrent parses of large modules could exhaust the heap. Cache hits never take it. The permit is
+     * held until the parse really ends, even when the caller has timed out and moved on.
+     */
+    private static final Semaphore PARSE_PERMIT = new Semaphore(1);
+
+    /**
+     * How long a parse waits for {@link #PARSE_PERMIT} when {@code wasmExecutionTimeoutMillis} is disabled
+     * and so cannot bound the wait; an upload that waits longer gets 503.
+     */
+    static final long UNBUDGETED_PARSE_PERMIT_WAIT_MILLIS = 5_000L;
+
+    /** States of a validation's parse, so a check its caller gave up on caches nothing. */
+    private static final int PARSE_NOT_STARTED = 0;
+    private static final int PARSE_RUNNING = 1;
+    private static final int PARSE_DONE = 2;
+    private static final int PARSE_ABANDONED = 3;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WasmRuntime.class);
 
@@ -192,9 +222,29 @@ public class WasmRuntime {
         new ThreadPoolExecutor.AbortPolicy()
     );
 
+    /**
+     * Memo of {@link #contentKey} by byte-array IDENTITY (arrays use identity {@code equals}/{@code hashCode}),
+     * so the SHA-256 of a stored module is computed once rather than on every invocation. Weak keys let the
+     * one-off arrays decoded by {@code POST /wasm/test} be collected. Callers must not mutate module bytes
+     * after handing them to a runtime.
+     */
+    private static final Map<byte[], String> CONTENT_KEYS = Collections.synchronizedMap(new WeakHashMap<>());
+
     private final byte[] wasmBytes;
     private final int maxMemoryPages;
     private final long executionTimeoutMillis;
+    private final ExecutorService executor;
+    private final Function<byte[], WasmModule> parser;
+    /** whether parses are kept in, and read from, {@link #MODULE_CACHE}; see {@link #unshared} */
+    private boolean shareParsed = true;
+    /** for an {@link #unshared} runtime, the budget its parsed form's weight is reserved from */
+    private UnsharedWeight unsharedWeight;
+    /** the permits this runtime holds from {@link #unsharedWeight}; -1 once {@link #release()} has run */
+    private final AtomicInteger reservedPermits = new AtomicInteger();
+    /** the last module this runtime parsed or read from the cache */
+    private volatile ParsedModule lastParsed;
+    /** the parsed form's weight once the pre-check has passed, otherwise -1 */
+    private volatile long checkedWeight = -1;
 
     /**
      * Create a runtime with the default memory page and execution budget limits from
@@ -251,9 +301,184 @@ public class WasmRuntime {
      *                               budget and runs the invocation inline on the calling thread
      */
     public WasmRuntime(byte[] wasmBytes, int maxMemoryPages, long executionTimeoutMillis) {
+        this(wasmBytes, maxMemoryPages, executionTimeoutMillis, EXECUTOR);
+    }
+
+    @VisibleForTesting
+    WasmRuntime(byte[] wasmBytes, int maxMemoryPages, long executionTimeoutMillis, ExecutorService executor) {
+        this(wasmBytes, maxMemoryPages, executionTimeoutMillis, executor, Parser::parse);
+    }
+
+    @VisibleForTesting
+    WasmRuntime(byte[] wasmBytes, int maxMemoryPages, long executionTimeoutMillis, ExecutorService executor, Function<byte[], WasmModule> parser) {
         this.wasmBytes = wasmBytes;
         this.maxMemoryPages = maxMemoryPages;
         this.executionTimeoutMillis = executionTimeoutMillis;
+        this.executor = executor;
+        this.parser = parser;
+    }
+
+    /**
+     * A runtime for a module that is not stored, such as the inline module of {@code POST /wasm/test}: its
+     * parsed form is kept by this runtime only, so it never displaces a stored module from
+     * {@link #MODULE_CACHE}. Before parsing, it reserves the parsed form's weight from
+     * {@link #UNSHARED_WEIGHT}, waiting within the execution budget; call {@link #release()} once the runtime
+     * is no longer used.
+     */
+    public static WasmRuntime unshared(byte[] wasmBytes, org.mockserver.configuration.Configuration configuration) {
+        return new WasmRuntime(wasmBytes, configuration).markUnshared();
+    }
+
+    @VisibleForTesting
+    WasmRuntime markUnshared() {
+        return markUnshared(UNSHARED_WEIGHT);
+    }
+
+    @VisibleForTesting
+    WasmRuntime markUnshared(UnsharedWeight budget) {
+        shareParsed = false;
+        unsharedWeight = budget;
+        return this;
+    }
+
+    /**
+     * Give back the weight an {@link #unshared} runtime reserved and drop its parsed form. The runtime
+     * cannot parse again afterwards. Safe to call more than once, and a no-op for a shared runtime.
+     */
+    public void release() {
+        int permits = reservedPermits.getAndSet(-1);
+        if (permits > 0) {
+            unsharedWeight.permits.release(permits);
+        }
+        if (!shareParsed) {
+            lastParsed = null;
+        }
+    }
+
+    /**
+     * Heap held by parsed forms outside {@link #MODULE_CACHE}, in KiB permits, so concurrent inline tests and
+     * uploads cannot together hold more than their limit.
+     */
+    static final class UnsharedWeight {
+        private final Semaphore permits;
+
+        UnsharedWeight(long maxWeight) {
+            permits = new Semaphore(permitsFor(maxWeight), true);
+        }
+
+        static int permitsFor(long weight) {
+            return (int) Math.min(Integer.MAX_VALUE, (weight + 1023) >> 10);
+        }
+
+        int available() {
+            return permits.availablePermits();
+        }
+    }
+
+    /** The budget for {@link #unshared} runtimes' parsed forms: as much again as {@link #MODULE_CACHE_MAX_WEIGHT}. */
+    static final UnsharedWeight UNSHARED_WEIGHT = new UnsharedWeight(MODULE_CACHE_MAX_WEIGHT);
+
+    /**
+     * Put the module this runtime last parsed into {@link #MODULE_CACHE}. An upload validates with an
+     * {@link #unshared} runtime and calls this only once {@link WasmStore} has admitted the module, so a
+     * refused upload never displaces a stored module from the cache.
+     */
+    public void cacheParsedModule() {
+        ParsedModule parsed = lastParsed;
+        String key = cacheKey(wasmBytes, maxMemoryPages);
+        if (parsed != null && key != null) {
+            MODULE_CACHE.put(key, parsed, parsed.weight);
+        }
+    }
+
+    /**
+     * Check that {@code wasmBytes} is a module chicory can parse, under the same pre-check, limits and
+     * execution budget as an invocation, and cache the parsed form. Nothing is cached on failure. Any
+     * failure, including an {@link Error} or an expired budget, becomes a {@link WasmValidationException}.
+     * A module that parses may still fail to instantiate (for example, one that imports functions) and
+     * then fails closed when used.
+     *
+     * @param configuration the live configuration supplying the limits; {@code null} uses the static store
+     * @return the estimated weight of the parsed form, as counted against {@link #MODULE_CACHE_MAX_WEIGHT}
+     * @throws WasmValidationException describing why the module was refused
+     */
+    public static long validate(byte[] wasmBytes, org.mockserver.configuration.Configuration configuration) {
+        return new WasmRuntime(wasmBytes, configuration).validateWithinBudget();
+    }
+
+    /**
+     * {@link #validate} for this runtime's module, keeping the parsed form for this runtime's later calls.
+     *
+     * @return the estimated weight of the parsed form
+     * @throws WasmValidationException describing why the module was refused
+     */
+    public long validateWithinBudget() {
+        AtomicInteger parse = new AtomicInteger(PARSE_NOT_STARTED);
+        try {
+            return callWithinBudget(VALIDATE, () -> parseModule(parse)).weight;
+        } catch (TooHeavyException tooHeavy) {
+            throw new WasmValidationException(WasmValidationException.Reason.TOO_LARGE, tooHeavy.getMessage());
+        } catch (WasmModuleInspector.RejectedException rejected) {
+            throw new WasmValidationException(WasmValidationException.Reason.INVALID, "not a valid WASM module: " + rejected.getMessage());
+        } catch (MalformedException | InvalidException invalid) {
+            throw new WasmValidationException(WasmValidationException.Reason.INVALID, "not a valid WASM module: " + truncate(invalid.getMessage()));
+        } catch (WasmExecutionBudgetException overBudget) {
+            int state = parse.get();
+            while (state != PARSE_DONE && !parse.compareAndSet(state, PARSE_ABANDONED)) {
+                state = parse.get();
+            }
+            if (state == PARSE_DONE) {
+                // the parse finished, and was kept, just as the budget expired
+                return lastParsed.weight;
+            }
+            if (state == PARSE_RUNNING) {
+                throw new WasmValidationException(WasmValidationException.Reason.TOO_LARGE, "WASM module could not be checked within the " + executionTimeoutMillis + "ms execution budget (mockserver.wasmExecutionTimeoutMillis)");
+            }
+            throw new WasmValidationException(WasmValidationException.Reason.BUSY, "another WASM module is being checked or the WASM worker pool is busy; try again");
+        } catch (Error error) {
+            LOGGER.warn("WASM module {} could not be checked: {}", moduleIdentity(), error.getClass().getName());
+            throw new WasmValidationException(WasmValidationException.Reason.TOO_LARGE, "WASM module is too large or complex to load with this heap (it can be raised with -Xmx)");
+        } catch (Throwable other) {
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("WASM module {} failed validation", moduleIdentity(), other);
+            }
+            throw new WasmValidationException(WasmValidationException.Reason.INVALID, "not a valid WASM module");
+        }
+    }
+
+    /** The most characters of a parser message returned to a client. */
+    static final int MAX_CLIENT_MESSAGE_CHARS = 256;
+
+    static String truncate(String message) {
+        if (message == null) {
+            return "unknown error";
+        }
+        return message.length() <= MAX_CLIENT_MESSAGE_CHARS ? message : message.substring(0, MAX_CLIENT_MESSAGE_CHARS) + "...";
+    }
+
+    /**
+     * Why {@link #validate} refused a module. {@link #getMessage()} is safe to return to a client.
+     */
+    public static final class WasmValidationException extends RuntimeException {
+        public enum Reason {
+            /** the bytes are not a module chicory can parse, or a declaration is over a limit */
+            INVALID,
+            /** the module needs more heap or time to check than the limits allow */
+            TOO_LARGE,
+            /** the check could not start because another parse or the worker pool was busy */
+            BUSY
+        }
+
+        private final Reason reason;
+
+        WasmValidationException(Reason reason, String message) {
+            super(message);
+            this.reason = reason;
+        }
+
+        public Reason getReason() {
+            return reason;
+        }
     }
 
     /**
@@ -291,8 +516,8 @@ public class WasmRuntime {
     /**
      * The actual guest invocation behind {@link #callMatch(WasmRequest)}, run under the execution budget.
      */
-    private boolean doMatch(WasmRequest request) {
-        Instance instance = buildInstance(parseModule(wasmBytes));
+    private boolean doMatch(WasmRequest request) throws InterruptedException {
+        Instance instance = buildInstance(parseModule(null));
 
         byte[] input;
         ExportFunction matchFn = tryExport(instance, MATCH_REQUEST);
@@ -351,7 +576,7 @@ public class WasmRuntime {
         Instance instance;
         ExportFunction shapeFn;
         try {
-            instance = buildInstance(parseModule(wasmBytes));
+            instance = buildInstance(parseModule(null));
             shapeFn = tryExport(instance, SHAPE_RESPONSE);
         } catch (Exception e) {
             throw new WasmShapeException("failed to instantiate WASM module for response shaping", e);
@@ -410,7 +635,7 @@ public class WasmRuntime {
         };
         final Future<T> future;
         try {
-            future = EXECUTOR.submit(task);
+            future = executor.submit(task);
         } catch (RejectedExecutionException e) {
             // Saturation means EXECUTOR_MAX_POOL_SIZE modules are already in flight. Unlike regex
             // matching we do NOT fall back to running inline: an inline unbounded module pins the calling
@@ -524,7 +749,8 @@ public class WasmRuntime {
      * {@link #maxMemoryPages} while preserving the module's declared initial pages (needed for data
      * segment initialization). Shared by {@link #callMatch(WasmRequest)} and {@link #callShape}.
      */
-    private Instance buildInstance(WasmModule module) {
+    private Instance buildInstance(ParsedModule parsed) {
+        WasmModule module = parsed.module;
         Instance.Builder builder = Instance.builder(module);
         if (module.memorySection().isPresent()
             && module.memorySection().get().memoryCount() > 0) {
@@ -533,8 +759,42 @@ public class WasmRuntime {
             int effectiveInit = Math.min(declared.initialPages(), effectiveMax);
             builder.withMemoryLimits(new MemoryLimits(effectiveInit, effectiveMax));
         }
+        int tableCount = module.tableSection().tableCount();
+        long tableCap = new WasmModuleInspector.Limits(maxMemoryPages).maxTableElements / Math.max(1, tableCount);
+        // a fresh Table per instance, so a table grown in one call cannot affect the cached module
+        builder.withTableFactory((declared, initValue) -> {
+            TableLimits limits = declared.limits();
+            if (limits.min() > tableCap) {
+                throw new ChicoryException("table of " + limits.min() + " elements exceeds the " + tableCap + "-element limit");
+            }
+            Table perInstance = new Table(declared.elementType(), new TableLimits(limits.min(), Math.min(limits.max(), tableCap)), declared.initialize());
+            return new TableInstance(perInstance, initValue);
+        });
+        long maxFrameSlots = BoundedInterpreterMachine.maxFrameSlots(maxMemoryPages);
+        builder.withMachineFactory(instance -> new BoundedInterpreterMachine(instance, maxFrameSlots, parsed.frameSlots));
         return builder.build();
     }
+
+    /**
+     * Estimated heap retained by a parsed module, for {@link #MODULE_CACHE}: chicory's parsed form takes
+     * roughly 50 to 60 bytes per byte of code and declarations, a few bytes per byte of data segments and
+     * custom sections (kept as raw bytes), plus what the expanded locals (a reference each), element
+     * entries (an instruction list each) and {@code drop} and {@code select} instructions (an operand array
+     * each) hold.
+     */
+    static long parsedWeight(int moduleBytes, WasmModuleInspector.Footprint footprint) {
+        long rawBytes = Math.min(footprint.rawBytes, moduleBytes);
+        return WEIGHT_PER_BYTE * (moduleBytes - rawBytes) + WEIGHT_PER_RAW_BYTE * rawBytes
+            + 8L * footprint.totalLocals + 64L * footprint.totalElementEntries + WEIGHT_PER_DROP_OR_SELECT * footprint.dropsAndSelects;
+    }
+
+    /** The weight {@link #parsedWeight} adds for each {@code drop} or {@code select}: its one-element operand array. */
+    static final long WEIGHT_PER_DROP_OR_SELECT = 24L;
+
+    /** The weight {@link #parsedWeight} gives each module byte that is not raw data. */
+    static final long WEIGHT_PER_BYTE = 64L;
+    /** The weight {@link #parsedWeight} gives each data-segment or non-{@code name} custom-section byte. */
+    static final long WEIGHT_PER_RAW_BYTE = 4L;
 
     /**
      * Resolve an exported function by name, returning {@code null} if the module does
@@ -681,30 +941,141 @@ public class WasmRuntime {
     }
 
     /**
-     * Return the parsed {@link WasmModule} for the given bytes, parsing/validating at most once per
-     * distinct module. Parsing is pure given the bytes and is chicory's most expensive step, so the
-     * result is cached in {@link #MODULE_CACHE} keyed by a content hash. The returned module is
-     * immutable and is shared across calls/threads; each call still builds its own {@link Instance}.
+     * Return the parsed {@link WasmModule}, from {@link #MODULE_CACHE} when present. A miss runs the
+     * {@link WasmModuleInspector} pre-check, then parses under {@link #PARSE_PERMIT} and caches the result;
+     * a failed parse caches nothing. Cache hits take no lock beyond the cache's own brief one.
+     *
+     * @param parse a validation's parse state, or {@code null} for an invocation: a validation abandoned by
+     *              its caller before the parse starts skips it, and one abandoned during it caches nothing
      */
-    private static WasmModule parseModule(byte[] wasmBytes) {
-        String key = contentKey(wasmBytes);
-        if (key == null) {
-            // hashing unavailable (should not happen for SHA-256) — fall back to parsing every call
-            return Parser.parse(wasmBytes);
+    private ParsedModule parseModule(AtomicInteger parse) throws InterruptedException {
+        String key = shareParsed ? cacheKey(wasmBytes, maxMemoryPages) : null;
+        ParsedModule cached = cached(key);
+        if (cached != null) {
+            return cached;
         }
-        // computeIfAbsent on a synchronizedMap holds the map lock for the whole parse; modules are
-        // few and parsed at most once each, so the brief contention is acceptable and far cheaper
-        // than re-parsing on every request.
-        return MODULE_CACHE.computeIfAbsent(key, k -> Parser.parse(wasmBytes));
+        long weight = preCheck();
+        if (unsharedWeight != null) {
+            reserveUnsharedWeight(weight);
+        }
+        acquireParsePermit();
+        try {
+            cached = cached(key);
+            if (cached != null) {
+                return cached;
+            }
+            if (parse != null && !parse.compareAndSet(PARSE_NOT_STARTED, PARSE_RUNNING)) {
+                throw new WasmExecutionBudgetException("WASM " + VALIDATE + " abandoned before the parse started", null);
+            }
+            WasmModule module = parser.apply(wasmBytes);
+            ParsedModule parsed = new ParsedModule(module, BoundedInterpreterMachine.frameSlots(module), weight);
+            lastParsed = parsed;
+            if ((parse == null || parse.compareAndSet(PARSE_RUNNING, PARSE_DONE)) && key != null) {
+                MODULE_CACHE.put(key, parsed, weight);
+            }
+            return parsed;
+        } finally {
+            PARSE_PERMIT.release();
+        }
+    }
+
+    /** Run the pre-check once per runtime and return the parsed form's weight. */
+    private long preCheck() {
+        long weight = checkedWeight;
+        if (weight < 0) {
+            weight = parsedWeight(wasmBytes.length, WasmModuleInspector.inspect(wasmBytes, maxMemoryPages));
+            if (weight > MODULE_CACHE_MAX_WEIGHT) {
+                throw new TooHeavyException("WASM module would need about " + (weight >> 20) + " MiB of heap once loaded, over the "
+                    + (MODULE_CACHE_MAX_WEIGHT >> 20) + " MiB limit (1/10 of the maximum heap, so it can be raised with -Xmx)");
+            }
+            checkedWeight = weight;
+        }
+        return weight;
+    }
+
+    /**
+     * Run only the pre-check, without parsing, so an upload can be checked against {@link WasmStore}'s weight
+     * limit first.
+     *
+     * @return the estimated weight of the parsed form
+     * @throws WasmValidationException {@code INVALID} if the pre-check rejects the module, {@code TOO_LARGE}
+     *                                 if it would be heavier than {@link #MODULE_CACHE_MAX_WEIGHT}
+     */
+    public long checkBeforeParse() {
+        try {
+            return preCheck();
+        } catch (TooHeavyException tooHeavy) {
+            throw new WasmValidationException(WasmValidationException.Reason.TOO_LARGE, tooHeavy.getMessage());
+        } catch (WasmModuleInspector.RejectedException rejected) {
+            throw new WasmValidationException(WasmValidationException.Reason.INVALID, "not a valid WASM module: " + rejected.getMessage());
+        }
+    }
+
+    private ParsedModule cached(String key) {
+        ParsedModule cached = key == null ? lastParsed : MODULE_CACHE.get(key);
+        if (cached != null) {
+            lastParsed = cached;
+        }
+        return cached;
+    }
+
+    /** A module whose parsed form would be heavier than {@link #MODULE_CACHE_MAX_WEIGHT}. */
+    static final class TooHeavyException extends RuntimeException {
+        TooHeavyException(String message) {
+            super(message);
+        }
+    }
+
+    private void reserveUnsharedWeight(long weight) throws InterruptedException {
+        if (reservedPermits.get() > 0) {
+            return;
+        }
+        int permits = UnsharedWeight.permitsFor(weight);
+        if (reservedPermits.get() < 0) {
+            throw new WasmExecutionBudgetException("WASM runtime already released", null);
+        }
+        if (executionTimeoutMillis > 0) {
+            // the execution budget bounds this wait
+            unsharedWeight.permits.acquire(permits);
+        } else if (!unsharedWeight.permits.tryAcquire(permits, UNBUDGETED_PARSE_PERMIT_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+            throw new WasmExecutionBudgetException("not enough heap reserved for another WASM module", null);
+        }
+        if (!reservedPermits.compareAndSet(0, permits)) {
+            // released while waiting
+            unsharedWeight.permits.release(permits);
+            throw new WasmExecutionBudgetException("WASM runtime already released", null);
+        }
+    }
+
+    private void acquireParsePermit() throws InterruptedException {
+        if (executionTimeoutMillis > 0) {
+            // the execution budget bounds this wait
+            PARSE_PERMIT.acquire();
+        } else if (!PARSE_PERMIT.tryAcquire(UNBUDGETED_PARSE_PERMIT_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+            throw new WasmExecutionBudgetException("another WASM module is being parsed", null);
+        }
+    }
+
+    /**
+     * The {@link #MODULE_CACHE} key: the content hash plus the memory limit, because the pre-check that
+     * admitted the parsed form depends on that limit.
+     */
+    static String cacheKey(byte[] wasmBytes, int maxMemoryPages) {
+        String hash = contentKey(wasmBytes);
+        return hash == null ? null : hash + "/" + maxMemoryPages;
     }
 
     /**
      * Compute the cache key for a module: a lowercase hex SHA-256 of its bytes, or {@code null} if
      * SHA-256 is unavailable (in which case the caller parses without caching).
      */
-    private static String contentKey(byte[] wasmBytes) {
+    static String contentKey(byte[] wasmBytes) {
         if (wasmBytes == null) {
             return null;
+        }
+        String memoised = CONTENT_KEYS.get(wasmBytes);
+        if (memoised != null) {
+            return memoised;
         }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(wasmBytes);
@@ -713,7 +1084,9 @@ public class WasmRuntime {
                 hex.append(Character.forDigit((b >> 4) & 0xF, 16));
                 hex.append(Character.forDigit(b & 0xF, 16));
             }
-            return hex.toString();
+            String key = hex.toString();
+            CONTENT_KEYS.put(wasmBytes, key);
+            return key;
         } catch (NoSuchAlgorithmException e) {
             return null;
         }
@@ -725,9 +1098,9 @@ public class WasmRuntime {
      * never depends on this (the cache is content-keyed); it only bounds memory.
      */
     public static void invalidate(byte[] wasmBytes) {
-        String key = contentKey(wasmBytes);
-        if (key != null) {
-            MODULE_CACHE.remove(key);
+        String hash = contentKey(wasmBytes);
+        if (hash != null) {
+            MODULE_CACHE.removeContent(hash);
         }
     }
 
@@ -736,5 +1109,113 @@ public class WasmRuntime {
      */
     public static void invalidateAll() {
         MODULE_CACHE.clear();
+    }
+
+    /**
+     * A parsed module and its per-frame charge for {@link BoundedInterpreterMachine}, computed once.
+     */
+    static final class ParsedModule {
+        final WasmModule module;
+        final long frameSlots;
+        final long weight;
+
+        ParsedModule(WasmModule module, long frameSlots, long weight) {
+            this.module = module;
+            this.frameSlots = frameSlots;
+            this.weight = weight;
+        }
+    }
+
+    /**
+     * An access-ordered LRU of parsed modules bounded by entry count and total weight. All methods are
+     * synchronized; each holds the lock only for a map operation.
+     */
+    static final class ModuleCache {
+        private final int maxEntries;
+        private final long maxWeight;
+        private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<>(16, 0.75f, true);
+        private long totalWeight;
+
+        ModuleCache(int maxEntries, long maxWeight) {
+            this.maxEntries = maxEntries;
+            this.maxWeight = maxWeight;
+        }
+
+        private static final class Entry {
+            final ParsedModule module;
+            final long weight;
+
+            Entry(ParsedModule module, long weight) {
+                this.module = module;
+                this.weight = weight;
+            }
+        }
+
+        synchronized ParsedModule get(String key) {
+            Entry entry = entries.get(key);
+            return entry == null ? null : entry.module;
+        }
+
+        synchronized void put(String key, ParsedModule module, long weight) {
+            if (weight > maxWeight) {
+                return;
+            }
+            Entry previous = entries.put(key, new Entry(module, weight));
+            if (previous != null) {
+                totalWeight -= previous.weight;
+            }
+            totalWeight += weight;
+            java.util.Iterator<Entry> eldestFirst = entries.values().iterator();
+            while ((entries.size() > maxEntries || totalWeight > maxWeight) && entries.size() > 1) {
+                Entry eldest = eldestFirst.next();
+                eldestFirst.remove();
+                totalWeight -= eldest.weight;
+            }
+        }
+
+        synchronized void remove(String key) {
+            Entry removed = entries.remove(key);
+            if (removed != null) {
+                totalWeight -= removed.weight;
+            }
+        }
+
+        /** Remove the entries for {@code hash} under every memory limit. */
+        synchronized void removeContent(String hash) {
+            String prefix = hash + "/";
+            java.util.Iterator<java.util.Map.Entry<String, Entry>> iterator = entries.entrySet().iterator();
+            while (iterator.hasNext()) {
+                java.util.Map.Entry<String, Entry> entry = iterator.next();
+                if (entry.getKey().startsWith(prefix)) {
+                    totalWeight -= entry.getValue().weight;
+                    iterator.remove();
+                }
+            }
+        }
+
+        synchronized void clear() {
+            entries.clear();
+            totalWeight = 0;
+        }
+
+        synchronized int size() {
+            return entries.size();
+        }
+
+        synchronized boolean containsKey(String key) {
+            return entries.containsKey(key);
+        }
+
+        synchronized List<WasmModule> values() {
+            List<WasmModule> modules = new ArrayList<>(entries.size());
+            for (Entry entry : entries.values()) {
+                modules.add(entry.module.module);
+            }
+            return modules;
+        }
+
+        synchronized long totalWeight() {
+            return totalWeight;
+        }
     }
 }

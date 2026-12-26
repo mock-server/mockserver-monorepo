@@ -298,6 +298,7 @@ public class ConfigurationProperties {
     private static final AtomicReference<String> REPORTED_INVALID_BINARY_MESSAGE_FRAMING = new AtomicReference<>();
     private static final String MOCKSERVER_BINARY_MESSAGE_LENGTH_PREFIX_BYTES = "mockserver.binaryMessageLengthPrefixBytes";
     private static final AtomicReference<String> REPORTED_INVALID_BINARY_MESSAGE_LENGTH_PREFIX_BYTES = new AtomicReference<>();
+    private static final AtomicReference<String> REPORTED_INVALID_WASM_MAX_MEMORY_PAGES = new AtomicReference<>();
     private static final String MOCKSERVER_BINARY_MESSAGE_LENGTH_PREFIX_BYTE_ORDER = "mockserver.binaryMessageLengthPrefixByteOrder";
     private static final AtomicReference<String> REPORTED_INVALID_BINARY_MESSAGE_LENGTH_PREFIX_BYTE_ORDER = new AtomicReference<>();
     private static final String MOCKSERVER_BINARY_MESSAGE_LENGTH_PREFIX_OFFSET = "mockserver.binaryMessageLengthPrefixOffset";
@@ -1592,8 +1593,24 @@ public class ConfigurationProperties {
         setProperty(MOCKSERVER_WASM_ENABLED, "" + enable);
     }
 
+    /**
+     * The WASM 32-bit linear-memory limit: 65536 pages of 64 KiB is 4 GiB.
+     */
+    public static final int WASM_MAX_MEMORY_PAGES_UPPER_BOUND = 65536;
+
     public static int wasmMaxMemoryPages() {
-        return readIntegerProperty(MOCKSERVER_WASM_MAX_MEMORY_PAGES, "MOCKSERVER_WASM_MAX_MEMORY_PAGES", 256);
+        String value = readPropertyHierarchically(PROPERTIES, MOCKSERVER_WASM_MAX_MEMORY_PAGES, "MOCKSERVER_WASM_MAX_MEMORY_PAGES", "256");
+        return readOnceReported(value, pages -> {
+            int parsed = Integer.parseInt(pages.trim());
+            if (!isWasmMaxMemoryPages(parsed)) {
+                throw new IllegalArgumentException("not between 1 and " + WASM_MAX_MEMORY_PAGES_UPPER_BOUND);
+            }
+            return parsed;
+        }, 256, REPORTED_INVALID_WASM_MAX_MEMORY_PAGES, invalid -> reportInvalidValue(MOCKSERVER_WASM_MAX_MEMORY_PAGES, invalid, "1 to " + WASM_MAX_MEMORY_PAGES_UPPER_BOUND, 256));
+    }
+
+    public static boolean isWasmMaxMemoryPages(int pages) {
+        return pages >= 1 && pages <= WASM_MAX_MEMORY_PAGES_UPPER_BOUND;
     }
 
     public static void wasmMaxMemoryPages(int pages) {

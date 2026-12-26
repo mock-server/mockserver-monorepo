@@ -8,8 +8,10 @@ import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.serialization.model.ConfigurationDTO;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Asserts the WASM limits reach the enforcement point through EVERY configuration route.
@@ -97,6 +99,43 @@ public class WasmRuntimeConfigurationRouteTest {
 
         assertThat(longField(new WasmRuntime(INFINITE_LOOP_MODULE, (Configuration) null), "executionTimeoutMillis"),
             is(1234L));
+    }
+
+    @Test
+    public void memoryPageLimitOutsideTheWasmRangeMustBeRejectedOnAConfigurationInstance() {
+        assertThrows(IllegalArgumentException.class, () -> Configuration.configuration().wasmMaxMemoryPages(0));
+        assertThrows(IllegalArgumentException.class, () -> Configuration.configuration().wasmMaxMemoryPages(65537));
+
+        assertThat(Configuration.configuration().wasmMaxMemoryPages(1).wasmMaxMemoryPages(), is(1));
+        assertThat(Configuration.configuration().wasmMaxMemoryPages(65536).wasmMaxMemoryPages(), is(65536));
+    }
+
+    @Test
+    public void memoryPageLimitOutsideTheWasmRangeMustBeRejectedByTheConfigurationEndpoint() {
+        Configuration configuration = Configuration.configuration().wasmMaxMemoryPages(64);
+
+        IllegalArgumentException rejected = assertThrows(IllegalArgumentException.class,
+            () -> new ConfigurationDTO().setWasmMaxMemoryPages(-1).applyTo(configuration));
+
+        assertThat(rejected.getMessage(), containsString("wasmMaxMemoryPages must be between 1 and 65536"));
+        assertThat(configuration.wasmMaxMemoryPages(), is(64));
+    }
+
+    @Test
+    public void memoryPageLimitOutsideTheWasmRangeInTheStaticStoreMustFallBackToTheDefault() {
+        int original = ConfigurationProperties.wasmMaxMemoryPages();
+        try {
+            ConfigurationProperties.wasmMaxMemoryPages(0);
+            assertThat(ConfigurationProperties.wasmMaxMemoryPages(), is(256));
+
+            ConfigurationProperties.wasmMaxMemoryPages(70000);
+            assertThat(ConfigurationProperties.wasmMaxMemoryPages(), is(256));
+
+            ConfigurationProperties.wasmMaxMemoryPages(65536);
+            assertThat(ConfigurationProperties.wasmMaxMemoryPages(), is(65536));
+        } finally {
+            ConfigurationProperties.wasmMaxMemoryPages(original);
+        }
     }
 
     private static int intField(WasmRuntime runtime, String name) throws Exception {

@@ -8,6 +8,9 @@ import org.mockserver.configuration.ConfigurationProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -47,7 +50,7 @@ public class WasmRuntimeExecutionBudgetTest {
      * {@code wat2wasm} available), and because a hostile "never returns" module is not something we
      * want to ship as an example. At 59 bytes the binary is small enough to stay readable inline.
      */
-    static byte[] infiniteLoopMatchModule() {
+    public static byte[] infiniteLoopMatchModule() {
         return new byte[]{
             // magic "\0asm", version 1
             0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
@@ -82,6 +85,32 @@ public class WasmRuntimeExecutionBudgetTest {
                 out.write(buffer, 0, read);
             }
             return out.toByteArray();
+        }
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldFailClosedAtOnceWhenNoWorkerIsFree() throws Exception {
+        // a one-worker pool stands in for the shared pool, so saturating it disturbs no other test
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(0, 1, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(), new ThreadPoolExecutor.AbortPolicy());
+        Thread busy = new Thread(() -> new WasmRuntime(infiniteLoopMatchModule(), 256, 20_000L, pool).callMatch("anything"));
+        try {
+            busy.start();
+            long deadline = System.currentTimeMillis() + 10_000L;
+            while (pool.getActiveCount() < 1 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10);
+            }
+            assertThat(pool.getActiveCount(), is(1));
+
+            long start = System.currentTimeMillis();
+            boolean matched = new WasmRuntime(amountOver1000Module(), 256, 20_000L, pool).callMatch("{\"amount\": 5000}");
+            long elapsed = System.currentTimeMillis() - start;
+
+            assertThat("with no free worker even a matching module must fail closed", matched, is(false));
+            assertThat("a saturated pool must reject at once, not wait for the budget", elapsed, lessThan(5_000L));
+        } finally {
+            busy.interrupt();
+            busy.join(10_000L);
+            pool.shutdownNow();
         }
     }
 

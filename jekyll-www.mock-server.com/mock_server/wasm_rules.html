@@ -151,7 +151,7 @@ export_match_and_shape_response!(matches, shape);
 
 <p>Response shaping is <strong>fail-safe</strong>: if a module traps, returns invalid JSON, or returns more than 1&nbsp;MiB, MockServer keeps the original (unshaped) response and logs a warning once per module &mdash; a broken module never breaks the request. See the <a target="_blank" href="https://github.com/mock-server/mockserver-monorepo/tree/master/examples/wasm/rust-shape-response" rel="noopener noreferrer">response-shaping sample module</a>.</p>
 
-<h3>Uploading a WASM module</h3>
+<h3 id="uploading">Uploading a WASM module</h3>
 
 <p>Upload a compiled WASM module using the REST API:</p>
 
@@ -160,6 +160,24 @@ export_match_and_shape_response!(matches, shape);
 curl -X PUT "http://localhost:1080/mockserver/wasm/modules?name=myMatcher" \
   --data-binary @my_matcher.wasm
 </pre>
+
+<p>MockServer checks the module when you upload it. If the bytes are not a valid WebAssembly module, or the module declares more than MockServer allows (see below), the upload is refused with <strong>400 Bad Request</strong>, so you find out straight away rather than when every match quietly fails. Modules that use WebAssembly GC <span class="inline_code">struct</span> or <span class="inline_code">array</span> types are refused, because MockServer cannot limit the memory they allocate. Modules whose types declare supertypes, group more than one type in a recursive group, or refer to a declared type (<span class="inline_code">(ref $t)</span>) are refused too, because checking them can take far longer than their size suggests. Rust, TinyGo, AssemblyScript and emscripten do not produce these by default; plain <span class="inline_code">funcref</span> and <span class="inline_code">externref</span> are accepted. The check does not catch everything that stops a module running: a module that imports functions is accepted, but MockServer provides no imports, so it never matches. Uploading a module under a name that is already loaded replaces it.</p>
+
+<p>The modules you can load are limited:</p>
+
+<ul>
+  <li>at most <strong>256</strong> modules loaded at once;</li>
+  <li>for one module, 1/1024 of the server's maximum heap, between <strong>256 KiB</strong> and <strong>4 MiB</strong> (1 MiB with a 1 GiB heap);</li>
+  <li>for one function in a module, 1/32768 of the maximum heap, between <strong>8 KiB</strong> and <strong>64 KiB</strong> (32 KiB with a 1 GiB heap), and at most <strong>32</strong> parameters and 32 results per function type. The per-function limit follows the heap, so a module with a larger function can be loaded by raising <span class="inline_code">-Xmx</span>;</li>
+  <li>for all loaded modules together, the memory they need once loaded: MockServer estimates this as about 64 times the size of a module's code, plus about 4 times the size of its data and custom sections (more for modules with many locals or table entries), and the total may be at most 1/10 of the maximum heap. With a 1 GiB heap that is about 1.6 MiB of compiled code in all; their bytes may also total at most 1/16 of the heap;</li>
+  <li>at most <strong>64</strong> custom sections in one module (compilers emit a dozen or fewer).</li>
+</ul>
+
+<p>In the MockServer Docker image the heap is 45% of the container's memory limit, so the limits are smaller than the container size suggests. With a 1 GiB container, one module may be about 460 KiB and all modules together about 740 KiB of compiled code; with a 512 MiB container, about 256 KiB and 370 KiB. To raise them, give the container more memory or set an explicit heap, for example <span class="inline_code">JAVA_TOOL_OPTIONS=-Xmx768m</span> (an explicit <span class="inline_code">-Xmx</span> takes precedence over the 45% cap).</p>
+
+<p>Debug builds, and C or C++ builds with very large functions, can be refused whatever the heap, because a single function can be over the 64 KiB per-function ceiling. Build a release (optimised) module, for example with <span class="inline_code">cargo build --release</span>, and strip debug information.</p>
+
+<p>The limits follow the heap because a loaded module needs much more memory than its own size, and MockServer keeps every loaded module ready to run, so it is never re-read on each request. Raise the heap (<span class="inline_code">-Xmx</span>) to load larger or more modules. An upload that would go over a limit, or a module too large or complex to check, is refused with <strong>413 Payload Too Large</strong> and nothing changes. Modules are checked one at a time; an upload that cannot start its check within <span class="inline_code">wasmExecutionTimeoutMillis</span> (5 seconds if that is disabled), because another module is being checked, every WASM worker is busy, or other uploads and tests are using the memory set aside for checking modules, is refused with <strong>503 Service Unavailable</strong> and can be retried. Remove modules you no longer need and try again.</p>
 
 <h3>Using a WASM body matcher in an expectation</h3>
 
@@ -218,7 +236,7 @@ curl -X POST "http://localhost:1080/mockserver/wasm/test" \
 # Returns: {"matched":true}
 </pre>
 
-<p>Supply either <span class="inline_code">module</span> (base64-encoded WASM bytes) or <span class="inline_code">moduleName</span> (a module already uploaded). The <span class="inline_code">request</span> object is optional and defaults to an empty body-only request; within it, <span class="inline_code">queryStringParameters</span> and <span class="inline_code">headers</span> take an array of values (or a single value) per name and <span class="inline_code">cookies</span> takes a single value per name. Like live matching, this is fail-closed: an invalid module returns <span class="inline_code">{"matched":false}</span> rather than an error.</p>
+<p>Supply either <span class="inline_code">module</span> (base64-encoded WASM bytes) or <span class="inline_code">moduleName</span> (a module already uploaded). The <span class="inline_code">request</span> object is optional and defaults to an empty body-only request; within it, <span class="inline_code">queryStringParameters</span> and <span class="inline_code">headers</span> take an array of values (or a single value) per name and <span class="inline_code">cookies</span> takes a single value per name. Like live matching, this is fail-closed: an invalid module returns <span class="inline_code">{"matched":false}</span> rather than an error. An inline <span class="inline_code">module</span> over the per-module size limit, or too large or complex to check, is refused with <strong>413</strong>, and with <strong>503</strong> if its check could not start in time, for example while other large modules are being tested at the same time. The test uses the same memory and time limits as live matching, including any you changed with <span class="inline_code">PUT /mockserver/configuration</span>.</p>
 
 <p>To also preview <strong>response shaping</strong>, include a candidate <span class="inline_code">response</span> (<span class="inline_code">{ "statusCode", "headers", "body" }</span>). The result then carries a <span class="inline_code">shaped</span> field with the response the module would produce, or <span class="inline_code">null</span> when the module does not shape:</p>
 
@@ -255,7 +273,13 @@ curl -X POST "http://localhost:1080/mockserver/wasm/test" \
       <td><span class="inline_code">mockserver.wasmMaxMemoryPages</span></td>
       <td><span class="inline_code">MOCKSERVER_WASM_MAX_MEMORY_PAGES</span></td>
       <td><span class="inline_code">256</span></td>
-      <td>Maximum number of WASM linear memory pages (each page is 64 KiB). Default 256 = 16 MiB. Enforced at WASM instance creation via chicory's memory limits.</td>
+      <td>Maximum number of WASM linear memory pages (each page is 64 KiB). Default 256 = 16 MiB. Must be between 1 and 65536 (4 GiB). Raise it if a module needs more memory, for example to read large request bodies. The limits on what a module may declare (locals, tables, globals) and on how deeply its functions may call each other grow with it.</td>
+    </tr>
+    <tr>
+      <td><span class="inline_code">mockserver.wasmExecutionTimeoutMillis</span></td>
+      <td><span class="inline_code">MOCKSERVER_WASM_EXECUTION_TIMEOUT_MILLIS</span></td>
+      <td><span class="inline_code">5000</span></td>
+      <td>Longest time, in milliseconds, one module call may run. A module that runs longer is stopped and treated as not matching, so a module stuck in a loop cannot hold up MockServer. Set <span class="inline_code">0</span> to remove the limit.</td>
     </tr>
   </tbody>
 </table>
@@ -268,7 +292,9 @@ curl -X POST "http://localhost:1080/mockserver/wasm/test" \
 
 <ul>
   <li>WASM modules run inside the chicory interpreter sandbox -- they cannot access the host filesystem, network, or JVM internals</li>
-  <li>Linear memory is capped at <span class="inline_code">wasmMaxMemoryPages</span> pages (default 256 = 16 MiB) to prevent resource exhaustion. The limit is enforced at instance creation via chicory's <span class="inline_code">MemoryLimits</span>.</li>
+  <li>Linear memory is capped at <span class="inline_code">wasmMaxMemoryPages</span> pages (default 256 = 16 MiB), enforced at instance creation via chicory's <span class="inline_code">MemoryLimits</span>. Tables, the number of locals, globals and table entries a module declares, and how deeply its functions can call each other are limited in proportion to it. The call-depth limit also depends on the module's largest function: the more locals or nested blocks any one function has, the fewer nested calls are allowed. A call that goes over a limit is treated as not matching.</li>
+  <li>Each module call is limited to <span class="inline_code">wasmExecutionTimeoutMillis</span> (default 5 seconds); a call that runs longer is stopped and treated as not matching.</li>
+  <li>Uploaded modules are checked when they are uploaded, and the number and size of loaded modules is limited (see <a href="#uploading">Uploading a WASM module</a>).</li>
   <li>The feature is opt-in (disabled by default). When <span class="inline_code">wasmEnabled</span> is <span class="inline_code">false</span>, all WASM control-plane endpoints (upload, list, delete) return <strong>403 Forbidden</strong>, and WASM body matchers always return <strong>no match</strong>.</li>
   <li>All WASM control-plane endpoints respect MockServer's authentication settings (mTLS/JWT)</li>
 </ul>
