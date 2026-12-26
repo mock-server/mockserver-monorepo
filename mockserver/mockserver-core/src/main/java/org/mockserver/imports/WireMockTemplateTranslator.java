@@ -1,7 +1,9 @@
 package org.mockserver.imports;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,8 +22,12 @@ final class WireMockTemplateTranslator {
     private static final Pattern REQUEST_VALUE = Pattern.compile("\\{\\{\\{?\\s*request\\.(?!method\\s*}})");
     private static final Pattern BRACKETED_SEGMENT = Pattern.compile("\\.?\\[([^\\]]*)]");
     private static final Pattern NUMBER = Pattern.compile("\\d{1,4}");
+    private static final Pattern PATH_INDEX = Pattern.compile("request\\.path\\.\\d+");
     private static final Pattern JSON_PATH_HELPER = Pattern.compile("jsonPath\\s+originalRequest\\.body\\s+'([^']*)'");
     private static final Pattern SIMPLE_JSON_PATH = Pattern.compile("\\$((?:\\.[A-Za-z_][A-Za-z0-9_-]*|\\[\\d+])+)");
+
+    private static final PathContext NO_PATH = new PathContext(null, false);
+    private static final PathContext PATH_TEMPLATE_ONLY = new PathContext(null, true);
 
     private WireMockTemplateTranslator() {
     }
@@ -57,10 +63,31 @@ final class WireMockTemplateTranslator {
     static final class PathContext {
         final String exactPath;
         final boolean pathTemplate;
+        private String[] segments;
+        private long[] segmentJsonLengths;
 
         PathContext(String exactPath, boolean pathTemplate) {
             this.exactPath = exactPath;
             this.pathTemplate = pathTemplate;
+        }
+
+        // split once, as a template may reference the segments many times
+        private String[] segments() {
+            if (segments == null) {
+                segments = exactPath.replaceFirst("^/", "").split("/");
+            }
+            return segments;
+        }
+
+        private long segmentJsonLength(int index) {
+            if (segmentJsonLengths == null) {
+                String[] all = segments();
+                segmentJsonLengths = new long[all.length];
+                for (int i = 0; i < all.length; i++) {
+                    segmentJsonLengths[i] = jsonStringLength(all[i], 0, all[i].length());
+                }
+            }
+            return segmentJsonLengths[index];
         }
     }
 
@@ -86,6 +113,112 @@ final class WireMockTemplateTranslator {
             }
             return mustacheReplacement(normalise(expression), pathContext);
         });
+    }
+
+    /**
+     * The length of the JSON string that {@link #toMustache(String, PathContext)} of the text is written as, worked
+     * out without building the translation, since a reference can translate to text much longer than itself. Stops
+     * counting once the length passes {@code limit}, so the result is then only known to be larger than it.
+     */
+    static long mustacheJsonLength(String text, PathContext pathContext, long limit) {
+        return LengthProfile.scan(text, pathContext, limit).length;
+    }
+
+    /**
+     * What {@link #mustacheJsonLength} needs of a text for any stub, so one reading of a text can be measured for
+     * many stubs: only path-segment references depend on the stub's exact path, and the rest only on whether it
+     * has a path template.
+     */
+    static LengthProfile lengthProfile(String text) {
+        return LengthProfile.scan(text, null, Long.MAX_VALUE);
+    }
+
+    static final class LengthProfile {
+        private long withPathTemplate;
+        private long withoutPathTemplate;
+        // segment number -> {references to it, their JSON length as written}
+        private final Map<Integer, long[]> segmentReferences = new HashMap<>();
+        // the length for the stub being measured, when there is one
+        private long length;
+
+        long jsonLength(PathContext pathContext) {
+            long total = pathContext.pathTemplate ? withPathTemplate : withoutPathTemplate;
+            for (Map.Entry<Integer, long[]> references : segmentReferences.entrySet()) {
+                total += segmentReferencesLength(references.getKey(), references.getValue(), pathContext);
+            }
+            return total;
+        }
+
+        int segmentNumbers() {
+            return segmentReferences.size();
+        }
+
+        private static long segmentReferencesLength(int number, long[] references, PathContext pathContext) {
+            int index = literalSegment(number, pathContext);
+            return index < 0 ? references[1] : references[0] * pathContext.segmentJsonLength(index);
+        }
+
+        private static LengthProfile scan(String text, PathContext pathContext, long limit) {
+            LengthProfile profile = new LengthProfile();
+            Matcher matcher = TAG.matcher(text);
+            int end = 0;
+            while (profile.length <= limit && matcher.find()) {
+                profile.add(jsonStringLength(text, end, matcher.start()), pathContext);
+                long asWritten = jsonStringLength(text, matcher.start(), matcher.end());
+                boolean tripleStash = matcher.start(1) != matcher.end(1) && matcher.start(3) != matcher.end(3);
+                String expression = tripleStash ? null : normalise(matcher.group(2).trim());
+                if (expression == null) {
+                    profile.add(asWritten, pathContext);
+                } else if (isPathSegmentReference(expression)) {
+                    int number = segmentNumber(expression);
+                    if (number < 0) {
+                        profile.add(asWritten, pathContext);
+                    } else {
+                        long[] references = profile.segmentReferences.computeIfAbsent(number, n -> new long[2]);
+                        references[0]++;
+                        references[1] += asWritten;
+                        if (pathContext != null) {
+                            int index = literalSegment(number, pathContext);
+                            profile.length += index < 0 ? asWritten : pathContext.segmentJsonLength(index);
+                        }
+                    }
+                } else {
+                    String withTemplate = mustacheReplacement(expression, PATH_TEMPLATE_ONLY);
+                    String withoutTemplate = mustacheReplacement(expression, NO_PATH);
+                    profile.withPathTemplate += withTemplate == null ? asWritten : jsonStringLength(withTemplate, 0, withTemplate.length());
+                    profile.withoutPathTemplate += withoutTemplate == null ? asWritten : jsonStringLength(withoutTemplate, 0, withoutTemplate.length());
+                    if (pathContext != null) {
+                        String replacement = pathContext.pathTemplate ? withTemplate : withoutTemplate;
+                        profile.length += replacement == null ? asWritten : jsonStringLength(replacement, 0, replacement.length());
+                    }
+                }
+                end = matcher.end();
+            }
+            if (profile.length <= limit) {
+                profile.add(jsonStringLength(text, end, text.length()), pathContext);
+            }
+            return profile;
+        }
+
+        private void add(long literalLength, PathContext pathContext) {
+            withPathTemplate += literalLength;
+            withoutPathTemplate += literalLength;
+            if (pathContext != null) {
+                length += literalLength;
+            }
+        }
+    }
+
+    /**
+     * The most characters a JSON writer uses for {@code text[from, to)}.
+     */
+    static long jsonStringLength(String text, int from, int to) {
+        long length = 0;
+        for (int i = from; i < to; i++) {
+            char c = text.charAt(i);
+            length += c == '"' || c == '\\' ? 2 : c < 0x20 ? 6 : 1;
+        }
+        return length;
     }
 
     /**
@@ -149,9 +282,9 @@ final class WireMockTemplateTranslator {
      * null when there is no equivalent. A reference with whitespace is a helper call, which is not mapped.
      */
     private static String mustacheReplacement(String expression, PathContext pathContext) {
-        if (expression.startsWith("request.pathSegments.") || expression.matches("request\\.path\\.\\d+")) {
-            String index = expression.substring(expression.lastIndexOf('.') + 1);
-            return NUMBER.matcher(index).matches() ? literalPathSegment(index, pathContext) : null;
+        if (isPathSegmentReference(expression)) {
+            int index = pathSegmentIndex(expression, pathContext);
+            return index < 0 ? null : pathContext.segments()[index];
         }
         String mustacheExpression = mustacheExpression(expression, pathContext);
         return mustacheExpression == null ? null : "{{" + mustacheExpression + "}}";
@@ -195,20 +328,34 @@ final class WireMockTemplateTranslator {
         return null;
     }
 
+    private static boolean isPathSegmentReference(String expression) {
+        return expression.startsWith("request.pathSegments.") || PATH_INDEX.matcher(expression).matches();
+    }
+
     /**
      * A path segment of an exact-path stub is fixed by the matcher, so it renders as a literal. Any other
-     * path matcher lets the segment vary, which MockServer's template model cannot index.
+     * path matcher lets the segment vary, which MockServer's template model cannot index. Returns the index of the
+     * segment, or -1 when the reference has no literal.
      */
-    private static String literalPathSegment(String index, PathContext pathContext) {
+    private static int pathSegmentIndex(String expression, PathContext pathContext) {
+        int number = segmentNumber(expression);
+        return number < 0 ? -1 : literalSegment(number, pathContext);
+    }
+
+    private static int segmentNumber(String expression) {
+        String index = expression.substring(expression.lastIndexOf('.') + 1);
+        return NUMBER.matcher(index).matches() ? Integer.parseInt(index) : -1;
+    }
+
+    private static int literalSegment(int number, PathContext pathContext) {
         if (pathContext.exactPath == null) {
-            return null;
+            return -1;
         }
-        String[] segments = pathContext.exactPath.replaceFirst("^/", "").split("/");
-        int i = Integer.parseInt(index);
-        if (i >= segments.length || segments[i].contains("{") || segments[i].contains("}")) {
-            return null;
+        String[] segments = pathContext.segments();
+        if (number >= segments.length || segments[number].contains("{") || segments[number].contains("}")) {
+            return -1;
         }
-        return segments[i];
+        return number;
     }
 
     /**

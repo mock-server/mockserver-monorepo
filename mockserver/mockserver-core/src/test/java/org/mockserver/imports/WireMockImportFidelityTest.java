@@ -14,14 +14,17 @@ import org.mockserver.model.HttpResponse;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.Base64;
+import java.util.stream.Collectors;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 
@@ -81,15 +84,36 @@ public class WireMockImportFidelityTest {
     public void aTemplatedBodyFileUpToTheLimitIsInlinedAsATemplate() throws Exception {
         File files = temporaryFolder.newFolder("__files");
         String template = "hello {{request.query.name}}";
+        // the limit covers the response template made from the file, which is longer than the file
+        String translated = "hello {{request.queryStringParameters.name.0}}";
         Files.writeString(new File(files, "greeting.txt").toPath(), template);
 
-        ImportResult result = new WireMockImporter(template.length()).importExpectations(templatedFileStub("greeting.txt"),
+        ImportResult result = new WireMockImporter(WireMockTemplateTranslator.mustacheJsonLength(template, new WireMockTemplateTranslator.PathContext("/greet", false), Long.MAX_VALUE)).importExpectations(templatedFileStub("greeting.txt"),
             ImportRedaction.Options.enabled(), files.getAbsolutePath());
 
         Expectation expectation = result.getExpectations().get(0);
         assertThat(expectation.getHttpResponseTemplate(), notNullValue());
-        assertThat(expectation.getHttpResponseTemplate().getTemplate(), containsString("hello {{"));
+        assertThat(expectation.getHttpResponseTemplate().getTemplate(), containsString(translated));
         assertThat(expectation.getHttpResponse(), nullValue());
+        assertThat(result.getWarnings().stream().map(ImportWarning::getConstruct).collect(Collectors.toList()), not(hasItem("response.bodyFileName")));
+    }
+
+    @Test
+    public void aTemplatedBodyFileWhoseTemplateIsOverTheLimitIsServedFromDiskWithAWarning() throws Exception {
+        File files = temporaryFolder.newFolder("__files");
+        String template = "hello {{request.query.name}}";
+        File file = new File(files, "greeting.txt");
+        Files.writeString(file.toPath(), template);
+
+        ImportResult result = new WireMockImporter(WireMockTemplateTranslator.mustacheJsonLength(template, new WireMockTemplateTranslator.PathContext("/greet", false), Long.MAX_VALUE) - 1).importExpectations(templatedFileStub("greeting.txt"),
+            ImportRedaction.Options.enabled(), files.getAbsolutePath());
+
+        Expectation expectation = result.getExpectations().get(0);
+        assertThat(expectation.getHttpResponseTemplate(), nullValue());
+        assertThat(((FileBody) expectation.getHttpResponse().getBody()).getFilePath(), is(file.toPath().toRealPath().toString()));
+        assertThat(result.getWarnings(), hasSize(1));
+        assertThat(result.getWarnings().get(0).getConstruct(), is("response.bodyFileName"));
+        assertThat(result.getWarnings().get(0).getDetail(), containsString("raise maxRequestBodySize"));
     }
 
     @Test

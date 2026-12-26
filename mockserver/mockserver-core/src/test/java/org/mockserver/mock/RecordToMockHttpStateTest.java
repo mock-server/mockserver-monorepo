@@ -66,7 +66,10 @@ public class RecordToMockHttpStateTest {
     }
 
     private HttpState newHttpState() {
-        Configuration configuration = configuration();
+        return newHttpState(configuration());
+    }
+
+    private HttpState newHttpState(Configuration configuration) {
         Scheduler scheduler = mock(Scheduler.class);
         HttpState httpState = new HttpState(configuration, new MockServerLogger(configuration, MockServerLogger.class), scheduler);
         httpStates.add(httpState);
@@ -297,6 +300,32 @@ public class RecordToMockHttpStateTest {
                 is(files.resolve("thing.json").toRealPath().toString()));
         } finally {
             java.nio.file.Files.deleteIfExists(files.resolve("thing.json"));
+            java.nio.file.Files.deleteIfExists(files);
+        }
+    }
+
+    @Test
+    public void shouldLimitTheTemplatedWireMockBodyFilesOneImportInlinesByTheInstanceMaxRequestBodySize() throws Exception {
+        java.nio.file.Path files = java.nio.file.Files.createTempDirectory("wiremock-files");
+        try {
+            java.nio.file.Files.writeString(files.resolve("page.txt"), "x".repeat(44) + "{{request.path}}");
+            HttpState httpState = newHttpState(configuration().maxRequestBodySize(100));
+            String wiremock = "{\"mappings\":["
+                + "{\"request\":{\"urlPath\":\"/a\"},\"response\":{\"status\":200,\"bodyFileName\":\"page.txt\",\"transformers\":[\"response-template\"]}},"
+                + "{\"request\":{\"urlPath\":\"/b\"},\"response\":{\"status\":200,\"bodyFileName\":\"page.txt\",\"transformers\":[\"response-template\"]}}]}";
+
+            FakeResponseWriter responseWriter = new FakeResponseWriter();
+            httpState.handle(request("/mockserver/import").withMethod("PUT")
+                .withQueryStringParameter("format", "wiremock")
+                .withQueryStringParameter("filesDirectory", files.toString())
+                .withBody(wiremock), responseWriter, false);
+
+            assertThat(responseWriter.response.getStatusCode(), is(201));
+            assertThat(responseWriter.response.getBodyAsString(), containsString("would take this import past"));
+            assertThat(httpState.firstMatchingExpectation(request("/a")).getHttpResponseTemplate() != null, is(true));
+            assertThat(httpState.firstMatchingExpectation(request("/b")).getHttpResponse().getBody() instanceof org.mockserver.model.FileBody, is(true));
+        } finally {
+            java.nio.file.Files.deleteIfExists(files.resolve("page.txt"));
             java.nio.file.Files.deleteIfExists(files);
         }
     }

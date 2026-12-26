@@ -3791,8 +3791,11 @@ public class ConfigurationProperties {
      * It is also the largest WebSocket message a client may send to a mocked WebSocket, and the largest frame it
      * may send through a proxied one; a larger one closes the WebSocket with 1009.
      * <p>
-     * It is also the largest templated WireMock body file a {@code PUT /mockserver/import} inlines as a response
-     * template; a larger one is served from disk without rendering its template references.
+     * A WireMock import also inlines a templated body file only when it is at most this many bytes, and only while
+     * the response templates made from the files one import inlines total at most this many characters; any other
+     * templated file is served from disk unrendered, with an import warning. The text that translating the import's
+     * templates adds, for inline bodies and headers too, is limited to the same total; a stub past it is served as
+     * written, with a warning.
      *
      * @param size maximum inbound request body size in bytes
      */
