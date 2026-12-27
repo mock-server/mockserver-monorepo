@@ -5,7 +5,20 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.logging.MockServerLogger;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
@@ -30,13 +43,20 @@ import static org.mockserver.validator.jsonschema.JsonSchemaValidator.JSON_SCHEM
 public class JsonSchemaValidatorRemoteRefTest {
 
     // RFC 5737 TEST-NET-1 — guaranteed non-routable; never actually contacted because the ref is blocked.
-    private static final String REMOTE_REF_SCHEMA = "{" + NEW_LINE +
-        "    \"type\": \"object\"," + NEW_LINE +
-        "    \"properties\": {" + NEW_LINE +
-        "        \"value\": { \"$ref\": \"http://192.0.2.1/external-schema.json\" }" + NEW_LINE +
-        "    }," + NEW_LINE +
-        "    \"required\": [ \"value\" ]" + NEW_LINE +
-        "}";
+    private static final String REMOTE_REF_SCHEMA = remoteRefSchema("http://192.0.2.1/external-schema.json");
+
+    // a fetch of TEST-NET-1 blocks for the OS connect timeout, longer than this; validating takes far less
+    private static final long NO_HANG_BOUND_SECONDS = 60;
+
+    private static String remoteRefSchema(String remoteRef) {
+        return "{" + NEW_LINE +
+            "    \"type\": \"object\"," + NEW_LINE +
+            "    \"properties\": {" + NEW_LINE +
+            "        \"value\": { \"$ref\": \"" + remoteRef + "\" }" + NEW_LINE +
+            "    }," + NEW_LINE +
+            "    \"required\": [ \"value\" ]" + NEW_LINE +
+            "}";
+    }
 
     // internal/inline-only refs — the common case — must be unaffected by the control.
     private static final String INTERNAL_REF_SCHEMA = "{" + NEW_LINE +
@@ -87,23 +107,70 @@ public class JsonSchemaValidatorRemoteRefTest {
         assertThat(result, containsString("count"));
     }
 
+    private String validateWithinNoHangBound(String schema, String body) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            return executor.submit(() -> new JsonSchemaValidator(mockServerLogger, schema).isValid(body))
+                .get(NO_HANG_BOUND_SECONDS, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     @Test
-    public void shouldBlockRemoteRefByDefaultWithoutNetworkFetch() {
+    public void shouldBlockRemoteRefByDefaultWithoutNetworkFetch() throws Exception {
         // given a schema with a remote http $ref and the secure default (no opt-in)
         System.clearProperty(JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY);
 
-        // when validating a body against it
-        long start = System.currentTimeMillis();
-        String result = new JsonSchemaValidator(mockServerLogger, REMOTE_REF_SCHEMA).isValid("{ \"value\": 123 }");
-        long elapsed = System.currentTimeMillis() - start;
+        // when validating a body against it, which times out if it hangs on a network fetch
+        String result = validateWithinNoHangBound(REMOTE_REF_SCHEMA, "{ \"value\": 123 }");
 
         // then the remote $ref is not fetched: it is handled safely (blocked / unresolved),
-        // returns promptly rather than hanging on a network timeout, and never raises a
-        // connection failure that would prove an outbound attempt was made
-        assertThat("remote $ref must not trigger a network fetch (would hang/timeout)", elapsed < 5000L, is(true));
+        // and never raises a connection failure that would prove an outbound attempt was made
         assertThat(result, not(containsString("ConnectException")));
+        assertThat(result, not(containsString("NoRouteToHostException")));
         assertThat(result, not(containsString("UnknownHostException")));
         assertThat(result, not(containsString("SocketTimeoutException")));
+    }
+
+    @Test
+    public void shouldNotConnectToTheRemoteRefHostByDefault() throws Exception {
+        // given a schema whose remote $ref points at a loopback listener that records every connection
+        System.clearProperty(JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY);
+        try (ServerSocket listener = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+            BlockingQueue<Integer> connectedFromPorts = new LinkedBlockingQueue<>();
+            Thread acceptor = new Thread(() -> {
+                while (!listener.isClosed()) {
+                    try (Socket connection = listener.accept()) {
+                        connectedFromPorts.add(connection.getPort());
+                    } catch (IOException closed) {
+                        return;
+                    }
+                }
+            }, "remote-ref-listener");
+            acceptor.setDaemon(true);
+            acceptor.start();
+            String schema = remoteRefSchema("http://127.0.0.1:" + listener.getLocalPort() + "/external-schema.json");
+
+            // when validating a body against it
+            validateWithinNoHangBound(schema, "{ \"value\": 123 }");
+
+            // then the only connection the listener sees is this marker, made after validation; connections are
+            // accepted in order, so any fetch during validation would have been recorded before it
+            List<Integer> seen = new ArrayList<>();
+            int markerPort;
+            try (Socket marker = new Socket(listener.getInetAddress(), listener.getLocalPort())) {
+                markerPort = marker.getLocalPort();
+                Integer port;
+                do {
+                    port = connectedFromPorts.poll(NO_HANG_BOUND_SECONDS, TimeUnit.SECONDS);
+                    if (port != null) {
+                        seen.add(port);
+                    }
+                } while (port != null && port != markerPort);
+            }
+            assertThat(seen, contains(markerPort));
+        }
     }
 
     @Test

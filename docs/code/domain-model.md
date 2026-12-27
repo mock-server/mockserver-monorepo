@@ -959,6 +959,8 @@ Each field uses the appropriate body matcher type:
 | `XmlSchemaMatcher` | none needed | validation does not recurse per element: a 20,000-deep body validates on a 512 KiB stack |
 | `XPathMatcher` | none needed | parsing and XPath evaluation do not recurse per level |
 
+**Shared XML machinery.** `XmlStringMatcher` builds its hardened `DocumentBuilderFactory`, its DTD-free `XMLInputFactory` (for the expectation depth check) and a compiled comment-stripping stylesheet (`Templates`) once per JVM. It strips whitespace and comments itself, in the order DiffBuilder's `ignoreWhitespace()`, `normalizeWhitespace()` and `ignoreComments()` would, because `ignoreComments()` recompiles XMLUnit's stylesheet for every match. `XmlStringMatcherDifferentialTest` compares both pipelines over an adversarial corpus, and `XmlStringMatcherHardeningTest` checks that the shared factories still refuse DTDs and entities.
+
 ### Matcher values: plain strings, directives and matcher objects
 
 A header, cookie, query-string or path-parameter value is matched in one of two ways:
