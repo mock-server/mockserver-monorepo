@@ -127,7 +127,7 @@ require $GO_CLIENT_MODULE v${GO_CLIENT_MODULE##*/v}.0.0
 
 replace $GO_CLIENT_MODULE => $BASE/mockserver-client-go
 GOMOD
-export GOFLAGS=-mod=mod
+export GOFLAGS="\${GOFLAGS:+\$GOFLAGS }-mod=mod"
 go mod tidy
 go build ./...
 go vet ./...

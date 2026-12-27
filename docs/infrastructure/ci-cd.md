@@ -1893,7 +1893,7 @@ The key hashes each file's path and content in sorted order, so it is identical 
 These mounts are **not** persisted and stay job-local scratch directories:
 
 - **Gradle in other pipelines (the editors JetBrains steps).** That pipeline has no schedule, so it can never save, and a restore there would always miss.
-- **`npm`, `pip`, `bundler`, `go`, `cargo` and `nuget`.** Their registries are CDN-backed and their payloads small. Their keys were also shared by pipelines with different lockfiles, so the first write would have won. No CI failure has been traced to them.
+- **`npm`, `pip`, `bundler`, `go`, `cargo` and `nuget`.** Their registries are CDN-backed and their payloads small. Their keys were also shared by pipelines with different lockfiles, so the first write would have won. No CI failure has been traced to them. Because CI wipes them every job, they only speed up repeat local runs. The `golang` and `rust` images set their own `GOPATH` and `CARGO_HOME`, so `run-in-docker.sh` sets `GOMODCACHE`, `GOCACHE` and `CARGO_HOME` to the mounts; without that the tools never touch them. It also sets `GOFLAGS=-modcacherw`, because Go makes module directories read-only and `git clean` could not then remove them. A command run with `--cache go` must add to `GOFLAGS`, never replace it (`export GOFLAGS="${GOFLAGS:+$GOFLAGS }-mod=mod"`). As a backstop, CI runs make `go/mod` writable again after the container exits. The cargo registry is shared through the mount, but cargo's locks stay inside each container, so do not run two `--cache cargo` runs at once from the same checkout.
 
 ### Rules the scripts enforce
 

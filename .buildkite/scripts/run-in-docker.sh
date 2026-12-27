@@ -184,10 +184,6 @@ if [[ "$DOCKER_SOCKET" == "true" ]]; then
   DOCKER_ARGS+=(-v /var/run/docker.sock:/var/run/docker.sock)
 fi
 
-for env_var in "${ENV_VARS[@]+"${ENV_VARS[@]}"}"; do
-  DOCKER_ARGS+=(-e "$env_var")
-done
-
 for vol in "${VOLUMES[@]+"${VOLUMES[@]}"}"; do
   DOCKER_ARGS+=(-v "$vol")
 done
@@ -207,6 +203,19 @@ dependency_cache() { # restore|save TYPE -- time-bounded, never fails the step
   [[ "$1" == "save" ]] && seconds=900
   command -v timeout >/dev/null 2>&1 && bound=(timeout "$seconds")
   "${bound[@]+"${bound[@]}"}" "$SCRIPT_DIR/dependency-cache.sh" "$1" "$2" || true
+}
+# Points a tool at its cache mount. A caller's -e KEY wins, except GOFLAGS, which
+# keeps the caller's flags and gains this one.
+cache_env() {
+  local key="${1%%=*}" i
+  for ((i = 0; i < ${#ENV_VARS[@]}; i++)); do
+    [[ "${ENV_VARS[i]%%=*}" == "$key" ]] || continue
+    [[ "$key" == GOFLAGS ]] || return 0
+    [[ "${ENV_VARS[i]}" == *=* ]] || ENV_VARS[i]="${key}=${!key:-}"
+    [[ " ${ENV_VARS[i]#*=} " == *" ${1#*=} "* ]] || ENV_VARS[i]="${ENV_VARS[i]} ${1#*=}"
+    return 0
+  done
+  ENV_VARS+=("$1")
 }
 for cache_type in "${CACHE_TYPES[@]+"${CACHE_TYPES[@]}"}"; do
   host_dir="${CACHE_BASE}/${cache_type}"
@@ -238,12 +247,34 @@ for cache_type in "${CACHE_TYPES[@]+"${CACHE_TYPES[@]}"}"; do
       DOCKER_ARGS+=(-v "${host_dir}/caches:${HOME_DIR}/.gradle/caches")
       DOCKER_ARGS+=(-v "${host_dir}/wrapper-dists:${HOME_DIR}/.gradle/wrapper/dists")
       ;;
-    go)      DOCKER_ARGS+=(-v "${host_dir}:${HOME_DIR}/go/pkg/mod") ;;
-    cargo)   DOCKER_ARGS+=(-v "${host_dir}:${HOME_DIR}/.cargo/registry") ;;
+    go)
+      # Images set their own GOPATH (golang: /go), so the mounts are only used
+      # because GOMODCACHE/GOCACHE name them. Modules are checked against go.sum
+      # when downloaded; build entries are keyed by toolchain and GOARCH.
+      # -modcacherw: Go makes module dirs read-only, which breaks git clean.
+      mkdir -p "${host_dir}/mod" "${host_dir}/build" 2>/dev/null || true
+      DOCKER_ARGS+=(-v "${host_dir}/mod:${HOME_DIR}/go/pkg/mod")
+      DOCKER_ARGS+=(-v "${host_dir}/build:${HOME_DIR}/.cache/go-build")
+      cache_env "GOMODCACHE=${HOME_DIR}/go/pkg/mod"
+      cache_env "GOCACHE=${HOME_DIR}/.cache/go-build"
+      cache_env "GOFLAGS=-modcacherw"
+      ;;
+    cargo)
+      # rust images set CARGO_HOME=/usr/local/cargo, so the registry mount is only
+      # used once CARGO_HOME points at its parent. Toolchains stay in RUSTUP_HOME.
+      # Only the registry (index and checksummed .crate sources) is cached, never
+      # target/, so nothing compiled is reused.
+      DOCKER_ARGS+=(-v "${host_dir}:${HOME_DIR}/.cargo/registry")
+      cache_env "CARGO_HOME=${HOME_DIR}/.cargo"
+      ;;
     nuget)   DOCKER_ARGS+=(-v "${host_dir}:${HOME_DIR}/.nuget/packages") ;;
     bundler) DOCKER_ARGS+=(-v "${host_dir}:/usr/local/bundle/cache") ;;
     *)       echo "[run-in-docker] WARNING: unknown cache type '${cache_type}' -- ignored" >&2 ;;
   esac
+done
+
+for env_var in "${ENV_VARS[@]+"${ENV_VARS[@]}"}"; do
+  DOCKER_ARGS+=(-e "$env_var")
 done
 
 # ---------------------------------------------------------------------------
@@ -385,6 +416,10 @@ set +e
 docker run "${DOCKER_ARGS[@]}" "$IMAGE" "${COMMAND_ARGS[@]}" | tee "$RID_LOG"
 RID_RC=${PIPESTATUS[0]}
 set -e
+# In case a command replaced GOFLAGS: a read-only module dir would break the next git clean.
+if [[ " ${CACHE_TYPES[*]+"${CACHE_TYPES[*]}"} " == *" go "* ]]; then
+  chmod -R u+w "${CACHE_BASE}/go/mod" 2>/dev/null || true
+fi
 
 RID_SENTINEL="${MAVEN_TRANSIENT_EXIT_CODE:-42}"
 # Maven-resolution phrase AND a transient network cause, on the same line.

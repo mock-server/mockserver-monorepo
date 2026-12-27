@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 CACHE="$REPO_ROOT/.buildkite/scripts/dependency-cache.sh"
 RID="$REPO_ROOT/.buildkite/scripts/run-in-docker.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/dependency-cache-test.XXXXXX")"
-trap 'rm -rf "$T"' EXIT
+trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 export TMPDIR="$T/tmp"   # token files land here, so the test can assert they are removed
 mkdir -p "$TMPDIR"
 FAILS=0
@@ -59,9 +59,13 @@ EOF
 # docker stub: writes a downloaded artifact into the host dir mounted at ~/.m2/repository.
 cat >"$T/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+[ -n "${DOCKER_ARGS_LOG:-}" ] && printf '%s\n' "$@" >"$DOCKER_ARGS_LOG"
 prev=""; for a in "$@"; do
   if [ "$prev" = "-v" ] && [[ "$a" == *:/root/.m2/repository ]]; then
     d="${a%:/root/.m2/repository}"; mkdir -p "$d/com/example/dep/1.0" && echo jar >"$d/com/example/dep/1.0/dep-1.0.jar"
+  fi
+  if [ "$prev" = "-v" ] && [ -n "${FAKE_READONLY_MOD:-}" ] && [[ "$a" == *:/root/go/pkg/mod ]]; then
+    d="${a%:/root/go/pkg/mod}/example.com/m@v1.0.0"; mkdir -p "$d" && echo src >"$d/m.go" && chmod -R a-w "$d"
   fi; prev="$a"
 done
 exit "${FAKE_DOCKER_RC:-0}"
@@ -236,6 +240,32 @@ check "the build's exit code is preserved" "3" "$rc"
 new_checkout "$CO"; DEPENDENCY_CACHE_DISABLED=true FAKE_DOCKER_RC=0 rid --cache-save
 check "disabled cache: no state" "" "$(state maven)"
 unset BUILDKITE
+
+echo "go and cargo caches point the tool at their mounts"
+rid_args() { env -u LOCAL_DOCKER_CA_BUNDLE DOCKER_ARGS_LOG="$T/docker-args" "$RID" -i img "$@" -- true >/dev/null 2>&1; cat "$T/docker-args"; }
+has() { grep -cxF -- "$1" <<<"$2" || true; }
+new_checkout "$CO"; A="$(rid_args --cache go)"
+check "go module cache mounted" "1" "$(has "$CO/.buildkite-cache/go/mod:/root/go/pkg/mod" "$A")"
+check "go build cache mounted" "1" "$(has "$CO/.buildkite-cache/go/build:/root/.cache/go-build" "$A")"
+check "GOMODCACHE names the mount" "1" "$(has GOMODCACHE=/root/go/pkg/mod "$A")"
+check "GOCACHE names the mount" "1" "$(has GOCACHE=/root/.cache/go-build "$A")"
+check "module cache stays removable by git clean" "1" "$(has GOFLAGS=-modcacherw "$A")"
+A="$(rid_args -e GOFLAGS=-mod=mod --cache go)"
+check "a caller's -e GOFLAGS keeps its flags and gains -modcacherw" "GOFLAGS=-mod=mod -modcacherw" "$(grep '^GOFLAGS=' <<<"$A" | tr '\n' '|' | sed 's/|$//')"
+A="$(rid_args -e GOFLAGS=-modcacherw --cache go)"
+check "-modcacherw is not added twice" "GOFLAGS=-modcacherw" "$(grep '^GOFLAGS=' <<<"$A" | tr '\n' '|' | sed 's/|$//')"
+A="$(GOFLAGS=-mod=mod rid_args -e GOFLAGS --cache go)"
+check "a pass-through -e GOFLAGS takes the host value" "GOFLAGS=-mod=mod -modcacherw" "$(grep '^GOFLAGS' <<<"$A" | tr '\n' '|' | sed 's/|$//')"
+A="$(rid_args -e CARGO_HOME=/x --cache cargo)"
+check "a caller's other -e wins" "CARGO_HOME=/x" "$(grep '^CARGO_HOME=' <<<"$A" | tr '\n' '|' | sed 's/|$//')"
+A="$(rid_args --cache cargo)"
+check "cargo registry mounted" "1" "$(has "$CO/.buildkite-cache/cargo:/root/.cargo/registry" "$A")"
+check "CARGO_HOME is the registry's parent" "1" "$(has CARGO_HOME=/root/.cargo "$A")"
+new_checkout "$CO"
+BUILDKITE=true FAKE_READONLY_MOD=1 "$RID" -i img --cache go -- true >/dev/null 2>&1
+check "the read-only module dir was created" "1" "$(find "$CO/.buildkite-cache/go/mod" -name 'm@v1.0.0' 2>/dev/null | wc -l | tr -d ' ')"
+check "a read-only module dir is made writable after the run" "0" \
+  "$(find "$CO/.buildkite-cache/go/mod" ! -perm -u+w | wc -l | tr -d ' ')"
 
 echo
 if [ "$FAILS" -ne 0 ]; then echo "${FAILS} check(s) failed" >&2; exit 1; fi
