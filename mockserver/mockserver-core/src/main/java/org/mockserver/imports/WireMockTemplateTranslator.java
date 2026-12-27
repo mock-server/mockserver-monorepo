@@ -18,13 +18,10 @@ import java.util.regex.Pattern;
  */
 final class WireMockTemplateTranslator {
 
-    private static final Pattern TAG = Pattern.compile("\\{\\{(\\{?)(.*?)(\\}?)\\}\\}", Pattern.DOTALL);
     private static final Pattern REQUEST_VALUE = Pattern.compile("\\{\\{\\{?\\s*request\\.(?!method\\s*}})");
-    private static final Pattern BRACKETED_SEGMENT = Pattern.compile("\\.?\\[([^\\]]*)]");
     private static final Pattern NUMBER = Pattern.compile("\\d{1,4}");
     private static final Pattern PATH_INDEX = Pattern.compile("request\\.path\\.\\d+");
     private static final Pattern JSON_PATH_HELPER = Pattern.compile("jsonPath\\s+originalRequest\\.body\\s+'([^']*)'");
-    private static final Pattern SIMPLE_JSON_PATH = Pattern.compile("\\$((?:\\.[A-Za-z_][A-Za-z0-9_-]*|\\[\\d+])+)");
 
     private static final PathContext NO_PATH = new PathContext(null, false);
     private static final PathContext PATH_TEMPLATE_ONLY = new PathContext(null, true);
@@ -91,8 +88,57 @@ final class WireMockTemplateTranslator {
         }
     }
 
+    /**
+     * One tag: from the first two opening braces at or after where the search starts, taking a third as part of the
+     * opening when there is one, to the first two closing braces after the opening, taking a third as part of the
+     * closing when there is one. A tag is triple-stash when both have the third brace.
+     */
+    static final class Tag {
+        final int start;
+        final int end;
+        final int expressionStart;
+        final int expressionEnd;
+        final boolean tripleStash;
+
+        private Tag(int start, int end, int expressionStart, int expressionEnd, boolean tripleStash) {
+            this.start = start;
+            this.end = end;
+            this.expressionStart = expressionStart;
+            this.expressionEnd = expressionEnd;
+            this.tripleStash = tripleStash;
+        }
+    }
+
+    /**
+     * The first tag at or after {@code from}, or null when there is none. With no two closing braces after an opening
+     * there is no tag after it either, so a caller that searches again from each tag's end reads the text only once.
+     */
+    static Tag nextTag(CharSequence text, int from) {
+        int start = indexOfPair(text, '{', from);
+        if (start < 0) {
+            return null;
+        }
+        boolean openingBrace = start + 2 < text.length() && text.charAt(start + 2) == '{';
+        int expressionStart = start + (openingBrace ? 3 : 2);
+        int expressionEnd = indexOfPair(text, '}', expressionStart);
+        if (expressionEnd < 0) {
+            return null;
+        }
+        boolean closingBrace = expressionEnd + 2 < text.length() && text.charAt(expressionEnd + 2) == '}';
+        return new Tag(start, expressionEnd + (closingBrace ? 3 : 2), expressionStart, expressionEnd, openingBrace && closingBrace);
+    }
+
+    private static int indexOfPair(CharSequence text, char brace, int from) {
+        for (int i = from; i + 1 < text.length(); i++) {
+            if (text.charAt(i) == brace && text.charAt(i + 1) == brace) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     static boolean hasTags(String text) {
-        return text != null && TAG.matcher(text).find();
+        return text != null && nextTag(text, 0) != null;
     }
 
     /**
@@ -160,13 +206,12 @@ final class WireMockTemplateTranslator {
 
         private static LengthProfile scan(String text, PathContext pathContext, long limit) {
             LengthProfile profile = new LengthProfile();
-            Matcher matcher = TAG.matcher(text);
             int end = 0;
-            while (profile.length <= limit && matcher.find()) {
-                profile.add(jsonStringLength(text, end, matcher.start()), pathContext);
-                long asWritten = jsonStringLength(text, matcher.start(), matcher.end());
-                boolean tripleStash = matcher.start(1) != matcher.end(1) && matcher.start(3) != matcher.end(3);
-                String expression = tripleStash ? null : normalise(matcher.group(2).trim());
+            Tag tag;
+            while (profile.length <= limit && (tag = nextTag(text, end)) != null) {
+                profile.add(jsonStringLength(text, end, tag.start), pathContext);
+                long asWritten = jsonStringLength(text, tag.start, tag.end);
+                String expression = tag.tripleStash ? null : normalise(text.substring(tag.expressionStart, tag.expressionEnd).trim());
                 if (expression == null) {
                     profile.add(asWritten, pathContext);
                 } else if (isPathSegmentReference(expression)) {
@@ -192,7 +237,7 @@ final class WireMockTemplateTranslator {
                         profile.length += replacement == null ? asWritten : jsonStringLength(replacement, 0, replacement.length());
                     }
                 }
-                end = matcher.end();
+                end = tag.end;
             }
             if (profile.length <= limit) {
                 profile.add(jsonStringLength(text, end, text.length()), pathContext);
@@ -257,23 +302,22 @@ final class WireMockTemplateTranslator {
         if (text == null) {
             return new Result(null, false, List.of());
         }
-        Matcher matcher = TAG.matcher(text);
         StringBuilder translated = new StringBuilder();
         List<String> untranslatable = new ArrayList<>();
         boolean hasTags = false;
-        while (matcher.find()) {
+        int end = 0;
+        for (Tag tag = nextTag(text, 0); tag != null; tag = nextTag(text, end)) {
             hasTags = true;
-            String tag = matcher.group();
-            boolean tripleStash = !matcher.group(1).isEmpty() && !matcher.group(3).isEmpty();
-            String expression = matcher.group(2).trim();
-            String replacement = translator.translate(tripleStash, expression);
+            String written = text.substring(tag.start, tag.end);
+            String replacement = translator.translate(tag.tripleStash, text.substring(tag.expressionStart, tag.expressionEnd).trim());
             if (replacement == null) {
-                untranslatable.add(tag);
-                replacement = tag;
+                untranslatable.add(written);
+                replacement = written;
             }
-            matcher.appendReplacement(translated, Matcher.quoteReplacement(replacement));
+            translated.append(text, end, tag.start).append(replacement);
+            end = tag.end;
         }
-        matcher.appendTail(translated);
+        translated.append(text, end, text.length());
         return new Result(translated.toString(), hasTags, untranslatable);
     }
 
@@ -359,18 +403,85 @@ final class WireMockTemplateTranslator {
     }
 
     /**
-     * Handlebars allows {@code a.[b]} and {@code a.[0]} segment literals; Mustache uses plain dotted names.
+     * Handlebars allows {@code a.[b]} and {@code a.[0]} segment literals; Mustache uses plain dotted names. Each
+     * {@code [} up to the next {@code ]}, with a {@code .} just before it, becomes {@code .} and the text between.
      */
-    private static String normalise(String expression) {
-        return BRACKETED_SEGMENT.matcher(expression).replaceAll(".$1");
+    static String normalise(CharSequence expression) {
+        int open = indexOf(expression, '[', 0);
+        if (open < 0) {
+            return expression.toString();
+        }
+        StringBuilder normalised = new StringBuilder(expression.length());
+        int end = 0;
+        for (; open >= 0; open = indexOf(expression, '[', end)) {
+            int close = indexOf(expression, ']', open + 1);
+            if (close < 0) {
+                break;
+            }
+            int start = open > end && expression.charAt(open - 1) == '.' ? open - 1 : open;
+            normalised.append(expression, end, start).append('.').append(expression, open + 1, close);
+            end = close + 1;
+        }
+        return normalised.append(expression, end, expression.length()).toString();
+    }
+
+    /**
+     * True for {@code $} followed by one or more segments, each {@code .name} (an ASCII letter or {@code _}, then
+     * ASCII letters, digits, {@code _} or {@code -}) or {@code [digits]}. Checked in a loop, so a path of any
+     * length is safe.
+     */
+    static boolean isSimpleJsonPath(CharSequence jsonPath) {
+        int length = jsonPath.length();
+        if (length < 2 || jsonPath.charAt(0) != '$') {
+            return false;
+        }
+        int i = 1;
+        while (i < length) {
+            char c = jsonPath.charAt(i++);
+            if (c == '.') {
+                if (i == length || !isNameStart(jsonPath.charAt(i++))) {
+                    return false;
+                }
+                while (i < length && (isNameStart(jsonPath.charAt(i)) || isAsciiDigit(jsonPath.charAt(i)) || jsonPath.charAt(i) == '-')) {
+                    i++;
+                }
+            } else if (c == '[') {
+                int digits = i;
+                while (i < length && isAsciiDigit(jsonPath.charAt(i))) {
+                    i++;
+                }
+                if (i == digits || i == length || jsonPath.charAt(i++) != ']') {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isNameStart(char c) {
+        return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_';
+    }
+
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private static int indexOf(CharSequence text, char c, int from) {
+        for (int i = from; i < text.length(); i++) {
+            if (text.charAt(i) == c) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static String jsonPointer(String jsonPath) {
-        Matcher matcher = SIMPLE_JSON_PATH.matcher(jsonPath);
-        if (!matcher.matches()) {
+        if (!isSimpleJsonPath(jsonPath)) {
             return null;
         }
-        return matcher.group(1)
+        return jsonPath.substring(1)
             .replaceAll("\\[(\\d+)]", ".$1")
             .replace("~", "~0")
             .replace(".", "/");

@@ -122,7 +122,6 @@ public class WireMockImporter {
     // the bytes WireMock writes for MALFORMED_RESPONSE_CHUNK and RANDOM_DATA_THEN_CLOSE
     private static final byte[] WIREMOCK_GARBAGE = "lskdu018973t09sylgasjkfg1][]'./.sdlv".getBytes(StandardCharsets.UTF_8);
     private static final Pattern PATH_TEMPLATE_NAME = Pattern.compile("\\{([^/{}]+)}");
-    private static final Pattern URL_PARTS = Pattern.compile("^(https?)://([^/?#]+)([^?#]*)(?:\\?([^#]*))?.*$", Pattern.CASE_INSENSITIVE);
 
     private final long maxInlinedTemplateFileBytes;
 
@@ -1207,19 +1206,19 @@ public class WireMockImporter {
         }
         List<String> untranslatable = new ArrayList<>();
         String url = runtimeExpressions(textOrNull(parameters, "url"), untranslatable);
-        Matcher urlParts = url == null ? null : URL_PARTS.matcher(url);
-        if (urlParts == null || !urlParts.matches()) {
+        WebhookUrl urlParts = url == null ? null : WebhookUrl.parse(url);
+        if (urlParts == null) {
             warnings.add(new ImportWarning(locator, field + ".webhook",
                 "webhook url " + (url == null ? "is missing" : "'" + url + "' is not an absolute http(s) URL") + " — webhook not applied"));
             return;
         }
-        String path = urlParts.group(3);
+        String path = urlParts.path;
         HttpRequest webhook = request()
             .withMethod(parameters.path("method").asText("GET").toUpperCase(Locale.ROOT))
-            .withSecure("https".equalsIgnoreCase(urlParts.group(1)))
+            .withSecure(urlParts.secure)
             .withPath(path.isEmpty() ? "/" : path)
-            .withHeader("Host", urlParts.group(2));
-        List<Parameter> query = parseQueryString(urlParts.group(4));
+            .withHeader("Host", urlParts.host);
+        List<Parameter> query = parseQueryString(urlParts.query);
         if (!query.isEmpty()) {
             webhook.withQueryStringParameters(query);
         }
@@ -1252,6 +1251,69 @@ public class WireMockImporter {
             afterAction.withDelay(delay);
         }
         afterActions.add(afterAction);
+    }
+
+    /**
+     * An absolute http(s) webhook URL split into its parts: the scheme in any ASCII case, then {@code ://}, a
+     * non-empty host up to the first {@code /}, {@code ?} or {@code #}, the path up to the first {@code ?} or
+     * {@code #}, and the query (when there is a {@code ?}) up to the first {@code #}. A URL whose fragment holds a
+     * line terminator is refused. Each character is read a bounded number of times.
+     */
+    static final class WebhookUrl {
+        final boolean secure;
+        final String host;
+        final String path;
+        final String query;
+
+        private WebhookUrl(boolean secure, String host, String path, String query) {
+            this.secure = secure;
+            this.host = host;
+            this.path = path;
+            this.query = query;
+        }
+
+        static WebhookUrl parse(CharSequence url) {
+            int length = url.length();
+            if (length < 7 || !isAsciiLetter(url.charAt(0), 'h') || !isAsciiLetter(url.charAt(1), 't')
+                || !isAsciiLetter(url.charAt(2), 't') || !isAsciiLetter(url.charAt(3), 'p')) {
+                return null;
+            }
+            boolean secure = isAsciiLetter(url.charAt(4), 's');
+            int hostStart = (secure ? 5 : 4) + 3;
+            if (hostStart > length || url.charAt(hostStart - 3) != ':' || url.charAt(hostStart - 2) != '/' || url.charAt(hostStart - 1) != '/') {
+                return null;
+            }
+            int hostEnd = hostStart;
+            while (hostEnd < length && "/?#".indexOf(url.charAt(hostEnd)) < 0) {
+                hostEnd++;
+            }
+            if (hostEnd == hostStart) {
+                return null;
+            }
+            int pathEnd = hostEnd;
+            while (pathEnd < length && "?#".indexOf(url.charAt(pathEnd)) < 0) {
+                pathEnd++;
+            }
+            String query = null;
+            int rest = pathEnd;
+            if (pathEnd < length && url.charAt(pathEnd) == '?') {
+                rest = pathEnd + 1;
+                while (rest < length && url.charAt(rest) != '#') {
+                    rest++;
+                }
+                query = url.subSequence(pathEnd + 1, rest).toString();
+            }
+            for (int i = rest; i < length; i++) {
+                if ("\n\r\u0085\u2028\u2029".indexOf(url.charAt(i)) >= 0) {
+                    return null;
+                }
+            }
+            return new WebhookUrl(secure, url.subSequence(hostStart, hostEnd).toString(), url.subSequence(hostEnd, pathEnd).toString(), query);
+        }
+
+        private static boolean isAsciiLetter(char c, char lowerCase) {
+            return c == lowerCase || c == lowerCase - ('a' - 'A');
+        }
     }
 
     private static String runtimeExpressions(String text, List<String> untranslatable) {
