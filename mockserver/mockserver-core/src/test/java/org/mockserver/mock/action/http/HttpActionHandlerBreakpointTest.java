@@ -37,10 +37,12 @@ import org.mockserver.time.FixedTime;
 import org.mockserver.uuid.UUIDService;
 import org.slf4j.event.Level;
 
+import java.net.InetSocketAddress;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
@@ -269,6 +271,145 @@ public class HttpActionHandlerBreakpointTest {
     }
 
     @Test
+    public void responseBreakpointModifyWithNoStatusCodeOnMatchedMockResponseIsLoggedAndWrittenAs200() {
+        HttpRequest request = request("/api/mock");
+        HttpResponse mockResponse = response("mock body").withStatusCode(201);
+        Expectation expectation = new Expectation(request).thenRespond(mockResponse);
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(expectation);
+        when(mockHttpResponseActionHandler.handle(any(HttpResponse.class), any(HttpRequest.class), any(RequestDefinition.class))).thenReturn(mockResponse);
+        registerBreakpoint("/api/mock", BreakpointPhase.RESPONSE);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, false);
+
+        // MODIFY with a response that has no statusCode
+        captureResponseCallback().handle(response().withBody("modified body"));
+
+        ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
+        assertThat(loggedResponse(LogEntry.LogMessageType.EXPECTATION_RESPONSE).getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getBodyAsString(), is("modified body"));
+    }
+
+    @Test
+    public void responseBreakpointModifyWithNoStatusCodeOnMatchedForwardIsLoggedAndWrittenAs200() {
+        HttpRequest request = request("/api/forward");
+        HttpResponse upstreamResponse = response("upstream body").withStatusCode(201);
+        Expectation expectation = new Expectation(request).thenForward(forward().withHost("localhost").withPort(1090));
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(expectation);
+        when(mockHttpForwardActionHandler.handle(any(HttpForward.class), any(HttpRequest.class))).thenReturn(completedForwardResult(upstreamResponse));
+        registerBreakpoint("/api/forward", BreakpointPhase.RESPONSE);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, false);
+
+        // MODIFY with a response that has no statusCode
+        captureResponseCallback().handle(response().withBody("modified body"));
+
+        ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
+        assertThat(loggedResponse(LogEntry.LogMessageType.FORWARDED_REQUEST).getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getBodyAsString(), is("modified body"));
+    }
+
+    // -------------------------------------------------------------------
+    // Unmatched proxy — RESPONSE-phase MODIFY and REQUEST-phase ABORT with no statusCode
+    // -------------------------------------------------------------------
+
+    private HttpRequest unmatchedProxyRequest(String path, HttpResponse upstreamResponse) {
+        configuration.proxyRemoteHost("upstream.example").proxyRemotePort(8080);
+        when(mockHttpStateHandler.getUniqueLoopPreventionHeaderName()).thenReturn("x-forwarded-by");
+        CompletableFuture<HttpResponse> upstream = new CompletableFuture<>();
+        upstream.complete(upstreamResponse);
+        when(mockNettyHttpClient.sendRequest(any(HttpRequest.class), any(InetSocketAddress.class), anyLong())).thenReturn(upstream);
+        return request(path).withHeader("Host", "upstream.example");
+    }
+
+    @Test
+    public void responseBreakpointModifyWithNoStatusCodeOnUnmatchedProxyIsLoggedAndWrittenAs200() {
+        HttpRequest request = unmatchedProxyRequest("/api/proxied", response("upstream body").withStatusCode(201));
+        registerBreakpoint("/api/proxied", BreakpointPhase.RESPONSE);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), true, false);
+
+        // MODIFY with a response that has no statusCode
+        captureResponseCallback().handle(response().withBody("modified body"));
+
+        ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
+        assertThat(loggedResponse(LogEntry.LogMessageType.FORWARDED_REQUEST).getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getBodyAsString(), is("modified body"));
+    }
+
+    @Test
+    public void responseBreakpointModifyWithNoStatusCodeAfterRequestBreakpointOnUnmatchedProxyIsLoggedAndWrittenAs200() {
+        HttpRequest request = unmatchedProxyRequest("/api/proxied", response("upstream body").withStatusCode(201));
+        BreakpointMatcherRegistry.getInstance().register(
+            request().withPath("/api/proxied"), EnumSet.of(BreakpointPhase.REQUEST, BreakpointPhase.RESPONSE), CLIENT_ID, configuration, mockServerLogger);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), true, false);
+
+        // CONTINUE the request, which forwards it from the breakpoint continuation
+        captureRequestCallback().handleError(response());
+        // the request dispatch registered the first response callback; the response dispatch registers the second
+        ArgumentCaptor<WebSocketResponseCallback> responseCallbacks = ArgumentCaptor.forClass(WebSocketResponseCallback.class);
+        verify(mockWebSocketClientRegistry, timeout(2000).times(2)).registerResponseCallbackHandler(anyString(), responseCallbacks.capture());
+        // MODIFY with a response that has no statusCode
+        responseCallbacks.getAllValues().get(1).handle(response().withBody("modified body"));
+
+        ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
+        assertThat(loggedResponse(LogEntry.LogMessageType.FORWARDED_REQUEST).getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getBodyAsString(), is("modified body"));
+    }
+
+    @Test
+    public void requestBreakpointAbortWithNoStatusCodeOnUnmatchedProxyIsWrittenAs200() {
+        HttpRequest request = unmatchedProxyRequest("/api/proxied", response("upstream body").withStatusCode(201));
+        registerBreakpoint("/api/proxied", BreakpointPhase.REQUEST);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), true, false);
+
+        // ABORT with a response that has no statusCode
+        captureResponseCallback().handle(response().withBody("aborted"));
+
+        ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
+        assertThat(responseCaptor.getValue().getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getBodyAsString(), is("aborted"));
+        verify(mockNettyHttpClient, never()).sendRequest(any(HttpRequest.class), any(InetSocketAddress.class), anyLong());
+    }
+
+    @Test
+    public void requestBreakpointAbortWithNoStatusCodeOnMatchedForwardIsWrittenAs200() {
+        HttpRequest request = request("/api/forward");
+        Expectation expectation = new Expectation(request).thenForward(forward().withHost("localhost").withPort(1090));
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(expectation);
+        registerBreakpoint("/api/forward", BreakpointPhase.REQUEST);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, false);
+
+        // ABORT with a response that has no statusCode
+        captureResponseCallback().handle(response().withBody("aborted"));
+
+        ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
+        assertThat(responseCaptor.getValue().getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getBodyAsString(), is("aborted"));
+        verify(mockHttpForwardActionHandler, never()).handle(any(HttpForward.class), any(HttpRequest.class));
+    }
+
+    private HttpResponse loggedResponse(LogEntry.LogMessageType type) {
+        ArgumentCaptor<LogEntry> logEntries = ArgumentCaptor.forClass(LogEntry.class);
+        verify(mockServerLogger, timeout(2000).atLeastOnce()).logEvent(logEntries.capture());
+        List<LogEntry> ofType = logEntries.getAllValues().stream().filter(entry -> entry.getType() == type).collect(Collectors.toList());
+        assertThat("one " + type + " entry", ofType.size(), is(1));
+        return ofType.get(0).getHttpResponse();
+    }
+
+    @Test
     public void responseConditionalBreakpointPausesWhenStatusConditionMatches() {
         HttpRequest request = request("/api/mock");
         // mock response is a 500 — matches the >=500 response condition
@@ -361,6 +502,23 @@ public class HttpActionHandlerBreakpointTest {
         ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
         verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
         assertThat(responseCaptor.getValue().getBodyAsString(), is("custom not found"));
+    }
+
+    @Test
+    public void responseBreakpointModifyWithNoStatusCodeOnUnmatched404IsWrittenAs200() {
+        HttpRequest request = request("/foo");
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
+        registerBreakpoint("/foo", BreakpointPhase.RESPONSE);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, false);
+
+        // MODIFY with a response that has no statusCode
+        captureResponseCallback().handle(response().withBody("modified body"));
+
+        ArgumentCaptor<HttpResponse> responseCaptor = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter, timeout(2000)).writeResponse(eq(request), responseCaptor.capture(), eq(false));
+        assertThat(responseCaptor.getValue().getStatusCode(), is(200));
+        assertThat(responseCaptor.getValue().getBodyAsString(), is("modified body"));
     }
 
     // -------------------------------------------------------------------

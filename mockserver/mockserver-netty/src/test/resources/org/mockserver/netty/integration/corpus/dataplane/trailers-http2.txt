@@ -165,6 +165,7 @@ x-checksum: abc123
       "remoteAddress" : "127.0.0.1:<port:client>"
     },
     "httpResponse" : {
+      "statusCode" : 200,
       "trailers" : {
         "x-trailer-two" : [
           "2"
@@ -180,7 +181,7 @@ x-checksum: abc123
     "message" : [
       "returning response:",
       "",
-      "   response",
+      "   200",
       "",
       " for request:",
       "",
@@ -201,7 +202,7 @@ x-checksum: abc123
       "   trailers"
     ],
     "arguments" : [
-      "response",
+      "200",
       "GET /trailers",
       {
         "trailers" : {

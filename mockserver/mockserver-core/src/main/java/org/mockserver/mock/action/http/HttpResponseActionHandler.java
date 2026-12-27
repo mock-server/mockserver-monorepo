@@ -86,6 +86,10 @@ public class HttpResponseActionHandler {
             }
         }
         shapeResponseWithWasm(response, httpRequest, matchedRequest);
+        // set on this copy, not the expectation, so the recorded response carries the 200 the wire gets
+        if (response.getStatusCode() == null) {
+            response.withStatusCode(HttpActionHandler.DEFAULT_STATUS_CODE);
+        }
         return response;
     }
 

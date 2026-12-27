@@ -30,8 +30,10 @@ import org.mockserver.mock.action.ExpectationResponseCallback;
 import org.mockserver.model.HttpError;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.model.LogEventRequestAndResponse;
 import org.mockserver.netty.MockServer;
 import org.mockserver.testing.socket.Ipv4DatagramChannelFactory;
+import org.mockserver.verify.VerificationTimes;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -147,6 +149,32 @@ public class Http3MockingMatrixIntegrationTest {
         // then - the response body arrived on the client's own QUIC request stream
         assertThat("status over http3: <" + result.status + ">", result.status, is("201"));
         assertThat("body received over http3: <" + result.body + ">", result.body, is("respond_body_over_http3"));
+    }
+
+    @Test
+    public void shouldAnswerRecordAndVerifyStatus200ForResponsesWithNoStatusCodeOverHttp3() throws Exception {
+        // given - a static response and a class callback, neither setting a statusCode
+        mockServerClient
+            .when(request().withPath("/h3_no_status"))
+            .respond(response().withBody("no_status_over_http3"));
+        mockServerClient
+            .when(request().withPath("/h3_no_status_callback"))
+            .respond(callback().withCallbackClass(EchoBodyCallback.class));
+
+        // when
+        Http3Result respond = sendHttp3Request("GET", "/h3_no_status", null);
+        Http3Result callbackResult = sendHttp3Request("POST", "/h3_no_status_callback", "callback_over_http3");
+
+        // then - both answered 200 over QUIC
+        assertThat("status over http3: <" + respond.status + ">", respond.status, is("200"));
+        assertThat("status over http3: <" + callbackResult.status + ">", callbackResult.status, is("200"));
+        // - and both are recorded, retrieved and verified as 200
+        for (String path : new String[]{"/h3_no_status", "/h3_no_status_callback"}) {
+            mockServerClient.verify(request().withPath(path), response().withStatusCode(200), VerificationTimes.exactly(1));
+            LogEventRequestAndResponse[] recorded = mockServerClient.retrieveRecordedRequestsAndResponses(request().withPath(path));
+            assertThat(recorded.length, is(1));
+            assertThat(recorded[0].getHttpResponse().getStatusCode(), is(200));
+        }
     }
 
     @Test

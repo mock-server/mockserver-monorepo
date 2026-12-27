@@ -89,6 +89,15 @@ public class DataPlaneHooksAbsentCostTest {
         assertBytesPerRequest(httpState, request("/matched").withMethod("GET"), 200, MATCHED_RESPONSE_BYTES_PER_REQUEST);
     }
 
+    // recording the 200 an unset status is answered with sets it on the response's own copy, so it costs nothing
+    @Test
+    public void shouldPinTheCostOfAMatchedResponseWithNoStatusCodeToThatOfOneWithIt() {
+        assumeC1OnlyForTheDataPlaneCost();
+        HttpState httpState = httpState();
+        httpState.add(new Expectation(request("/matched")).thenRespond(response().withBody("matched")));
+        assertBytesPerRequest(httpState, request("/matched").withMethod("GET"), 200, MATCHED_RESPONSE_BYTES_PER_REQUEST);
+    }
+
     @Test
     public void shouldPinTheCostOfANotFound() {
         assumeC1OnlyForTheDataPlaneCost();

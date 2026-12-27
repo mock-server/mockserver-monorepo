@@ -1300,6 +1300,7 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
                     "returning response:" + NEW_LINE +
                         NEW_LINE +
                         "  {" + NEW_LINE +
+                        "    \"statusCode\" : 200," + NEW_LINE +
                         "    \"body\" : \"some_body\"" + NEW_LINE +
                         "  }" + NEW_LINE +
                         NEW_LINE +
@@ -1388,6 +1389,7 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
                     "returning response:" + NEW_LINE +
                         NEW_LINE +
                         "  {" + NEW_LINE +
+                        "    \"statusCode\" : 200," + NEW_LINE +
                         "    \"body\" : \"some_body\"" + NEW_LINE +
                         "  }" + NEW_LINE +
                         NEW_LINE +

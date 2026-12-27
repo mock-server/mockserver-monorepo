@@ -50,6 +50,29 @@ public class HttpResponseActionHandlerTest {
     }
 
     @Test
+    public void shouldAnswerWith200WhenStatusCodeIsUnsetWithoutChangingTheExpectation() {
+        // given - a response the user built with no statusCode
+        HttpResponse expectationResponse = response().withBody("some_body");
+
+        // when
+        HttpResponse actual = httpResponseActionHandler.handle(expectationResponse, request().withPath("/somePath"));
+
+        // then - the materialised response carries the 200 the wire gets, the expectation keeps what the user set
+        assertThat(actual.getStatusCode(), is(200));
+        assertThat(actual.getReasonPhrase(), nullValue());
+        assertThat(expectationResponse.getStatusCode(), nullValue());
+    }
+
+    @Test
+    public void shouldKeepAnExplicitStatusCode() {
+        // when
+        HttpResponse actual = httpResponseActionHandler.handle(response().withStatusCode(418).withBody("some_body"), request().withPath("/somePath"));
+
+        // then
+        assertThat(actual.getStatusCode(), is(418));
+    }
+
+    @Test
     public void shouldRenderMustacheTemplatedFileBodyAgainstRequest() {
         // given - a static response whose body file is processed as a Mustache template
         HttpResponse httpResponse = response().withBody(

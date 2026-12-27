@@ -1,6 +1,7 @@
 package org.mockserver.testing.integration.mock;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.junit.Test;
@@ -97,6 +98,40 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractTransp
                 getHeadersToRemove()
             )
         );
+    }
+
+    @Test
+    public void shouldAnswerRecordAndVerifyStatus200ForAResponseWithNoStatusCode() throws JsonProcessingException {
+        // given - a response with no statusCode, which MockServer answers with 200
+        HttpRequest matcher = request().withPath(calculatePath("no_status_code"));
+        mockServerClient
+            .when(matcher)
+            .respond(response().withBody("no_status_code_body"));
+
+        // when - over plain HTTP and over TLS (HTTP/2 on a transport that negotiates it)
+        HttpResponse plain = makeRequest(request().withPath(calculatePath("no_status_code")), getHeadersToRemove());
+        HttpResponse secure = makeRequest(request().withSecure(true).withPath(calculatePath("no_status_code")), getHeadersToRemove());
+
+        // then - both answered 200
+        assertThat(plain.getStatusCode(), is(OK_200.code()));
+        assertThat(secure.getStatusCode(), is(OK_200.code()));
+        // - a verification for statusCode 200 matches both recorded responses
+        mockServerClient.verify(matcher, response().withStatusCode(OK_200.code()), VerificationTimes.exactly(2));
+        // - the retrieved request-response pairs and log entries record 200
+        LogEventRequestAndResponse[] recorded = mockServerClient.retrieveRecordedRequestsAndResponses(matcher);
+        assertThat(recorded.length, is(2));
+        for (LogEventRequestAndResponse requestAndResponse : recorded) {
+            assertThat(requestAndResponse.getHttpResponse().getStatusCode(), is(OK_200.code()));
+        }
+        JsonNode logEntries = ObjectMapperFactory.createObjectMapper().readTree(mockServerClient.retrieveRecordedRequestsAndResponses(matcher, Format.LOG_ENTRIES));
+        assertThat(logEntries.size(), is(2));
+        for (JsonNode logEntry : logEntries) {
+            assertThat(logEntry.path("httpResponse").path("statusCode").asInt(), is(OK_200.code()));
+        }
+        // - the stored expectation still shows what the user set
+        Expectation[] active = mockServerClient.retrieveActiveExpectations(matcher);
+        assertThat(active.length, is(1));
+        assertThat(((HttpResponse) active[0].getAction()).getStatusCode(), nullValue());
     }
 
     @Test
@@ -1684,6 +1719,7 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractTransp
                     "returning response:" + NEW_LINE +
                         NEW_LINE +
                         "  {" + NEW_LINE +
+                        "    \"statusCode\" : 200," + NEW_LINE +
                         "    \"body\" : \"some_body\"" + NEW_LINE +
                         "  }" + NEW_LINE +
                         NEW_LINE +
@@ -1772,6 +1808,7 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractTransp
                     "returning response:" + NEW_LINE +
                         NEW_LINE +
                         "  {" + NEW_LINE +
+                        "    \"statusCode\" : 200," + NEW_LINE +
                         "    \"body\" : \"some_body\"" + NEW_LINE +
                         "  }" + NEW_LINE +
                         NEW_LINE +

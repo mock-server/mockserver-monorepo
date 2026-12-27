@@ -10,6 +10,7 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.scheduler.Scheduler;
+import org.mockserver.verify.VerificationTimes;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -29,6 +30,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
+import static org.mockserver.verify.Verification.verification;
 
 /**
  * The extension request filter (H1) in-process: {@code handle} waits for the filter chain for at most its budget on
@@ -60,6 +62,25 @@ public class InProcessMockServerRequestFilterTest {
         assertThat(response.getStatusCode(), is(200));
         assertThat(response.getBodyAsString(), is("matched the filtered request"));
         assertThat(filter.threads, everyItem(startsWith("MockServer-ext-dataplane-")));
+    }
+
+    @Test
+    public void shouldRecordAFilterAnswerWithNoStatusCodeAsThe200ItIsAnsweredWith() {
+        // given - a filter that answers with a response that has no statusCode
+        HttpResponse filterResponse = response().withBody("answered by the filter");
+        mockServer = new InProcessMockServer(withFilter(new RecordingFilter(request -> FilterResult.respond(filterResponse)), LONG_BUDGET_MILLIS));
+
+        // when
+        HttpResponse response = mockServer.handle(request("/answered-by-filter"));
+
+        // then - answered and recorded as 200, and the filter's own response is not changed
+        assertThat(response.getStatusCode(), is(200));
+        assertThat(response.getBodyAsString(), is("answered by the filter"));
+        mockServer.verify(verification()
+            .withRequest(request("/answered-by-filter"))
+            .withResponse(response().withStatusCode(200))
+            .withTimes(VerificationTimes.exactly(1)));
+        assertThat(filterResponse.getStatusCode(), is((Integer) null));
     }
 
     @Test

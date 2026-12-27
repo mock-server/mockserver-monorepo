@@ -107,6 +107,8 @@ public class HttpActionHandler {
      */
     public static final String RESPONSE_TIME_HEADER = RecordingHeaders.RESPONSE_TIME;
     static final String TEMPLATE_ERROR_HEADER = "x-mockserver-template-error";
+    // boxed once: 200 is outside the Integer cache, so boxing it per response would allocate
+    static final Integer DEFAULT_STATUS_CODE = OK.code();
 
     private final Configuration configuration;
     private final HttpState httpStateHandler;
@@ -1346,7 +1348,7 @@ public class HttpActionHandler {
                                                         abortResponse = response().withStatusCode(503).withReasonPhrase("Breakpoint Aborted");
                                                     }
                                                     markGenerated(responseWriter);
-                                                    responseWriter.writeResponse(request, abortResponse, false);
+                                                    responseWriter.writeResponse(request, withEffectiveStatusCode(abortResponse), false);
                                                     return;
                                                 case MODIFY:
                                                     HttpRequest modified = decision.getModifiedRequest();
@@ -1484,6 +1486,10 @@ public class HttpActionHandler {
                                         : Runnable::run;
                                     final long breakpointResponseTimeMs = effectiveForwardLatencyMs(response, responseTimeMs);
                                     if (attemptResponseBreakpoint(responseBreakpoint, request, response, null, responseWriter, continuationExecutor, responseToWrite -> {
+                                        // a breakpoint's MODIFY response is the client's own copy and may leave statusCode unset
+                                        if (responseToWrite.getStatusCode() == null) {
+                                            responseToWrite.withStatusCode(DEFAULT_STATUS_CODE);
+                                        }
                                         HttpResponse logResponse = responseToWrite.clone();
                                         RecordingHeaders.strip(logResponse);
                                         logResponse.withHeader(RESPONSE_TIME_HEADER, String.valueOf(breakpointResponseTimeMs));
@@ -1711,6 +1717,10 @@ public class HttpActionHandler {
                             : Runnable::run;
                         final long breakpointResponseTimeMs = effectiveForwardLatencyMs(response, responseTimeMs);
                         if (attemptResponseBreakpoint(responseBreakpoint2, originalRequest, response, null, responseWriter, continuationExecutor, responseToWrite -> {
+                            // a breakpoint's MODIFY response is the client's own copy and may leave statusCode unset
+                            if (responseToWrite.getStatusCode() == null) {
+                                responseToWrite.withStatusCode(DEFAULT_STATUS_CODE);
+                            }
                             HttpResponse logResponse = responseToWrite.clone();
                             RecordingHeaders.strip(logResponse);
                             logResponse.withHeader(RESPONSE_TIME_HEADER, String.valueOf(breakpointResponseTimeMs));
@@ -2846,7 +2856,7 @@ public class HttpActionHandler {
         // Chaos: the deterministic quota (rate limit) takes priority over the probabilistic error
         HttpResponse quotaError = rateLimitError != null ? null : quotaErrorResponseOrNull(chaos, matchCount);
         HttpResponse chaosError = rateLimitError != null ? rateLimitError : (quotaError != null ? quotaError : chaosErrorResponseOrNull(chaos, matchCount));
-        final HttpResponse effectiveResponse = chaosError != null ? chaosError : applyResponseChaos(materialisedResponse, chaos, matchCount);
+        final HttpResponse effectiveResponse = withEffectiveStatusCode(chaosError != null ? chaosError : applyResponseChaos(materialisedResponse, chaos, matchCount));
         // marked before the write is scheduled, which keeps the write lambda's captures (and allocation) as they were;
         // materialising returns the same response unless the file could not be read
         if (chaosError != null || materialisedResponse != response) {
@@ -2898,7 +2908,8 @@ public class HttpActionHandler {
                     // breakpoint: measure how long the exchange is held paused so the waterfall can attribute
                     // the hold to MockServer rather than to real processing time.
                     final long breakpointPauseNanos = System.nanoTime();
-                    if (attemptResponseBreakpoint(responseBreakpoint, request, effectiveResponse, action.getExpectationId(), responseWriter, continuationExecutor, responseToWrite -> {
+                    if (attemptResponseBreakpoint(responseBreakpoint, request, effectiveResponse, action.getExpectationId(), responseWriter, continuationExecutor, resolvedResponse -> {
+                        final HttpResponse responseToWrite = withEffectiveStatusCode(resolvedResponse);
                         final long breakpointHeldMillis = Math.max(0L, (System.nanoTime() - breakpointPauseNanos) / 1_000_000L);
                         attachMockServedTiming(responseToWrite, timingStartNanos, injectedChaosLatencyMillis, injectedDelayMillis, breakpointHeldMillis);
                         mockServerLogger.logEvent(
@@ -3234,7 +3245,8 @@ public class HttpActionHandler {
                 HttpResponse materialisedResponse = materialiseFileBodyResponse(response, request);
                 // materialising returns the same response unless the file could not be read
                 boolean fileBodyFailed = materialisedResponse != response;
-                response = materialisedResponse;
+                // a forward callback or fallback response with no statusCode is answered, recorded and measured as 200
+                response = withEffectiveStatusCode(materialisedResponse);
 
                 // Rate limit (declarative, protocol-agnostic) takes precedence over the chaos quota and the
                 // probabilistic chaos error. tryAcquire mutates registry state, so it is invoked exactly once here.
@@ -3313,6 +3325,10 @@ public class HttpActionHandler {
                         final long breakpointResponseTimeMs = effectiveForwardLatencyMs(response, responseTimeMs);
                         if (attemptResponseBreakpoint(responseBreakpoint3, request, effectiveResponse,
                             action != null ? action.getExpectationId() : null, responseWriter, continuationExecutor, responseToWrite -> {
+                            // a breakpoint's MODIFY response is the client's own copy and may leave statusCode unset
+                            if (responseToWrite.getStatusCode() == null) {
+                                responseToWrite.withStatusCode(DEFAULT_STATUS_CODE);
+                            }
                             HttpResponse logResponse = responseToWrite.clone();
                             RecordingHeaders.strip(logResponse);
                             logResponse.withHeader(RESPONSE_TIME_HEADER, String.valueOf(breakpointResponseTimeMs));
@@ -3491,7 +3507,8 @@ public class HttpActionHandler {
         return DeferredLogArgument.curl(httpRequestToCurlSerializer, request, remoteAddress);
     }
 
-    void writeForwardActionResponse(final HttpResponse response, final ResponseWriter responseWriter, final HttpRequest request, final Action action) {
+    void writeForwardActionResponse(final HttpResponse callbackResponse, final ResponseWriter responseWriter, final HttpRequest request, final Action action) {
+        final HttpResponse response = withEffectiveStatusCode(callbackResponse);
         try {
             // Log before write — the verify/retrieve visibility guarantee depends on the log entry
             // being published to the disruptor before the client can observe the response and act
@@ -3794,7 +3811,7 @@ public class HttpActionHandler {
                             abortResponse = response().withStatusCode(503).withReasonPhrase("Breakpoint Aborted");
                         }
                         markGenerated(responseWriter);
-                        responseWriter.writeResponse(request, abortResponse, false);
+                        responseWriter.writeResponse(request, withEffectiveStatusCode(abortResponse), false);
                         if (postProcessor != null) {
                             postProcessor.run();
                         }
@@ -4155,7 +4172,7 @@ public class HttpActionHandler {
                     ? scheduler.getExecutorService() : Runnable::run;
                 final HttpResponse notFound = response;
                 if (attemptResponseBreakpoint(responseBreakpoint, request, notFound, null, responseWriter, continuationExecutor,
-                    responseToWrite -> responseWriter.writeResponse(request, responseToWrite, false), null)) {
+                    responseToWrite -> responseWriter.writeResponse(request, withEffectiveStatusCode(responseToWrite), false), null)) {
                     return; // async — continuation writes the resolved response
                 }
                 // cap reached — fall through to normal write
@@ -4490,6 +4507,18 @@ public class HttpActionHandler {
                     .setThrowable(fileBodyException)
             );
         }
+    }
+
+    /**
+     * The response as MockServer answers it: one with no statusCode is sent as 200, so it is recorded, traced and
+     * counted as 200 too. Copies only when the status is unset, so a callback's or an expectation's own response is
+     * never changed; a response with a status is returned as it is.
+     */
+    static HttpResponse withEffectiveStatusCode(final HttpResponse response) {
+        if (response == null || response.getStatusCode() != null) {
+            return response;
+        }
+        return response.clone().withStatusCode(DEFAULT_STATUS_CODE);
     }
 
     /**

@@ -157,7 +157,7 @@ final class RequestFilterStage {
             logFiltered(outcome);
             HttpRequest request = outcome.request();
             logReceived(request);
-            HttpResponse response = outcome.response();
+            HttpResponse response = HttpActionHandler.withEffectiveStatusCode(outcome.response());
             // at every log level, like a matched response, so verification and retrieve see it
             mockServerLogger.logEvent(
                 new LogEntry()

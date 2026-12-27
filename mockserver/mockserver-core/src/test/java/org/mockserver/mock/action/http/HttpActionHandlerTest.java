@@ -180,6 +180,86 @@ public class HttpActionHandlerTest {
     }
 
     @Test
+    public void shouldReturnAResponseWithAStatusCodeAsItIsAndCopyOneWithoutAsStatus200() {
+        // given
+        HttpResponse withStatus = response().withStatusCode(404);
+        HttpResponse withoutStatus = response().withBody("some_body");
+
+        // when
+        HttpResponse effective = HttpActionHandler.withEffectiveStatusCode(withoutStatus);
+
+        // then - a set status is returned as it is (no copy); an unset one is copied with 200, the original left unset
+        assertThat(HttpActionHandler.withEffectiveStatusCode(withStatus), sameInstance(withStatus));
+        assertThat(HttpActionHandler.withEffectiveStatusCode(null), is((HttpResponse) null));
+        assertThat(effective.getStatusCode(), is(200));
+        assertThat(effective.getBodyAsString(), is("some_body"));
+        assertThat(withoutStatus.getStatusCode(), is((Integer) null));
+    }
+
+    @Test
+    public void shouldRecordAndWriteStatus200ForACallbackResponseWithNoStatusCode() {
+        // given - a class callback whose response has no statusCode
+        HttpResponse callbackResponse = response().withBody("callback_body").withDelay(milliseconds(0));
+        HttpClassCallback callback = callback("some_class");
+        expectation = new Expectation(request).thenRespond(callback);
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(expectation);
+        when(mockHttpResponseClassCallbackActionHandler.handle(any(HttpClassCallback.class), any(HttpRequest.class))).thenReturn(callbackResponse);
+
+        // when
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        // then - the recorded and written response is 200; the callback's own response is not changed
+        assertThat(recordedResponse(EXPECTATION_RESPONSE).getStatusCode(), is(200));
+        ArgumentCaptor<HttpResponse> written = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter).writeResponse(eq(request), written.capture(), eq(false));
+        assertThat(written.getValue().getStatusCode(), is(200));
+        assertThat(written.getValue().getBodyAsString(), is("callback_body"));
+        assertThat(callbackResponse.getStatusCode(), is((Integer) null));
+    }
+
+    @Test
+    public void shouldRecordAndWriteStatus200ForAForwardedResponseWithNoStatusCode() {
+        // given - a forward whose response (as a forward callback or fallback can return) has no statusCode
+        HttpResponse forwardedResponse = response().withBody("forwarded_body");
+        CompletableFuture<HttpResponse> forwardedFuture = new CompletableFuture<>();
+        forwardedFuture.complete(forwardedResponse);
+        when(mockHttpForwardActionHandler.handle(any(HttpForward.class), any(HttpRequest.class)))
+            .thenReturn(new HttpForwardActionResult(forwardedHttpRequest, forwardedFuture, null, new InetSocketAddress(1234)));
+        expectation = new Expectation(request).thenForward(forward().withHost("localhost").withPort(1080));
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(expectation);
+
+        // when
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        // then
+        assertThat(recordedResponse(FORWARDED_REQUEST).getStatusCode(), is(200));
+        ArgumentCaptor<HttpResponse> written = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter).writeResponse(eq(request), written.capture(), eq(false));
+        assertThat(written.getValue().getStatusCode(), is(200));
+        assertThat(forwardedResponse.getStatusCode(), is((Integer) null));
+    }
+
+    @Test
+    public void shouldRecordStatus200ForAnObjectCallbackForwardResponseWithNoStatusCode() {
+        // when - the forward object callback's response overload
+        actionHandler.writeForwardActionResponse(response().withBody("callback_body"), mockResponseWriter, request, new HttpObjectCallback().withClientId("some_client"));
+
+        // then
+        assertThat(recordedResponse(FORWARDED_REQUEST).getStatusCode(), is(200));
+        ArgumentCaptor<HttpResponse> written = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter).writeResponse(eq(request), written.capture(), eq(false));
+        assertThat(written.getValue().getStatusCode(), is(200));
+    }
+
+    private HttpResponse recordedResponse(LogEntry.LogMessageType type) {
+        ArgumentCaptor<LogEntry> logEntries = ArgumentCaptor.forClass(LogEntry.class);
+        verify(mockServerLogger, atLeastOnce()).logEvent(logEntries.capture());
+        List<LogEntry> ofType = logEntries.getAllValues().stream().filter(entry -> entry.getType() == type).collect(Collectors.toList());
+        assertThat("one " + type + " entry", ofType.size(), is(1));
+        return ofType.get(0).getHttpResponse();
+    }
+
+    @Test
     public void shouldRunBlockingBeforeActionThenPrimaryAction() {
         // given
         HttpRequest webhook = request("/before-webhook");
