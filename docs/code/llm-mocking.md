@@ -350,6 +350,8 @@ Two MCP tools expose the LLM mocking feature to agents:
 
 The first two validate provider availability against `ProviderCodecRegistry` at registration time. The analysis tools delegate to `org.mockserver.llm.analysis.AgentRunAnalyzer`.
 
+The analysis tools that return recorded LLM content (`verify_structured_output`, `verify_cost_budget`, `explain_agent_run`, `export_optimisation_report`, `diff_agent_runs`) and `detect_llm_drift` mark their results as untrusted third-party content: the data block stays first and unchanged, a fixed notice block follows it, and `_meta` carries `com.mock-server/content-source` `llm-captures` or `live-llm-responses` plus the same notice. `verify_tool_call` returns only counts and the tool name it was given, so it is not marked. See [ai-protocol-mocking.md → Untrusted content marking and tool annotations](ai-protocol-mocking.md#untrusted-content-marking-and-tool-annotations).
+
 Beyond these LLM-specific tools, the same MCP server exposes generic **expectation-authoring and record/replay control tools** (`create_expectation`, `raw_expectation`, `list_expectations`, `clear_expectations`, `verify_request`, `retrieve_recorded_requests`, `retrieve_request_responses`, `set_operating_mode`, `promote_recordings`) so an agent can author and drive any mock — including recording real LLM traffic in SPY/CAPTURE mode and promoting it to mocks. Each is read/mutate-classified for the control-plane authorization gate. See [ai-protocol-mocking.md → Expectation-authoring and record/replay control tools](ai-protocol-mocking.md#expectation-authoring-and-recordreplay-control-tools).
 
 ## Structured-output validation

@@ -95,6 +95,7 @@ public class McpToolRegistry {
         this.mockServerLogger = httpState.getMockServerLogger();
         this.tools = new LinkedHashMap<>();
         registerAllTools();
+        checkEveryToolClassified(tools.keySet(), TOOL_ANNOTATIONS, UNTRUSTED_CONTENT_SOURCES, NO_THIRD_PARTY_CONTENT_TOOLS);
     }
 
     private ExpectationSerializer getExpectationSerializer() {
@@ -206,6 +207,149 @@ public class McpToolRegistry {
         "run_resiliency_test",
         "run_mcp_contract_test"
     );
+
+    /**
+     * The MCP tool annotations of every tool. readOnlyHint is about the tool's whole environment, so a tool that
+     * sends requests to a service under test is not read-only even though it needs only the READ role.
+     */
+    private static final Map<String, ToolAnnotations> TOOL_ANNOTATIONS = Map.ofEntries(
+        Map.entry("verify_request", ToolAnnotations.READ_ONLY),
+        Map.entry("verify_request_sequence", ToolAnnotations.READ_ONLY),
+        Map.entry("verify_tool_call", ToolAnnotations.READ_ONLY),
+        Map.entry("verify_structured_output", ToolAnnotations.READ_ONLY),
+        Map.entry("verify_cost_budget", ToolAnnotations.READ_ONLY),
+        Map.entry("verify_traffic_against_openapi", ToolAnnotations.READ_ONLY_OPEN_WORLD),
+        Map.entry("retrieve_recorded_requests", ToolAnnotations.READ_ONLY),
+        Map.entry("retrieve_logs", ToolAnnotations.READ_ONLY),
+        Map.entry("retrieve_request_responses", ToolAnnotations.READ_ONLY),
+        Map.entry("get_status", ToolAnnotations.READ_ONLY),
+        Map.entry("debug_request_mismatch", ToolAnnotations.READ_ONLY),
+        Map.entry("explain_unmatched_requests", ToolAnnotations.READ_ONLY),
+        Map.entry("explain_request", ToolAnnotations.READ_ONLY),
+        Map.entry("diagnose_config", ToolAnnotations.READ_ONLY),
+        Map.entry("explain_forward_failure", ToolAnnotations.READ_ONLY),
+        Map.entry("lint_expectations", ToolAnnotations.READ_ONLY),
+        Map.entry("suggest_expectation_fix", ToolAnnotations.READ_ONLY),
+        Map.entry("explain_agent_run", ToolAnnotations.READ_ONLY),
+        Map.entry("export_optimisation_report", ToolAnnotations.READ_ONLY),
+        Map.entry("diff_agent_runs", ToolAnnotations.READ_ONLY),
+        Map.entry("detect_llm_drift", ToolAnnotations.READ_ONLY_OPEN_WORLD),
+        Map.entry("list_mock_tools", ToolAnnotations.READ_ONLY),
+        Map.entry("list_expectations", ToolAnnotations.READ_ONLY),
+        Map.entry("raw_retrieve", ToolAnnotations.READ_ONLY),
+        Map.entry("raw_verify", ToolAnnotations.READ_ONLY),
+        Map.entry("run_contract_test", ToolAnnotations.CHANGES_OPEN_WORLD),
+        Map.entry("run_resiliency_test", ToolAnnotations.CHANGES_OPEN_WORLD),
+        Map.entry("run_mcp_contract_test", ToolAnnotations.CHANGES_OPEN_WORLD),
+        Map.entry("create_expectation", ToolAnnotations.ADDS),
+        Map.entry("create_forward_expectation", ToolAnnotations.ADDS),
+        Map.entry("create_expectations_from_recorded_traffic", ToolAnnotations.ADDS),
+        Map.entry("promote_recordings", ToolAnnotations.ADDS),
+        Map.entry("mock_llm_completion", ToolAnnotations.ADDS),
+        Map.entry("mock_llm_failover", ToolAnnotations.ADDS),
+        Map.entry("mock_adversarial_llm_response", ToolAnnotations.ADDS),
+        Map.entry("create_expectation_from_openapi", ToolAnnotations.CHANGES_OPEN_WORLD),
+        Map.entry("create_llm_conversation", ToolAnnotations.REPLACES),
+        // an OpenAPI-form entry can fetch its spec from a URL
+        Map.entry("raw_expectation", ToolAnnotations.CHANGES_OPEN_WORLD),
+        Map.entry("load_expectations_from_file", ToolAnnotations.CHANGES_OPEN_WORLD),
+        Map.entry("record_llm_fixtures", ToolAnnotations.REPLACES),
+        Map.entry("manage_service_chaos", ToolAnnotations.REPLACES),
+        Map.entry("clear_expectations", ToolAnnotations.DELETES),
+        Map.entry("reset", ToolAnnotations.DELETES),
+        Map.entry("stop_server", ToolAnnotations.DELETES),
+        // SPY and CAPTURE send live traffic on to real services, so a client should ask before switching
+        Map.entry("set_operating_mode", ToolAnnotations.SWITCHES),
+        Map.entry("test_template", ToolAnnotations.RUNS_CODE)
+    );
+
+    /**
+     * Tools whose result can carry content that came from third parties: recorded or captured traffic, the event
+     * log, expectations (which may have been recorded or imported), text copied from an OpenAPI spec or a fixture
+     * file (ids built from a spec's operationIds), live scenario state, or responses from a live service, LLM or MCP
+     * server. Each maps to the provenance reported in the result's {@code _meta}. Every tool is in this map or in
+     * {@link #NO_THIRD_PARTY_CONTENT_TOOLS}, checked when the registry is built.
+     */
+    private static final Map<String, String> UNTRUSTED_CONTENT_SOURCES = Map.ofEntries(
+        Map.entry("retrieve_recorded_requests", "recorded-requests"),
+        Map.entry("retrieve_request_responses", "recorded-request-responses"),
+        Map.entry("retrieve_logs", "event-log"),
+        Map.entry("raw_retrieve", "recorded-traffic"),
+        Map.entry("explain_request", "recorded-requests"),
+        Map.entry("verify_request", "recorded-requests"),
+        Map.entry("verify_request_sequence", "recorded-requests"),
+        Map.entry("raw_verify", "recorded-requests"),
+        Map.entry("explain_unmatched_requests", "unmatched-requests"),
+        Map.entry("suggest_expectation_fix", "unmatched-requests"),
+        Map.entry("explain_forward_failure", "failed-forwards"),
+        Map.entry("verify_traffic_against_openapi", "recorded-request-responses-and-openapi-spec"),
+        Map.entry("create_expectation_from_openapi", "openapi-spec"),
+        Map.entry("raw_expectation", "expectations-and-openapi-spec"),
+        Map.entry("load_expectations_from_file", "fixture-file-and-openapi-spec"),
+        Map.entry("test_template", "scenario-state"),
+        Map.entry("create_expectations_from_recorded_traffic", "recorded-expectations"),
+        Map.entry("list_expectations", "expectations"),
+        Map.entry("list_mock_tools", "expectations"),
+        Map.entry("lint_expectations", "expectations"),
+        Map.entry("debug_request_mismatch", "expectations"),
+        Map.entry("verify_structured_output", "llm-captures"),
+        Map.entry("verify_cost_budget", "llm-captures"),
+        Map.entry("explain_agent_run", "llm-captures"),
+        Map.entry("export_optimisation_report", "llm-captures"),
+        Map.entry("diff_agent_runs", "llm-captures"),
+        Map.entry("detect_llm_drift", "live-llm-responses"),
+        Map.entry("run_contract_test", "live-service-responses-and-openapi-spec"),
+        Map.entry("run_resiliency_test", "live-service-responses-and-openapi-spec"),
+        Map.entry("run_mcp_contract_test", "live-mcp-server-responses")
+    );
+
+    /** Tools whose result holds only MockServer's own values and what the caller sent, never third-party content. */
+    private static final java.util.Set<String> NO_THIRD_PARTY_CONTENT_TOOLS = java.util.Set.of(
+        "get_status",
+        "diagnose_config",
+        "verify_tool_call",
+        "create_expectation",
+        "create_forward_expectation",
+        "promote_recordings",
+        "mock_llm_completion",
+        "mock_llm_failover",
+        "mock_adversarial_llm_response",
+        "create_llm_conversation",
+        "record_llm_fixtures",
+        "manage_service_chaos",
+        "clear_expectations",
+        "reset",
+        "stop_server",
+        "set_operating_mode"
+    );
+
+    /** The provenance of the third-party content the named tool's result can carry, or null when it carries none. */
+    static String untrustedContentSource(String toolName) {
+        return UNTRUSTED_CONTENT_SOURCES.get(toolName);
+    }
+
+    /** The named tool's MCP annotations, or null for a tool this registry does not define. */
+    static ToolAnnotations toolAnnotations(String toolName) {
+        return TOOL_ANNOTATIONS.get(toolName);
+    }
+
+    /** Fails closed: a tool without annotations, or not classified exactly once by content, stops the registry. */
+    static void checkEveryToolClassified(java.util.Collection<String> toolNames, Map<String, ToolAnnotations> annotations,
+                                         Map<String, String> untrustedContentSources, java.util.Set<String> noThirdPartyContentTools) {
+        for (String name : toolNames) {
+            if (!annotations.containsKey(name)) {
+                throw new IllegalStateException("MCP tool '" + name + "' has no annotations");
+            }
+            boolean carriesThirdPartyContent = untrustedContentSources.containsKey(name);
+            boolean carriesNone = noThirdPartyContentTools.contains(name);
+            if (!carriesThirdPartyContent && !carriesNone) {
+                throw new IllegalStateException("MCP tool '" + name + "' is not classified as carrying third-party content or not");
+            }
+            if (carriesThirdPartyContent && carriesNone) {
+                throw new IllegalStateException("MCP tool '" + name + "' is classified both as carrying third-party content and as not");
+            }
+        }
+    }
 
     public JsonNode callTool(String name, JsonNode params) {
         ToolDefinition tool = tools.get(name);
@@ -5577,6 +5721,52 @@ public class McpToolRegistry {
 
         public Function<JsonNode, JsonNode> getHandler() {
             return handler;
+        }
+    }
+
+    /**
+     * MCP tool annotations (spec revision 2025-03-26 and later). They are hints a client uses to decide, for example,
+     * whether to ask the user before calling the tool, so each is set explicitly rather than left to the spec's default.
+     */
+    static final class ToolAnnotations {
+        /** Reads MockServer's state and changes nothing. */
+        static final ToolAnnotations READ_ONLY = new ToolAnnotations(true, false, true, false);
+        /** Changes nothing, but may fetch a spec from a URL or call a live LLM provider. */
+        static final ToolAnnotations READ_ONLY_OPEN_WORLD = new ToolAnnotations(true, false, true, true);
+        /** Adds new state and never replaces or removes any. */
+        static final ToolAnnotations ADDS = new ToolAnnotations(false, false, false, false);
+        /** Sets a value; repeating the call changes nothing more. */
+        static final ToolAnnotations SETS = new ToolAnnotations(false, false, true, false);
+        /** May replace or remove existing state, or overwrite a file. */
+        static final ToolAnnotations REPLACES = new ToolAnnotations(false, true, false, false);
+        /** Removes state, or stops the server; repeating the call changes nothing more. */
+        static final ToolAnnotations DELETES = new ToolAnnotations(false, true, true, false);
+        /** Changes nothing, but runs the code it is sent, so a client should ask first. */
+        static final ToolAnnotations RUNS_CODE = new ToolAnnotations(false, false, true, false);
+        /** Switches how all later traffic is handled; repeating the call changes nothing more. */
+        static final ToolAnnotations SWITCHES = new ToolAnnotations(false, true, true, false);
+        /** May replace state, in MockServer or a service it reaches, and reaches outside MockServer (a URL or a target). */
+        static final ToolAnnotations CHANGES_OPEN_WORLD = new ToolAnnotations(false, true, false, true);
+
+        private final boolean readOnly;
+        private final boolean destructive;
+        private final boolean idempotent;
+        private final boolean openWorld;
+
+        private ToolAnnotations(boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
+            this.readOnly = readOnly;
+            this.destructive = destructive;
+            this.idempotent = idempotent;
+            this.openWorld = openWorld;
+        }
+
+        ObjectNode toJson(ObjectMapper objectMapper) {
+            ObjectNode node = objectMapper.createObjectNode();
+            node.put("readOnlyHint", readOnly);
+            node.put("destructiveHint", destructive);
+            node.put("idempotentHint", idempotent);
+            node.put("openWorldHint", openWorld);
+            return node;
         }
     }
 }
