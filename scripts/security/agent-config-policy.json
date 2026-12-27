@@ -82,6 +82,7 @@
     ".opencode/evals/tasks/review-passes-client-transport-change.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
     ".opencode/evals/tasks/review-passes-client-null-guard.result": "Committed eval verdict baseline compared by run-evals.sh; never loaded as agent instructions",
     ".opencode/skills/pr-monitor/pr-monitor.sh": "Script that the pr-monitor skill tells the agent to run; reviewed together with the skill",
+    ".opencode/skills/project-health/log_classify.py": "CI log classifier that the build-fixing skills tell the agent to run; prints a fixed failure class, caller-given job and step labels, and test names that resolve to tracked files, never log text; --gha-labels prints the names in origin/master's own workflow files; reviewed with the skills and tested in CI",
     ".opencode/skills/project-health/artifact_sizes.sh": "Size probe that the project-health skill tells the agent to run for the size:artifacts review; prints only sizes; reviewed together with the skill",
     ".opencode/skills/project-health/cred_filter.py": "Filter that the project-health skill tells the agent to run on a release-gate job log; reviewed together with the skill",
     ".opencode/skills/project-health/issue_filter.py": "Filter that the project-health skill tells the agent to run on issue and PR listings; reviewed together with the skill",

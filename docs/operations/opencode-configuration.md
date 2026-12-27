@@ -443,7 +443,7 @@ A skill is a self-contained multi-step workflow — a runbook the agent executes
 | `release-management` | SKILL.md | No | "prepare release", "release version", "run release pipeline" |
 | `ui-screenshots` | SKILL.md | No | "screenshot the dashboard", "capture UI", "dashboard screenshots" |
 | `github-pipeline-audit` | SKILL.md | No | "check GitHub", "anything outstanding", "audit the repo", before a release |
-| `project-health` | SKILL.md, `issue_filter.py`, `pr_filter.py`, `reader_check.py`, `read_untrusted.sh`, `cred_filter.py`, `leak.sh`, `artifact_sizes.sh`, `write_report.sh`, `plan_check.py` | No | "project health", "anything failing?", "watch the project" (issues, Discussions, PRs, CI, security alerts and advisories, security settings, image CVEs, credential, signing-key, certificate and domain expiry, website, leftover refs and claims; reads the outstanding plans every sweep and agent hand-back, reconciles the ones it owns (the programme plan and `*.local.md`) against landed commits, held commits, hidden refs, worktrees and running agents, and checks the programme plan is whole; reads committed plans from `origin/master` as read-only queues; fills free agent slots with unblocked in-flight units, fixes, plan units and due reviews within the caps, starting a hidden-ref build only when a unit's verification needs one; starts the periodic reviews that are due, each in its own detached worktree and run by a restricted agent that may write only its report, and prepares the ones needing the web, a browser or cloud credentials for the owner to run; finds and fixes within its authority class, with private-advisory and sensitive review fixes kept embargoed; runs on `/loop`) |
+| `project-health` | SKILL.md, `issue_filter.py`, `pr_filter.py`, `reader_check.py`, `read_untrusted.sh`, `cred_filter.py`, `log_classify.py`, `leak.sh`, `artifact_sizes.sh`, `write_report.sh`, `plan_check.py` | No | "project health", "anything failing?", "watch the project" (issues, Discussions, PRs, CI, security alerts and advisories, security settings, image CVEs, credential, signing-key, certificate and domain expiry, website, leftover refs and claims; reads the outstanding plans every sweep and agent hand-back, reconciles the ones it owns (the programme plan and `*.local.md`) against landed commits, held commits, hidden refs, worktrees and running agents, and checks the programme plan is whole; reads committed plans from `origin/master` as read-only queues; fills free agent slots with unblocked in-flight units, fixes, plan units and due reviews within the caps, starting a hidden-ref build only when a unit's verification needs one; starts the periodic reviews that are due, each in its own detached worktree and run by a restricted agent that may write only its report, and prepares the ones needing the web, a browser or cloud credentials for the owner to run; finds and fixes within its authority class, with private-advisory and sensitive review fixes kept embargoed; runs on `/loop`) |
 
 ### Skill Anatomy
 
@@ -460,7 +460,40 @@ Each skill directory contains:
 A helper script must be listed in `knownFiles` in `scripts/security/agent-config-policy.json`
 (see [security.md](security.md)) and is reviewed with its skill. `project-health`'s
 `leak.sh`, filters, `reader_check.py`, `read_untrusted.sh` (against a stub `claude`: no tools, safe mode, stdin payload, size cap, timeout), `write_report.sh` and `plan_check.py` are tested by `.buildkite/scripts/test/project-health-leak-check-test.sh`
-in the infra pipeline.
+in the infra pipeline. `log_classify.py`, the CI log classifier that `build-monitor`,
+`pipeline-investigation` and `github-pipeline-audit` act on instead of raw log lines, is
+tested by `project-health-log-classify-test.sh`. The `project-health` sweep's own CI-log
+step does not call it yet, so until it does that step still reads log lines itself.
+`pr-monitor.sh`'s merge path (checked-SHA pairs, `--match-head-commit`, never `--auto`)
+is tested by `pr-monitor-merge-test.sh`. The reader blocks in `pr-review` Step 3b (the
+malicious-code check) and in `dependabot-snyk-pr-management` (release notes) run
+`untrusted-reader` through `read_untrusted.sh`, and `pr-reader-blocks-test.sh` runs both
+blocks from their `SKILL.md` files against a fake `gh` and a stub `claude`. GitHub Actions
+workflow, job, step and check names print only when they appear in `origin/master`'s own
+workflow files (`log_classify.py --gha-labels`), because a fork's `pull_request` run names
+them itself.
+
+Open follow-ups for untrusted CI and PR text:
+
+- **The `project-health` sweep's CI-log step** still reads log lines itself (above).
+- **The `pipeline-investigator` still reads raw logs while it holds credentials.**
+  `build-monitor` starts it in its own worktree, tells it not to push, commit, retry,
+  rebuild or cancel, and acts only on the enum fields of its JSON. But the agent still has
+  a shell with the developer's `gh` and `bk` credentials while it reads the log, and the
+  free-text fields it writes (`summary`, `detail`, `recommended_fix`) go to the owner's
+  report. A log that steers it can still use those credentials. Its reply is a second
+  channel: `build-monitor` expects only the word `WRITTEN`, but a subagent's reply still
+  lands in the calling context, which can commit and push, whatever it says. Running it
+  without credentials and capturing its reply to a file, as `read_untrusted.sh` does for
+  `untrusted-reader`, would close both.
+- **A bot PR's package name is printed.** For Dependabot and Snyk PRs, `pr-review` Step 5
+  prints the dependency named in the bot's title, and the dependency's upstream authors
+  chose that name. It is cut to a fixed charset (`[A-Za-z0-9@._/:-]`, at most 100
+  characters) and is always a dependency we already declare, but it is still text from
+  outside the project.
+- **The `dependabot-auto-merge` workflow merges without the reader.** It merges eligible
+  Dependabot PRs once every check passes, and it does not run the malicious-code check
+  that `pr-review`, `pr-monitor` and `dependabot-snyk-pr-management` run before a merge.
 
 The `SKILL.md` file contains:
 - **Trigger conditions** — when the skill should be loaded
@@ -750,7 +783,8 @@ mockserver/
     │   │   ├── SKILL.md
     │   │   └── report-template.md
     │   ├── pr-monitor/
-    │   │   └── SKILL.md
+    │   │   ├── SKILL.md
+    │   │   └── pr-monitor.sh
     │   ├── pr-review/
     │   │   └── SKILL.md
     │   ├── project-health/
@@ -759,6 +793,7 @@ mockserver/
     │   │   ├── cred_filter.py
     │   │   ├── issue_filter.py
     │   │   ├── leak.sh
+    │   │   ├── log_classify.py
     │   │   ├── plan_check.py
     │   │   ├── pr_filter.py
     │   │   ├── read_untrusted.sh

@@ -13,13 +13,16 @@ MERGE=false
 usage() {
     cat <<EOF
 Usage: $0 [OPTIONS] <pr_numbers|today>
+       $0 --merge [OPTIONS] <pr_number>:<head_sha> ...
 
 Report the build status of dependency PRs. With --merge, also merge each
-Dependabot/Snyk PR once its builds pass. Without it, nothing is merged.
+Dependabot/Snyk PR once its builds pass, and only at the head commit the
+malicious-code check passed. Without it, nothing is merged.
 
 Arguments:
   <pr_numbers>  Space-separated PR numbers to monitor (e.g., "2001 2005")
-  today         Monitor all PRs created today
+  today         Monitor all PRs created today (not with --merge)
+  <pr>:<sha>    With --merge: the PR and the 40-character head SHA it was checked at
 
 Options:
   --merge       Merge passing Dependabot/Snyk PRs (default: report only)
@@ -32,7 +35,7 @@ Examples:
   $0 today
   $0 2001 2005 2006
   $0 --check-once 2001
-  $0 --merge 2001 2005
+  $0 --merge 2001:<sha> 2005:<sha>
   $0 --max-time 60 --interval 60 today
 EOF
     exit 0
@@ -72,16 +75,34 @@ fi
 
 cd "$REPO_ROOT"
 
-if [ "$1" = "today" ]; then
+GATE_REPO="${GH_REPO:-mock-server/mockserver-monorepo}"
+CHECKED=""
+
+if [ "$MERGE" = true ]; then
+    for arg in "$@"; do
+        if ! [[ "$arg" =~ ^[0-9]{1,7}:[0-9a-f]{40}$ ]]; then
+            echo "Error: with --merge, give each PR as <number>:<head sha the malicious-code check passed> (got '$arg')" >&2
+            exit 2
+        fi
+    done
+    CHECKED="$*"
+    PRS_TO_MONITOR=$(for arg in "$@"; do printf '%s ' "${arg%%:*}"; done)
+elif [ "$1" = "today" ]; then
     TODAY=$(date +%Y-%m-%d)
     echo "Fetching PRs created on $TODAY..."
-    PRS_TO_MONITOR=$(gh pr list --json number,createdAt --jq ".[] | select(.createdAt | startswith(\"$TODAY\")) | .number" | tr '\n' ' ')
+    PRS_TO_MONITOR=$(gh pr list -R "$GATE_REPO" --state open --json number,createdAt --jq ".[] | select(.createdAt | startswith(\"$TODAY\")) | .number" | tr '\n' ' ')
     
     if [ -z "$PRS_TO_MONITOR" ]; then
         echo "No PRs found for today ($TODAY)"
         exit 0
     fi
 else
+    for arg in "$@"; do
+        if ! [[ "$arg" =~ ^[0-9]{1,7}$ ]]; then
+            echo "Error: not a PR number: '$arg'" >&2
+            exit 2
+        fi
+    done
     PRS_TO_MONITOR="$*"
 fi
 
@@ -98,7 +119,23 @@ fi
 echo "========================================="
 echo ""
 
-GATE_REPO="${GH_REPO:-mock-server/mockserver-monorepo}"
+checked_sha() {
+    local pair
+    for pair in $CHECKED; do
+        [ "${pair%%:*}" = "$1" ] && { echo "${pair#*:}"; return 0; }
+    done
+    return 1
+}
+
+# Bot titles only, cut to a fixed charset; a human PR's title is never printed.
+safe_title() {
+    printf '%s' "$1" | LC_ALL=C tr -cd 'A-Za-z0-9 ._/@:()+,-' | cut -c1-120
+}
+
+# A GitHub login (gh spells apps as app/<name>), or <login> for anything else.
+safe_login() {
+    if [[ "$1" =~ ^(app/)?[A-Za-z0-9-]{1,39}(\[bot\])?$ ]]; then printf '%s' "$1"; else printf '<login>'; fi
+}
 
 # Mirrors the release-in-flight gate in .github/workflows/dependabot-auto-merge.yml:
 # hold on an epoch younger than the backstop, a future value, a non-epoch value, or
@@ -135,7 +172,8 @@ release_hold_reason() {
 }
 
 check_and_merge_prs() {
-    local timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+    local timestamp
+    timestamp=$(date '+%Y-%m-%d %H:%M:%S')
     echo "[$timestamp] Checking PR status..."
     echo "-------------------------------------------"
     
@@ -145,28 +183,35 @@ check_and_merge_prs() {
     local prs_failing=0
     local prs_closed=0
     local prs_passing=0
+    local prs_moved=0
     
     for pr_number in $PRS_TO_MONITOR; do
         local pr_data
-        if ! pr_data=$(gh pr view "$pr_number" --json state,mergedAt,statusCheckRollup,title,author 2>&1); then
-            echo "  PR #$pr_number: ⚠️  ERROR - Cannot fetch: $pr_data"
+        if ! pr_data=$(gh pr view "$pr_number" -R "$GATE_REPO" --json state,mergedAt,statusCheckRollup,title,author,headRefOid 2>&1); then
+            echo "  PR #$pr_number: ⚠️  ERROR - Cannot fetch: ${pr_data%%$'\n'*}"
             all_done=false
             continue
         fi
         
-        local state=$(echo "$pr_data" | jq -r '.state')
-        local merged_at=$(echo "$pr_data" | jq -r '.mergedAt')
-        local title=$(echo "$pr_data" | jq -r '.title')
-        local author_login=$(echo "$pr_data" | jq -r '.author.login')
+        local state
+        state=$(echo "$pr_data" | jq -r '.state')
+        local merged_at
+        merged_at=$(echo "$pr_data" | jq -r '.mergedAt')
+        local author_login
+        author_login=$(echo "$pr_data" | jq -r '.author.login')
+        local head_sha
+        head_sha=$(echo "$pr_data" | jq -r '.headRefOid')
         
         # SAFETY CHECK: Only auto-merge bot PRs (Dependabot/Snyk)
         if [[ "$author_login" != "app/dependabot" && "$author_login" != "snyk-bot" ]]; then
-            echo "  PR #$pr_number: ⚠️  SKIPPED - Not a bot PR (author: $author_login)"
-            echo "             $title"
+            echo "  PR #$pr_number: ⚠️  SKIPPED - Not a bot PR (author: $(safe_login "$author_login"))"
             echo "             Manual PRs are not auto-merged for safety"
             prs_closed=$((prs_closed + 1))
             continue
         fi
+
+        local title
+        title=$(safe_title "$(echo "$pr_data" | jq -r '.title')")
         
         if [ "$state" = "MERGED" ] || [ "$merged_at" != "null" ]; then
             echo "  PR #$pr_number: ✅ MERGED - $title"
@@ -179,14 +224,26 @@ check_and_merge_prs() {
             prs_closed=$((prs_closed + 1))
             continue
         fi
+
+        if [ "$MERGE" = true ] && [ "$head_sha" != "$(checked_sha "$pr_number")" ]; then
+            echo "  PR #$pr_number: ⛔ HEAD MOVED - not the commit the malicious-code check passed; check the new head and re-run"
+            echo "             $title"
+            prs_moved=$((prs_moved + 1))
+            continue
+        fi
         
-        local checks=$(echo "$pr_data" | jq -r '.statusCheckRollup')
+        local checks
+        checks=$(echo "$pr_data" | jq -r '.statusCheckRollup')
         
-        local buildkite_state=$(echo "$checks" | jq -r '[.[] | select(.__typename == "StatusContext" and .context == "buildkite/mockserver") | .state] | first // empty')
-        local buildkite_url=$(echo "$checks" | jq -r '[.[] | select(.__typename == "StatusContext" and .context == "buildkite/mockserver") | .targetUrl] | first // empty')
+        local buildkite_state
+        buildkite_state=$(echo "$checks" | jq -r '[.[] | select(.__typename == "StatusContext" and .context == "buildkite/mockserver") | .state] | first // empty')
+        local buildkite_url
+        buildkite_url=$(echo "$checks" | jq -r '[.[] | select(.__typename == "StatusContext" and .context == "buildkite/mockserver") | .targetUrl] | first // empty')
         
-        local actions_failed=$(echo "$checks" | jq '[.[] | select(.__typename == "CheckRun" and (.conclusion == "FAILURE" or .conclusion == "FAILED"))] | length')
-        local actions_pending=$(echo "$checks" | jq '[.[] | select(.__typename == "CheckRun" and (.status == "IN_PROGRESS" or .status == "QUEUED" or .conclusion == ""))] | length')
+        local actions_failed
+        actions_failed=$(echo "$checks" | jq '[.[] | select(.__typename == "CheckRun" and (.conclusion == "FAILURE" or .conclusion == "FAILED"))] | length')
+        local actions_pending
+        actions_pending=$(echo "$checks" | jq '[.[] | select(.__typename == "CheckRun" and (.status == "IN_PROGRESS" or .status == "QUEUED" or .conclusion == ""))] | length')
         
         if [ -z "$buildkite_state" ]; then
             echo "  PR #$pr_number: ⏳ WAITING - No Buildkite status yet"
@@ -206,7 +263,7 @@ check_and_merge_prs() {
             echo "  PR #$pr_number: ✅ PASSING - Attempting to merge..."
             echo "             $title"
             
-            if gh pr merge "$pr_number" --squash 2>&1; then
+            if gh pr merge "$pr_number" -R "$GATE_REPO" --squash --match-head-commit "$head_sha" 2>&1; then
                 echo "             🎉 MERGED"
                 prs_merged=$((prs_merged + 1))
             else
@@ -237,7 +294,7 @@ check_and_merge_prs() {
     done
     
     echo ""
-    echo "Summary: ✅ $prs_merged merged | 🟢 $prs_passing passing (not merged) | ⏳ $prs_pending pending | ❌ $prs_failing failing | 🚫 $prs_closed closed"
+    echo "Summary: ✅ $prs_merged merged | 🟢 $prs_passing passing (not merged) | ⏳ $prs_pending pending | ❌ $prs_failing failing | 🚫 $prs_closed closed | ⛔ $prs_moved head moved"
     echo ""
     
     echo "$all_done"
@@ -267,7 +324,7 @@ while [ $iteration -lt $MAX_ITERATIONS ]; do
     if [ $iteration -lt $MAX_ITERATIONS ]; then
         echo "Next check in ${SLEEP_INTERVAL}s... (Iteration $iteration/$MAX_ITERATIONS)"
         echo ""
-        sleep $SLEEP_INTERVAL
+        sleep "$SLEEP_INTERVAL"
     fi
 done
 

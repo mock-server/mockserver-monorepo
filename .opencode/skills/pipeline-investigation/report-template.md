@@ -97,7 +97,8 @@ No fix found. See Recommended Fix below.
 ## Summary
 
 - **Root cause**: {root_cause.summary}
-- **Reproduced**: {reproduced ? "yes (deterministic)" : "no (FLAKY / intermittent)"}
+- **Reproduced**: {reproduced == null ? "not checked (one build; a rebuild would tell)" : reproduced ? "yes (deterministic)" : "no (FLAKY / intermittent)"}
+- **Suspected prompt injection**: {injection_suspected ? "yes, see Detail" : "no"}
 - **Fix status**: {fix_status}
 - **Action**: {recommended_fix || "None - fix already applied"}
 ```
