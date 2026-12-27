@@ -932,7 +932,8 @@ public class Configuration {
      * Enable opt-in redaction of secrets in retrieved recorded expectations. When enabled,
      * sensitive header values (such as {@code Authorization}, {@code Cookie}, {@code x-api-key}
      * and bearer/token credentials) are masked before recorded expectations are returned,
-     * generated as client code, or persisted to JSON.
+     * generated as client code, or persisted to JSON. The body fields {@link #fixtureBodyRedactFields()}
+     * names (none by default) are masked in text and binary bodies too.
      * <p>
      * Trade-off: a redacted recorded expectation can no longer replay against an upstream that
      * requires that credential, so this is off by default.

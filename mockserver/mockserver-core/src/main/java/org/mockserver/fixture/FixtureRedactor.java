@@ -709,12 +709,14 @@ public class FixtureRedactor {
      * Resolution order:
      * <ol>
      *   <li>A single JSON document (object or array) — redact configured fields at
-     *       any depth and re-emit. A scalar JSON value cannot carry a named field,
-     *       so it is left unchanged.</li>
+     *       any depth and re-emit. A document that is complete (no comment, trailing
+     *       content or repeated key) and has none of the fields is left exactly as
+     *       written. A scalar JSON value cannot carry a named field, so it is left
+     *       unchanged.</li>
      *   <li>An SSE / streamed body (one or more {@code data:} lines) — redact the
      *       configured fields inside each {@code data:} JSON payload individually
-     *       and re-emit the SSE structure. Non-JSON {@code data:} markers such as
-     *       {@code [DONE]} are left intact.</li>
+     *       and re-emit the SSE structure; a stream with nothing to redact is left as
+     *       written. Non-JSON {@code data:} markers such as {@code [DONE]} are left intact.</li>
      *   <li>A binary body — see {@link #redactBinaryBodyIfNeeded}.</li>
      *   <li>An unstructured body (plain text, HTML, …) — left
      *       unchanged, because there are no named fields to redact. The single
@@ -724,9 +726,9 @@ public class FixtureRedactor {
      *       replace the whole body with {@value #UNPARSEABLE_BODY_PLACEHOLDER}
      *       rather than risk leaking a credential we could not mask structurally.</li>
      * </ol>
-     * Note: a redacted text body is re-applied as a string body (for recorded
-     * fixtures, captured traffic, bodies are already string bodies, so this does
-     * not change match semantics); a binary body with a content type stays binary.
+     * Note: a redacted text body is re-applied as a string body, so a redacted JSON
+     * body matcher then matches exactly rather than by its fields; a binary body
+     * with a content type stays binary.
      */
     private void redactBodyIfNeeded(Body<?> body, String contentTypeHeader, java.util.function.Consumer<String> setter,
                                     java.util.function.Consumer<BinaryBody> binarySetter) {
@@ -751,9 +753,13 @@ public class FixtureRedactor {
             return;
         }
         try {
-            JsonNode root = OBJECT_MAPPER.readTree(bodyString);
-            if (root != null && (root.isObject() || root.isArray())) {
-                redactJsonNode(root);
+            JsonNode root = completeJsonDocument(bodyString);
+            boolean complete = root != null;
+            if (!complete) {
+                root = OBJECT_MAPPER.readTree(bodyString);
+            }
+            // a complete document with no configured field is kept as written; any other is re-emitted from its tree
+            if (root != null && (root.isObject() || root.isArray()) && (redactJsonNode(root) || !complete)) {
                 setter.accept(OBJECT_MAPPER.writeValueAsString(root));
             }
             // a scalar JSON value (string / number / boolean / null) parsed cleanly
@@ -763,7 +769,10 @@ public class FixtureRedactor {
             // fall through: an SSE stream or a genuinely unparseable body
         }
         if (isServerSentEventStream(bodyString)) {
-            setter.accept(redactSseBody(bodyString));
+            String sse = redactSseBody(bodyString);
+            if (!sse.equals(bodyString)) {
+                setter.accept(sse);
+            }
             return;
         }
         // Neither a JSON document nor an SSE stream. We can only redact NAMED fields,
@@ -785,7 +794,8 @@ public class FixtureRedactor {
      * configured field is replaced by the placeholder. Other bytes get the same rule, except that a field name shorter
      * than {@value SensitiveFieldByteScanner#SHORT_FIELD_LENGTH} characters counts only when written as a key, because
      * binary data contains such names by chance, unless the content type declares text. A JSON document must stand
-     * alone, with no comments or trailing content.
+     * alone, with no comments, trailing content or repeated keys; so a body that names a field and repeats a key is
+     * replaced whole here, where the text path re-emits it from its parsed tree.
      * A content type whose charset is not ASCII-compatible, such as UTF-16, is also searched in that charset. A binary
      * body with a content type stays binary; one with none at all becomes text, as a text body is.
      */
@@ -889,10 +899,24 @@ public class FixtureRedactor {
         return decoded.toByteArray();
     }
 
+    // a repeated key is refused because the tree keeps only its last value, so the tree would not show every field
     private static final com.fasterxml.jackson.databind.ObjectReader SINGLE_DOCUMENT_READER = OBJECT_MAPPER.readerFor(JsonNode.class)
         .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
         .without(com.fasterxml.jackson.core.JsonParser.Feature.ALLOW_COMMENTS)
         .without(com.fasterxml.jackson.core.JsonParser.Feature.ALLOW_YAML_COMMENTS);
+
+    /**
+     * {@code text} parsed as one JSON document with no comment, trailing content or repeated key, whose tree therefore
+     * holds every field the text has, or {@code null} if it is not one.
+     */
+    private static JsonNode completeJsonDocument(String text) {
+        try {
+            return SINGLE_DOCUMENT_READER.readValue(text);
+        } catch (Exception notCompleteDocument) {
+            return null;
+        }
+    }
 
     private static String strictUtf8(byte[] bytes) {
         try {
@@ -1021,10 +1045,13 @@ public class FixtureRedactor {
             return payload;
         }
         try {
-            JsonNode node = OBJECT_MAPPER.readTree(trimmed);
+            JsonNode node = completeJsonDocument(trimmed);
+            boolean complete = node != null;
+            if (!complete) {
+                node = OBJECT_MAPPER.readTree(trimmed);
+            }
             if (node != null && (node.isObject() || node.isArray())) {
-                redactJsonNode(node);
-                return OBJECT_MAPPER.writeValueAsString(node);
+                return redactJsonNode(node) || !complete ? OBJECT_MAPPER.writeValueAsString(node) : payload;
             }
         } catch (Exception notJson) {
             // fall through: a non-JSON data marker or an unparseable chunk

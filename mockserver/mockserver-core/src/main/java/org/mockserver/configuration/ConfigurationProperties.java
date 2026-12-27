@@ -4704,7 +4704,8 @@ public class ConfigurationProperties {
      * {@code Cookie}, {@code Set-Cookie}, {@code x-api-key}, {@code api-key} — which also covers
      * bearer/token credentials carried in those headers) are masked with a placeholder before the
      * recorded expectations are returned, generated as client code, or persisted to JSON. This
-     * prevents proxied credentials leaking into shared recordings.
+     * prevents proxied credentials leaking into shared recordings. The body fields
+     * {@code fixtureBodyRedactFields} names (none by default) are masked in text and binary bodies too.
      * <p>
      * Trade-off: a redacted recorded expectation can no longer replay against an upstream that
      * requires that credential, so redaction is opt-in and off by default.

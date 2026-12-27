@@ -9442,7 +9442,7 @@ public class HttpState {
             }
         }
         if (Boolean.TRUE.equals(configuration.redactSecretsInRecordedExpectations()) && processed != null && !processed.isEmpty()) {
-            Expectation[] redacted = new org.mockserver.fixture.FixtureRedactor()
+            Expectation[] redacted = new org.mockserver.fixture.FixtureRedactor(org.mockserver.fixture.FixtureRedactor.defaultSensitiveHeaders(), recordedExpectationBodyRedactFields())
                 .redact(processed.toArray(new Expectation[0]), true);
             processed = new java.util.ArrayList<>(java.util.Arrays.asList(redacted));
             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
@@ -9460,6 +9460,22 @@ public class HttpState {
             processed = bodyFileExtractor.extract(processed);
         }
         return processed;
+    }
+
+    /**
+     * The body field names {@code fixtureBodyRedactFields} names for this instance, trimmed, with empty entries dropped.
+     */
+    private List<String> recordedExpectationBodyRedactFields() {
+        String configured = configuration.fixtureBodyRedactFields();
+        List<String> fields = new java.util.ArrayList<>();
+        if (configured != null) {
+            for (String field : configured.split(",")) {
+                if (!field.trim().isEmpty()) {
+                    fields.add(field.trim());
+                }
+            }
+        }
+        return fields;
     }
 
     /**

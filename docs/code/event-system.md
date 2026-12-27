@@ -731,7 +731,7 @@ off unless given and none touches the recording or serving path (the stored log 
 | 1 | `captureHeaders=a,b` (empty value = none) | `RecordedExpectationPostProcessor.captureHeaders` keeps only the named request headers (case-insensitive) |
 | 2 | `repeatsAsScenarios=true` | `RecordedExpectationPostProcessor.sequenceRepeats` turns a request recorded with *different* responses into one `ResponseMode.SWITCH`, `Times.unlimited()` expectation holding every recorded response in order (clamps on the last); requests with one distinct response pass through untouched |
 | 3 | existing `consolidate` / dedupe | sequence expectations have no single `httpResponse`, so both engines pass them through |
-| 4 | existing `redactSecretsInRecordedExpectations` | redacts headers, cookies and query parameters of each response of a sequence too; never bodies |
+| 4 | existing `redactSecretsInRecordedExpectations` | redacts headers, cookies and query parameters of each response of a sequence too, and the body fields `fixtureBodyRedactFields` names (none by default) |
 | 5 | `extractBodiesLargerThan=<bytes>` | `RecordedBodyFileExtractor` writes each larger `STRING`/`JSON`/`XML`/`BINARY` response body to the `recordedBodyFilesDirectory` configuration property and replaces it with a `FileBody` |
 
 `sequenceRepeats` groups by the full matcher identity: the recorded request with only the fields the
@@ -753,7 +753,7 @@ directory is fixed at startup. Because it writes, a retrieve with `extractBodies
 for control-plane authorization and audit, and `HttpState.handle` dispatches it on the scheduler
 (`dispatchOffTheEventLoop`, as for OpenAPI loads) so the file I/O never runs on a Netty event loop; other
 retrieves keep the in-line path. A run starts no new write once `maxFutureTimeoutInMillis` has elapsed, and
-the remaining bodies stay inline. Extracted bodies are written exactly as recorded, secrets included: `redactSecretsInRecordedExpectations` uses `new FixtureRedactor()`, which masks headers, cookies and query parameters but never body fields, so treat the directory as sensitive.
+the remaining bodies stay inline. Redaction runs first, so with `redactSecretsInRecordedExpectations` on, the fields `fixtureBodyRedactFields` names are masked in the files too; any other content, and every body when no fields are configured, is written exactly as recorded, so treat the directory as sensitive.
 
 **Promotion (`PUT /mockserver/recordings/promote`).** The server-side equivalent of the MCP
 `create_expectations_from_recorded_traffic` tool. It retrieves recorded expectations matching an

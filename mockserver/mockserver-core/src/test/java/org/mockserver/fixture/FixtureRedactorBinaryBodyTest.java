@@ -41,6 +41,11 @@ public class FixtureRedactorBinaryBodyTest {
     }
 
     @Test
+    public void aJsonDocumentWithARepeatedKeyInABinaryBodyIsReplaced() {
+        assertSecretRemoved(utf8("{\"user\":{\"password\":\"" + SECRET + "\"},\"user\":\"bob\"}"));
+    }
+
+    @Test
     public void xmlInABinaryBodyIsReplaced() {
         assertSecretRemoved(utf8("<login><user>bob</user><password>" + SECRET + "</password></login>"));
     }

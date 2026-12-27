@@ -89,11 +89,8 @@ public class RedactSecretsInLogProxyIntegrationTest {
         for (String format : Arrays.asList("JSON", "HAR")) {
             assertNoSecrets("REQUEST_RESPONSES " + format, retrieve("REQUEST_RESPONSES", format));
         }
-        // redactSecretsInRecordedExpectations masks credentials in headers, cookies and the query string only
-        String recorded = retrieve("RECORDED_EXPECTATIONS", "JSON");
-        for (String secret : Arrays.asList("AUTHZ-SECRET-1", "PROXYAUTH-SECRET-2", "APIKEY-SECRET-3", "COOKIE-SECRET-4", "QUERY-SECRET-5", "SETCOOKIE-SECRET-7")) {
-            assertThat("RECORDED_EXPECTATIONS leaked " + secret + ":\n" + recorded, recorded, not(containsString(secret)));
-        }
+        // with fixtureBodyRedactFields set, redactSecretsInRecordedExpectations masks body fields too
+        assertNoSecrets("RECORDED_EXPECTATIONS", retrieve("RECORDED_EXPECTATIONS", "JSON"));
     }
 
     private static void assertNoSecrets(String surface, String output) {

@@ -315,12 +315,22 @@ public class LogEntryRedactionSurfacesTest {
 
         String recorded = retrieve(httpState, RetrieveType.RECORDED_EXPECTATIONS, "JSON");
 
-        // redactSecretsInRecordedExpectations masks credentials in headers, cookies and the query string;
-        // JSON body fields are governed by redactSecretsInLog's fixtureBodyRedactFields, not this flag
+        // redactSecretsInRecordedExpectations masks credentials in headers, cookies and the query string; bodies
+        // are masked only for the fields fixtureBodyRedactFields names, and it names none by default
         assertThat(recorded, containsString(PATH));
         for (String secret : Arrays.asList("AUTHZ-SECRET-1", "PROXYAUTH-SECRET-2", "APIKEY-SECRET-3", "COOKIE-SECRET-4", "QUERY-SECRET-5", "SETCOOKIE-SECRET-7")) {
             assertThat("recorded expectations leaked " + secret + ":" + NEW_LINE + recorded, recorded, not(containsString(secret)));
         }
+        assertThat(recorded, containsString("BODY-SECRET-6"));
+        assertThat(recorded, containsString("RESPBODY-SECRET-8"));
+    }
+
+    @Test
+    public void shouldRedactRecordedExpectationBodyFieldsWhenTheirOwnFlagAndBodyFieldsAreSet() {
+        HttpState httpState = newHttpState(configuration().redactSecretsInRecordedExpectations(true).fixtureBodyRedactFields("password"));
+        logProxiedExchange(httpState);
+
+        assertNoSecrets("RECORDED_EXPECTATIONS", retrieve(httpState, RetrieveType.RECORDED_EXPECTATIONS, "JSON"));
     }
 
     @Test
