@@ -8,7 +8,9 @@ import java.util.List;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.junit.Assert.assertThrows;
 
 /**
  * The corpus rewrites only values that differ from run to run; anything else it leaves alone would be hidden from
@@ -60,6 +62,22 @@ public class CorpusNormaliserTest {
 
         assertThat(normaliser.normaliseDocument(json, List.of()),
             is("\"port\" : <port:mockserver>, \"remoteAddress\" : \"127.0.0.1:<port:ephemeral>\", \"Host\" : [ \"localhost:<port:mockserver>\" ], \"content-length\" : [ \"50123\" ], \"statusCode\" : 404, \"port\" : 443, \"Host\" : [ \"localhost:80\" ]"));
+    }
+
+    @Test
+    public void shouldRefuseOnePortNumberForTwoOwners() {
+        CorpusNormaliser normaliser = new CorpusNormaliser().knownPort(50123, "mockserver");
+
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> normaliser.knownPort(50123, "client"));
+
+        assertThat(refused.getMessage(), containsString("port 50123 is both mockserver and client"));
+        assertThat(normaliser.normaliseDocument("\"port\" : 50123", List.of()), is("\"port\" : <port:mockserver>"));
+    }
+
+    @Test
+    public void shouldAcceptTheSamePortAndOwnerTwice() {
+        assertThat(new CorpusNormaliser().knownPort(50123, "client").knownPort(50123, "client").normaliseDocument("\"port\" : 50123", List.of()),
+            is("\"port\" : <port:client>"));
     }
 
     @Test

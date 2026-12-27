@@ -59,8 +59,18 @@ final class CorpusNormaliser {
 
     private final Map<Integer, String> knownPorts = new LinkedHashMap<>();
 
+    /**
+     * A port is masked by its number, so two owners given the same number cannot be told apart: the caller must make
+     * the ports distinct.
+     *
+     * @throws IllegalArgumentException if {@code port} already has a different name
+     */
     CorpusNormaliser knownPort(int port, String name) {
-        knownPorts.put(port, name);
+        String existing = knownPorts.putIfAbsent(port, name);
+        if (existing != null && !existing.equals(name)) {
+            throw new IllegalArgumentException("port " + port + " is both " + existing + " and " + name
+                + ", so masking it by number would write one owner's name for the other");
+        }
         return this;
     }
 
