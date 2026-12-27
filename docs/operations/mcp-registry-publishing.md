@@ -33,8 +33,8 @@ The ed25519 keypair was generated and the namespace verified end-to-end
    `-private-key`, the 32-byte public key (base64) goes in the TXT record. The exact proof record is
    what `mcp-publisher login dns` prints: `v=MCPv1; k=ed25519; p=<base64-public-key>`.
 2. **DNS TXT record** — managed in Terraform: `terraform/website/mcp-dns.tf` manages the
-   `mock-server.com` apex TXT record set with BOTH the existing Google Search Console value AND the
-   MCP proof (`allow_overwrite = true` adopts the previously-unmanaged record). The public key is set
+   `mock-server.com` apex TXT record set with all its values: the existing Google Search Console
+   value, the MCP proof and SPF `v=spf1 -all` (`allow_overwrite = true` adopts the previously-unmanaged record). The public key is set
    in `terraform/website/terraform.tfvars` as `mcp_dns_public_key`. Applied to Route 53.
    Verify: `dig +short TXT mock-server.com | grep MCPv1`.
 3. **Private key** stored in Secrets Manager: `mockserver-release/mcp-dns-key` (key `private_key`,

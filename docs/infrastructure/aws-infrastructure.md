@@ -599,7 +599,7 @@ The trust policy optionally requires `sts:ExternalId` when `var.role_external_id
 | `bluesquashtechnology.com` | 6 | Other domain |
 | `subdomain.bluesquashtechnology.com` | 4 | Subdomain delegation |
 
-`mock-server.com` DNS records: apex → CloudFront (main), `www` → alias to apex, `org` → alias to apex, plus 15 versioned subdomain A records (`4-0` through `5-14`) each pointing to their respective CloudFront distribution. ACM validation CNAME records for certificate renewal. CAA records (`0 issue "amazon.com"` and `0 issuewild "amazon.com"`) restrict certificate issuance to Amazon CA — managed by `terraform/website/sites.tf` (`aws_route53_record.caa`).
+`mock-server.com` DNS records: apex → CloudFront (main), `www` → alias to apex, `org` → alias to apex, plus 15 versioned subdomain A records (`4-0` through `5-14`) each pointing to their respective CloudFront distribution. ACM validation CNAME records for certificate renewal. CAA records (`0 issue "amazon.com"` and `0 issuewild "amazon.com"`) restrict certificate issuance to Amazon CA — managed by `terraform/website/sites.tf` (`aws_route53_record.caa`). The apex TXT record set holds SPF `v=spf1 -all`, the Google site verification and the MCP registry proof — managed by `terraform/website/mcp-dns.tf` (`aws_route53_record.apex_txt`); `_visual-studio-marketplace-mockserver` TXT is managed by `terraform/website/marketplace-verification.tf`.
 
 The hosted zone itself is **manual (one-time)** — it predates Terraform. **All A-alias records** inside it (`aws_route53_record.site` per version, `aws_route53_record.main` for apex, `aws_route53_record.www`) **are managed by `terraform/website/sites.tf`**. ACM validation CNAMEs are managed by AWS as part of the cert lifecycle.
 

@@ -10,10 +10,16 @@
 #
 # The apex (mock-server.com) already carries a Google Search Console
 # verification TXT value. Route 53 holds ONE record set per name+type, so this
-# resource manages the apex TXT set with BOTH values. `allow_overwrite = true`
+# resource manages every value in the apex TXT set. `allow_overwrite = true`
 # adopts the pre-existing (previously unmanaged) record without a separate
 # `terraform import`. Keep `google_site_verification` in sync with the live
 # value or it will be dropped on apply.
+#
+# The set also carries SPF `v=spf1 -all`: nothing sends mail with an apex MAIL
+# FROM. The SES forwarder uses SES's default amazonses.com MAIL FROM (no
+# aws_ses_domain_mail_from), so its SPF is checked against amazonses.com and
+# DMARC passes on DKIM. A custom MAIL FROM (always a subdomain) needs its own
+# SPF record there, not here.
 
 variable "mcp_dns_public_key" {
   type        = string
@@ -34,13 +40,13 @@ resource "aws_route53_record" "apex_txt" {
   ttl             = 300
   allow_overwrite = true
 
-  records = compact([
+  records = concat(["v=spf1 -all"], compact([
     var.google_site_verification,
     var.mcp_dns_public_key != "" ? "v=MCPv1; k=ed25519; p=${var.mcp_dns_public_key}" : "",
-  ])
+  ]))
 }
 
 output "apex_txt_values" {
-  description = "Values published in the apex TXT record set (Google verification + MCP proof)."
+  description = "Values published in the apex TXT record set (SPF + Google verification + MCP proof)."
   value       = aws_route53_record.apex_txt.records
 }

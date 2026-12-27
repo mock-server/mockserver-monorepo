@@ -221,7 +221,7 @@ This stack creates the following DNS records in the `mock-server.com` hosted zon
 | `<token>._domainkey.mock-server.com` (x3) | CNAME | DKIM signing verification |
 | `_dmarc.mock-server.com` | TXT | DMARC policy (`p=quarantine; rua=mailto:dmarc-reports@mock-server.com; ruf=mailto:dmarc-reports@mock-server.com; fo=1`) |
 
-**Note:** This stack does not manage the apex TXT record. `terraform/website/mcp-dns.tf` owns it (the Google site verification and MCP registry values), so an SPF value belongs there. Email deliverability is covered by SES DKIM signing.
+**Note:** This stack does not manage the apex TXT record. `terraform/website/mcp-dns.tf` owns it (SPF `v=spf1 -all`, the Google site verification and the MCP registry values). The apex `-all` does not affect forwarded mail: SES sends it with an `amazonses.com` envelope sender, and DMARC passes through DKIM. Adding a custom MAIL FROM (`aws_ses_domain_mail_from`) would need its own SPF record; see [docs/infrastructure/aws-ses-email-forwarding.md](../../docs/infrastructure/aws-ses-email-forwarding.md#spf).
 
 ## Cost
 

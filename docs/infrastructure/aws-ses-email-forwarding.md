@@ -109,7 +109,21 @@ sequenceDiagram
 | `<token>._domainkey.mock-server.com` (x3) | CNAME | `<token>.dkim.amazonses.com` | DKIM signing |
 | `_dmarc.mock-server.com` | TXT | `v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@mock-server.com; ruf=mailto:dmarc-reports@mock-server.com; fo=1;` | DMARC policy |
 
-**Not managed by this stack:** The apex TXT record. It is managed by `terraform/website/mcp-dns.tf`, which holds the Google site verification and MCP registry values, so an SPF value belongs there rather than here.
+**Not managed by this stack:** The apex TXT record. It is managed by `terraform/website/mcp-dns.tf`, which holds the SPF value `v=spf1 -all` beside the Google site verification and MCP registry values.
+
+### SPF
+
+`mock-server.com` publishes `v=spf1 -all`: no server is allowed to send mail with an envelope sender (MAIL FROM) at the apex. That is safe for the forwarder because SES never uses the apex as the envelope sender:
+
+| Check | What the forwarder's mail carries | Result |
+|-------|-----------------------------------|--------|
+| SPF | MAIL FROM is SES's default, a subdomain of `amazonses.com`. No `aws_ses_domain_mail_from` exists for either domain, and the Lambda's `SendRawEmail` call sets no `Source` or `ReturnPath` (it strips any `Return-Path` header) | Checked against `amazonses.com`, so it passes; the apex `-all` is never consulted |
+| DKIM | Easy DKIM signs with `d=mock-server.com` (or `d=learn-ice-hockey.com`) | Passes and aligns with the header From |
+| DMARC | Header From is `noreply@<receiving domain>` | Passes through DKIM alignment; SPF does not align, which DMARC allows |
+
+**If a custom MAIL FROM is ever added** (`aws_ses_domain_mail_from`), SPF must be published at that MAIL FROM subdomain (`v=spf1 include:amazonses.com -all`), as SES documents. SES requires that MAIL FROM to be a subdomain, so the apex `-all` stays.
+
+**`learn-ice-hockey.com` has no SPF record.** This repository does not manage its apex TXT record (it holds a Google site verification value created outside Terraform), so its SPF must be added by hand, keeping the existing value in the same record set.
 
 ## Terraform Stack
 
