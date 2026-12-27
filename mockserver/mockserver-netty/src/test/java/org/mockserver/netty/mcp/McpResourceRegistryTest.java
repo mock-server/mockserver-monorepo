@@ -46,12 +46,15 @@ public class McpResourceRegistryTest {
     @Test
     public void shouldRegisterAllResources() {
         Map<String, McpResourceRegistry.ResourceDefinition> resources = resourceRegistry.getResources();
-        assertThat(resources.size(), is(5));
+        assertThat(resources.size(), is(8));
         assertThat(resources.containsKey("mockserver://expectations"), is(true));
         assertThat(resources.containsKey("mockserver://requests"), is(true));
         assertThat(resources.containsKey("mockserver://logs"), is(true));
         assertThat(resources.containsKey("mockserver://configuration"), is(true));
         assertThat(resources.containsKey("mockserver://unmatched"), is(true));
+        assertThat(resources.containsKey("mockserver://guide"), is(true));
+        assertThat(resources.containsKey("mockserver://schema/expectation"), is(true));
+        assertThat(resources.containsKey("mockserver://examples"), is(true));
     }
 
     @Test

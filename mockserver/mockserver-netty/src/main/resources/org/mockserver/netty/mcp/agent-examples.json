@@ -1,0 +1,308 @@
+{
+  "description": "Worked examples for MockServer's MCP tools. Each entry names the tool and the exact arguments to pass; 'matchingRequest' is a request the expectation answers. Entries with a 'source' are copied from that file in the MockServer repository.",
+  "examples": [
+    {
+      "name": "json_response",
+      "goal": "Return a JSON body for GET /users/1",
+      "tool": "create_expectation",
+      "arguments": {
+        "method": "GET",
+        "path": "/users/1",
+        "statusCode": 200,
+        "responseBody": {
+          "id": 1,
+          "name": "Ada"
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/users/1"
+      }
+    },
+    {
+      "name": "query_parameters_and_cookies",
+      "goal": "Respond only when the request has a given query parameter and cookie",
+      "tool": "raw_expectation",
+      "source": "examples/json/create_expectation/basic_expectation.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "method": "GET",
+            "path": "/view/cart",
+            "queryStringParameters": {
+              "cartId": [
+                "055CA455-1DF7-45BB-8535-4F83E7266092"
+              ]
+            },
+            "cookies": {
+              "session": "4930456C-C718-476F-971F-CB8E047AB349"
+            }
+          },
+          "httpResponse": {
+            "body": "some_response_body"
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/view/cart",
+        "queryStringParameters": {
+          "cartId": [
+            "055CA455-1DF7-45BB-8535-4F83E7266092"
+          ]
+        },
+        "cookies": {
+          "session": "4930456C-C718-476F-971F-CB8E047AB349"
+        }
+      }
+    },
+    {
+      "name": "request_headers",
+      "goal": "Respond only when the request carries these headers (it may carry others too)",
+      "tool": "raw_expectation",
+      "source": "examples/json/matchers/headers/match_by_headers.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "method": "GET",
+            "path": "/some/path",
+            "headers": {
+              "Accept": [
+                "application/json"
+              ],
+              "Accept-Encoding": [
+                "gzip, deflate, br"
+              ]
+            }
+          },
+          "httpResponse": {
+            "body": "some_response_body"
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/some/path",
+        "headers": {
+          "Accept": [
+            "application/json"
+          ],
+          "Accept-Encoding": [
+            "gzip, deflate, br"
+          ],
+          "User-Agent": [
+            "test"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json_request_body",
+      "goal": "Match a JSON request body, ignoring fields the matcher does not list",
+      "tool": "raw_expectation",
+      "source": "examples/json/matchers/body/match_by_json_ignoring_extra_fields.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "body": {
+              "type": "JSON",
+              "json": {
+                "id": 1,
+                "name": "A green door",
+                "price": 12.50,
+                "tags": [
+                  "home",
+                  "green"
+                ]
+              }
+            }
+          },
+          "httpResponse": {
+            "statusCode": 202,
+            "body": "some_response_body"
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "POST",
+        "path": "/products",
+        "body": {
+          "type": "JSON",
+          "json": {
+            "id": 1,
+            "name": "A green door",
+            "price": 12.50,
+            "tags": [
+              "home",
+              "green"
+            ],
+            "colour": "green"
+          }
+        }
+      }
+    },
+    {
+      "name": "path_parameter",
+      "goal": "Match a path with a variable segment, checked by a regular expression",
+      "tool": "raw_expectation",
+      "source": "examples/json/matchers/path/match_by_path_parameter_regex.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "path": "/some/path/{cartId}",
+            "pathParameters": {
+              "cartId": [
+                "[A-Z0-9\\-]+"
+              ]
+            }
+          },
+          "httpResponse": {
+            "body": "some_response_body"
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/some/path/055CA455-1DF7"
+      }
+    },
+    {
+      "name": "respond_twice",
+      "goal": "Respond to the first two matching requests only; later ones get a 404",
+      "tool": "raw_expectation",
+      "source": "examples/json/create_expectation/match_exactly_twice.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "path": "/some/path"
+          },
+          "httpResponse": {
+            "body": "some_response_body"
+          },
+          "times": {
+            "remainingTimes": 2,
+            "unlimited": false
+          },
+          "timeToLive": {
+            "unlimited": true
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/some/path"
+      }
+    },
+    {
+      "name": "delayed_response",
+      "goal": "Respond after a delay, to test timeouts",
+      "tool": "raw_expectation",
+      "source": "examples/json/response_action/response_with_delay.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "path": "/some/path"
+          },
+          "httpResponse": {
+            "body": "some_response_body",
+            "delay": {
+              "timeUnit": "SECONDS",
+              "value": 10
+            }
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/some/path"
+      }
+    },
+    {
+      "name": "drop_connection",
+      "goal": "Drop the connection without a response, to test error handling",
+      "tool": "raw_expectation",
+      "source": "examples/json/error_action/drop_connection.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "path": "/some/path"
+          },
+          "httpError": {
+            "dropConnection": true
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/some/path"
+      }
+    },
+    {
+      "name": "forward",
+      "goal": "Forward matching requests to a real service",
+      "tool": "raw_expectation",
+      "source": "examples/json/forward_action/forward_https.json",
+      "arguments": {
+        "expectation": {
+          "httpRequest": {
+            "path": "/some/path"
+          },
+          "httpForward": {
+            "host": "mock-server.com",
+            "port": 443,
+            "scheme": "HTTPS"
+          }
+        }
+      },
+      "matchingRequest": {
+        "method": "GET",
+        "path": "/some/path"
+      }
+    },
+    {
+      "name": "verify_called_once",
+      "goal": "Check POST /orders was received exactly once",
+      "tool": "verify_request",
+      "arguments": {
+        "method": "POST",
+        "path": "/orders",
+        "atLeast": 1,
+        "atMost": 1
+      }
+    },
+    {
+      "name": "verify_exact_count",
+      "goal": "Check a request was received exactly twice, using the full verification JSON",
+      "tool": "raw_verify",
+      "source": "examples/json/verify/verify_exact.json",
+      "arguments": {
+        "verification": {
+          "httpRequest": {
+            "path": "/some/path"
+          },
+          "times": {
+            "atLeast": 2,
+            "atMost": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "verify_order",
+      "goal": "Check requests were received in this order",
+      "tool": "verify_request_sequence",
+      "arguments": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/orders"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/42"
+          }
+        ]
+      }
+    }
+  ]
+}

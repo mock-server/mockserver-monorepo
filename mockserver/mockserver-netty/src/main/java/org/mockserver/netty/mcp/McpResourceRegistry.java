@@ -8,13 +8,24 @@ import org.mockserver.mock.HttpState;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Supplier;
 
 import static org.mockserver.model.HttpRequest.request;
 
 public class McpResourceRegistry {
+
+    static final String GUIDE_URI = "mockserver://guide";
+    static final String EXPECTATION_SCHEMA_URI = "mockserver://schema/expectation";
+    static final String EXAMPLES_URI = "mockserver://examples";
+    static final String GUIDE_RESOURCE = "org/mockserver/netty/mcp/agent-guide.md";
+    static final String EXAMPLES_RESOURCE = "org/mockserver/netty/mcp/agent-examples.json";
 
     private final HttpState httpState;
     private final ObjectMapper objectMapper;
@@ -31,12 +42,28 @@ public class McpResourceRegistry {
         return resources;
     }
 
+    /**
+     * The resource's content as JSON; a text resource (see {@link ResourceDefinition#isText()}) is returned as a
+     * text node holding its document.
+     */
     public JsonNode readResource(String uri) {
         ResourceDefinition resource = resources.get(uri);
         if (resource == null) {
             return null;
         }
+        if (resource.isText()) {
+            return objectMapper.getNodeFactory().textNode(resource.textHandler.get());
+        }
         return resource.handler.get();
+    }
+
+    /**
+     * The document of a text resource, served exactly as stored, or null when the resource is unknown or is not a
+     * text resource.
+     */
+    public String readResourceText(String uri) {
+        ResourceDefinition resource = resources.get(uri);
+        return resource != null && resource.isText() ? resource.textHandler.get() : null;
     }
 
     private void registerAllResources() {
@@ -79,6 +106,45 @@ public class McpResourceRegistry {
             "application/json",
             this::readUnmatched
         ));
+
+        // the three guidance resources are read on demand, so a server whose MCP clients never ask costs nothing
+        resources.put(GUIDE_URI, ResourceDefinition.text(
+            GUIDE_URI,
+            "Agent Usage Guide",
+            "Start here: how to create expectations, verify calls, retrieve what MockServer received and debug a 404, " +
+                "plus the commonest mistakes and how to fix them",
+            "text/markdown",
+            () -> classpathText(GUIDE_RESOURCE)
+        ));
+
+        resources.put(EXPECTATION_SCHEMA_URI, ResourceDefinition.text(
+            EXPECTATION_SCHEMA_URI,
+            "Expectation JSON Schema",
+            "The JSON Schema this server validates every expectation against (the 'expectation' argument of " +
+                "raw_expectation, and PUT /mockserver/expectation). Large: read mockserver://examples first",
+            "application/schema+json",
+            () -> JsonSchemaExpectationValidator.jsonSchemaExpectationValidator(httpState.getMockServerLogger()).getSchema()
+        ));
+
+        resources.put(EXAMPLES_URI, ResourceDefinition.text(
+            EXAMPLES_URI,
+            "Worked Examples",
+            "Ready-to-use tool calls: JSON responses, matching headers, query parameters, cookies, path parameters and " +
+                "JSON bodies, limited times, delays, dropped connections, forwarding and verification",
+            "application/json",
+            () -> classpathText(EXAMPLES_RESOURCE)
+        ));
+    }
+
+    private static String classpathText(String resource) {
+        try (InputStream inputStream = McpResourceRegistry.class.getClassLoader().getResourceAsStream(resource)) {
+            if (inputStream == null) {
+                throw new IllegalStateException("missing classpath resource " + resource);
+            }
+            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to read classpath resource " + resource, e);
+        }
     }
 
     private JsonNode readExpectations() {
@@ -195,13 +261,28 @@ public class McpResourceRegistry {
         private final String description;
         private final String mimeType;
         private final Supplier<JsonNode> handler;
+        private final Supplier<String> textHandler;
 
         public ResourceDefinition(String uri, String name, String description, String mimeType, Supplier<JsonNode> handler) {
+            this(uri, name, description, mimeType, handler, null);
+        }
+
+        private ResourceDefinition(String uri, String name, String description, String mimeType, Supplier<JsonNode> handler, Supplier<String> textHandler) {
             this.uri = uri;
             this.name = name;
             this.description = description;
             this.mimeType = mimeType;
             this.handler = handler;
+            this.textHandler = textHandler;
+        }
+
+        /** A resource whose content is a stored document, served as-is rather than re-serialised as JSON. */
+        static ResourceDefinition text(String uri, String name, String description, String mimeType, Supplier<String> textHandler) {
+            return new ResourceDefinition(uri, name, description, mimeType, null, textHandler);
+        }
+
+        public boolean isText() {
+            return textHandler != null;
         }
 
         public String getUri() {

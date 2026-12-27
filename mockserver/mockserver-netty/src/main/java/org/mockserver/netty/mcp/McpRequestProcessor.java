@@ -56,6 +56,12 @@ public class McpRequestProcessor {
     private static final String SERVER_VERSION = Version.getVersion();
 
     /**
+     * {@code _meta} key carrying the version of the server that serves a resource, so an agent can tell whether the
+     * guidance it read matches the server it is driving. Prefixed per the MCP {@code _meta} naming rules.
+     */
+    static final String VERSION_META_KEY = "com.mock-server/version";
+
+    /**
      * Sent in the 'initialize' result so an AI agent knows, up front, which MockServer tools to reach for.
      */
     private static final String SERVER_INSTRUCTIONS =
@@ -79,6 +85,11 @@ public class McpRequestProcessor {
             "failed to handle gracefully.\n" +
             "- Deterministic LLM testing: 'record_llm_fixtures' snapshots LLM/MCP traffic recorded through the proxy " +
             "into a committable, secret-free fixture file; 'load_expectations_from_file' replays it.\n" +
+            "Before your first expectation, read the mockserver://guide resource (how to create, verify, retrieve and " +
+            "debug, and the commonest mistakes); mockserver://examples has ready-to-use tool calls and " +
+            "mockserver://schema/expectation is the expectation JSON Schema this server validates against. " +
+            "The prompts mock_from_openapi, debug_404 and verify_calls give step-by-step recipes. A tool error " +
+            "carries a 'fix' and an 'example' call when MockServer knows the correction.\n" +
             "Readable resources expose live state: mockserver://expectations, mockserver://requests, " +
             "mockserver://logs, mockserver://unmatched, mockserver://configuration.";
 
@@ -670,6 +681,7 @@ public class McpRequestProcessor {
             resourceNode.put("name", resource.getName());
             resourceNode.put("description", resource.getDescription());
             resourceNode.put("mimeType", resource.getMimeType());
+            resourceNode.putObject("_meta").put(VERSION_META_KEY, SERVER_VERSION);
             resourcesArray.add(resourceNode);
         }
 
@@ -689,11 +701,11 @@ public class McpRequestProcessor {
 
         if (!resourceRegistry.getResources().containsKey(uri)) {
             return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS,
-                "Unknown resource: " + uri);
+                "Unknown resource: " + uri + ". Use one of: " + String.join(", ", resourceRegistry.getResources().keySet()) +
+                    " (resources/list describes each)");
         }
 
         McpResourceRegistry.ResourceDefinition resourceDef = resourceRegistry.getResources().get(uri);
-        JsonNode resourceContent = resourceRegistry.readResource(uri);
 
         ObjectNode result = objectMapper.createObjectNode();
         ArrayNode contents = result.putArray("contents");
@@ -701,11 +713,17 @@ public class McpRequestProcessor {
         contentEntry.put("uri", uri);
         contentEntry.put("mimeType", resourceDef.getMimeType());
 
-        try {
-            contentEntry.put("text", objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(resourceContent));
-        } catch (JsonProcessingException e) {
-            contentEntry.put("text", resourceContent.toString());
+        if (resourceDef.isText()) {
+            contentEntry.put("text", resourceRegistry.readResourceText(uri));
+        } else {
+            JsonNode resourceContent = resourceRegistry.readResource(uri);
+            try {
+                contentEntry.put("text", objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(resourceContent));
+            } catch (JsonProcessingException e) {
+                contentEntry.put("text", resourceContent.toString());
+            }
         }
+        contentEntry.putObject("_meta").put(VERSION_META_KEY, SERVER_VERSION);
 
         contents.add(contentEntry);
 
@@ -748,7 +766,8 @@ public class McpRequestProcessor {
         McpPromptRegistry.PromptDefinition promptDef = promptRegistry.getPrompts().get(name);
         if (promptDef == null) {
             return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS,
-                "Unknown prompt: " + name);
+                "Unknown prompt: " + name + ". Use one of: " + String.join(", ", promptRegistry.getPrompts().keySet()) +
+                    " (prompts/list describes each and its arguments)");
         }
 
         JsonNode arguments = params.path("arguments");

@@ -24,6 +24,7 @@ import org.mockserver.llm.client.NettyHttpClientLlmTransport;
 import org.mockserver.llm.cost.LlmPricing;
 import org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
+import org.mockserver.validator.jsonschema.JsonSchemaVerificationValidator;
 import org.mockserver.llm.drift.DriftDetector;
 import org.mockserver.llm.drift.DriftReport;
 import org.mockserver.matchers.MatchType;
@@ -84,6 +85,7 @@ public class McpToolRegistry {
     private ExpectationSerializer expectationSerializer;
     private RequestDefinitionSerializer requestDefinitionSerializer;
     private JsonSchemaExpectationValidator expectationValidator;
+    private JsonSchemaVerificationValidator verificationValidator;
     private final McpToolSchemaGenerator mcpToolSchemaGenerator = new McpToolSchemaGenerator();
 
     public McpToolRegistry(HttpState httpState, LifeCycle server) {
@@ -212,6 +214,24 @@ public class McpToolRegistry {
         }
         return tool.handler.apply(params != null ? params : objectMapper.createObjectNode());
     }
+
+    // The 'example' of a fix-oriented error: arguments the tool accepts. McpToolErrorFixTest calls each one.
+    static final String CREATE_EXPECTATION_EXAMPLE = "{\"method\": \"GET\", \"path\": \"/users/1\", \"statusCode\": 200, \"responseBody\": {\"id\": 1, \"name\": \"Ada\"}}";
+    static final String CREATE_EXPECTATION_LIFETIME_EXAMPLE = "{\"method\": \"GET\", \"path\": \"/users/1\", \"statusCode\": 200, \"responseBody\": {\"id\": 1, \"name\": \"Ada\"}, \"times\": 1, \"timeToLive\": \"60 SECONDS\"}";
+    static final String CREATE_EXPECTATION_HEADERS_EXAMPLE = "{\"method\": \"GET\", \"path\": \"/users/1\", \"responseBody\": \"ok\", \"responseHeaders\": {\"Content-Type\": \"text/plain\"}}";
+    static final String VERIFY_REQUEST_EXAMPLE = "{\"method\": \"POST\", \"path\": \"/orders\", \"atLeast\": 1, \"atMost\": 1}";
+    static final String VERIFY_SEQUENCE_EXAMPLE = "{\"requests\": [{\"method\": \"POST\", \"path\": \"/orders\"}, {\"method\": \"GET\", \"path\": \"/orders/42\"}]}";
+    static final String RETRIEVE_EXAMPLE = "{\"method\": \"GET\", \"path\": \"/users/1\", \"limit\": 50}";
+    static final String LOGS_EXAMPLE = "{\"limit\": 100}";
+    static final String EXPLAIN_UNMATCHED_EXAMPLE = "{\"limit\": 10}";
+    static final String CLEAR_EXAMPLE = "{\"type\": \"EXPECTATIONS\", \"path\": \"/users/1\"}";
+    static final String FORWARD_EXAMPLE = "{\"path\": \"/api/users\", \"host\": \"api.example.com\", \"port\": 443, \"scheme\": \"HTTPS\"}";
+    static final String RAW_EXPECTATION_EXAMPLE = "{\"expectation\": {\"httpRequest\": {\"method\": \"GET\", \"path\": \"/hello\"}, \"httpResponse\": {\"statusCode\": 200, \"body\": \"hi\"}}}";
+    static final String RAW_VERIFY_EXAMPLE = "{\"verification\": {\"httpRequest\": {\"method\": \"POST\", \"path\": \"/orders\"}, \"times\": {\"atLeast\": 1, \"atMost\": 1}}}";
+    static final String VERIFICATION_FAILED_HINT = "The message gives the counts expected and found and, when requests were received, " +
+        "how the closest one differed. Call retrieve_recorded_requests to list what MockServer received, or follow the " +
+        "steps of the why_did_verify_fail prompt. Fix the code under test or the verification; do not loosen the counts to pass.";
+    static final String OPENAPI_EXAMPLE = "{\"specUrlOrPayload\": \"https://example.com/openapi.json\", \"operationsAndResponses\": {\"getPetById\": \"200\"}}";
 
     private void registerAllTools() {
         registerCreateExpectation();
@@ -504,7 +524,9 @@ public class McpToolRegistry {
             "create_expectation",
             "Creates a mock expectation that defines how MockServer should respond to a matching request. "
                 + "It accepts no other parameters than those in its input schema: an unknown one is rejected with an error naming it. "
-                + "Use raw_expectation to match request headers, query parameters, cookies or a body, or to add a delay or a template.",
+                + "Use raw_expectation to match request headers, query parameters, cookies or a body, or to add a delay or a template. "
+                + "Example: {\"method\": \"GET\", \"path\": \"/users/1\", \"statusCode\": 200, \"responseBody\": {\"id\": 1}}. "
+                + "An error names the field to change, with a 'fix' and an 'example'.",
             schema,
             this::handleCreateExpectation
         ));
@@ -531,27 +553,32 @@ public class McpToolRegistry {
             }
             for (String field : new String[]{"method", "path"}) {
                 if (params.has(field) && !params.get(field).isNull() && !params.get(field).isTextual()) {
-                    return errorResult("'" + field + "' must be a string, for example " + ("method".equals(field) ? "\"GET\"" : "\"/users/1\""));
+                    return fixableError("'" + field + "' must be a string, for example " + ("method".equals(field) ? "\"GET\"" : "\"/users/1\""),
+                        "Pass '" + field + "' as a JSON string.", CREATE_EXPECTATION_EXAMPLE);
                 }
             }
             String method = params.path("method").asText(null);
             if (method == null || method.trim().isEmpty()) {
-                return errorResult("'method' is required and must not be blank");
+                return fixableError("'method' is required and must not be blank",
+                    "Add the HTTP method the code under test sends, such as GET or POST.", CREATE_EXPECTATION_EXAMPLE);
             }
             String path = params.path("path").asText(null);
             if (path == null || path.trim().isEmpty()) {
-                return errorResult("'path' is required and must not be blank");
+                return fixableError("'path' is required and must not be blank",
+                    "Add the request path, starting with '/', without the query string.", CREATE_EXPECTATION_EXAMPLE);
             }
 
             JsonNode statusCodeNode = params.path("statusCode");
             int statusCode = 200;
             if (!statusCodeNode.isMissingNode() && !statusCodeNode.isNull()) {
                 if (!statusCodeNode.isIntegralNumber()) {
-                    return errorResult("'statusCode' must be an integer");
+                    return fixableError("'statusCode' must be an integer",
+                        "Pass the status as a JSON number, such as 404, not as the string \"404\".", CREATE_EXPECTATION_EXAMPLE);
                 }
                 statusCode = statusCodeNode.asInt();
                 if (statusCode < 100 || statusCode > 999) {
-                    return errorResult("'statusCode' must be between 100 and 999");
+                    return fixableError("'statusCode' must be between 100 and 999",
+                        "Use an HTTP status code such as 200, 201, 404 or 500.", CREATE_EXPECTATION_EXAMPLE);
                 }
             }
 
@@ -569,7 +596,8 @@ public class McpToolRegistry {
 
             JsonNode responseHeaders = params.path("responseHeaders");
             if (!responseHeaders.isMissingNode() && !responseHeaders.isNull() && !responseHeaders.isObject()) {
-                return errorResult("'responseHeaders' must be an object mapping each header name to a string value, for example {\"Content-Type\": \"application/json\"}");
+                return fixableError("'responseHeaders' must be an object mapping each header name to a string value, for example {\"Content-Type\": \"application/json\"}",
+                    "Pass an object whose keys are header names and whose values are strings or arrays of strings.", CREATE_EXPECTATION_HEADERS_EXAMPLE);
             }
             if (responseHeaders.isObject()) {
                 Iterator<Map.Entry<String, JsonNode>> fields = responseHeaders.fields();
@@ -577,7 +605,8 @@ public class McpToolRegistry {
                     Map.Entry<String, JsonNode> entry = fields.next();
                     List<String> values = headerValues(entry.getValue());
                     if (values == null) {
-                        return errorResult("'responseHeaders." + entry.getKey() + "' must be a string or an array of strings");
+                        return fixableError("'responseHeaders." + entry.getKey() + "' must be a string or an array of strings",
+                            "Give each header a string value, or an array of strings for a header with several values.", CREATE_EXPECTATION_HEADERS_EXAMPLE);
                     }
                     httpResponse.withHeader(entry.getKey(), values.toArray(new String[0]));
                 }
@@ -588,39 +617,46 @@ public class McpToolRegistry {
             JsonNode timesNode = params.path("times");
             if (!timesNode.isMissingNode() && !timesNode.isNull()) {
                 if (!timesNode.isIntegralNumber()) {
-                    return errorResult("'times' must be an integer");
+                    return fixableError("'times' must be an integer",
+                        "Pass 'times' as a JSON number: how many requests the expectation answers before it stops matching.", CREATE_EXPECTATION_LIFETIME_EXAMPLE);
                 }
                 int timesValue = timesNode.asInt();
                 if (timesValue < 0) {
-                    return errorResult("'times' must be a non-negative integer");
+                    return fixableError("'times' must be a non-negative integer",
+                        "Pass a count of 1 or more, or leave 'times' out to answer every request.", CREATE_EXPECTATION_LIFETIME_EXAMPLE);
                 }
                 expectation = Expectation.when(httpRequest, Times.exactly(timesValue), TimeToLive.unlimited()).thenRespond(httpResponse);
             }
 
             JsonNode ttlNode = params.path("timeToLive");
             if (!ttlNode.isMissingNode() && !ttlNode.isNull() && !ttlNode.isTextual()) {
-                return errorResult("'timeToLive' must be a string in format '<number> <UNIT>' (e.g., '60 SECONDS')");
+                return fixableError("'timeToLive' must be a string in format '<number> <UNIT>' (e.g., '60 SECONDS')",
+                    "Pass a string such as \"60 SECONDS\" or \"5 MINUTES\".", CREATE_EXPECTATION_LIFETIME_EXAMPLE);
             }
             if (!ttlNode.isMissingNode() && !ttlNode.isNull() && ttlNode.isTextual()) {
                 String ttlStr = ttlNode.asText().trim();
                 String[] parts = ttlStr.split("\\s+", 2);
                 if (parts.length != 2) {
-                    return errorResult("'timeToLive' must be in format '<number> <UNIT>' (e.g., '60 SECONDS')");
+                    return fixableError("'timeToLive' must be in format '<number> <UNIT>' (e.g., '60 SECONDS')",
+                        "Pass a number, one space, then a unit, such as \"60 SECONDS\".", CREATE_EXPECTATION_LIFETIME_EXAMPLE);
                 }
                 long ttlValue;
                 try {
                     ttlValue = Long.parseLong(parts[0]);
                 } catch (NumberFormatException e) {
-                    return errorResult("'timeToLive' value must be a number");
+                    return fixableError("'timeToLive' value must be a number",
+                        "Start 'timeToLive' with a whole number, such as \"60 SECONDS\".", CREATE_EXPECTATION_LIFETIME_EXAMPLE);
                 }
                 if (ttlValue <= 0) {
-                    return errorResult("'timeToLive' value must be positive");
+                    return fixableError("'timeToLive' value must be positive",
+                        "Use a number of 1 or more, or leave 'timeToLive' out so the expectation never expires.", CREATE_EXPECTATION_LIFETIME_EXAMPLE);
                 }
                 TimeUnit timeUnit;
                 try {
                     timeUnit = TimeUnit.valueOf(parts[1].toUpperCase());
                 } catch (IllegalArgumentException e) {
-                    return errorResult("'timeToLive' unit must be one of: DAYS, HOURS, MINUTES, SECONDS, MILLISECONDS, MICROSECONDS, NANOSECONDS");
+                    return fixableError("'timeToLive' unit must be one of: DAYS, HOURS, MINUTES, SECONDS, MILLISECONDS, MICROSECONDS, NANOSECONDS",
+                        "Use one of the listed units, such as \"60 SECONDS\".", CREATE_EXPECTATION_LIFETIME_EXAMPLE);
                 }
                 Times effectiveTimes = (timesNode.isMissingNode() || timesNode.isNull()) ? Times.unlimited() : Times.exactly(timesNode.asInt());
                 expectation = Expectation.when(httpRequest, effectiveTimes, TimeToLive.exactly(timeUnit, ttlValue)).thenRespond(httpResponse);
@@ -851,7 +887,10 @@ public class McpToolRegistry {
 
         tools.put("verify_request", new ToolDefinition(
             "verify_request",
-            "Verifies that a request matching the specified criteria was received a certain number of times",
+            "Verifies that a request matching the method and path was received a number of times: atLeast defaults to 1 and atMost to no limit; "
+                + "for exactly N set both to N, for never set both to 0. Example: {\"method\": \"POST\", \"path\": \"/orders\", \"atLeast\": 1, \"atMost\": 1}. "
+                + "A failure returns verified false and a message with the counts and the closest request's differences. "
+                + "Use raw_verify to also match headers, query parameters or a body.",
             schema,
             this::handleVerifyRequest
         ));
@@ -871,19 +910,23 @@ public class McpToolRegistry {
 
             JsonNode atLeastNode = params.path("atLeast");
             if (!atLeastNode.isMissingNode() && !atLeastNode.isNull() && !atLeastNode.isIntegralNumber()) {
-                return errorResult("'atLeast' must be an integer");
+                return fixableError("'atLeast' must be an integer",
+                    "Pass 'atLeast' as a JSON number. For exactly N calls set 'atLeast' and 'atMost' to N.", VERIFY_REQUEST_EXAMPLE);
             }
             JsonNode atMostNode = params.path("atMost");
             if (!atMostNode.isMissingNode() && !atMostNode.isNull() && !atMostNode.isIntegralNumber()) {
-                return errorResult("'atMost' must be an integer");
+                return fixableError("'atMost' must be an integer",
+                    "Pass 'atMost' as a JSON number, or leave it out for no upper limit.", VERIFY_REQUEST_EXAMPLE);
             }
             int atLeast = atLeastNode.asInt(1);
             int atMost = atMostNode.asInt(-1);
             if (atLeast < 0) {
-                return errorResult("'atLeast' must be non-negative");
+                return fixableError("'atLeast' must be non-negative",
+                    "Use 0 or more. To check a call never happened set 'atLeast' and 'atMost' to 0.", VERIFY_REQUEST_EXAMPLE);
             }
             if (atMost != -1 && atMost < atLeast) {
-                return errorResult("'atMost' must be >= 'atLeast'");
+                return fixableError("'atMost' must be >= 'atLeast'",
+                    "Raise 'atMost' or lower 'atLeast'. For exactly N calls set both to N.", VERIFY_REQUEST_EXAMPLE);
             }
 
             VerificationTimes times;
@@ -907,6 +950,7 @@ public class McpToolRegistry {
             } else {
                 resultNode.put("verified", false);
                 resultNode.put("message", verificationResult);
+                resultNode.put("hint", VERIFICATION_FAILED_HINT);
             }
             return resultNode;
         } catch (Exception e) {
@@ -924,7 +968,8 @@ public class McpToolRegistry {
 
         tools.put("retrieve_recorded_requests", new ToolDefinition(
             "retrieve_recorded_requests",
-            "Retrieves recorded requests that were received by MockServer, optionally filtered by method and path",
+            "Retrieves recorded requests that were received by MockServer, optionally filtered by method and path: the most recent 'limit' of them, in the order received. "
+                + "Use it to see what the code under test actually sent, for example after a 404 or a failed verification.",
             schema,
             this::handleRetrieveRecordedRequests
         ));
@@ -943,7 +988,8 @@ public class McpToolRegistry {
             }
             int limit = params.path("limit").asInt(50);
             if (limit < 1 || limit > 500) {
-                return errorResult("'limit' must be between 1 and 500");
+                return fixableError("'limit' must be between 1 and 500",
+                    "Pass a number from 1 to 500, or leave 'limit' out for the default of 50.", RETRIEVE_EXAMPLE);
             }
 
             HttpRequest retrieveRequest = request()
@@ -1010,7 +1056,8 @@ public class McpToolRegistry {
 
             int limit = params.path("limit").asInt(100);
             if (limit < 1 || limit > 500) {
-                return errorResult("'limit' must be between 1 and 500");
+                return fixableError("'limit' must be between 1 and 500",
+                    "Pass a number from 1 to 500, or leave 'limit' out for the default of 100. For one request's lifecycle pass its 'correlationId' instead.", LOGS_EXAMPLE);
             }
 
             String body = retrieveLogsAsLogEntries(correlationId);
@@ -1081,7 +1128,8 @@ public class McpToolRegistry {
 
         tools.put("clear_expectations", new ToolDefinition(
             "clear_expectations",
-            "Clears expectations and/or recorded requests from MockServer matching the specified criteria",
+            "Clears expectations and/or recorded requests from MockServer matching the specified criteria. "
+                + "type EXPECTATIONS removes only mocks; LOG and ALL (the default) also remove the recorded requests that verification reads.",
             schema,
             this::handleClearExpectations
         ));
@@ -1095,7 +1143,8 @@ public class McpToolRegistry {
 
             String type = params.path("type").asText("ALL");
             if (!"ALL".equals(type) && !"LOG".equals(type) && !"EXPECTATIONS".equals(type)) {
-                return errorResult("'type' must be one of: ALL, LOG, EXPECTATIONS");
+                return fixableError("'type' must be one of: ALL, LOG, EXPECTATIONS",
+                    "Use EXPECTATIONS to remove mocks but keep the recorded requests for verification, LOG to clear only the recorded requests and logs, or ALL for both.", CLEAR_EXAMPLE);
             }
             clearRequest.withQueryStringParameter("type", type);
 
@@ -1270,7 +1319,8 @@ public class McpToolRegistry {
 
         tools.put("verify_request_sequence", new ToolDefinition(
             "verify_request_sequence",
-            "Verifies that requests were received in the specified order",
+            "Verifies that requests were received in the specified order (other requests may come between them). "
+                + "Example: {\"requests\": [{\"method\": \"POST\", \"path\": \"/orders\"}, {\"method\": \"GET\", \"path\": \"/orders/42\"}]}.",
             schema,
             this::handleVerifyRequestSequence
         ));
@@ -1280,14 +1330,16 @@ public class McpToolRegistry {
         try {
             JsonNode requestsNode = params.path("requests");
             if (!requestsNode.isArray() || requestsNode.size() == 0) {
-                return errorResult("'requests' must be a non-empty array");
+                return fixableError("'requests' must be a non-empty array",
+                    "Pass 'requests' as an array of objects, each with a method and a path, in the order they should have been received.", VERIFY_SEQUENCE_EXAMPLE);
             }
 
             VerificationSequence sequence = new VerificationSequence();
             List<org.mockserver.model.RequestDefinition> requests = new ArrayList<>();
             for (JsonNode reqNode : requestsNode) {
                 if (!reqNode.isObject()) {
-                    return errorResult("Each element of 'requests' must be an object");
+                    return fixableError("Each element of 'requests' must be an object",
+                        "Write each request as an object such as {\"method\": \"GET\", \"path\": \"/orders\"}, not as a string such as \"GET /orders\".", VERIFY_SEQUENCE_EXAMPLE);
                 }
                 HttpRequest httpRequest = request();
                 JsonNode methodNode = reqNode.path("method");
@@ -1312,6 +1364,7 @@ public class McpToolRegistry {
             } else {
                 resultNode.put("verified", false);
                 resultNode.put("message", verificationResult);
+                resultNode.put("hint", VERIFICATION_FAILED_HINT);
             }
             return resultNode;
         } catch (Exception e) {
@@ -1329,7 +1382,8 @@ public class McpToolRegistry {
 
         tools.put("retrieve_request_responses", new ToolDefinition(
             "retrieve_request_responses",
-            "Retrieves request-response pairs that were recorded by MockServer",
+            "Retrieves request-response pairs that were recorded by MockServer, optionally filtered by method and path: "
+                + "each request with the response MockServer sent, such as a 404 when no expectation matched.",
             schema,
             this::handleRetrieveRequestResponses
         ));
@@ -1348,7 +1402,8 @@ public class McpToolRegistry {
             }
             int limit = params.path("limit").asInt(50);
             if (limit < 1 || limit > 500) {
-                return errorResult("'limit' must be between 1 and 500");
+                return fixableError("'limit' must be between 1 and 500",
+                    "Pass a number from 1 to 500, or leave 'limit' out for the default of 50.", RETRIEVE_EXAMPLE);
             }
 
             HttpRequest retrieveRequest = request()
@@ -1410,7 +1465,8 @@ public class McpToolRegistry {
 
         tools.put("create_forward_expectation", new ToolDefinition(
             "create_forward_expectation",
-            "Creates a forward/proxy expectation that forwards matching requests to a specified host",
+            "Creates a forward/proxy expectation that forwards matching requests to a specified host. "
+                + "Example: {\"path\": \"/api/users\", \"host\": \"api.example.com\", \"port\": 443, \"scheme\": \"HTTPS\"}.",
             schema,
             this::handleCreateForwardExpectation
         ));
@@ -1420,26 +1476,31 @@ public class McpToolRegistry {
         try {
             String path = params.path("path").asText(null);
             if (path == null || path.trim().isEmpty()) {
-                return errorResult("'path' is required and must not be blank");
+                return fixableError("'path' is required and must not be blank",
+                    "Add the request path to forward, starting with '/'.", FORWARD_EXAMPLE);
             }
             String host = params.path("host").asText(null);
             if (host == null || host.trim().isEmpty()) {
-                return errorResult("'host' is required and must not be blank");
+                return fixableError("'host' is required and must not be blank",
+                    "Add the host name of the service to forward to, without a scheme or port: api.example.com, not https://api.example.com.", FORWARD_EXAMPLE);
             }
             JsonNode portNode = params.path("port");
             int port = 443;
             if (!portNode.isMissingNode() && !portNode.isNull()) {
                 if (!portNode.isIntegralNumber()) {
-                    return errorResult("'port' must be an integer");
+                    return fixableError("'port' must be an integer",
+                        "Pass 'port' as a JSON number, or leave it out for 443.", FORWARD_EXAMPLE);
                 }
                 port = portNode.asInt();
                 if (port < 1 || port > 65535) {
-                    return errorResult("'port' must be between 1 and 65535");
+                    return fixableError("'port' must be between 1 and 65535",
+                        "Use the port the real service listens on, such as 443 for HTTPS or 80 for HTTP.", FORWARD_EXAMPLE);
                 }
             }
             String scheme = params.path("scheme").asText("HTTPS");
             if (!"HTTP".equals(scheme) && !"HTTPS".equals(scheme)) {
-                return errorResult("'scheme' must be HTTP or HTTPS");
+                return fixableError("'scheme' must be HTTP or HTTPS",
+                    "Use HTTP or HTTPS in capitals, or leave 'scheme' out for HTTPS.", FORWARD_EXAMPLE);
             }
 
             HttpRequest httpRequest = request().withPath(path);
@@ -1602,7 +1663,8 @@ public class McpToolRegistry {
         try {
             int limit = params.path("limit").asInt(10);
             if (limit < 1 || limit > 100) {
-                return errorResult("'limit' must be between 1 and 100");
+                return fixableError("'limit' must be between 1 and 100",
+                    "Pass a number from 1 to 100, or leave 'limit' out for the default of 10.", EXPLAIN_UNMATCHED_EXAMPLE);
             }
 
             HttpRequest wrapperRequest = request()
@@ -1991,6 +2053,8 @@ public class McpToolRegistry {
         tools.put("create_expectation_from_openapi", new ToolDefinition(
             "create_expectation_from_openapi",
             "Creates expectations from an OpenAPI specification, optionally specifying which operations and response codes to use. "
+                + "Example: {\"specUrlOrPayload\": \"https://example.com/openapi.json\", \"operationsAndResponses\": {\"getPetById\": \"200\"}}; "
+                + "the mock_from_openapi prompt gives the full steps. "
                 + "loadProblems lists where a spec that loaded breaks the OpenAPI rules (kind, JSON-pointer location, description, hint), which can stop parts of it working as expected; "
                 + "at most " + MAX_LOAD_PROBLEMS + " are listed, and loadProblemsNotShown counts the rest",
             schema,
@@ -2000,7 +2064,12 @@ public class McpToolRegistry {
 
     private JsonNode handleCreateExpectationFromOpenApi(JsonNode params) {
         try {
-            String specUrlOrPayload = params.path("specUrlOrPayload").asText();
+            String specUrlOrPayload = params.path("specUrlOrPayload").isTextual() ? params.path("specUrlOrPayload").asText() : null;
+            if (specUrlOrPayload == null || specUrlOrPayload.trim().isEmpty()) {
+                return fixableError("'specUrlOrPayload' is required and must be a non-blank string",
+                    "Pass the OpenAPI spec as a URL, a file path MockServer can read, or the JSON or YAML document itself as a string.",
+                    OPENAPI_EXAMPLE);
+            }
             OpenAPIExpectation openAPIExpectation = OpenAPIExpectation.openAPIExpectation(specUrlOrPayload);
 
             JsonNode opsNode = params.path("operationsAndResponses");
@@ -2065,7 +2134,11 @@ public class McpToolRegistry {
             }
             return resultNode;
         } catch (Exception e) {
-            return errorResult("Failed to create expectations from OpenAPI", e);
+            ObjectNode error = errorResult("Failed to create expectations from OpenAPI", e);
+            error.put("fix", "Check that 'specUrlOrPayload' is a URL MockServer can reach, a file path it can read, or a complete " +
+                "OpenAPI 3 or Swagger 2 document, and that each operationId in 'operationsAndResponses' exists in the spec. " +
+                "Call retrieve_logs for the parser's error.");
+            return error;
         }
     }
 
@@ -2213,7 +2286,10 @@ public class McpToolRegistry {
 
         tools.put("raw_expectation", new ToolDefinition(
             "raw_expectation",
-            "Creates an expectation using the full MockServer JSON format, supporting all features including templates, callbacks, and overrides",
+            "Creates an expectation using the full MockServer JSON format, supporting all features including templates, callbacks, and overrides. "
+                + "Pass {\"expectation\": {\"httpRequest\": {...}, \"httpResponse\": {...}}}, or an array of expectations. "
+                + "The mockserver://examples resource has ready-made ones and mockserver://schema/expectation is the schema it is checked against; "
+                + "an invalid one is rejected with 'validationErrors' naming each JSON path to fix.",
             schema,
             this::handleRawExpectation
         ));
@@ -2223,13 +2299,18 @@ public class McpToolRegistry {
         try {
             JsonNode expectationNode = params.path("expectation");
             if (!expectationNode.isObject() && !(expectationNode.isArray() && expectationNode.size() > 0)) {
-                return errorResult("'expectation' must be a JSON object in MockServer expectation format, or a non-empty array of them, " +
-                    "for example {\"httpRequest\": {\"method\": \"GET\", \"path\": \"/hello\"}, \"httpResponse\": {\"statusCode\": 200, \"body\": \"hi\"}}");
+                return fixableError("'expectation' must be a JSON object in MockServer expectation format, or a non-empty array of them, " +
+                        "for example {\"httpRequest\": {\"method\": \"GET\", \"path\": \"/hello\"}, \"httpResponse\": {\"statusCode\": 200, \"body\": \"hi\"}}",
+                    "Pass the expectation as a JSON object, not as a string of JSON. The mockserver://examples resource has ready-made ones.",
+                    RAW_EXPECTATION_EXAMPLE);
             }
             List<String> validationErrors = expectationSchemaErrors(expectationNode);
             if (!validationErrors.isEmpty()) {
-                ObjectNode result = errorResult("The expectation does not match the MockServer expectation schema: correct each entry of " +
-                    "'validationErrors' (a JSON path, then what is wrong there) and call raw_expectation again");
+                ObjectNode result = fixableError("The expectation does not match the MockServer expectation schema: correct each entry of " +
+                        "'validationErrors' (a JSON path, then what is wrong there) and call raw_expectation again",
+                    "Change only the fields 'validationErrors' names. The mockserver://schema/expectation resource is the schema " +
+                        "this server checks against, and mockserver://examples has expectations that pass it.",
+                    RAW_EXPECTATION_EXAMPLE);
                 ArrayNode errors = result.putArray("validationErrors");
                 validationErrors.forEach(errors::add);
                 return result;
@@ -2280,23 +2361,35 @@ public class McpToolRegistry {
             if (entry.has("specUrlOrPayload")) {
                 continue;
             }
-            String report = getExpectationValidator().isValid(objectMapper.writeValueAsString(entry), false);
-            if (report == null || report.isEmpty()) {
-                continue;
-            }
-            int before = errors.size();
-            for (String line : report.split("\\R")) {
-                if (line.startsWith(" - ")) {
-                    errors.add(prefix + line.substring(3).trim());
-                } else if (errors.size() > before && !line.isBlank()) {
-                    errors.set(errors.size() - 1, errors.get(errors.size() - 1) + " " + line.trim());
-                }
-            }
-            if (errors.size() == before) {
-                errors.add(prefix + "does not match the expectation schema");
-            }
+            errors.addAll(schemaErrors(getExpectationValidator().isValid(objectMapper.writeValueAsString(entry), false), prefix, "expectation"));
         }
         return errors;
+    }
+
+    /** One entry per error in a JSON schema validator's report, each prefixed with {@code prefix}; empty when valid. */
+    private static List<String> schemaErrors(String report, String prefix, String schemaName) {
+        List<String> errors = new ArrayList<>();
+        if (report == null || report.isEmpty()) {
+            return errors;
+        }
+        for (String line : report.split("\\R")) {
+            if (line.startsWith(" - ")) {
+                errors.add(prefix + line.substring(3).trim());
+            } else if (!errors.isEmpty() && !line.isBlank()) {
+                errors.set(errors.size() - 1, errors.get(errors.size() - 1) + " " + line.trim());
+            }
+        }
+        if (errors.isEmpty()) {
+            errors.add(prefix + "does not match the " + schemaName + " schema");
+        }
+        return errors;
+    }
+
+    private JsonSchemaVerificationValidator getVerificationValidator() {
+        if (verificationValidator == null) {
+            verificationValidator = JsonSchemaVerificationValidator.jsonSchemaVerificationValidator(mockServerLogger);
+        }
+        return verificationValidator;
     }
 
     private JsonSchemaExpectationValidator getExpectationValidator() {
@@ -2406,7 +2499,9 @@ public class McpToolRegistry {
 
         tools.put("raw_verify", new ToolDefinition(
             "raw_verify",
-            "Performs request verification using the full MockServer verification JSON format",
+            "Performs request verification using the full MockServer verification JSON format, to match headers, query parameters or a body too. "
+                + "Example: {\"verification\": {\"httpRequest\": {\"method\": \"POST\", \"path\": \"/orders\"}, \"times\": {\"atLeast\": 1, \"atMost\": 1}}}. "
+                + "An invalid verification is rejected with 'validationErrors' naming each JSON path to fix.",
             schema,
             this::handleRawVerify
         ));
@@ -2415,7 +2510,24 @@ public class McpToolRegistry {
     private JsonNode handleRawVerify(JsonNode params) {
         try {
             JsonNode verificationNode = params.path("verification");
+            if (!verificationNode.isObject()) {
+                return fixableError("'verification' must be a JSON object in MockServer verification format",
+                    "Pass an object with \"httpRequest\" (the request matcher) and \"times\" ({\"atLeast\": N, \"atMost\": M}). " +
+                        "To check the order of several requests use verify_request_sequence instead.",
+                    RAW_VERIFY_EXAMPLE);
+            }
             String verificationJson = objectMapper.writeValueAsString(verificationNode);
+            List<String> validationErrors = schemaErrors(getVerificationValidator().isValid(verificationJson, false), "", "verification");
+            if (!validationErrors.isEmpty()) {
+                ObjectNode result = fixableError("The verification does not match the MockServer verification schema: correct each " +
+                        "entry of 'validationErrors' (a JSON path, then what is wrong there) and call raw_verify again",
+                    "Change only the fields 'validationErrors' names. The request matcher inside \"httpRequest\" takes the same " +
+                        "fields as an expectation's \"httpRequest\".",
+                    RAW_VERIFY_EXAMPLE);
+                ArrayNode errors = result.putArray("validationErrors");
+                validationErrors.forEach(errors::add);
+                return result;
+            }
 
             org.mockserver.serialization.VerificationSerializer verificationSerializer =
                 new org.mockserver.serialization.VerificationSerializer(mockServerLogger);
@@ -2431,6 +2543,7 @@ public class McpToolRegistry {
             } else {
                 resultNode.put("verified", false);
                 resultNode.put("message", verificationResult);
+                resultNode.put("hint", VERIFICATION_FAILED_HINT);
             }
             return resultNode;
         } catch (Exception e) {
@@ -5395,6 +5508,21 @@ public class McpToolRegistry {
         ObjectNode resultNode = objectMapper.createObjectNode();
         resultNode.put("error", true);
         resultNode.put("message", message);
+        return resultNode;
+    }
+
+    /**
+     * A tool error that also says how to correct the call: {@code fix} in words and {@code example}, a complete set of
+     * arguments the tool accepts. {@code message} keeps its existing wording, so callers matching on it still work.
+     */
+    private ObjectNode fixableError(String message, String fix, String exampleArguments) {
+        ObjectNode resultNode = errorResult(message);
+        resultNode.put("fix", fix);
+        try {
+            resultNode.set("example", objectMapper.readTree(exampleArguments));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("invalid example arguments: " + exampleArguments, e);
+        }
         return resultNode;
     }
 

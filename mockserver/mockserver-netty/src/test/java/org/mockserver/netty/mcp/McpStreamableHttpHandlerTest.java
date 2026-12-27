@@ -466,7 +466,7 @@ public class McpStreamableHttpHandlerTest {
         JsonNode json = parseResponse(response);
         JsonNode resources = json.path("result").path("resources");
         assertThat(resources.isArray(), is(true));
-        assertThat(resources.size(), is(5));
+        assertThat(resources.size(), is(8));
 
         response.release();
     }

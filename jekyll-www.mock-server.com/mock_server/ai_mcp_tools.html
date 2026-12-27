@@ -9,7 +9,7 @@ subsection: true
 sitemap:
   priority: 0.8
   changefreq: 'monthly'
-  lastmod: 2026-10-13T00:00:00+00:00
+  lastmod: 2026-12-27T00:00:00+00:00
 keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, ai testing tools"
 ---
 
@@ -2275,10 +2275,13 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><code>fix_my_expectation</code></td><td><code>method</code>, <code>path</code></td><td>An expectation does not match the request you meant it for</td><td><a href="#suggest_expectation_fix"><code>suggest_expectation_fix</code></a> (MockServer's own patch, when the request reached MockServer and matched nothing), <code>list_expectations</code> (the expectation's full JSON), then <code>debug_request_mismatch</code> for a hand-made change when no fix is suggested, the patch would not make the expectation match (<code>matchesAfterPatch</code> is false) or it leaves fields unpatched, and <code>raw_expectation</code> (keeping the expectation's <code>id</code>, so it is replaced in place) only after you agree to the change</td></tr>
         <tr><td><code>why_forward_failed</code></td><td><code>method</code>, <code>path</code></td><td>A forwarded or proxied request came back as a 502</td><td><a href="#explain_forward_failure"><code>explain_forward_failure</code></a> (the failed forward and the reason its 502 gave), <code>retrieve_logs</code> with its <code>correlationId</code> when MockServer could not name the cause, <code>list_expectations</code> (the forward target's host, port and scheme), then <code>retrieve_request_responses</code> (what MockServer sent instead) when no failed forward is recorded</td></tr>
         <tr><td><code>create_mock_from_description</code></td><td><code>description</code></td><td>You want an expectation from a plain-language description of an endpoint</td><td><code>create_expectation</code> or <code>raw_expectation</code>, then <code>list_expectations</code> to confirm</td></tr>
+        <tr><td><code>mock_from_openapi</code></td><td><code>spec</code> (a URL, a file path or the spec itself)</td><td>You want mocks for every operation of an OpenAPI spec, or a few of them</td><td><a href="#create_expectation_from_openapi"><code>create_expectation_from_openapi</code></a> (reporting any <code>loadProblems</code>), <code>list_expectations</code> to summarise what each operation answers, then <code>verify_traffic_against_openapi</code> and <code>explain_unmatched_requests</code> after your code has run</td></tr>
+        <tr><td><code>debug_404</code></td><td><code>method</code>, <code>path</code></td><td>A request got a 404 and you do not know whether it reached MockServer, matched nothing, or matched an expectation that answers 404</td><td><code>retrieve_request_responses</code>, <code>retrieve_recorded_requests</code> and <code>get_status</code> (did it arrive, and on which path and port), <code>explain_unmatched_requests</code> and <code>suggest_expectation_fix</code> (why it matched nothing), <code>retrieve_logs</code> and <code>explain_request</code> (which expectation answered), and <code>list_expectations</code> (whether it was forwarded)</td></tr>
+        <tr><td><code>verify_calls</code></td><td><code>calls</code> (in plain words, for example &ldquo;POST /orders once, then GET /orders/42&rdquo;)</td><td>You want to check your code made the calls you expect, how many times and in what order</td><td><code>verify_request</code> per call, <code>verify_request_sequence</code> for the order, <code>raw_verify</code> when headers or a body matter, then <code>retrieve_recorded_requests</code> for each failure</td></tr>
     </tbody>
 </table>
 
-<p><strong>Facts are kept apart from the assistant's reasoning.</strong> The four diagnosis prompts ask the assistant to answer in two sections: <em>Facts from MockServer</em>, holding only values copied from the tool results (status codes, counts, field names, differences and error text), each naming the tool that returned it; and <em>Interpretation</em>, holding the assistant's explanation and suggested change. If a tool returned an error or nothing, the assistant is told to say so rather than guess. Tool results are recomputed when the tools are called, so, for example, a repeated verification also counts requests that arrived after your test's own check ran.</p>
+<p><strong>Facts are kept apart from the assistant's reasoning.</strong> The diagnosis prompts (the four above, plus <code>debug_404</code> and <code>verify_calls</code>) ask the assistant to answer in two sections: <em>Facts from MockServer</em>, holding only values copied from the tool results (status codes, counts, field names, differences and error text), each naming the tool that returned it; and <em>Interpretation</em>, holding the assistant's explanation and suggested change. If a tool returned an error or nothing, the assistant is told to say so rather than guess. Tool results are recomputed when the tools are called, so, for example, a repeated verification also counts requests that arrived after your test's own check ran.</p>
 
 <a id="create_mock_from_description" class="anchor" href="#create_mock_from_description">&nbsp;</a>
 
@@ -2392,8 +2395,35 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><code>mockserver://logs</code></td><td>Server logs including request matching, expectation creation, and errors</td></tr>
         <tr><td><code>mockserver://configuration</code></td><td>Current MockServer configuration properties</td></tr>
         <tr><td><code>mockserver://unmatched</code></td><td>Recent requests that matched no expectation, with ranked closest-expectation diagnostics and remediation hints</td></tr>
+        <tr><td><code>mockserver://guide</code></td><td>A short guide for coding agents, in Markdown: how to create expectations, verify calls, look at what MockServer received, debug a 404, and the commonest mistakes</td></tr>
+        <tr><td><code>mockserver://schema/expectation</code></td><td>The JSON Schema MockServer checks every expectation against: the same one, not a copy, so it always matches your server. It is large, so read the examples first</td></tr>
+        <tr><td><code>mockserver://examples</code></td><td>Worked examples: each names a tool and the exact arguments to pass (JSON responses, matching headers, query parameters, cookies, path parameters and JSON bodies, limited times, delays, dropped connections, forwarding and verification)</td></tr>
     </tbody>
 </table>
+
+<p>The guide, the schema and the examples ship inside MockServer, so they always describe the version you are running. Each resource in <code>resources/list</code>, and each <code>resources/read</code> result, carries that version in <code>_meta</code> as <code>com.mock-server/version</code>. MockServer's <code>initialize</code> instructions tell your assistant to read <code>mockserver://guide</code> before it creates its first expectation.</p>
+
+<a id="fix_oriented_errors" class="anchor" href="#fix_oriented_errors">&nbsp;</a>
+
+<h3>Errors that say how to fix the call</h3>
+
+<p>When a tool rejects its arguments, the result says what was wrong and, where MockServer knows the correction, how to fix it: <code>message</code> describes the problem, <code>fix</code> says what to change, and <code>example</code> is a complete set of arguments the same tool accepts. Nothing is created by a call that fails. For example, <code>create_expectation</code> called with <code>"statusCode": "404"</code> returns:</p>
+
+<pre class="prettyprint code"><code class="code">{
+  "error": true,
+  "message": "'statusCode' must be an integer",
+  "fix": "Pass the status as a JSON number, such as 404, not as the string \"404\".",
+  "example": {
+    "method": "GET",
+    "path": "/users/1",
+    "statusCode": 200,
+    "responseBody": { "id": 1, "name": "Ada" },
+    "times": 1,
+    "timeToLive": "60 SECONDS"
+  }
+}</code></pre>
+
+<p><code>raw_expectation</code> and <code>raw_verify</code> list every schema problem in <code>validationErrors</code>, each a JSON path followed by what is wrong there. A failed <code>verify_request</code>, <code>verify_request_sequence</code> or <code>raw_verify</code> also returns a <code>hint</code> telling your assistant to look at the requests MockServer received rather than loosen the check. An unknown resource or prompt name is answered with a list of the names that exist.</p>
 
 <p>Resources are read-only and are updated in real time. AI assistants can use these to understand the current state of MockServer before taking actions. For example, an assistant might read <code class="code inline">mockserver://expectations</code> to see what mocks are already configured before creating a new one.</p>
 

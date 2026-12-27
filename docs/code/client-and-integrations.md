@@ -1149,6 +1149,12 @@ MCP resources provide read-only access to MockServer state:
 | `mockserver://requests` | All recorded requests |
 | `mockserver://logs` | Current MockServer log messages |
 | `mockserver://configuration` | Current MockServer configuration properties |
+| `mockserver://unmatched` | Recent unmatched requests with closest-expectation diagnostics |
+| `mockserver://guide` | Usage guide for coding agents (Markdown) |
+| `mockserver://schema/expectation` | The expectation JSON Schema the server validates against |
+| `mockserver://examples` | Worked examples: tool names with exact arguments |
+
+Every resource carries the server version in `_meta`. See [ai-protocol-mocking.md → Agent guidance](ai-protocol-mocking.md#agent-guidance-resources-prompts-and-fix-oriented-errors).
 
 ### Authentication
 
@@ -1160,7 +1166,7 @@ The MCP endpoint enforces the same control-plane authentication (mTLS and/or JWT
 |-------|--------|------|
 | `McpStreamableHttpHandler` | netty | Netty channel handler; intercepts `/mockserver/mcp` requests, handles JSON-RPC 2.0, auth, session management |
 | `McpToolRegistry` | netty | Defines and implements 15 MCP tools (high-level and low-level) by delegating to `HttpState` |
-| `McpResourceRegistry` | netty | Implements 4 MCP resource reads by querying `HttpState` |
+| `McpResourceRegistry` | netty | Serves the live-state resources by querying `HttpState`, and the guide, schema and examples resources from the classpath and the expectation validator |
 | `McpSessionManager` | netty | Singleton session store with LRU eviction, TTL, and executor lifecycle |
 | `McpSession` | netty | Session state: ID, initialization flag, last-accessed timestamp |
 | `JsonRpcMessage` | netty | JSON-RPC 2.0 request/response/error/notification types |
