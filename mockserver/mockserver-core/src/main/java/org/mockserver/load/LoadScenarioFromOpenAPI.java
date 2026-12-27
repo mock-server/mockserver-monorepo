@@ -113,7 +113,8 @@ public class LoadScenarioFromOpenAPI {
     }
 
     /**
-     * @param configuration whose forwardProxyBlockPrivateNetworks applies to fetching the spec; null for the global properties
+     * @param configuration whose forwardProxyBlockPrivateNetworks applies to fetching the spec, and whose
+     *                      generateRealisticExampleValues applies to the request bodies; null for the global properties
      */
     public static LoadScenario generate(String name, String specUrlOrPayload, Target target, LoadProfile profile, MockServerLogger mockServerLogger, Configuration configuration) {
         // Reuse the shared OpenAPI parse (the same buildOpenAPI the expectation converter uses) — do not
@@ -139,7 +140,7 @@ public class LoadScenarioFromOpenAPI {
                     .withMethod(method)
                     .withPath(path);
                 applyTarget(httpRequest, effectiveTarget);
-                applyRequestBody(httpRequest, operation, componentSchemas, generationOptions, mockServerLogger);
+                applyRequestBody(httpRequest, operation, componentSchemas, generationOptions, mockServerLogger, configuration);
                 LoadStep step = LoadStep.loadStep(httpRequest);
                 if (isNotBlank(operation.getOperationId())) {
                     step.withName(operation.getOperationId());
@@ -210,7 +211,7 @@ public class LoadScenarioFromOpenAPI {
      * shared {@link org.mockserver.openapi.examples.ExampleBuilder}, and sets the matching
      * {@code Content-Type} header. Operations without a request body are left body-free.
      */
-    private static void applyRequestBody(HttpRequest httpRequest, Operation operation, Map<String, Schema> componentSchemas, GenerationOptions generationOptions, MockServerLogger mockServerLogger) {
+    private static void applyRequestBody(HttpRequest httpRequest, Operation operation, Map<String, Schema> componentSchemas, GenerationOptions generationOptions, MockServerLogger mockServerLogger, Configuration configuration) {
         if (operation.getRequestBody() == null || operation.getRequestBody().getContent() == null) {
             return;
         }
@@ -222,7 +223,7 @@ public class LoadScenarioFromOpenAPI {
                 return;
             }
             try {
-                Example example = org.mockserver.openapi.examples.ExampleBuilder.fromSchema(mediaType.getSchema(), componentSchemas, generationOptions, org.mockserver.openapi.examples.ExampleBuilder.Direction.REQUEST);
+                Example example = org.mockserver.openapi.examples.ExampleBuilder.fromSchema(mediaType.getSchema(), componentSchemas, generationOptions, org.mockserver.openapi.examples.ExampleBuilder.Direction.REQUEST, configuration);
                 if (example instanceof StringExample) {
                     httpRequest.withBody(GenerationOptions.keep(generationOptions, ((StringExample) example).getValue()));
                 } else if (example != null) {

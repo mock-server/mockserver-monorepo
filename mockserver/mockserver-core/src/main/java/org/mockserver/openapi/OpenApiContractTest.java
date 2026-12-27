@@ -47,7 +47,8 @@ public class OpenApiContractTest {
     }
 
     /**
-     * @param configuration whose forwardProxyBlockPrivateNetworks applies to fetching the spec; null for the global properties
+     * @param configuration whose forwardProxyBlockPrivateNetworks applies to fetching the spec, and whose
+     *                      generateRealisticExampleValues applies to the example requests; null for the global properties
      */
     public OpenApiContractTest(MockServerLogger mockServerLogger, Configuration configuration) {
         this.mockServerLogger = mockServerLogger;
@@ -133,14 +134,14 @@ public class OpenApiContractTest {
 
     HttpRequest buildExampleRequest(OpenAPI openAPI, String method, String pathTemplate, Operation operation, GenerationOptions generationOptions) {
         // Resolve path parameters (shared with OpenAPIConverter via OpenApiParameterExamples)
-        String resolvedPath = OpenApiParameterExamples.resolvePath(pathTemplate, operation, openAPI, generationOptions);
+        String resolvedPath = OpenApiParameterExamples.resolvePath(pathTemplate, operation, openAPI, generationOptions, configuration);
 
         HttpRequest httpRequest = request()
             .withMethod(method)
             .withPath(resolvedPath);
 
         // Add query/header/cookie example parameters
-        OpenApiParameterExamples.applyExampleParameters(httpRequest, operation, openAPI, generationOptions);
+        OpenApiParameterExamples.applyExampleParameters(httpRequest, operation, openAPI, generationOptions, configuration);
 
         // Add request body
         RequestBody requestBody = operation.getRequestBody();
@@ -208,7 +209,7 @@ public class OpenApiContractTest {
             }
             // Generate from ExampleBuilder
             Map<String, Schema> definitions = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
-            Example generatedExample = ExampleBuilder.fromSchema(schema, definitions, generationOptions, ExampleBuilder.Direction.REQUEST);
+            Example generatedExample = ExampleBuilder.fromSchema(schema, definitions, generationOptions, ExampleBuilder.Direction.REQUEST, configuration);
             if (generatedExample != null) {
                 return serialiseGenerated(generatedExample, generationOptions);
             }
