@@ -127,7 +127,7 @@ class MockServerAutoConfigurationTest {
             cause = cause.getCause();
         }
         assertNotNull(cause, "the context fails because the log level is not legal: " + failed);
-        assertTrue(cause.getMessage().contains("log level \"VERBOSE\" is not legal it must be one of SL4J levels"), cause.getMessage());
+        assertTrue(cause.getMessage().contains("log level \"VERBOSE\" is not legal for mockserver.logLevel, it must be one of SLF4J levels"), cause.getMessage());
     }
 
     @Test

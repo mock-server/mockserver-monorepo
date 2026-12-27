@@ -684,6 +684,13 @@ public class ConfigurationProperties {
         "defaultresponseheaders", "|",
         "controlplanebasicauthenticationcredentials", ";"
     );
+    // GET /mockserver/configuration names these properties differently from their property key. A JSON
+    // property file accepts that name too, so a saved GET response loads as a file; the key itself wins.
+    private static final Map<String, String> JSON_PROPERTY_KEY_ALIASES = Map.of("proxyPassMappings", "proxyPass");
+
+    // Logging reads the logging properties, so nothing may log until PROPERTIES is assigned. readPropertyFile()
+    // queues its log events here; the static block below runs them once PROPERTIES is assigned.
+    private static final List<Runnable> LOG_EVENTS_AWAITING_PROPERTIES = new ArrayList<>();
 
     public static final Properties PROPERTIES = readPropertyFile();
 
@@ -749,6 +756,9 @@ public class ConfigurationProperties {
     private static final AtomicBoolean unknownConfigurationPropertiesChecked = new AtomicBoolean(false);
 
     static {
+        // Every property must resolve with PROPERTIES in place, so drop anything cached before it was assigned.
+        getPropertyCache().clear();
+
         // Apply the configured log level to java.util.logging once PROPERTIES is loaded.
         // MockServerLogger.<clinit> installs only the default format (it no longer reads
         // ConfigurationProperties), so this is the point at which a configured level
@@ -756,6 +766,9 @@ public class ConfigurationProperties {
         // The dependency is one-way (ConfigurationProperties -> MockServerLogger), so there
         // is no class-init cycle.
         MockServerLogger.configureLogger();
+
+        LOG_EVENTS_AWAITING_PROPERTIES.forEach(Runnable::run);
+        LOG_EVENTS_AWAITING_PROPERTIES.clear();
 
         // Warn about any mockserver.* system property, MOCKSERVER_* environment variable, or
         // mockserver.* properties-file key that is not a recognised configuration property. This
@@ -807,13 +820,20 @@ public class ConfigurationProperties {
     }
 
     /**
+     * The error for a log level {@code mockserver.logLevel} does not accept, shared by every place that checks one.
+     */
+    public static String invalidLogLevelMessage(String level) {
+        return "log level \"" + level + "\" is not legal for " + MOCKSERVER_LOG_LEVEL + ", it must be one of SLF4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\"";
+    }
+
+    /**
      * The SLF4J level for a log level name as {@code mockserver.logLevel} accepts it: an SLF4J or Java Logger level,
      * in any case; {@code OFF} maps to {@code ERROR}, as it does for the property.
      */
     static Level slf4jLevel(String level) {
         String slf4jLevel = level == null ? null : getSLF4JOrJavaLoggerToSLF4JLevelMapping().get(level.trim().toUpperCase(Locale.ROOT));
         if (slf4jLevel == null) {
-            throw new IllegalArgumentException("log level \"" + level + "\" is not legal it must be one of SL4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\"");
+            throw new IllegalArgumentException(invalidLogLevelMessage(level));
         }
         return Level.valueOf(slf4jLevel);
     }
@@ -901,7 +921,7 @@ public class ConfigurationProperties {
         if (isNotBlank(logLevel)) {
             String slf4jLevel = getSLF4JOrJavaLoggerToSLF4JLevelMapping().get(logLevel);
             if (slf4jLevel == null) {
-                throw new IllegalArgumentException("log level \"" + logLevel + "\" is not legal it must be one of SL4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\"");
+                throw new IllegalArgumentException(invalidLogLevelMessage(logLevel));
             }
             if (slf4jLevel.equals("OFF")) {
                 return null;
@@ -918,7 +938,7 @@ public class ConfigurationProperties {
         if (isNotBlank(logLevel)) {
             String javaLoggerLevel = getSLF4JOrJavaLoggerToJavaLoggerLevelMapping().get(logLevel);
             if (javaLoggerLevel == null) {
-                throw new IllegalArgumentException("log level \"" + logLevel + "\" is not legal it must be one of SL4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\"");
+                throw new IllegalArgumentException(invalidLogLevelMessage(logLevel));
             }
             if (javaLoggerLevel.equals("OFF")) {
                 return "OFF";
@@ -939,7 +959,7 @@ public class ConfigurationProperties {
         if (isNotBlank(level)) {
             String normalisedLevel = level.trim().toUpperCase(Locale.ROOT);
             if (!getSLF4JOrJavaLoggerToSLF4JLevelMapping().containsKey(normalisedLevel)) {
-                throw new IllegalArgumentException("log level \"" + level + "\" is not legal it must be one of SL4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\"");
+                throw new IllegalArgumentException(invalidLogLevelMessage(level));
             }
             setProperty(MOCKSERVER_LOG_LEVEL, normalisedLevel);
         }
@@ -2077,6 +2097,8 @@ public class ConfigurationProperties {
         setProperty(MOCKSERVER_ASYNC_RECORDED_MESSAGE_MAX_ENTRIES, "" + maxEntries);
     }
 
+    private static volatile String reportedInvalidLogLevelOverrides;
+
     public static Map<String, String> logLevelOverrides() {
         String overridesJson = readPropertyHierarchically(PROPERTIES, MOCKSERVER_LOG_LEVEL_OVERRIDES, "MOCKSERVER_LOG_LEVEL_OVERRIDES", "");
         if (isNotBlank(overridesJson)) {
@@ -2084,14 +2106,19 @@ public class ConfigurationProperties {
                 return ObjectMapperFactory.createObjectMapper().readValue(overridesJson, new TypeReference<Map<String, String>>() {
                 });
             } catch (Exception e) {
-                if (LoggerHolder.LOGGER.isEnabledForInstance(Level.WARN)) {
-                    LoggerHolder.LOGGER.logEvent(
-                        new LogEntry()
-                            .setType(SERVER_CONFIGURATION)
-                            .setLogLevel(Level.WARN)
-                            .setMessageFormat("invalid value for logLevelOverrides, expected JSON map but found:{}")
-                            .setArguments(overridesJson)
-                    );
+                // Logging this warning reads logLevelOverrides again, so it is recorded as reported first:
+                // the nested read then returns without logging. That also keeps it to one warning per value.
+                if (!overridesJson.equals(reportedInvalidLogLevelOverrides)) {
+                    reportedInvalidLogLevelOverrides = overridesJson;
+                    if (LoggerHolder.LOGGER.isEnabledForInstance(Level.WARN)) {
+                        LoggerHolder.LOGGER.logEvent(
+                            new LogEntry()
+                                .setType(SERVER_CONFIGURATION)
+                                .setLogLevel(Level.WARN)
+                                .setMessageFormat("invalid value for logLevelOverrides, expected JSON map but found:{}")
+                                .setArguments(overridesJson)
+                        );
+                    }
                 }
                 return Collections.emptyMap();
             }
@@ -7969,39 +7996,25 @@ public class ConfigurationProperties {
                     try {
                         properties.load(inputStream);
                     } catch (IOException e) {
-                        if (LoggerHolder.LOGGER != null) {
-                            LoggerHolder.LOGGER.logEvent(
-                                new LogEntry()
-                                    .setAlwaysLog(true)
-                                    .setLogLevel(Level.ERROR)
-                                    .setMessageFormat("exception loading property file [" + propertyFile() + "]")
-                                    .setThrowable(e)
-                            );
-                        }
+                        logPropertyFileException("property file", e);
                     }
                 } else {
-                    if (LoggerHolder.LOGGER != null && MockServerLogger.isEnabled(DEBUG)) {
-                        LoggerHolder.LOGGER.logEvent(
-                            new LogEntry()
-                                .setType(SERVER_CONFIGURATION)
-                                .setLogLevel(DEBUG)
-                                .setMessageFormat("property file not found on classpath using path [" + propertyFile() + "]")
-                        );
-                    }
+                    logOncePropertiesLoaded(() -> {
+                        if (LoggerHolder.LOGGER != null && MockServerLogger.isEnabled(DEBUG)) {
+                            LoggerHolder.LOGGER.logEvent(
+                                new LogEntry()
+                                    .setType(SERVER_CONFIGURATION)
+                                    .setLogLevel(DEBUG)
+                                    .setMessageFormat("property file not found on classpath using path [" + propertyFile() + "]")
+                            );
+                        }
+                    });
                     try {
                         properties.load(new FileInputStream(propertyFile()));
                     } catch (FileNotFoundException e) {
-                        logPropertyFileNotRead("property file", e);
+                        logOncePropertiesLoaded(() -> logPropertyFileNotRead("property file", e));
                     } catch (IOException e) {
-                        if (LoggerHolder.LOGGER != null) {
-                            LoggerHolder.LOGGER.logEvent(
-                                new LogEntry()
-                                    .setAlwaysLog(true)
-                                    .setLogLevel(Level.ERROR)
-                                    .setMessageFormat("exception loading property file [" + propertyFile() + "]")
-                                    .setThrowable(e)
-                            );
-                        }
+                        logPropertyFileException("property file", e);
                     }
                 }
             } catch (IOException ioe) {
@@ -8020,19 +8033,42 @@ public class ConfigurationProperties {
                 propertiesLogDump.append("  ").append(propertyName).append(" = ").append(displayValue).append(NEW_LINE);
             }
 
-            Level logLevel = Level.valueOf(getSLF4JOrJavaLoggerToSLF4JLevelMapping().get(readPropertyHierarchically(properties, MOCKSERVER_LOG_LEVEL, "MOCKSERVER_LOG_LEVEL", DEFAULT_LOG_LEVEL).toUpperCase()));
-            if (LoggerHolder.LOGGER != null && MockServerLogger.isEnabled(Level.INFO, logLevel)) {
-                LoggerHolder.LOGGER.logEvent(
-                    new LogEntry()
-                        .setAlwaysLog(true)
-                        .setType(SERVER_CONFIGURATION)
-                        .setLogLevel(Level.INFO)
-                        .setMessageFormat(propertiesLogDump.toString())
-                );
-            }
+            logOncePropertiesLoaded(() -> {
+                if (LoggerHolder.LOGGER != null && MockServerLogger.isEnabled(Level.INFO)) {
+                    LoggerHolder.LOGGER.logEvent(
+                        new LogEntry()
+                            .setAlwaysLog(true)
+                            .setType(SERVER_CONFIGURATION)
+                            .setLogLevel(Level.INFO)
+                            .setMessageFormat(propertiesLogDump.toString())
+                    );
+                }
+            });
         }
 
         return properties;
+    }
+
+    /**
+     * Runs a log event raised while reading the property file once {@link #PROPERTIES} is assigned, so the
+     * logging properties it reads come from the file rather than being cached from their defaults.
+     */
+    private static void logOncePropertiesLoaded(Runnable logEvent) {
+        LOG_EVENTS_AWAITING_PROPERTIES.add(logEvent);
+    }
+
+    private static void logPropertyFileException(String description, IOException exception) {
+        logOncePropertiesLoaded(() -> {
+            if (LoggerHolder.LOGGER != null) {
+                LoggerHolder.LOGGER.logEvent(
+                    new LogEntry()
+                        .setAlwaysLog(true)
+                        .setLogLevel(Level.ERROR)
+                        .setMessageFormat("exception loading " + description + " [" + propertyFile() + "]")
+                        .setThrowable(exception)
+                );
+            }
+        });
     }
 
     private static Properties readJsonPropertyFile() {
@@ -8043,21 +8079,13 @@ public class ConfigurationProperties {
                 try {
                     inputStream = new FileInputStream(propertyFile());
                 } catch (FileNotFoundException e) {
-                    logPropertyFileNotRead("JSON property file", e);
+                    logOncePropertiesLoaded(() -> logPropertyFileNotRead("JSON property file", e));
                     return properties;
                 }
             }
             properties = readJsonProperties(inputStream);
         } catch (IOException e) {
-            if (LoggerHolder.LOGGER != null) {
-                LoggerHolder.LOGGER.logEvent(
-                    new LogEntry()
-                        .setAlwaysLog(true)
-                        .setLogLevel(Level.ERROR)
-                        .setMessageFormat("exception loading JSON property file [" + propertyFile() + "]")
-                        .setThrowable(e)
-                );
-            }
+            logPropertyFileException("JSON property file", e);
         } finally {
             if (inputStream != null) {
                 try {
@@ -8081,8 +8109,10 @@ public class ConfigurationProperties {
         Map<String, Object> jsonMap = objectMapper.readValue(inputStream, Map.class);
         for (Map.Entry<String, Object> entry : jsonMap.entrySet()) {
             Object value = entry.getValue();
-            if (value != null) {
-                properties.setProperty("mockserver." + entry.getKey(), jsonPropertyValue(objectMapper, entry.getKey(), value));
+            String key = JSON_PROPERTY_KEY_ALIASES.getOrDefault(entry.getKey(), entry.getKey());
+            boolean aliasOfPresentKey = !key.equals(entry.getKey()) && jsonMap.get(key) != null;
+            if (value != null && !aliasOfPresentKey) {
+                properties.setProperty("mockserver." + key, jsonPropertyValue(objectMapper, key, value));
             }
         }
         return properties;

@@ -21,6 +21,8 @@ This means system properties override properties file entries, which override en
 
 The loader logs the resolved property source on startup at `TRACE` — useful when a value isn't what you expect.
 
+**Nothing logs before `PROPERTIES` is assigned.** `readPropertyFile()` runs inside `<clinit>`, and logging reads the logging properties (`logLevel` and `javaLoggerLogLevel`, `logLevelOverrides`, `disableLogging`, `compactLogFormat`, `redactSecretsInLog`, `fixtureBodyRedactFields`) through `readPropertyHierarchically`, which caches every value it resolves. A read while `PROPERTIES` is still null would cache the default or environment value, and the property file's value would never be seen. So `readPropertyFile()` queues its log events in `LOG_EVENTS_AWAITING_PROPERTIES`. The static block then clears the property cache, configures the logger and only then runs the queued events. `PropertyFileLoggingSettingsInitializationTest` checks this in a fresh JVM for a JSON file and a filesystem `.properties` file.
+
 ## Unknown-key warning
 
 A misspelled property (e.g. `-Dmockserver.maxExpectatons=…` or `MOCKSERVER_METRICS_ENABLE=…`) is silently ignored by the per-key resolution above — the typo never matches a getter, so the default is used and "my config did nothing". To catch this, `ConfigurationProperties` runs a one-time validation pass at startup (in its static initialiser, so it fires regardless of whether a properties file is present, covering env-only and `-D`-only deployments). It logs a `WARN` naming any key that is in the `mockserver.` / `MOCKSERVER_` namespace but is **not** a recognised property:

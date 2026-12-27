@@ -1228,7 +1228,7 @@ public class Main {
         return new String[]{host, port};
     }
 
-    // ---- Validation (preserves old error messages) ----
+    // ---- Validation (the logLevel error is the one ConfigurationProperties gives) ----
 
     private static List<String> validateArguments(String serverPortValue, String proxyRemotePortValue,
                                                   String proxyRemoteHostValue, String logLevelValue) {
@@ -1248,7 +1248,7 @@ public class Main {
             }
         }
         if (isNotBlank(logLevelValue) && !Arrays.asList("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF", "FINEST", "FINE", "WARNING", "SEVERE").contains(logLevelValue)) {
-            errorMessages.add("logLevel value \"" + logLevelValue + "\" is invalid, please specify one of SL4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\" or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\"");
+            errorMessages.add(ConfigurationProperties.invalidLogLevelMessage(logLevelValue));
         }
 
         return errorMessages;

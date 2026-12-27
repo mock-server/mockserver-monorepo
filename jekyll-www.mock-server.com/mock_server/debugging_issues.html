@@ -1305,7 +1305,7 @@ $client-&gt;updateConfiguration('{"logLevel": "DEBUG", "maxExpectations": 5000}'
 
 <h3>Configuring logging for JUnit 4 @Rule, JUnit 5 Test Extension or Java API (i.e. maven or gradle project)</h3>
 
-<p>MockServer uses SL4J for logging so if MockSever is being launched using the <a href="/mock_server/running_mock_server.html#junit_rule">JUnit 4 @Rule</a>, the <a href="/mock_server/running_mock_server.html#junit_test_extension">JUnit 5
+<p>MockServer uses SLF4J for logging so if MockSever is being launched using the <a href="/mock_server/running_mock_server.html#junit_rule">JUnit 4 @Rule</a>, the <a href="/mock_server/running_mock_server.html#junit_test_extension">JUnit 5
     Test Extension</a>, <a href="/mock_server/running_mock_server.html#client_api">ClientAndServer</a> or directly using the <strong>org.mockserver.netty.MockServer</strong> the project launching MockServer needs to configure the logging
     output by configuring <a target="_blank" href="https://www.slf4j.org/faq.html" rel="noopener noreferrer">SLF4J</a>. MockServer relies on an SLF4J provider being on the classpath for logs to be output.</p>
 

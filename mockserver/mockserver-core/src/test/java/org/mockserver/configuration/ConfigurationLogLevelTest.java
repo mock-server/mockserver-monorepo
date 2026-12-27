@@ -36,6 +36,6 @@ public class ConfigurationLogLevelTest {
     public void shouldNameTheLegalLevelsWhenTheLevelIsUnknown() {
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> configuration().logLevel("VERBOSE"));
 
-        assertThat(failure.getMessage(), is("log level \"VERBOSE\" is not legal it must be one of SL4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\""));
+        assertThat(failure.getMessage(), is("log level \"VERBOSE\" is not legal for mockserver.logLevel, it must be one of SLF4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\""));
     }
 }

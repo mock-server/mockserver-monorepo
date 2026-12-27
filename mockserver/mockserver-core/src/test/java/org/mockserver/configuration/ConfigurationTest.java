@@ -110,7 +110,7 @@ public class ConfigurationTest {
 
             // then - validate
             IllegalArgumentException illegalArgumentException = assertThrows(IllegalArgumentException.class, () -> logLevel("WRONG"));
-            assertThat(illegalArgumentException.getMessage(), is("log level \"WRONG\" is not legal it must be one of SL4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\""));
+            assertThat(illegalArgumentException.getMessage(), is("log level \"WRONG\" is not legal for mockserver.logLevel, it must be one of SLF4J levels: \"TRACE\", \"DEBUG\", \"INFO\", \"WARN\", \"ERROR\", \"OFF\", or the Java Logger levels: \"FINEST\", \"FINE\", \"INFO\", \"WARNING\", \"SEVERE\", \"OFF\""));
         } finally {
             ConfigurationProperties.logLevel(original);
         }

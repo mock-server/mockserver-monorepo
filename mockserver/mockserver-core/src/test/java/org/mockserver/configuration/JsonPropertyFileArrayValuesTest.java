@@ -212,6 +212,28 @@ public class JsonPropertyFileArrayValuesTest {
     }
 
     @Test
+    public void shouldReadProxyPassMappingsAsTheNameGetConfigurationUses() throws IOException {
+        Properties properties = readJson("{ \"proxyPassMappings\": [{\"pathPrefix\": \"/api/\", \"targetUri\": \"https://backend:8443/services/\", \"preserveHost\": true}] }");
+
+        assertThat(properties.getProperty("mockserver.proxyPassMappings"), is((String) null));
+        List<ProxyPassMapping> mappings = ObjectMapperFactory.createObjectMapper().readValue(properties.getProperty("mockserver.proxyPass"), new TypeReference<List<ProxyPassMapping>>() {
+        });
+        assertThat(mappings, is(List.of(ProxyPassMapping.proxyPass("/api/", "https://backend:8443/services/").withPreserveHost(true))));
+    }
+
+    @Test
+    public void shouldPreferProxyPassOverProxyPassMappingsWhenBothAreGiven() throws IOException {
+        for (String json : List.of(
+            "{ \"proxyPassMappings\": [{\"pathPrefix\": \"/b/\", \"targetUri\": \"http://b/\"}], \"proxyPass\": [{\"pathPrefix\": \"/a/\", \"targetUri\": \"http://a/\"}] }",
+            "{ \"proxyPass\": [{\"pathPrefix\": \"/a/\", \"targetUri\": \"http://a/\"}], \"proxyPassMappings\": [{\"pathPrefix\": \"/b/\", \"targetUri\": \"http://b/\"}] }"
+        )) {
+            List<ProxyPassMapping> mappings = ObjectMapperFactory.createObjectMapper().readValue(readJson(json).getProperty("mockserver.proxyPass"), new TypeReference<List<ProxyPassMapping>>() {
+            });
+            assertThat(json, mappings, is(List.of(ProxyPassMapping.proxyPass("/a/", "http://a/"))));
+        }
+    }
+
+    @Test
     public void shouldWriteLogLevelOverridesObjectAsJsonText() throws IOException {
         Properties properties = readJson("{ \"logLevelOverrides\": { \"org.mockserver.netty\": \"DEBUG\", \"io.netty\": \"WARN\" } }");
 
