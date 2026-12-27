@@ -78,7 +78,7 @@ variable "alarm_email" {
 }
 
 variable "enable_monitoring" {
-  description = "Whether to create the SNS alarm topic, email subscription, and CloudWatch error alarm. Set to false in environments where the SNS management API is unreachable (e.g. behind a corporate TLS-inspection proxy). Monitoring can be applied later from a network where SNS is reachable."
+  description = "Whether to create the SNS alarm topic, email subscription, CloudWatch error alarm, the From-disagreement and large-message log metric filters and alarms, and the not-forwarded message count. Set to false in environments where the SNS management API is unreachable (e.g. behind a corporate TLS-inspection proxy). Monitoring can be applied later from a network where SNS is reachable."
   type        = bool
   default     = true
 }

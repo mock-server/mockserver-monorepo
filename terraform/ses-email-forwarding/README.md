@@ -41,17 +41,21 @@ flowchart LR
 
 1. **MX record** routes all email for `mock-server.com` to the SES inbound endpoint in `us-east-1`.
 2. **SES receipt rule** (catch-all for the domain) stores the raw MIME email in S3, then invokes a Lambda function asynchronously.
-3. **Lambda forwarder** reads the email from S3, rewrites the `From` header to a verified `@mock-server.com` address (preserving the original sender in `Reply-To` and the display name), removes stale DKIM/Return-Path/Sender headers, and re-sends via SES `SendRawEmail`.
+3. **Lambda forwarder** reads the email from S3, rewrites the `From` header to a verified `@mock-server.com` address (preserving the original sender in `Reply-To` and the display name), removes stale DKIM/Return-Path/Sender headers, and re-sends via SES `SendRawEmail`. Before that it acts on the SES spam, virus and DMARC verdicts (see Operational Notes).
 4. **SES outbound** delivers the rewritten email to the configured destination addresses.
 
 ## Failure Handling
 
-- **Lambda error alarm**: A CloudWatch alarm monitors the forwarder Lambda `Errors` metric. When any error occurs (threshold >= 1 in a 5-minute period), an SNS notification is sent to the configured `alarm_email` address. Failed forwards are noticed rather than silently lost.
+- **Lambda error alarm**: A CloudWatch alarm monitors the forwarder Lambda `Errors` metric. When any error occurs (threshold >= 1 in a 5-minute period), an SNS notification is sent to the configured `alarm_email` address. Failed forwards are noticed rather than silently lost. When every record of an invocation fails the function throws, and Lambda retries the asynchronous invocation (up to two times by default).
+- **From-disagreement alarm**: a log metric filter counts messages dropped because SES and the Lambda read the From header differently, and a second alarm notifies `alarm_email`. These drops are not errors, so the error alarm does not see them.
+- **Large-message alarm**: a log metric filter counts messages left in S3 because they are larger than 10 MB as they would be sent (measured as stored), and a third alarm notifies `alarm_email`. The log line gives the size and the SES verdicts.
+- **Not-forwarded count**: a log metric filter counts every message the forwarder drops, whatever the reason, as `EmailForwarder/<domain with dots replaced by dashes>-messages-not-forwarded`. It has no alarm.
+- These alarms and metrics exist only when `enable_monitoring = true`.
 - **Raw email retention**: The raw MIME email is stored in S3 by SES *before* the Lambda is invoked. Even if the Lambda fails, the email remains in S3 for `email_retention_days` (default 30 days) and can be manually reprocessed -- mail is not lost on a transient Lambda failure.
 
 ## Disabling Monitoring (`enable_monitoring`)
 
-The `enable_monitoring` variable (default: `true`) controls whether the SNS alarm topic, email subscription, and CloudWatch error alarm are created. These resources all depend on the SNS management API.
+The `enable_monitoring` variable (default: `true`) controls whether the SNS alarm topic, email subscription, CloudWatch error alarm, the From-disagreement and large-message metric filters and alarms, and the not-forwarded count are created. These resources all depend on the SNS management API.
 
 Set `enable_monitoring = false` when `terraform apply` is run from a network where the SNS management API is unreachable -- for example, behind a corporate TLS-inspection proxy that stalls SNS API calls. The remaining resources (SES, S3, Lambda, IAM, Route 53) will deploy normally.
 
@@ -67,7 +71,21 @@ terraform apply -var="enable_monitoring=true"
 - **Active receipt rule set**: `aws_ses_active_receipt_rule_set` **activates this rule set and deactivates any other active receipt rule set** in the same AWS account and region. Only one receipt rule set can be active at a time. Verify that no prior active rule set exists before applying, or accept that the existing one will be deactivated.
 - **Forwarded email preserves original `To:`**: The forwarded email keeps the original `To:` header, so for the catch-all you can see which `@mock-server.com` address received the email. This is intentional.
 - **Removing a forwarding address**: Removing an address from `var.forward_to` destroys that address's `aws_ses_email_identity` on the next `terraform apply`. This is intended and safe.
-- **Spam/virus scanning**: `scan_enabled = true` on the receipt rule means SES silently discards spam/virus-flagged mail (no bounce to the sender).
+- **Spam, virus and DMARC verdicts**: `scan_enabled = true` makes SES check each message, but SES only reports the results. The Lambda acts on them, first match wins ("our domains" are this stack's domains and their subdomains):
+  - virus scan `FAIL` (checked before the message is read): not forwarded
+  - a message larger than 10 MB (10,000,000 bytes, the lower reading of SES's send limit) as it would be sent, measured as stored: not forwarded; the large-message alarm fires when `enable_monitoring = true`
+  - no blank line between the headers and the body: not forwarded
+  - a header section over 256 KB or 4,000 lines, a bare CR (not followed by LF) or another line separator (VT, FF, FS, GS, RS, NEL, U+2028, U+2029), a header line with no colon, or a header name that is not printable ASCII: not forwarded. A raw 8-bit legacy-charset header (not RFC 2047 encoded) can contain bytes that read as NEL, U+2028 or U+2029 and is dropped too
+  - no From header: not forwarded
+  - more than 8 From values, or more than 16 KB of them in total, in the message or in SES's reading of it: not forwarded
+  - a From header that cannot be parsed, or has no address, and whose text contains one of our domains: not forwarded (the same for SES's reading of From when it holds no address at our domains)
+  - more than one From mailbox (in one header or several) with one at our domains: not forwarded, whatever the DMARC result
+  - SES's own reading of From (`commonHeaders.from`) and the Lambda's disagree on whether it is at our domains: not forwarded
+  - a From address at our domains and DMARC not `PASS`: not forwarded
+  - spam `FAIL`, DMARC `FAIL` for another domain, a virus scan that is not `PASS`, a From header with no usable address (such as an empty group), a From header that cannot be parsed, or more than one From header: forwarded with `[SUSPECT]` at the start of the subject
+  - anything else: forwarded unchanged
+
+  A message that is not forwarded is not bounced, not retried and does not trigger the error alarm; the Lambda logs its message id and the reason, and the original stays in S3. Only the domain of a From address counts, never its display name, and domains are compared in their ASCII (IDNA) form. A forwarded message has exactly one From header. An empty `VERIFIED_DOMAINS` makes the Lambda fail at start-up, which the error alarm reports when `enable_monitoring = true`.
 
 ## Directory Structure
 
@@ -80,10 +98,12 @@ ses-email-forwarding/
 ├── ses.tf                   # SES domain identity, DKIM, receipt rules, DNS records
 ├── s3.tf                    # Inbound mail S3 bucket
 ├── lambda.tf                # Forwarder Lambda function + IAM
-├── monitoring.tf            # SNS alarm topic + CloudWatch error alarm
+├── monitoring.tf            # SNS alarm topic, error alarm, log-based alarms and drop count
 ├── outputs.tf               # Outputs
 ├── lambda/                  # Lambda source
-│   └── index.js             # Email forwarder (Node.js 20, AWS SDK v3)
+│   └── index.js             # Email forwarder (Node.js 24, AWS SDK v3)
+├── test/                    # Not packaged into the Lambda
+│   └── forwarder.test.js    # node --test test/forwarder.test.js
 ├── terraform.tfvars.example # Example variable values
 ├── run.sh                   # Wrapper script (auth + plan/apply)
 └── README.md                # This file
@@ -201,7 +221,7 @@ This stack creates the following DNS records in the `mock-server.com` hosted zon
 | `<token>._domainkey.mock-server.com` (x3) | CNAME | DKIM signing verification |
 | `_dmarc.mock-server.com` | TXT | DMARC policy (`p=quarantine; rua=mailto:dmarc-reports@mock-server.com; ruf=mailto:dmarc-reports@mock-server.com; fo=1`) |
 
-**Note:** An apex SPF TXT record is deliberately **not** created. The apex TXT already holds a `google-site-verification` value that this stack must not take ownership of. Email deliverability is covered by SES DKIM signing. An SPF record can be merged into the existing apex TXT manually later if desired.
+**Note:** This stack does not manage the apex TXT record. `terraform/website/mcp-dns.tf` owns it (the Google site verification and MCP registry values), so an SPF value belongs there. Email deliverability is covered by SES DKIM signing.
 
 ## Cost
 

@@ -320,7 +320,10 @@ The `mockserver-infra` pipeline (`pipeline-infra.yml`) runs lightweight validati
 steps in Docker: opencode config lint, the **AI eval gate**, shell-script lint,
 the release-script **Maven `unzip` prelude guard** (`check-release-maven-prelude.sh`,
 `trigger` queue, no Docker; see [release-process.md](../operations/release-process.md#maven-runs-install-unzip-first)),
-Dockerfile sync, Helm chart validation, the **performance headline lint fixtures**
+Dockerfile sync, Helm chart validation, the **SES email forwarder unit tests**
+(`ses-forwarder-test.sh`, `node --test` in `node:24`, the Lambda's runtime; the step fails unless at
+least one test ran and every test passed, with no skipped or todo tests or suites; see
+[aws-ses-email-forwarding.md](aws-ses-email-forwarding.md)), the **performance headline lint fixtures**
 (`website-perf-headline-lint-test.sh`, `trigger` queue, no Docker: the lint the website pipeline
 runs, exercised on fixtures and run on the committed site; see
 [website.md](../operations/website.md#performance-headline-lint)), the **release perf preflight

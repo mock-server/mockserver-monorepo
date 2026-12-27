@@ -13,7 +13,7 @@ resource "aws_lambda_function" "forwarder" {
   filename         = data.archive_file.forwarder.output_path
   source_code_hash = data.archive_file.forwarder.output_base64sha256
   handler          = "index.handler"
-  runtime          = "nodejs20.x"
+  runtime          = "nodejs24.x"
   timeout          = 30
   memory_size      = 256
   role             = aws_iam_role.forwarder.arn
