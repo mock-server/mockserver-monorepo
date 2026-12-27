@@ -217,12 +217,12 @@ def classify(stream, job=None, steps=frozenset(), repo=None):
                 tests.append(resolved)
     failure_class = next((name for name, _ in SIGNALS if name in first_hit), "unknown")
     seen_step = first_hit.get(failure_class)
-    trusted = seen_step if seen_step in steps else None
+    known_step = seen_step if seen_step in steps else None
     return {
         "schema": "log-classify/v2",
         "job": safe_label(job),
-        "failing_step": trusted,
-        "failing_step_sha12": None if trusted or not seen_step else hashlib.sha256(seen_step.encode()).hexdigest()[:12],
+        "failing_step": known_step,
+        "failing_step_sha12": None if known_step or not seen_step else hashlib.sha256(seen_step.encode()).hexdigest()[:12],
         "failure_class": failure_class,
         "failing_tests": tests,
         "failing_tests_unresolved": unresolved,
