@@ -45,9 +45,9 @@ type Client struct {
 	// via WithHTTPClient, in which case a user-supplied Transport.TLSClientConfig
 	// takes precedence over the CA/client-cert options.
 	userSuppliedHTTPClient bool
-	// ownTLSOnTransport records that applyTLSConfig put a copy of tlsConfig on
-	// the transport, so the WebSocket reads tlsConfig rather than that copy.
-	ownTLSOnTransport bool
+	// webSocketTLS is the TLS configuration the callback WebSocket starts from,
+	// taken once in New so the caller's live Transport is never read later.
+	webSocketTLS *tls.Config
 }
 
 // Option configures a Client.
@@ -284,23 +284,21 @@ func (c *Client) setTLSConfigErr(err error) {
 // http.Client's Transport, so a caller's Transport is never modified. If the
 // user supplied their own http.Client whose Transport carries a TLSClientConfig
 // of their own (see callerConfiguredTLS), that configuration takes precedence.
+// It also records the configuration the callback WebSocket uses.
 func (c *Client) applyTLSConfig() {
-	if c.tlsConfig == nil {
-		return
-	}
+	c.webSocketTLS = c.tlsConfig
 
 	var transport *http.Transport
 	switch existing := c.httpClient.Transport.(type) {
 	case nil:
-		transport = http.DefaultTransport.(*http.Transport).Clone()
 	case *http.Transport:
-		if existing == nil {
-			transport = http.DefaultTransport.(*http.Transport).Clone()
-		} else {
+		if existing != nil {
 			// Clone first: it runs the shared transport's HTTP/2 setup under its
 			// own lock, so the caller's TLS config is only read from the clone.
 			transport = existing.Clone()
-			if c.userSuppliedHTTPClient && callerConfiguredTLS(transport.TLSClientConfig) {
+			if transport.TLSClientConfig != nil && (c.tlsConfig == nil ||
+				(c.userSuppliedHTTPClient && callerConfiguredTLS(transport.TLSClientConfig))) {
+				c.webSocketTLS = transport.TLSClientConfig
 				return
 			}
 		}
@@ -308,11 +306,16 @@ func (c *Client) applyTLSConfig() {
 		// A custom RoundTripper is fully in the caller's control.
 		return
 	}
+	if c.tlsConfig == nil {
+		return
+	}
+	if transport == nil {
+		transport = http.DefaultTransport.(*http.Transport).Clone()
+	}
 	// A copy, because net/http's HTTP/2 setup rewrites the NextProtos of the
 	// config it is given, and c.tlsConfig is also read for the WebSocket.
 	transport.TLSClientConfig = c.tlsConfig.Clone()
 	c.httpClient.Transport = transport
-	c.ownTLSOnTransport = true
 }
 
 // callerConfiguredTLS reports whether cfg holds TLS settings of the caller's,
@@ -337,10 +340,7 @@ func callerConfiguredTLS(cfg *tls.Config) bool {
 // present the same client certificate, without ALPN because a WebSocket upgrade
 // is HTTP/1.1. Nil when no TLS configuration is set.
 func (c *Client) webSocketTLSConfig() *tls.Config {
-	cfg := c.tlsConfig
-	if transport, ok := c.httpClient.Transport.(*http.Transport); ok && !c.ownTLSOnTransport && transport != nil && transport.TLSClientConfig != nil {
-		cfg = transport.TLSClientConfig
-	}
+	cfg := c.webSocketTLS
 	if cfg == nil {
 		return nil
 	}

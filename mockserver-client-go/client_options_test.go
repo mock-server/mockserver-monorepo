@@ -273,6 +273,67 @@ func TestWithHTTPClient_NewWhileCallerUsesItsTransport(t *testing.T) {
 	wg.Wait()
 }
 
+// Run with -race: with no TLS options the WebSocket config comes from the caller's
+// transport, which net/http's HTTP/2 setup writes on the caller's first request.
+func TestWithHTTPClient_WebSocketTLSConfigWhileCallerSendsFirstRequest(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer plain.Close()
+	for i := 0; i < 8; i++ {
+		caller := &http.Client{Transport: &http.Transport{}}
+		client := NewFromURL("https://localhost:1080", WithHTTPClient(caller))
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if resp, err := caller.Get(plain.URL); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if ws := client.webSocketTLSConfig(); ws != nil && len(ws.NextProtos) != 0 {
+				t.Errorf("websocket TLS config has ALPN %v", ws.NextProtos)
+			}
+		}()
+		wg.Wait()
+		caller.CloseIdleConnections()
+	}
+}
+
+// Pins that the caller's own TLS config wins over the CA option, and that the
+// WebSocket gets it without ALPN while the caller sends its first request.
+func TestWithHTTPClient_WebSocketUsesCallerTLSWhileCallerSendsFirstRequest(t *testing.T) {
+	caPEM, _, _ := generateCert(t, "MockServer Test CA", true)
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer plain.Close()
+	for i := 0; i < 8; i++ {
+		caller := &http.Client{Transport: &http.Transport{
+			ForceAttemptHTTP2: true,
+			TLSClientConfig:   &tls.Config{ServerName: "caller.example"},
+		}}
+		client := NewFromURL("https://localhost:1080", WithHTTPClient(caller), WithCACertPEM(caPEM))
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if resp, err := caller.Get(plain.URL); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			ws := client.webSocketTLSConfig()
+			if ws == nil || ws.ServerName != "caller.example" || ws.RootCAs != nil || len(ws.NextProtos) != 0 {
+				t.Errorf("websocket TLS config = %+v, want the caller's config without ALPN", ws)
+			}
+		}()
+		wg.Wait()
+		caller.CloseIdleConnections()
+	}
+}
+
 func TestWebSocketTLSConfig_IsTheClientsOwnConfigNotTheTransportsCopy(t *testing.T) {
 	ts, caPEM := newCATLSServer(t)
 	client := NewFromURL(ts.URL, WithCACertPEM(caPEM))
