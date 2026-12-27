@@ -1206,6 +1206,15 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         assert.ok(code.indexOf('/somePathOne') !== -1, 'generated code should reference the path');
     });
 
+    it('should retrieve active expectations as the server default, JSON, when no format is given', async function () {
+        await client.mockSimpleResponse('/somePathOne', {name: 'one'}, 201);
+
+        var json = await client.retrieveExpectationsAsCode(undefined, '/somePathOne');
+        var expectations = JSON.parse(json);
+        assert.equal(expectations.length, 1);
+        assert.equal(expectations[0].httpRequest.path, '/somePathOne');
+    });
+
     it('should retrieve recorded expectations as generated code', async function () {
         // No proxied traffic has been recorded, so the generated code is empty,
         // but the call must succeed and return a string for the requested format.

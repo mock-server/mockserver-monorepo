@@ -2141,6 +2141,9 @@ var mockServerClient;
         var retrieveUnmatchedExpectations = function () {
             return retrieveActiveExpectations(undefined, {unmatched: true});
         };
+        var formatQuery = function (format) {
+            return (format === undefined || format === null || format === "") ? "" : "&format=" + encodeURIComponent(String(format).toUpperCase());
+        };
         /**
          * Retrieve the active expectations as MockServer SDK setup code (the
          * builder code that recreates the expectations) in the requested
@@ -2148,7 +2151,8 @@ var mockServerClient;
          *
          * @param format                the code-generation language, one of "java",
          *                              "javascript", "python", "go", "csharp",
-         *                              "ruby", "rust" or "php" (case-insensitive)
+         *                              "ruby", "rust" or "php" (case-insensitive); if left out no format is
+         *                              sent and the server applies its default, JSON
          * @param pathOrRequestMatcher  if a string is passed in the value will be treated as the path, however
          *                              if an object is passed in the value will be treated as a full request
          *                              matcher object, if null is passed in it will be treated as match all
@@ -2156,7 +2160,7 @@ var mockServerClient;
         var retrieveExpectationsAsCode = function (format, pathOrRequestMatcher) {
             return {
                 then: function (sucess, error) {
-                    return makeRequest(host, port, "/mockserver/retrieve?type=ACTIVE_EXPECTATIONS&format=" + encodeURIComponent((format || "JAVA").toUpperCase()), addDefaultRequestMatcherHeaders(pathOrRequestMatcher))
+                    return makeRequest(host, port, "/mockserver/retrieve?type=ACTIVE_EXPECTATIONS" + formatQuery(format), addDefaultRequestMatcherHeaders(pathOrRequestMatcher))
                         .then(function (result) {
                             sucess(result.body);
                         }, function (err) {
@@ -2173,7 +2177,8 @@ var mockServerClient;
          *
          * @param format                the code-generation language, one of "java",
          *                              "javascript", "python", "go", "csharp",
-         *                              "ruby", "rust" or "php" (case-insensitive)
+         *                              "ruby", "rust" or "php" (case-insensitive); if left out no format is
+         *                              sent and the server applies its default, JSON
          * @param pathOrRequestMatcher  if a string is passed in the value will be treated as the path, however
          *                              if an object is passed in the value will be treated as a full request
          *                              matcher object, if null is passed in it will be treated as match all
@@ -2181,7 +2186,7 @@ var mockServerClient;
         var retrieveRecordedExpectationsAsCode = function (format, pathOrRequestMatcher) {
             return {
                 then: function (sucess, error) {
-                    return makeRequest(host, port, "/mockserver/retrieve?type=RECORDED_EXPECTATIONS&format=" + encodeURIComponent((format || "JAVA").toUpperCase()), addDefaultRequestMatcherHeaders(pathOrRequestMatcher))
+                    return makeRequest(host, port, "/mockserver/retrieve?type=RECORDED_EXPECTATIONS" + formatQuery(format), addDefaultRequestMatcherHeaders(pathOrRequestMatcher))
                         .then(function (result) {
                             sucess(result.body);
                         }, function (err) {
