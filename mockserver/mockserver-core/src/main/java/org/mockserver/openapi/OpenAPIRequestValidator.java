@@ -19,7 +19,6 @@ import java.util.*;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
-import static org.mockserver.openapi.OpenAPIParser.buildOpenAPI;
 import static org.mockserver.openapi.OpenAPIParser.mapOperations;
 
 @SuppressWarnings("rawtypes")
@@ -47,7 +46,8 @@ public class OpenAPIRequestValidator {
     public static List<String> validate(String specUrlOrPayload, HttpRequest request, MockServerLogger logger, String matchedPathTemplate, Configuration configuration) {
         List<String> errors = new ArrayList<>();
         try {
-            OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, logger, configuration);
+            OpenAPIParser.LoadedSpec loadedSpec = OpenAPIParser.loadOpenAPI(specUrlOrPayload, logger, configuration);
+            OpenAPI openAPI = loadedSpec.openAPI();
             String requestPath = request.getPath() != null ? request.getPath().getValue() : "/";
             String requestMethod = request.getMethod() != null ? request.getMethod().getValue().toLowerCase() : "get";
 
@@ -59,8 +59,8 @@ public class OpenAPIRequestValidator {
 
             String pathTemplate = isNotBlank(matchedPathTemplate) ? matchedPathTemplate : matchedOperation.get().getLeft();
             Operation operation = matchedOperation.get().getRight();
-            validateParameters(operation, request, pathTemplate, logger, errors);
-            validateRequestBody(operation, request, logger, errors);
+            validateParameters(loadedSpec, operation, request, pathTemplate, logger, errors);
+            validateRequestBody(loadedSpec, operation, request, logger, errors);
         } catch (Throwable throwable) {
             errors.add(OpenAPIValidationErrors.unexpectedError("OpenAPI request validation", throwable, logger));
         }
@@ -135,7 +135,7 @@ public class OpenAPIRequestValidator {
      * the request or body-validation behaviour.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void validateParameters(Operation operation, HttpRequest request, String pathTemplate, MockServerLogger logger, List<String> errors) {
+    private static void validateParameters(OpenAPIParser.LoadedSpec loadedSpec, Operation operation, HttpRequest request, String pathTemplate, MockServerLogger logger, List<String> errors) {
         List<Parameter> parameters = operation.getParameters();
         if (parameters == null || parameters.isEmpty()) {
             return;
@@ -168,7 +168,7 @@ public class OpenAPIRequestValidator {
                 }
                 if (result.json != null) {
                     try {
-                        String schemaJson = OBJECT_MAPPER.writeValueAsString(schema);
+                        String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
                         JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
                         String validationResult = validator.isValid(result.json, false);
                         if (isNotBlank(validationResult)) {
@@ -200,7 +200,7 @@ public class OpenAPIRequestValidator {
                 // (an untyped/composite schema) — skip the schema check rather than false-positive a
                 // valid request. Required-presence has already been enforced above.
                 if (coercedValue != null) {
-                    String schemaJson = OBJECT_MAPPER.writeValueAsString(schema);
+                    String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
                     JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
                     String validationResult = validator.isValid(coercedValue, false);
                     if (isNotBlank(validationResult)) {
@@ -321,7 +321,7 @@ public class OpenAPIRequestValidator {
     }
 
     @SuppressWarnings("unchecked")
-    private static void validateRequestBody(Operation operation, HttpRequest request, MockServerLogger logger, List<String> errors) {
+    private static void validateRequestBody(OpenAPIParser.LoadedSpec loadedSpec, Operation operation, HttpRequest request, MockServerLogger logger, List<String> errors) {
         RequestBody requestBody = operation.getRequestBody();
         if (requestBody == null) {
             return;
@@ -365,7 +365,7 @@ public class OpenAPIRequestValidator {
         }
 
         try {
-            String schemaJson = OBJECT_MAPPER.writeValueAsString(schema);
+            String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
             JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
             String validationResult = validator.isValid(bodyString, false);
             if (isNotBlank(validationResult)) {

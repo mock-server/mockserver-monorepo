@@ -18,7 +18,6 @@ import java.util.*;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
-import static org.mockserver.openapi.OpenAPIParser.buildOpenAPI;
 import static org.mockserver.openapi.OpenAPIParser.mapOperations;
 
 @SuppressWarnings("rawtypes")
@@ -36,7 +35,8 @@ public class OpenAPIResponseValidator {
     public static List<String> validate(String specUrlOrPayload, String operationId, HttpResponse response, MockServerLogger logger, Configuration configuration) {
         List<String> errors = new ArrayList<>();
         try {
-            OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, logger, configuration);
+            OpenAPIParser.LoadedSpec loadedSpec = OpenAPIParser.loadOpenAPI(specUrlOrPayload, logger, configuration);
+            OpenAPI openAPI = loadedSpec.openAPI();
             // Search paths first, then webhooks (OAS 3.1). A valid OAS 3.1 document may omit paths
             // entirely (webhooks-only / components-only), so getPaths() can be null — treat it as an
             // empty stream rather than NPE-ing.
@@ -93,8 +93,8 @@ public class OpenAPIResponseValidator {
                 return errors;
             }
 
-            validateResponseBody(apiResponse, operationId, response, logger, errors);
-            validateResponseHeaders(apiResponse, operationId, response, logger, errors);
+            validateResponseBody(loadedSpec, apiResponse, operationId, response, logger, errors);
+            validateResponseHeaders(loadedSpec, apiResponse, operationId, response, logger, errors);
         } catch (Throwable throwable) {
             errors.add(OpenAPIValidationErrors.unexpectedError("OpenAPI response validation for operation " + operationId, throwable, logger));
         }
@@ -116,7 +116,7 @@ public class OpenAPIResponseValidator {
     }
 
     @SuppressWarnings("unchecked")
-    private static void validateResponseBody(ApiResponse apiResponse, String operationId, HttpResponse response, MockServerLogger logger, List<String> errors) {
+    private static void validateResponseBody(OpenAPIParser.LoadedSpec loadedSpec, ApiResponse apiResponse, String operationId, HttpResponse response, MockServerLogger logger, List<String> errors) {
         if (apiResponse.getContent() == null || apiResponse.getContent().isEmpty()) {
             return;
         }
@@ -149,7 +149,7 @@ public class OpenAPIResponseValidator {
         }
 
         try {
-            String schemaJson = OBJECT_MAPPER.writeValueAsString(schema);
+            String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
             JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
             String validationResult = validator.isValid(bodyString, false);
             if (isNotBlank(validationResult)) {
@@ -161,7 +161,7 @@ public class OpenAPIResponseValidator {
     }
 
     @SuppressWarnings("unchecked")
-    private static void validateResponseHeaders(ApiResponse apiResponse, String operationId, HttpResponse response, MockServerLogger logger, List<String> errors) {
+    private static void validateResponseHeaders(OpenAPIParser.LoadedSpec loadedSpec, ApiResponse apiResponse, String operationId, HttpResponse response, MockServerLogger logger, List<String> errors) {
         if (apiResponse.getHeaders() == null || apiResponse.getHeaders().isEmpty()) {
             return;
         }
@@ -184,7 +184,7 @@ public class OpenAPIResponseValidator {
             }
 
             try {
-                String schemaJson = OBJECT_MAPPER.writeValueAsString(headerSchema);
+                String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, headerSchema, loadedSpec);
                 JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
                 // Resolve type from getType() (OAS 3.0) or getTypes() (OAS 3.1)
                 String schemaType = headerSchema.getType();

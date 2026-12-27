@@ -126,6 +126,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Long maxOpenAPIImportExampleValues;
     private Long maxOpenAPIImportExampleCharacters;
     private Long maxOpenAPIImportSerializedExampleCharacters;
+    private Long maxOpenAPISchemaGrowth;
+    private Long maxOpenAPIReferenceGrowth;
+    private Long minOpenAPIGrowthCharacters;
     private Boolean watchInitializationJson;
     private Long watchInitializationJsonPollPeriodMillis;
     private Boolean failOnInitializationError;
@@ -540,6 +543,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.maxOpenAPIImportExampleValues = configuration.maxOpenAPIImportExampleValues();
             this.maxOpenAPIImportExampleCharacters = configuration.maxOpenAPIImportExampleCharacters();
             this.maxOpenAPIImportSerializedExampleCharacters = configuration.maxOpenAPIImportSerializedExampleCharacters();
+            this.maxOpenAPISchemaGrowth = configuration.maxOpenAPISchemaGrowth();
+            this.maxOpenAPIReferenceGrowth = configuration.maxOpenAPIReferenceGrowth();
+            this.minOpenAPIGrowthCharacters = configuration.minOpenAPIGrowthCharacters();
             this.watchInitializationJson = configuration.watchInitializationJson();
             this.watchInitializationJsonPollPeriodMillis = configuration.watchInitializationJsonPollPeriodMillis();
             this.failOnInitializationError = configuration.failOnInitializationError();
@@ -928,6 +934,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
         if (maxOpenAPIImportSerializedExampleCharacters != null && maxOpenAPIImportSerializedExampleCharacters < 1) {
             throw new IllegalArgumentException("maxOpenAPIImportSerializedExampleCharacters must be 1 or more, got: " + maxOpenAPIImportSerializedExampleCharacters);
         }
+        if (maxOpenAPISchemaGrowth != null && maxOpenAPISchemaGrowth < 1) {
+            throw new IllegalArgumentException("maxOpenAPISchemaGrowth must be 1 or more, got: " + maxOpenAPISchemaGrowth);
+        }
+        if (maxOpenAPIReferenceGrowth != null && maxOpenAPIReferenceGrowth < 1) {
+            throw new IllegalArgumentException("maxOpenAPIReferenceGrowth must be 1 or more, got: " + maxOpenAPIReferenceGrowth);
+        }
+        if (minOpenAPIGrowthCharacters != null && minOpenAPIGrowthCharacters < 1) {
+            throw new IllegalArgumentException("minOpenAPIGrowthCharacters must be 1 or more, got: " + minOpenAPIGrowthCharacters);
+        }
         // every check a setter applyTo calls would make, made BEFORE anything is written, so a rejected
         // PUT is refused whole rather than abandoned half-applied over the live configuration
         requireExistingFile("controlPlaneTLSMutualAuthenticationCAChain", controlPlaneTLSMutualAuthenticationCAChain);
@@ -1073,6 +1088,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         configuration.maxOpenAPIImportExampleValues(maxOpenAPIImportExampleValues);
         configuration.maxOpenAPIImportExampleCharacters(maxOpenAPIImportExampleCharacters);
         configuration.maxOpenAPIImportSerializedExampleCharacters(maxOpenAPIImportSerializedExampleCharacters);
+        configuration.maxOpenAPISchemaGrowth(maxOpenAPISchemaGrowth);
+        configuration.maxOpenAPIReferenceGrowth(maxOpenAPIReferenceGrowth);
+        configuration.minOpenAPIGrowthCharacters(minOpenAPIGrowthCharacters);
         configuration.watchInitializationJson(watchInitializationJson);
         configuration.watchInitializationJsonPollPeriodMillis(watchInitializationJsonPollPeriodMillis);
         configuration.failOnInitializationError(failOnInitializationError);
@@ -1804,6 +1822,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (maxOpenAPIImportSerializedExampleCharacters != null) {
             target.maxOpenAPIImportSerializedExampleCharacters(maxOpenAPIImportSerializedExampleCharacters);
+        }
+        if (maxOpenAPISchemaGrowth != null) {
+            target.maxOpenAPISchemaGrowth(maxOpenAPISchemaGrowth);
+        }
+        if (maxOpenAPIReferenceGrowth != null) {
+            target.maxOpenAPIReferenceGrowth(maxOpenAPIReferenceGrowth);
+        }
+        if (minOpenAPIGrowthCharacters != null) {
+            target.minOpenAPIGrowthCharacters(minOpenAPIGrowthCharacters);
         }
         if (watchInitializationJson != null) {
             target.watchInitializationJson(watchInitializationJson);
@@ -3458,6 +3485,33 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setMaxOpenAPIImportSerializedExampleCharacters(Long maxOpenAPIImportSerializedExampleCharacters) {
         this.maxOpenAPIImportSerializedExampleCharacters = maxOpenAPIImportSerializedExampleCharacters;
+        return this;
+    }
+
+    public Long getMaxOpenAPISchemaGrowth() {
+        return maxOpenAPISchemaGrowth;
+    }
+
+    public ConfigurationDTO setMaxOpenAPISchemaGrowth(Long maxOpenAPISchemaGrowth) {
+        this.maxOpenAPISchemaGrowth = maxOpenAPISchemaGrowth;
+        return this;
+    }
+
+    public Long getMaxOpenAPIReferenceGrowth() {
+        return maxOpenAPIReferenceGrowth;
+    }
+
+    public ConfigurationDTO setMaxOpenAPIReferenceGrowth(Long maxOpenAPIReferenceGrowth) {
+        this.maxOpenAPIReferenceGrowth = maxOpenAPIReferenceGrowth;
+        return this;
+    }
+
+    public Long getMinOpenAPIGrowthCharacters() {
+        return minOpenAPIGrowthCharacters;
+    }
+
+    public ConfigurationDTO setMinOpenAPIGrowthCharacters(Long minOpenAPIGrowthCharacters) {
+        this.minOpenAPIGrowthCharacters = minOpenAPIGrowthCharacters;
         return this;
     }
 

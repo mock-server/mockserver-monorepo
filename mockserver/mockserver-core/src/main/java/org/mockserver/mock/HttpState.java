@@ -1170,7 +1170,9 @@ public class HttpState {
             org.mockserver.openapi.OpenAPIParser.clearCache(openAPIExpectation.getSpecUrlOrPayload());
         }
         // loads the spec into the parse cache that buildExpectations reads, so the spec is parsed once
-        List<OpenAPILoadProblems.Problem> loadProblems = org.mockserver.openapi.OpenAPIParser.loadOpenAPI(openAPIExpectation.getSpecUrlOrPayload(), mockServerLogger, configuration).problems();
+        org.mockserver.openapi.OpenAPIParser.LoadedSpec loadedSpec = org.mockserver.openapi.OpenAPIParser.loadOpenAPI(openAPIExpectation.getSpecUrlOrPayload(), mockServerLogger, configuration);
+        org.mockserver.openapi.OpenAPIRequestMatcherTotal.chargeSpec(loadedSpec);
+        List<OpenAPILoadProblems.Problem> loadProblems = loadedSpec.problems();
         List<Expectation> newExpectations = getOpenAPIConverter().buildExpectations(
             openAPIExpectation.getSpecUrlOrPayload(),
             openAPIExpectation.getOperationsAndResponses(),
@@ -3032,8 +3034,16 @@ public class HttpState {
     }
 
     private boolean dispatch(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {
-        // one template-building budget per control-plane request, so many outputSchema expectations cannot hold this thread
-        return StructuredOutputTemplate.withBuildBudget(() -> dispatchWithinBuildBudget(request, responseWriter, warDeployment));
+        return withControlPlaneRequestBudgets(() -> dispatchWithinBuildBudget(request, responseWriter, warDeployment));
+    }
+
+    /**
+     * Runs one control-plane request (a REST call, or a whole MCP JSON-RPC batch) within the budgets it shares: one
+     * template-building budget, so many outputSchema expectations cannot hold the thread, and one total for the
+     * schema text of every OpenAPI request matcher it builds. A nested call shares the outer budgets.
+     */
+    public <T> T withControlPlaneRequestBudgets(java.util.function.Supplier<T> work) {
+        return StructuredOutputTemplate.withBuildBudget(() -> org.mockserver.openapi.OpenAPIRequestMatcherTotal.withRequestTotal(configuration, work));
     }
 
     private boolean dispatchWithinBuildBudget(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {

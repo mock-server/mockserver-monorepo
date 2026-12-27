@@ -62,7 +62,7 @@ public class ConfigurationEnforcementClassificationTest {
      * unenforced is a correctness or security problem rather than a cosmetic one.
      */
     private static final Pattern RISK_HEURISTIC =
-        Pattern.compile("^max.*|.*Enabled$|.*Budget.*|.*Threshold.*|.*Limit.*|^redact.*|^slo.*|^chaos.*");
+        Pattern.compile("^max.*|^min.*|.*Enabled$|.*Budget.*|.*Threshold.*|.*Limit.*|^redact.*|^slo.*|^chaos.*");
 
     /**
      * Property to the test proving an instance-set value changes observable behaviour.
@@ -116,6 +116,12 @@ public class ConfigurationEnforcementClassificationTest {
             "org.mockserver.openapi.OpenAPIImportTotalConfigurationTest#shouldEnforceTheCharactersTotalSetOnTheInstance");
         ENFORCEMENT_VERIFIED.put("maxOpenAPIImportSerializedExampleCharacters",
             "org.mockserver.openapi.OpenAPIImportTotalConfigurationTest#shouldRejectAnExpectationArrayOverTheInstanceTotalWithBadRequest");
+        ENFORCEMENT_VERIFIED.put("maxOpenAPISchemaGrowth",
+            "org.mockserver.openapi.OpenAPIExpansionLimitsTest#shouldUseTheLimitsSetOnTheConfiguration");
+        ENFORCEMENT_VERIFIED.put("maxOpenAPIReferenceGrowth",
+            "org.mockserver.openapi.OpenAPIExpansionLimitsTest#shouldUseTheReferenceLimitSetOnTheConfiguration");
+        ENFORCEMENT_VERIFIED.put("minOpenAPIGrowthCharacters",
+            "org.mockserver.openapi.OpenAPIExpansionLimitsTest#shouldLetEverySpecGrowToTheMinimumSetOnTheConfiguration");
         // certificate-hardening SAN cap: the enforcement site addSubjectAlternativeName(..) reads
         // the instance value, so an instance-set cap bounds the SAN set and evicts oldest-dynamic-first —
         // proven behaviourally rather than merely round-tripped through a getter.

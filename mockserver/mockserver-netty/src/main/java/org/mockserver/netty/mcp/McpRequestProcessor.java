@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mockserver.authentication.ControlPlaneAuthentication;
 import org.mockserver.lifecycle.LifeCycle;
-import org.mockserver.llm.StructuredOutputTemplate;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.metrics.Metrics;
 import org.mockserver.mock.HttpState;
@@ -249,8 +248,8 @@ public class McpRequestProcessor {
      */
     public McpResult handlePost(String requestBody, String mcpSessionId, ControlPlaneAuthentication authentication) {
         java.util.Objects.requireNonNull(authentication, "authentication");
-        // one template-building budget per HTTP request, shared by every call in a JSON-RPC batch
-        return StructuredOutputTemplate.withBuildBudget(() -> handlePostWithinBuildBudget(requestBody, mcpSessionId, authentication));
+        // one set of control-plane budgets per HTTP request, shared by every call in a JSON-RPC batch
+        return httpState.withControlPlaneRequestBudgets(() -> handlePostWithinBuildBudget(requestBody, mcpSessionId, authentication));
     }
 
     private McpResult handlePostWithinBuildBudget(String requestBody, String mcpSessionId, ControlPlaneAuthentication authentication) {

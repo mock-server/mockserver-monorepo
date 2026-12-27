@@ -3870,6 +3870,54 @@ ConfigurationProperties.prometheusRemoteWriteBasicAuthPassword(String password)<
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxOpenAPIImportSerializedExampleCharacters="40000000"</code></pre>
 </div>
 
+<button id="button_configuration_max_openapi_schema_growth" class="accordion title"><strong>Maximum OpenAPI Schema Growth</strong></button>
+<div class="panel title">
+    <p>How many times its own size the schema text the request matchers of an OpenAPI specification write may be, all its operations together. An OpenAPI expectation turns each operation's parameter and request body schemas into matchers, and a schema that is reused in many places is written out in full each time, so a small specification can need far more memory than its size suggests. A specification over this limit is rejected with <span class="inline_code">400</span> when it is loaded, and the message names the property to raise. The specifications loaded by one request, such as an array sent to <span class="inline_code">PUT /mockserver/openapi</span> or <span class="inline_code">PUT /mockserver/expectation</span>, share one limit: this many times their combined size. The same limit caps each schema written out to validate a request or response against the specification; a schema over it fails that validation with an error. The request matchers of real-world specifications, including very large public APIs, stay under the default, but a few individual response schemas of the largest ones are over it, so validating a response against one of those returns an error unless you raise this value and have the heap to write the schema out. The value must be 1 or more; an invalid system property, environment variable or property file value is read as the default.</p>
+    <p>Type: <span class="keyword">long</span> Default: <span class="this_value">64</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.maxOpenAPISchemaGrowth(long maxOpenAPISchemaGrowth)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxOpenAPISchemaGrowth=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MAX_OPENAPI_SCHEMA_GROWTH=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxOpenAPISchemaGrowth=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxOpenAPISchemaGrowth="128"</code></pre>
+</div>
+
+<button id="button_configuration_max_openapi_reference_growth" class="accordion title"><strong>Maximum OpenAPI Reference Growth</strong></button>
+<div class="panel title">
+    <p>How many times its own size, the documents its <span class="inline_code">$ref</span>s load included, an OpenAPI specification may grow while it is resolved: while the aliases (<span class="inline_code">*name</span>) of its YAML documents are copied, while the <span class="inline_code">$ref</span>s of an OpenAPI 3.1 specification are resolved, and while its <span class="inline_code">allOf</span>, <span class="inline_code">anyOf</span> and <span class="inline_code">oneOf</span> schemas are combined, which takes work in proportion to the number of paths through the combined schemas. Resolving copies what each alias or reference points to, so reuse makes the resolved specification larger than the original. Identical content under different names, such as two components holding the same schema, counts as reuse too. Resolving an OpenAPI 3.1 specification's <span class="inline_code">$ref</span>s may also do up to 16 times this much work, counting each place a resolved schema is used, because large specifications such as Kubernetes' use their schemas hundreds of times. A specification's size is its documents as they were sent or read, so YAML aliases never raise its limits. Each mapping or list a YAML alias copies counts as 32 characters, however short it is, because it is built as an object, both when a document is read and in the part of it each further reference keeps. What the aliases of all a specification's documents copy is limited together, counted each time a document is loaded or built again for a reference, against a limit in which a document's own size counts once however many times it is loaded, so loading a document without aliases again neither raises nor uses that limit. Resolving an OpenAPI 3.1 specification keeps a copy of a document each time it is loaded, so there each load raises the limit on what resolving builds by that document's size. Resolving builds objects, which take more memory than the text they come from: at the default, resolving an OpenAPI 3.1 specification, or any YAML specification whose aliases copy many small mappings, can take up to about 2 KB of heap for every character of it and of the documents its <span class="inline_code">$ref</span>s load (in OpenAPI 3.1, counting a document each time it is loaded), so about 2 GB for a 1 MB specification. The Docker images give the heap 45% of the container's memory, so lower this value, or give the container more memory, if MockServer accepts large specifications from clients. A specification over this limit is rejected with <span class="inline_code">400</span> when it is loaded, and the message names the property to raise. The value must be 1 or more; an invalid system property, environment variable or property file value is read as the default.</p>
+    <p>Type: <span class="keyword">long</span> Default: <span class="this_value">64</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.maxOpenAPIReferenceGrowth(long maxOpenAPIReferenceGrowth)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxOpenAPIReferenceGrowth=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MAX_OPENAPI_REFERENCE_GROWTH=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxOpenAPIReferenceGrowth=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxOpenAPIReferenceGrowth="128"</code></pre>
+</div>
+
+<button id="button_configuration_min_openapi_growth_characters" class="accordion title"><strong>Minimum OpenAPI Growth Characters</strong></button>
+<div class="panel title">
+    <p>The size, in characters, that every OpenAPI specification may grow to under <a href="#button_configuration_max_openapi_schema_growth"><span class="inline_code">maxOpenAPISchemaGrowth</span></a> and <a href="#button_configuration_max_openapi_reference_growth"><span class="inline_code">maxOpenAPIReferenceGrowth</span></a>, however small the specification is, so small specifications are never limited by their size alone. Each 1,000,000 characters a specification grows by takes about 10 to 25 MB of heap. The value must be 1 or more; an invalid system property, environment variable or property file value is read as the default.</p>
+    <p>Type: <span class="keyword">long</span> Default: <span class="this_value">2000000</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.minOpenAPIGrowthCharacters(long minOpenAPIGrowthCharacters)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.minOpenAPIGrowthCharacters=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.minOpenAPIGrowthCharacters=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.minOpenAPIGrowthCharacters="10000000"</code></pre>
+</div>
+
 <a id="async_messaging_configuration" class="anchor" href="#async_messaging_configuration">&nbsp;</a>
 
 <h2>Async Messaging Configuration:</h2>

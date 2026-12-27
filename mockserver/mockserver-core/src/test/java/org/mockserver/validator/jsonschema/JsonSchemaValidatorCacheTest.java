@@ -44,6 +44,27 @@ public class JsonSchemaValidatorCacheTest {
         return (MockServerLogger) field.get(validator);
     }
 
+    private static String largeSchema(int index) {
+        return "{\"type\":\"object\",\"description\":\"" + index + "x".repeat(JsonSchemaValidator.LARGE_SCHEMA_CHARACTERS) + "\",\"properties\":{\"id\":{\"type\":\"integer\"}}}";
+    }
+
+    @Test
+    public void shouldKeepOnlyAFewLargeCompiledSchemas() throws Exception {
+        // given
+        Schema first = compiledSchemaOf(JsonSchemaValidator.cachedJsonSchemaValidator(logger, largeSchema(0)));
+        assertThat(compiledSchemaOf(JsonSchemaValidator.cachedJsonSchemaValidator(logger, largeSchema(0))), is(sameInstance(first)));
+
+        // when
+        for (int index = 1; index <= 4; index++) {
+            JsonSchemaValidator.cachedJsonSchemaValidator(logger, largeSchema(index));
+        }
+
+        // then
+        JsonSchemaValidator recompiled = JsonSchemaValidator.cachedJsonSchemaValidator(logger, largeSchema(0));
+        assertThat(compiledSchemaOf(recompiled), is(not(sameInstance(first))));
+        assertThat(recompiled.isValid("{\"id\": \"x\"}", false), containsString("integer"));
+    }
+
     @Test
     public void shouldReuseCompiledSchemaForIdenticalSchemaContent() throws Exception {
         // given / when - two lookups for the same schema content

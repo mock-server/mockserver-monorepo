@@ -367,6 +367,12 @@ public class ConfigurationProperties {
     private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_IMPORT_EXAMPLE_CHARACTERS = new AtomicReference<>();
     private static final String MOCKSERVER_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS = "mockserver.maxOpenAPIImportSerializedExampleCharacters";
     private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS = new AtomicReference<>();
+    private static final String MOCKSERVER_MAX_OPENAPI_SCHEMA_GROWTH = "mockserver.maxOpenAPISchemaGrowth";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_SCHEMA_GROWTH = new AtomicReference<>();
+    private static final String MOCKSERVER_MAX_OPENAPI_REFERENCE_GROWTH = "mockserver.maxOpenAPIReferenceGrowth";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_REFERENCE_GROWTH = new AtomicReference<>();
+    private static final String MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS = "mockserver.minOpenAPIGrowthCharacters";
+    private static final AtomicReference<String> REPORTED_INVALID_MIN_OPENAPI_GROWTH_CHARACTERS = new AtomicReference<>();
     private static final String MOCKSERVER_WATCH_INITIALIZATION_JSON = "mockserver.watchInitializationJson";
     private static final String MOCKSERVER_WATCH_INITIALIZATION_JSON_POLL_PERIOD_MILLIS = "mockserver.watchInitializationJsonPollPeriodMillis";
     private static final String MOCKSERVER_FAIL_ON_INITIALIZATION_ERROR = "mockserver.failOnInitializationError";
@@ -5830,6 +5836,60 @@ public class ConfigurationProperties {
 
     public static long maxOpenAPIImportSerializedExampleCharacters() {
         return readPositiveLongOnceReported(MOCKSERVER_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS, "MOCKSERVER_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS", org.mockserver.openapi.examples.GenerationBudget.DEFAULT_MAX_IMPORT_SERIALISED_CHARACTERS, REPORTED_INVALID_MAX_OPENAPI_IMPORT_SERIALIZED_EXAMPLE_CHARACTERS);
+    }
+
+    /**
+     * <p>How many times its own size, in characters, the schema text the request matchers of an OpenAPI
+     * specification write may be, all its operations together; the same limit caps each schema written to validate a
+     * request or response against it. A specification over the limit, or over minOpenAPIGrowthCharacters if that is
+     * more, is rejected when it is loaded. A value below 1, or not a whole number, is read as the default.</p>
+     *
+     * <p>The default is 64</p>
+     *
+     * @param maxOpenAPISchemaGrowth 1 or more
+     */
+    public static void maxOpenAPISchemaGrowth(long maxOpenAPISchemaGrowth) {
+        setProperty(MOCKSERVER_MAX_OPENAPI_SCHEMA_GROWTH, "" + maxOpenAPISchemaGrowth);
+    }
+
+    public static long maxOpenAPISchemaGrowth() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_OPENAPI_SCHEMA_GROWTH, "MOCKSERVER_MAX_OPENAPI_SCHEMA_GROWTH", org.mockserver.openapi.OpenAPIExpansionLimits.DEFAULT_SCHEMA_GROWTH, REPORTED_INVALID_MAX_OPENAPI_SCHEMA_GROWTH);
+    }
+
+    /**
+     * <p>How many times its own size, in characters, an OpenAPI specification may grow while its YAML aliases, OpenAPI
+     * 3.1 {@code $ref}s and allOf, anyOf and oneOf schemas are resolved, the documents those reach included; resolving
+     * OpenAPI 3.1 {@code $ref}s may also do 16 times this much work, counting each use of a resolved schema. A
+     * specification over the limit, or over minOpenAPIGrowthCharacters if that is more, is rejected when it is
+     * loaded. A value below 1, or not a whole number, is read as the default.</p>
+     *
+     * <p>The default is 64</p>
+     *
+     * @param maxOpenAPIReferenceGrowth 1 or more
+     */
+    public static void maxOpenAPIReferenceGrowth(long maxOpenAPIReferenceGrowth) {
+        setProperty(MOCKSERVER_MAX_OPENAPI_REFERENCE_GROWTH, "" + maxOpenAPIReferenceGrowth);
+    }
+
+    public static long maxOpenAPIReferenceGrowth() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_OPENAPI_REFERENCE_GROWTH, "MOCKSERVER_MAX_OPENAPI_REFERENCE_GROWTH", org.mockserver.openapi.OpenAPIExpansionLimits.DEFAULT_REFERENCE_GROWTH, REPORTED_INVALID_MAX_OPENAPI_REFERENCE_GROWTH);
+    }
+
+    /**
+     * <p>The size, in characters, every OpenAPI specification may grow to under maxOpenAPISchemaGrowth and
+     * maxOpenAPIReferenceGrowth, however small it is. A value below 1, or not a whole number, is read as the
+     * default.</p>
+     *
+     * <p>The default is 2000000</p>
+     *
+     * @param minOpenAPIGrowthCharacters 1 or more
+     */
+    public static void minOpenAPIGrowthCharacters(long minOpenAPIGrowthCharacters) {
+        setProperty(MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS, "" + minOpenAPIGrowthCharacters);
+    }
+
+    public static long minOpenAPIGrowthCharacters() {
+        return readPositiveLongOnceReported(MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS, "MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS", org.mockserver.openapi.OpenAPIExpansionLimits.DEFAULT_MINIMUM_CHARACTERS, REPORTED_INVALID_MIN_OPENAPI_GROWTH_CHARACTERS);
     }
 
     private static long readPositiveLongOnceReported(String key, String environmentVariableKey, long defaultValue, AtomicReference<String> reported) {

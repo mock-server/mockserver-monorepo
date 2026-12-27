@@ -35,15 +35,20 @@ public class AbstractSchemaSerializer<T extends Schema> extends StdSerializer<T>
     @Override
     public void serialize(T schema, JsonGenerator jgen, SerializerProvider provider) throws IOException {
         ObjectNode jsonNodes = OBJECT_MAPPER.convertValue(schema, ObjectNode.class);
-        recurse(jsonNodes, node -> {
-            if (node instanceof ObjectNode) {
-                ObjectNode objectNode = (ObjectNode) node;
-                translateOas31Types(objectNode);
-                normalizeExclusiveBounds(objectNode);
-                objectNode.remove(fieldsToRemove);
-            }
-        });
+        recurse(jsonNodes, AbstractSchemaSerializer::normalise);
         jgen.writeObject(jsonNodes);
+    }
+
+    /**
+     * The changes made to each object of a converted schema before it is written.
+     */
+    public static void normalise(JsonNode node) {
+        if (node instanceof ObjectNode) {
+            ObjectNode objectNode = (ObjectNode) node;
+            translateOas31Types(objectNode);
+            normalizeExclusiveBounds(objectNode);
+            objectNode.remove(fieldsToRemove);
+        }
     }
 
     /**

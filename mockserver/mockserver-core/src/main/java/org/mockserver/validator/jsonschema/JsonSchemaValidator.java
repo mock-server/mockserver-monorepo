@@ -98,9 +98,14 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
      * identical schemas — within one spec or across specs — share a single compilation with no
      * cross-spec collisions. The cache is bounded (250 entries / 30 minute TTL, matching
      * {@code OpenAPIParser}), thread-safe, and participates in {@link LRUCache#clearAllCaches()}.
+     * Schemas longer than {@link #LARGE_SCHEMA_CHARACTERS} go to a separate cache of a few entries, so what
+     * the caches keep is bounded by size as well as by count.
      */
     private final static LRUCache<String, CompiledSchema> COMPILED_SCHEMA_CACHE =
         new LRUCache<>(new MockServerLogger(), 250, java.util.concurrent.TimeUnit.MINUTES.toMillis(30));
+    static final int LARGE_SCHEMA_CHARACTERS = 2_000_000;
+    private final static LRUCache<String, CompiledSchema> LARGE_COMPILED_SCHEMA_CACHE =
+        new LRUCache<>(new MockServerLogger(), 4, java.util.concurrent.TimeUnit.MINUTES.toMillis(30));
 
     /**
      * Returns a {@link JsonSchemaValidator} for {@code schemaJson} that reuses a cached one-time
@@ -112,7 +117,8 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
      */
     public static JsonSchemaValidator cachedJsonSchemaValidator(MockServerLogger mockServerLogger, String schemaJson) {
         String key = Hashing.sha256().hashString(schemaJson, java.nio.charset.StandardCharsets.UTF_8).toString();
-        CompiledSchema compiled = COMPILED_SCHEMA_CACHE.getOrCompute(key, k -> {
+        LRUCache<String, CompiledSchema> cache = schemaJson.length() > LARGE_SCHEMA_CHARACTERS ? LARGE_COMPILED_SCHEMA_CACHE : COMPILED_SCHEMA_CACHE;
+        CompiledSchema compiled = cache.getOrCompute(key, k -> {
             // compile exactly as the (MockServerLogger, String) constructor does — same resolution,
             // same registry selection, same getSchema call — but store the result for reuse. A detached
             // logger is used only for any compile-time logging; per-call validation logging still uses
@@ -131,7 +137,8 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
      */
     public static JsonSchemaValidator cachedLocalRefsOnlyJsonSchemaValidator(MockServerLogger mockServerLogger, String schemaJson) {
         String key = "local-refs-only:" + Hashing.sha256().hashString(schemaJson, java.nio.charset.StandardCharsets.UTF_8);
-        CompiledSchema compiled = COMPILED_SCHEMA_CACHE.getOrCompute(key, k -> {
+        LRUCache<String, CompiledSchema> cache = schemaJson.length() > LARGE_SCHEMA_CHARACTERS ? LARGE_COMPILED_SCHEMA_CACHE : COMPILED_SCHEMA_CACHE;
+        CompiledSchema compiled = cache.getOrCompute(key, k -> {
             JsonSchemaValidator built = new JsonSchemaValidator(new MockServerLogger(), schemaJson, true);
             return new CompiledSchema(built.schema, built.schemaJsonNode, built.validator, true);
         });

@@ -953,6 +953,8 @@
                         <exclude>**/GrpcConversionLimitsConfigurationTest.java</exclude>
                         <!-- Measures the heap decoded gRPC messages retain, which concurrent tests would disturb -->
                         <exclude>**/GrpcConversionCostCalibrationTest.java</exclude>
+                        <!-- Sets/clears the mockserver.maxOpenAPI*Growth / minOpenAPIGrowthCharacters JVM system properties and property cache -->
+                        <exclude>**/OpenAPIExpansionLimitsConfigurationTest.java</exclude>
                         <!-- Mutates mockserver.driftDetectionEnabled/driftSampleRate global ConfigurationProperties -->
                         <exclude>**/DriftDetectionConfigTest.java</exclude>
                         <!-- Mutates the JVM-global java.security.Security provider list (removes/re-adds the BC provider)
@@ -1185,6 +1187,7 @@
                                 <include>**/OpenAPIImportLimitsConfigurationTest.java</include>
                                 <include>**/GrpcConversionLimitsConfigurationTest.java</include>
                                 <include>**/GrpcConversionCostCalibrationTest.java</include>
+                                <include>**/OpenAPIExpansionLimitsConfigurationTest.java</include>
                                 <include>**/DriftDetectionConfigTest.java</include>
                                 <include>**/BCKeyAndCertificateFactoryLazyProviderTest.java</include>
                                 <include>**/OpenAiResponsesStateTest.java</include>

@@ -19,6 +19,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.*;
 import org.mockserver.openapi.OpenAPIParser;
+import org.mockserver.openapi.OpenAPIRequestMatcherTotal;
 import org.mockserver.openapi.OpenApiSchemaTypes;
 import org.mockserver.openapi.OpenAPISerialiser;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
@@ -39,7 +40,6 @@ import static org.mockserver.model.NottableSchemaString.schemaString;
 import static org.mockserver.model.NottableString.string;
 import static org.mockserver.model.ParameterStyle.*;
 import static org.mockserver.openapi.OpenAPIParser.OPEN_API_LOAD_ERROR;
-import static org.mockserver.openapi.OpenAPIParser.buildOpenAPI;
 import static org.slf4j.event.Level.ERROR;
 import static org.slf4j.event.Level.TRACE;
 
@@ -95,7 +95,9 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                 List<HttpRequest> requests = new ArrayList<>();
                 OpenAPISerialiser openAPISerialiser = new OpenAPISerialiser(mockServerLogger, configuration);
                 try {
-                    OpenAPI openAPI = buildOpenAPI(openAPIDefinition.getSpecUrlOrPayload(), mockServerLogger, configuration);
+                    OpenAPIParser.LoadedSpec loadedSpec = OpenAPIParser.loadOpenAPI(openAPIDefinition.getSpecUrlOrPayload(), mockServerLogger, configuration);
+                    OpenAPI openAPI = loadedSpec.openAPI();
+                    OpenAPIMatcherSchemaBudget budget = OpenAPIMatcherSchemaBudget.forLimit(loadedSpec.schemaCharacterLimit());
                     try {
                         String contextPathPrefix = isNotBlank(openAPIDefinition.getContextPathPrefix()) ? openAPIDefinition.getContextPathPrefix() : configuration.openAPIContextPathPrefix();
                         final Map<String, List<Pair<String, Operation>>> stringListMap = openAPISerialiser.retrieveOperations(openAPI, openAPIDefinition.getOperationId(), contextPathPrefix);
@@ -104,9 +106,9 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                                 .forEach(methodOperationPair -> {
                                     Operation operation = methodOperationPair.getValue();
                                     if (operation.getRequestBody() != null && operation.getRequestBody().getContent() != null) {
-                                        operation.getRequestBody().getContent().forEach(handleRequestBody(openAPIDefinition, openAPI, path, methodOperationPair, Boolean.TRUE.equals(operation.getRequestBody().getRequired()), logEntries, matchers, requests, controlPlaneMatcher));
+                                        operation.getRequestBody().getContent().forEach(handleRequestBody(openAPIDefinition, openAPI, path, methodOperationPair, Boolean.TRUE.equals(operation.getRequestBody().getRequired()), logEntries, matchers, requests, controlPlaneMatcher, budget));
                                     } else {
-                                        HttpRequest httpRequest = createHttpRequest(openAPIDefinition, openAPI, path, methodOperationPair);
+                                        HttpRequest httpRequest = createHttpRequest(openAPIDefinition, openAPI, path, methodOperationPair, budget);
                                         try {
                                             addRequestMatcher(openAPIDefinition, methodOperationPair, httpRequest, "", matchers, requests, controlPlaneMatcher);
                                         } catch (Throwable throwable) {
@@ -119,6 +121,9 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                                         }
                                     }
                                 }));
+                    } catch (OpenAPIMatcherSchemaBudget.OpenAPIMatcherTooLargeException tooLarge) {
+                        // nothing is published, so the matcher keeps serving its previous definition
+                        throw tooLarge;
                     } catch (Throwable throwable) {
                         logEntries.add(
                             new LogEntry()
@@ -128,6 +133,7 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                                 .setThrowable(throwable)
                         );
                     }
+                    OpenAPIRequestMatcherTotal.chargeMatcher(loadedSpec, budget.getCharacters());
                 } catch (Throwable throwable) {
                     String message = (StringUtils.isBlank(throwable.getMessage()) || !throwable.getMessage().contains(OPEN_API_LOAD_ERROR) ? OPEN_API_LOAD_ERROR + (isNotBlank(throwable.getMessage()) ? ", " : "") : "") + throwable.getMessage();
                     throw new IllegalArgumentException(message, throwable);
@@ -161,7 +167,22 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
         }
     }
 
-    private HttpRequest createHttpRequest(OpenAPIDefinition openAPIDefinition, OpenAPI openAPI, String path, Pair<String, Operation> methodOperationPair) {
+    private static Schema<?> parameterSchema(Parameter parameter) {
+        return Optional
+            .ofNullable(parameter.getSchema())
+            .orElse(Optional
+                .ofNullable(parameter.getContent())
+                .flatMap(content -> content
+                    .values()
+                    .stream()
+                    .map(MediaType::getSchema)
+                    .findFirst()
+                )
+                .orElse(null)
+            );
+    }
+
+    private HttpRequest createHttpRequest(OpenAPIDefinition openAPIDefinition, OpenAPI openAPI, String path, Pair<String, Operation> methodOperationPair, OpenAPIMatcherSchemaBudget budget) {
         HttpRequest httpRequest = new HttpRequest()
             .withMethod(methodOperationPair.getKey())
             .withPath(path);
@@ -169,18 +190,7 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
         // parameters
         if (operation.getParameters() != null) {
             for (Parameter parameter : operation.getParameters()) {
-                Schema<?> schema = Optional
-                    .ofNullable(parameter.getSchema())
-                    .orElse(Optional
-                        .ofNullable(parameter.getContent())
-                        .flatMap(content -> content
-                            .values()
-                            .stream()
-                            .map(MediaType::getSchema)
-                            .findFirst()
-                        )
-                        .orElse(null)
-                    );
+                Schema<?> schema = parameterSchema(parameter);
                 if (schema != null) {
                     try {
                         NottableString name = (parameter.getRequired() != null && parameter.getRequired() ? string(parameter.getName()) : optional(parameter.getName())).withStyle(parameterStyle(parameter.getExplode(), parameter.getStyle()));
@@ -197,19 +207,19 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                         }
                         switch (parameter.getIn()) {
                             case "path": {
-                                httpRequest.withPathParameter(name, schemaString(OBJECT_WRITER.writeValueAsString(schema)));
+                                httpRequest.withPathParameter(name, schemaString(budget.write(OBJECT_WRITER, schema)));
                                 break;
                             }
                             case "query": {
-                                httpRequest.withQueryStringParameter(name, schemaString(OBJECT_WRITER.writeValueAsString(schema)));
+                                httpRequest.withQueryStringParameter(name, schemaString(budget.write(OBJECT_WRITER, schema)));
                                 break;
                             }
                             case "header": {
-                                httpRequest.withHeader(name, schemaString(OBJECT_WRITER.writeValueAsString(schema)));
+                                httpRequest.withHeader(name, schemaString(budget.write(OBJECT_WRITER, schema)));
                                 break;
                             }
                             case "cookie": {
-                                httpRequest.withCookie(name, schemaString(OBJECT_WRITER.writeValueAsString(schema)));
+                                httpRequest.withCookie(name, schemaString(budget.write(OBJECT_WRITER, schema)));
                                 break;
                             }
                             default:
@@ -473,9 +483,9 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
         }
     }
 
-    private BiConsumer<String, MediaType> handleRequestBody(OpenAPIDefinition openAPIDefinition, OpenAPI openAPI, String path, Pair<String, Operation> methodOperationPair, Boolean required, List<LogEntry> logEntries, List<HttpRequestPropertiesMatcher> matchers, List<HttpRequest> requests, boolean controlPlaneMatcher) {
+    private BiConsumer<String, MediaType> handleRequestBody(OpenAPIDefinition openAPIDefinition, OpenAPI openAPI, String path, Pair<String, Operation> methodOperationPair, Boolean required, List<LogEntry> logEntries, List<HttpRequestPropertiesMatcher> matchers, List<HttpRequest> requests, boolean controlPlaneMatcher, OpenAPIMatcherSchemaBudget budget) {
         return (contentType, mediaType) -> {
-            HttpRequest httpRequest = createHttpRequest(openAPIDefinition, openAPI, path, methodOperationPair);
+            HttpRequest httpRequest = createHttpRequest(openAPIDefinition, openAPI, path, methodOperationPair, budget);
             if (contentType.equals("multipart/form-data")) {
                 try {
                     // No Content-Type header matcher is added here: the MultipartBody matcher itself
@@ -510,7 +520,9 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                     }
                 }
                 try {
-                    httpRequest.withBody(jsonSchema(OBJECT_WRITER.writeValueAsString(mediaType.getSchema())).withParameterStyles(parameterStyle).withOptional(!required));
+                    httpRequest.withBody(jsonSchema(budget.write(OBJECT_WRITER, mediaType.getSchema())).withParameterStyles(parameterStyle).withOptional(!required));
+                } catch (OpenAPIMatcherSchemaBudget.OpenAPIMatcherTooLargeException tooLarge) {
+                    throw tooLarge;
                 } catch (Throwable throwable) {
                     logEntries.add(
                         new LogEntry()

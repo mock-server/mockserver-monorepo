@@ -322,6 +322,9 @@ public class Configuration {
     private volatile Long maxOpenAPIImportExampleValues;
     private volatile Long maxOpenAPIImportExampleCharacters;
     private volatile Long maxOpenAPIImportSerializedExampleCharacters;
+    private volatile Long maxOpenAPISchemaGrowth;
+    private volatile Long maxOpenAPIReferenceGrowth;
+    private volatile Long minOpenAPIGrowthCharacters;
     private volatile Boolean watchInitializationJson;
     private volatile Long watchInitializationJsonPollPeriodMillis;
     private volatile Boolean failOnInitializationError;
@@ -4834,6 +4837,71 @@ public class Configuration {
      */
     public Configuration maxOpenAPIImportSerializedExampleCharacters(Long maxOpenAPIImportSerializedExampleCharacters) {
         this.maxOpenAPIImportSerializedExampleCharacters = requireOneOrMore("maxOpenAPIImportSerializedExampleCharacters", maxOpenAPIImportSerializedExampleCharacters);
+        return this;
+    }
+
+    public Long maxOpenAPISchemaGrowth() {
+        if (maxOpenAPISchemaGrowth == null) {
+            return ConfigurationProperties.maxOpenAPISchemaGrowth();
+        }
+        return maxOpenAPISchemaGrowth;
+    }
+
+    /**
+     * <p>How many times its own size, in characters, the schema text the request matchers of an OpenAPI
+     * specification write may be, all its operations together; the same limit caps each schema written to validate a
+     * request or response against it. A specification over the limit, or over
+     * {@link #minOpenAPIGrowthCharacters(Long)} if that is more, is rejected when it is loaded, with 400 for a
+     * control-plane request.</p>
+     *
+     * <p>The default is 64</p>
+     *
+     * @param maxOpenAPISchemaGrowth 1 or more
+     */
+    public Configuration maxOpenAPISchemaGrowth(Long maxOpenAPISchemaGrowth) {
+        this.maxOpenAPISchemaGrowth = requireOneOrMore("maxOpenAPISchemaGrowth", maxOpenAPISchemaGrowth);
+        return this;
+    }
+
+    public Long maxOpenAPIReferenceGrowth() {
+        if (maxOpenAPIReferenceGrowth == null) {
+            return ConfigurationProperties.maxOpenAPIReferenceGrowth();
+        }
+        return maxOpenAPIReferenceGrowth;
+    }
+
+    /**
+     * <p>How many times its own size, in characters, an OpenAPI specification may grow while its YAML aliases, OpenAPI
+     * 3.1 {@code $ref}s and allOf, anyOf and oneOf schemas are resolved, the documents those reach included. A
+     * specification over the limit, or over {@link #minOpenAPIGrowthCharacters(Long)} if that is more, is rejected
+     * when it is loaded.</p>
+     *
+     * <p>The default is 64</p>
+     *
+     * @param maxOpenAPIReferenceGrowth 1 or more
+     */
+    public Configuration maxOpenAPIReferenceGrowth(Long maxOpenAPIReferenceGrowth) {
+        this.maxOpenAPIReferenceGrowth = requireOneOrMore("maxOpenAPIReferenceGrowth", maxOpenAPIReferenceGrowth);
+        return this;
+    }
+
+    public Long minOpenAPIGrowthCharacters() {
+        if (minOpenAPIGrowthCharacters == null) {
+            return ConfigurationProperties.minOpenAPIGrowthCharacters();
+        }
+        return minOpenAPIGrowthCharacters;
+    }
+
+    /**
+     * <p>The size, in characters, every OpenAPI specification may grow to under {@link #maxOpenAPISchemaGrowth(Long)}
+     * and {@link #maxOpenAPIReferenceGrowth(Long)}, however small it is.</p>
+     *
+     * <p>The default is 2000000</p>
+     *
+     * @param minOpenAPIGrowthCharacters 1 or more
+     */
+    public Configuration minOpenAPIGrowthCharacters(Long minOpenAPIGrowthCharacters) {
+        this.minOpenAPIGrowthCharacters = requireOneOrMore("minOpenAPIGrowthCharacters", minOpenAPIGrowthCharacters);
         return this;
     }
 

@@ -16,13 +16,14 @@ public final class BoundedExampleWriter extends Writer {
 
     private final StringBuilder buffer = new StringBuilder();
     private final long maxCharacters;
-    private final Supplier<GeneratedExampleTooLargeException> tooLarge;
+    private final Supplier<? extends RuntimeException> tooLarge;
+    private RuntimeException thrown;
 
     public BoundedExampleWriter(long maxCharacters) {
         this(maxCharacters, () -> new GeneratedExampleTooLargeException("generated example would be too large, its serialised form exceeds the limit of " + maxCharacters + " characters"));
     }
 
-    private BoundedExampleWriter(long maxCharacters, Supplier<GeneratedExampleTooLargeException> tooLarge) {
+    private BoundedExampleWriter(long maxCharacters, Supplier<? extends RuntimeException> tooLarge) {
         this.maxCharacters = maxCharacters;
         this.tooLarge = tooLarge;
     }
@@ -33,6 +34,14 @@ public final class BoundedExampleWriter extends Writer {
      */
     public static String writeJson(ObjectWriter writer, Object value, long maxCharacters) throws IOException {
         return write(writer, value, new BoundedExampleWriter(maxCharacters));
+    }
+
+    /**
+     * Serialises {@code value} as JSON with {@code writer}, throwing what {@code tooLarge} supplies once the output
+     * passes {@code maxCharacters}.
+     */
+    public static String writeJson(ObjectWriter writer, Object value, long maxCharacters, Supplier<? extends RuntimeException> tooLarge) throws IOException {
+        return write(writer, value, new BoundedExampleWriter(maxCharacters, tooLarge));
     }
 
     /**
@@ -67,6 +76,9 @@ public final class BoundedExampleWriter extends Writer {
         try {
             writer.writeValue(bounded, value);
         } catch (IOException | RuntimeException failure) {
+            if (bounded.thrown != null) {
+                throw bounded.thrown;
+            }
             // Jackson wraps an exception thrown by a serializer's output in a JsonMappingException
             GeneratedExampleTooLargeException tooLarge = tooLargeCause(failure);
             if (tooLarge != null) {
@@ -106,7 +118,8 @@ public final class BoundedExampleWriter extends Writer {
 
     private void ensureCapacity(int length) {
         if (length > maxCharacters - buffer.length()) {
-            throw tooLarge.get();
+            thrown = tooLarge.get();
+            throw thrown;
         }
     }
 
