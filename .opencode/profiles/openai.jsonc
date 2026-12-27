@@ -23,6 +23,7 @@
     "debugger": { "model": "openai/gpt-5" },
     "pipeline-investigator": { "model": "openai/gpt-5" },
     "taskify-agent": { "model": "openai/gpt-4o" },
-    "council-seat": { "model": "openai/gpt-4o-mini" }
+    "council-seat": { "model": "openai/gpt-4o-mini" },
+    "untrusted-reader": { "model": "openai/gpt-4o" }
   }
 }

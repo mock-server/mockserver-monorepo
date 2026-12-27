@@ -85,6 +85,9 @@
     ".opencode/skills/project-health/artifact_sizes.sh": "Size probe that the project-health skill tells the agent to run for the size:artifacts review; prints only sizes; reviewed together with the skill",
     ".opencode/skills/project-health/cred_filter.py": "Filter that the project-health skill tells the agent to run on a release-gate job log; reviewed together with the skill",
     ".opencode/skills/project-health/issue_filter.py": "Filter that the project-health skill tells the agent to run on issue and PR listings; reviewed together with the skill",
+    ".opencode/skills/project-health/pr_filter.py": "Filter that the project-health skill tells the agent to run on PR listings; prints no title or free text; reviewed together with the skill and tested in CI",
+    ".opencode/skills/project-health/read_untrusted.sh": "Runs untrusted-reader headless with no tools, hooks or MCP servers, passing the saved items on stdin under a size cap, writes its reply to a file and prints only the reader_check.py verdict; reviewed together with the skill and tested in CI against a stub",
+    ".opencode/skills/project-health/reader_check.py": "Checks an untrusted-reader reply or a periodic report's Gaps lines against a fixed form before the sweep uses it; reviewed together with the skill and tested in CI",
     ".opencode/skills/project-health/write_report.sh": "The only way the read-only agents may write a periodic-review report; validates the path itself; reviewed with the skill and tested in CI",
     ".opencode/skills/project-health/plan_check.py": "Read-only plan integrity and Landed/Held commit check that the project-health skill tells the agent to run; reviewed together with the skill and tested in CI",
     ".opencode/skills/project-health/leak.sh": "Embargo leak check that the project-health skill tells the agent to run; reviewed together with the skill and tested in CI"
@@ -179,7 +182,8 @@
       "Glob",
       "Grep",
       "LS"
-    ]
+    ],
+    ".claude/agents/untrusted-reader.md": []
   },
   "opencode": {
     "file": "opencode.jsonc",
@@ -234,6 +238,16 @@
         "edit": false,
         "bash": false,
         "skill": false
+      },
+      "untrusted-reader": {
+        "*": false,
+        "bash": false,
+        "edit": false,
+        "write": false,
+        "webfetch": false,
+        "task": false,
+        "skill": false,
+        "read": false
       }
     },
     "plugins": [],

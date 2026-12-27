@@ -406,6 +406,7 @@ When the user asks for a code review:
 | AWS infrastructure | `debugger` (with `aws-investigation` skill) |
 | Task decomposition | `taskify-agent` |
 | Design council seat | `council-seat` |
+| Reading stranger-written text saved to a file (issues, PRs, advisories) | `untrusted-reader`, only through `.opencode/skills/project-health/read_untrusted.sh`; never as a subagent |
 | GitHub issue review | Direct skill (no subagent) |
 
 Follow `.opencode/rules/subagent-routing.md` for both slash-command and conversational routing. Keep skill descriptions focused on behavior; keep routing policy in command metadata and routing rules.

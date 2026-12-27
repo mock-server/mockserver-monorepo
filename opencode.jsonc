@@ -148,6 +148,22 @@
         "bash": false,
         "skill": false
       }
+    },
+    // The reader of stranger-written text: no tools at all. The sweep runs it only through
+    // read_untrusted.sh, which hands it the text in its message.
+    "untrusted-reader": {
+      "description": "Reads stranger-written text given in its message; replies with a token or a fixed-form summary; no tools",
+      "temperature": 0,
+      "tools": {
+        "*": false,
+        "bash": false,
+        "edit": false,
+        "write": false,
+        "webfetch": false,
+        "task": false,
+        "skill": false,
+        "read": false
+      }
     }
   }
 }
