@@ -594,9 +594,20 @@ module WebsiteExamples
           id = Languages.block_id(u)
           File.write(File.join(work, 'blocks', "#{id}.cs"), source(Languages.code(u), id))
         end
+        # A block's exception is printed as the runtime prints an unhandled one, then the
+        # process exits 1. Left unhandled, the runtime aborts, and a host that dumps core
+        # can take longer than the block timeout to finish.
         File.write(File.join(work, 'Program.cs'), <<~CS)
           var type = System.Reflection.Assembly.GetExecutingAssembly().GetType("WebsiteExamples." + args[0] + ".Block");
-          await (System.Threading.Tasks.Task)type.GetMethod("Run").Invoke(null, null);
+          try
+          {
+              await (System.Threading.Tasks.Task)type.GetMethod("Run").Invoke(null, null);
+          }
+          catch (System.Exception e)
+          {
+              System.Console.Error.WriteLine("Unhandled exception. " + e);
+              System.Environment.Exit(1);
+          }
         CS
         Languages.build_until_clean(units, method(:errors)) do |ok_units|
           write_project(work, ok_units)
