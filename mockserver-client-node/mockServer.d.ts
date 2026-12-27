@@ -254,7 +254,7 @@ export interface OpenAPIDefinition {
 }
 
 export interface HttpResponse {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
 
@@ -267,12 +267,19 @@ export interface HttpResponse {
   headers?: KeyToMultiValue;
   /** trailing headers sent after the response body (HTTP/2 / chunked HTTP/1.1 trailers) */
   trailers?: KeyToMultiValue;
+  /**
+   * the status code to respond with. In a response action or a forwardWithFallback fallbackResponse, when unset the
+   * server responds with 200 and records the response as 200, so a verification for statusCode 200 matches it. In a
+   * responseOverride (of an override forwarded request or a forward template), or an override forwarded request's
+   * legacy httpResponse form, when unset the forwarded response keeps its own status. In a verification, when unset any
+   * status matches.
+   */
   statusCode?: number;
   reasonPhrase?: string;
 }
 
 export interface HttpTemplate {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   templateType?: "VELOCITY" | "JAVASCRIPT" | "MUSTACHE";
@@ -285,7 +292,7 @@ export interface HttpTemplate {
 }
 
 export interface HttpForward {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   host?: string;
@@ -298,7 +305,7 @@ export interface HttpForward {
  * response against an OpenAPI specification.
  */
 export interface HttpForwardValidateAction {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   /** the OpenAPI spec to validate against, as an inline JSON/YAML payload, a URL, or a file/classpath reference */
@@ -321,7 +328,7 @@ export interface HttpForwardValidateAction {
  * code (default 500-599) or times out, return the fallback mock response instead.
  */
 export interface HttpForwardWithFallback {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   /** the upstream forward target */
@@ -335,7 +342,7 @@ export interface HttpForwardWithFallback {
 }
 
 export interface HttpClassCallback {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   callbackClass?: string;
@@ -390,7 +397,7 @@ export interface RateLimit {
 }
 
 export interface HttpObjectCallback {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   clientId?: string;
@@ -440,7 +447,7 @@ export interface HttpResponseModifier {
 }
 
 export interface HttpError {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   /** drop the connection with a clean close; ignored when resetConnection or streamError is set */
@@ -684,7 +691,7 @@ export interface DelayDistribution {
 }
 
 /**
- * response delay
+ * length of time to wait; an action, such as a response, with no delay is not delayed, apart from any globalResponseDelayMillis
  */
 export interface Delay {
   timeUnit?: string;
@@ -1035,7 +1042,7 @@ export interface LlmChaosProfile {
  * conversation predicates and shaped by an LLM chaos profile.
  */
 export interface HttpLlmResponse {
-  /** response delay */
+  /** how long to wait before this action runs */
   delay?: Delay;
   primary?: boolean;
   provider?: LlmProvider;
@@ -1841,7 +1848,7 @@ export interface ConnectionOptions {
   keepAliveOverride?: boolean;
   closeSocket?: boolean;
 
-  /** response delay */
+  /** how long to wait before closing the socket */
   closeSocketDelay?: Delay;
 }
 

@@ -610,6 +610,7 @@
           "$ref": "#/definitions/keyToMultiValue"
         },
         "statusCode": {
+          "description": "the status code to respond with. In a response action or a forwardWithFallback fallbackResponse, when unset the server responds with 200 and records the response as 200, so a verification for statusCode 200 matches it. In a responseOverride (of an override forwarded request or a forward template), or an override forwarded request's legacy httpResponse form, when unset the forwarded response keeps its own status. In a verification, when unset any status matches.",
           "type": "integer",
           "minimum": 100,
           "maximum": 999
@@ -2429,7 +2430,7 @@
       }
     },
     "times": {
-      "title": "number of responses",
+      "title": "number of times an expectation matches; an expectation with no times matches unlimited times",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -2442,7 +2443,7 @@
       }
     },
     "timeToLive": {
-      "title": "time expectation is valid for",
+      "title": "time expectation is valid for; an expectation with no timeToLive never expires",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -3255,7 +3256,7 @@
       ]
     },
     "delay": {
-      "title": "response delay",
+      "title": "length of time to wait; an action, such as a response, with no delay is not delayed, apart from any globalResponseDelayMillis",
       "type": "object",
       "additionalProperties": false,
       "properties": {

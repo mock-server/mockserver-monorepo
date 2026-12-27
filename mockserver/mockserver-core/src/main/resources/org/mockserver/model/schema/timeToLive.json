@@ -1,5 +1,5 @@
 {
-  "title": "time expectation is valid for",
+  "title": "time expectation is valid for; an expectation with no timeToLive never expires",
   "type": "object",
   "additionalProperties": false,
   "properties": {

@@ -594,7 +594,8 @@ var mockServerClient;
             return _browserRequest('PUT', host, port, path, contentType || "application/json; charset=utf-8", requestBody, true);
         });
         /**
-         * The default headers added to to the mocked response when using mockSimpleResponse(...)
+         * The default headers set with setDefaultHeaders(...); mockAnyResponse(...) adds them, and so does every
+         * builder that uses it, such as mockSimpleResponse(...) and when(...)
          */
         var defaultResponseHeaders;
         var defaultRequestHeaders;
@@ -635,30 +636,24 @@ var mockServerClient;
             }
             return arrayTarget;
         };
+        // Only the fields the caller set are sent; the server applies its defaults to the rest, and
+        // mockAnyResponse adds any setDefaultHeaders(...) headers.
         var createRequestMatcher = function (path) {
             return {
-                method: "",
-                path: path,
-                body: "",
-                headers: defaultRequestHeaders,
-                cookies: [],
-                queryStringParameters: []
+                path: path
             };
-
         };
         var createExpectation = function (path, responseBody, statusCode) {
+            var httpResponse = {};
+            if (statusCode !== undefined && statusCode !== null) {
+                httpResponse.statusCode = statusCode;
+            }
+            if (responseBody !== undefined && responseBody !== null) {
+                httpResponse.body = (typeof responseBody === "string") ? responseBody : JSON.stringify(responseBody);
+            }
             return {
                 httpRequest: createRequestMatcher(path),
-                httpResponse: {
-                    statusCode: statusCode || 200,
-                    body: JSON.stringify(responseBody),
-                    cookies: [],
-                    headers: defaultResponseHeaders,
-                    delay: {
-                        timeUnit: "MICROSECONDS",
-                        value: 0
-                    }
-                }
+                httpResponse: httpResponse
             };
         };
         // Unset times or timeToLive are left out so the server's default (unlimited) applies.
@@ -970,8 +965,8 @@ var mockServerClient;
         /**
          * Override:
          *
-         * - default headers that are used to specify the response headers in mockSimpleResponse(...)
-         *   (note: if you use mockAnyResponse(...) the default headers are not used)
+         * - default response headers, added by mockAnyResponse(...) and so by every builder that uses it,
+         *   such as mockSimpleResponse(...) and when(...)
          *
          * - headers added to every request matcher, this is particularly useful for running tests in parallel
          *
@@ -1378,8 +1373,9 @@ var mockServerClient;
          *   client.mockSimpleResponse('/somePath', { name: 'value' }, 203);
          *
          * @param path the path to match requests against
-         * @param responseBody the response body to return if a request matches
-         * @param statusCode the response code to return if a request matches
+         * @param responseBody the response body to return if a request matches: a string is returned as it is,
+         *                     any other value as its JSON text (optional; an empty body when left out)
+         * @param statusCode the response code to return if a request matches (optional; 200 when left out)
          */
         var mockSimpleResponse = function (path, responseBody, statusCode) {
             return mockAnyResponse(createExpectation(path, responseBody, statusCode));

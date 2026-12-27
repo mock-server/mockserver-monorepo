@@ -53,6 +53,8 @@ mockServerClient("localhost", 1080)
     );
 ```
 
+`mockSimpleResponse` returns a string body as it is and any other body as its JSON text, so `'hello'` is returned as `hello` and `{ name: 'value' }` as `{"name":"value"}`. With no status code the server returns `200`. It sends only the path, status code and body you give, and the server applies its defaults to the rest.
+
 An expectation with no `times` matches unlimited times, and one with no `timeToLive` never expires, as on the server and in the other clients. The client leaves both out unless you set them, so the server applies its default. To limit an expectation, give `times`, for example `{ 'remainingTimes': 1, 'unlimited': false }` as below, or `.withTimes(1)` on `when(...)`.
 
 A more complex expectation can be set up like this:

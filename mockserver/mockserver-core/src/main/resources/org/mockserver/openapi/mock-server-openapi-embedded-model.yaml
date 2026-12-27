@@ -6782,7 +6782,7 @@ components:
           optional:
             type: boolean
     Delay:
-      description: response delay
+      description: "length of time to wait; an action, such as a response, with no delay is not delayed, apart from any globalResponseDelayMillis"
       type: object
       additionalProperties: false
       properties:

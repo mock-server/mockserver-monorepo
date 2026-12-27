@@ -533,6 +533,22 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         assert.equal(again.statusCode, 203);
     });
 
+    it('should return a simple response string body as it is, with the server default status code', async function () {
+        await client.mockSimpleResponse('/stringBody', 'hello');
+
+        var r = await sendRequest("GET", mockServerHost, mockServerPort, "/stringBody");
+        assert.equal(r.statusCode, 200);
+        assert.equal(r.body, 'hello');
+    });
+
+    it('should return an empty simple response when no body or status code is given', async function () {
+        await client.mockSimpleResponse('/noBody');
+
+        var r = await sendRequest("DELETE", mockServerHost, mockServerPort, "/noBody");
+        assert.equal(r.statusCode, 200);
+        assert.equal(r.body, '');
+    });
+
     it('should match an expectation with no times unlimited times', async function () {
         await client.when({path: '/unlimitedTimes'}).respond({statusCode: 201});
 

@@ -1,5 +1,5 @@
 {
-  "title": "number of responses",
+  "title": "number of times an expectation matches; an expectation with no times matches unlimited times",
   "type": "object",
   "additionalProperties": false,
   "properties": {

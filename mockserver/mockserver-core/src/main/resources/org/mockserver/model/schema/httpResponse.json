@@ -28,6 +28,7 @@
       "$ref": "#/definitions/keyToMultiValue"
     },
     "statusCode": {
+      "description": "the status code to respond with. In a response action or a forwardWithFallback fallbackResponse, when unset the server responds with 200 and records the response as 200, so a verification for statusCode 200 matches it. In a responseOverride (of an override forwarded request or a forward template), or an override forwarded request's legacy httpResponse form, when unset the forwarded response keeps its own status. In a verification, when unset any status matches.",
       "type": "integer",
       "minimum": 100,
       "maximum": 999

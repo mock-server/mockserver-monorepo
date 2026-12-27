@@ -462,8 +462,11 @@ export interface MockServerClient {
      */
     forwardWithClassCallback(requestMatcher: string | RequestDefinition, callbackClass: string | HttpClassCallback, times?: Times | number, priority?: number, timeToLive?: TimeToLive, id?: string): Promise<RequestResponse>;
 
-    /** Respond to requests for the path with the body and status code, unlimited times. */
-    mockSimpleResponse<T = any>(path: string, responseBody: T, statusCode?: number): Promise<RequestResponse>;
+    /**
+     * Respond to requests for the path with the body and status code, unlimited times. A string body is
+     * returned as it is, any other value as its JSON text; with no status code the server returns 200.
+     */
+    mockSimpleResponse<T = any>(path: string, responseBody?: T, statusCode?: number): Promise<RequestResponse>;
 
     /**
      * Start building an expectation with a fluent, chainable API that mirrors the
