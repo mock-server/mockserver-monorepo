@@ -615,12 +615,15 @@ public class ScenarioManager {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("invalid scenario key format (bad name length): " + key, e);
         }
-        // Extract name
+        if (nameLen < 0) {
+            throw new IllegalArgumentException("invalid scenario key format (negative name length): " + key);
+        }
+        // Extract name; compare by subtraction so a length near Integer.MAX_VALUE cannot overflow
         int nameStart = firstColon + 1;
-        int nameEnd = nameStart + nameLen;
-        if (nameEnd >= key.length()) {
+        if (nameLen >= key.length() - nameStart) {
             throw new IllegalArgumentException("invalid scenario key format (name length exceeds key): " + key);
         }
+        int nameEnd = nameStart + nameLen;
         String scenarioName = key.substring(nameStart, nameEnd);
         // Expect ':' separator after name
         if (key.charAt(nameEnd) != ':') {
@@ -633,6 +636,9 @@ public class ScenarioManager {
         }
         char flag = key.charAt(flagPos);
         if (flag == 'N') {
+            if (flagPos + 1 != key.length()) {
+                throw new IllegalArgumentException("invalid scenario key format (trailing characters after flag): " + key);
+            }
             return new ScenarioKey(scenarioName, null);
         } else if (flag == 'V') {
             // Parse isolation length
@@ -647,7 +653,14 @@ public class ScenarioManager {
             } catch (NumberFormatException e) {
                 throw new IllegalArgumentException("invalid scenario key format (bad isolation length): " + key, e);
             }
-            String isolation = key.substring(isoColon + 1, isoColon + 1 + isoLen);
+            if (isoLen < 0) {
+                throw new IllegalArgumentException("invalid scenario key format (negative isolation length): " + key);
+            }
+            int isoStart = isoColon + 1;
+            if (isoLen != key.length() - isoStart) {
+                throw new IllegalArgumentException("invalid scenario key format (isolation length does not match key): " + key);
+            }
+            String isolation = key.substring(isoStart);
             return new ScenarioKey(scenarioName, isolation);
         } else {
             throw new IllegalArgumentException("invalid scenario key format (unknown flag '" + flag + "'): " + key);
