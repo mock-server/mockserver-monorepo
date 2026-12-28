@@ -166,6 +166,13 @@ public class ExampleConstraintsTest {
     }
 
     @Test
+    public void shouldRejectAnEmailLocalPartLongerThan64Characters() {
+        assertThat(ExampleConstraints.isEmail("a".repeat(64) + "@b.co"), is(true));
+        assertThat(ExampleConstraints.isEmail("a".repeat(65) + "@b.co"), is(false));
+        assertThat(ExampleConstraints.satisfiesFormat("email", "a".repeat(65) + "@b.co"), is(false));
+    }
+
+    @Test
     public void shouldRejectFormatValuesLongerThanTheFormatAllows() {
         String huge = "1".repeat(100_000);
         for (String format : List.of("date", "date-time", "uuid", "ipv4", "ipv6", "hostname")) {

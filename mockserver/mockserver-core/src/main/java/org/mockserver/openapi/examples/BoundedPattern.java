@@ -60,7 +60,7 @@ final class BoundedPattern {
             return total == null ? left : Math.min(left, total.left());
         }
 
-        private void spend(long reads) {
+        void spend(long reads) {
             left -= reads;
             if (total != null) {
                 total.spend(reads);
@@ -276,7 +276,7 @@ final class BoundedPattern {
     }
 
     /** @return the index after the allowed escape at {@code index}, or -1 when it is not allowed */
-    private static int escapeEnd(String regex, int index, boolean inClass) {
+    static int escapeEnd(String regex, int index, boolean inClass) {
         if (index + 1 >= regex.length()) {
             return -1;
         }
@@ -306,7 +306,7 @@ final class BoundedPattern {
     }
 
     /** @return the index after the allowed character class at {@code index}, or -1 when it is not allowed */
-    private static int classEnd(String regex, int index) {
+    static int classEnd(String regex, int index) {
         int position = index + 1;
         if (position < regex.length() && regex.charAt(position) == '^') {
             position++;
@@ -333,7 +333,7 @@ final class BoundedPattern {
     }
 
     /** @return the <code>}</code> at most 40 characters after the <code>{</code> at {@code index}, or -1 */
-    private static int closingBrace(String regex, int index) {
+    static int closingBrace(String regex, int index) {
         int end = Math.min(regex.length(), index + 2 + MAX_REPEAT_BOUNDS_LENGTH);
         for (int position = index + 1; position < end; position++) {
             if (regex.charAt(position) == '}') {
@@ -354,12 +354,12 @@ final class BoundedPattern {
         return upper.length() > 18 ? Long.MAX_VALUE : Long.parseLong(upper);
     }
 
-    private static long saturatedAdd(long left, long right) {
+    static long saturatedAdd(long left, long right) {
         long sum = left + right;
         return sum < 0 ? Long.MAX_VALUE : sum;
     }
 
-    private static long saturatedMultiply(long left, long right) {
+    static long saturatedMultiply(long left, long right) {
         return left != 0 && right > Long.MAX_VALUE / left ? Long.MAX_VALUE : left * right;
     }
 

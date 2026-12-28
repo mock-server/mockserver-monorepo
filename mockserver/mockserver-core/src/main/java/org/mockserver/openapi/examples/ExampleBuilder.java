@@ -1214,13 +1214,18 @@ public class ExampleBuilder {
     }
 
     /**
-     * @return {@code value} fitted to the schema's {@code minLength} and {@code maxLength}, unless the fitted
-     * value no longer matches its {@code pattern}, the more explicit constraint, or that cannot be checked
-     * within the run's pattern budget, when {@code value} is kept
+     * @return {@code value} fitted to the schema's {@code minLength} and {@code maxLength}; when the padded or
+     * cut value no longer matches its {@code pattern}, the more explicit constraint, or that cannot be checked
+     * within the run's pattern budget, a value of an allowed length made from the pattern by
+     * {@link PatternLengthFit}, keeping the fitted value's characters where the pattern allows, else {@code value}
      */
     private static String fitKeepingPattern(String value, Schema<?> property, GenerationBudget budget) {
         String fitted = ExampleConstraints.fitLength(value, property.getFormat(), property.getMinLength(), property.getMaxLength(), budget);
-        return fitted.equals(value) || !isNotBlank(property.getPattern()) || Boolean.TRUE.equals(ExampleConstraints.matchesPattern(property.getPattern(), fitted, budget.patternReads())) ? fitted : value;
+        if (fitted.equals(value) || !isNotBlank(property.getPattern()) || Boolean.TRUE.equals(ExampleConstraints.matchesPattern(property.getPattern(), fitted, budget.patternReads()))) {
+            return fitted;
+        }
+        String fromPattern = PatternLengthFit.fit(property.getPattern(), value, fitted, property.getFormat(), property.getMinLength(), property.getMaxLength(), budget.remainingCharacters(), budget.patternReads());
+        return fromPattern != null ? fromPattern : value;
     }
 
     /**

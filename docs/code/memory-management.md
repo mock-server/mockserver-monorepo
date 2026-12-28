@@ -130,6 +130,17 @@ Both `maxLogEntries` and `maxExpectations` are calculated independently from the
 
 On small heaps (< 256 MB), if you have both a large number of expectations AND high request volume, set explicit values for both properties rather than relying on the computed defaults.
 
+### Static Caches Outside the Stores
+
+Some JVM-wide caches are not sized from the heap and are not counted by the stores above. The OpenAPI example generator's pattern length fit (`PatternLengthFit`, see [domain-model.md](domain-model.md) → *Length fit from a pattern*) keeps two of them:
+
+| Cache | Bounds | Measured ceiling (JDK 17, both bounds full) |
+|---|---|---|
+| Compiled pattern automata, and the charges of refused patterns not yet compiled | 512 entries, 2^18 automaton states, 2^17 characters of compiled patterns (a refused pattern's entry holds no `Pattern` and counts no characters, so its key strings come to at most 512 × 1,024 characters) | about 11.4 MB, plus at most about 1 MB of refused patterns' keys |
+| Compiled character classes | 512 entries, 2^17 class characters | about 5.5 MB |
+
+Each cache is cleared when full, so together they retain at most about 18 MB. A schema whose generated values already meet their length bounds never fills them.
+
 ### Netty Buffer Memory
 
 Network buffers live outside the stores above, in Netty's pooled allocator. All request/response traffic — including HTTP/2 stream channels, the CONNECT/SOCKS relay and HTTP/3 request streams — uses the same `PooledByteBufAllocator` (see [netty-pipeline.md → ByteBuf Allocator](netty-pipeline.md#bytebuf-allocator)). Before this was pinned, HTTP/2 stream channels used Netty 4.2's adaptive allocator, so an HTTP/2 workload kept two separate buffer pools. Measured with the equivalent JVM-wide setting (`-Dio.netty.allocator.type=pooled`), a single pooled allocator lowered the HTTP/2 benchmark's maximum heap by about 34 MB with throughput and latency unchanged.

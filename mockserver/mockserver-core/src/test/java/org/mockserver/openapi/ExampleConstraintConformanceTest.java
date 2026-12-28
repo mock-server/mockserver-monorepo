@@ -54,6 +54,12 @@ public class ExampleConstraintConformanceTest {
         SCHEMAS.put("datePattern", "{\"type\":\"string\",\"format\":\"date\",\"pattern\":\"^2031-0[1-9]\"}");
         SCHEMAS.put("dateTimePatternMatchingSample", "{\"type\":\"string\",\"format\":\"date-time\",\"pattern\":\"T\"}");
         SCHEMAS.put("emailPattern", "{\"type\":\"string\",\"format\":\"email\",\"pattern\":\"^user\"}");
+        SCHEMAS.put("decimalPatternMinLength", "{\"type\":\"string\",\"pattern\":\"^-?\\\\d+(\\\\.\\\\d+)?$\",\"minLength\":250}");
+        SCHEMAS.put("decimalPatternMaxLength", "{\"type\":\"string\",\"pattern\":\"^-?\\\\d+(\\\\.\\\\d+)?$\",\"maxLength\":2}");
+        SCHEMAS.put("slugPatternMinLength", "{\"type\":\"string\",\"pattern\":\"^[a-z0-9]+(-[a-z0-9]+)*$\",\"minLength\":10300}");
+        SCHEMAS.put("slugPatternMaxLength", "{\"type\":\"string\",\"pattern\":\"^[a-z0-9]+(-[a-z0-9]+)*$\",\"maxLength\":3}");
+        SCHEMAS.put("digitsPatternMinLength", "{\"type\":\"string\",\"pattern\":\"^[0-9]+$\",\"minLength\":150}");
+        SCHEMAS.put("emailPatternMinLength", "{\"type\":\"string\",\"format\":\"email\",\"pattern\":\"^[a-z]{1,10}(\\\\.[a-z]{1,10})?@[a-z]{1,10}\\\\.(com|org)$\",\"minLength\":30}");
         SCHEMAS.put("integerNegativeMaximum", "{\"type\":\"integer\",\"maximum\":-5}");
         SCHEMAS.put("int64NegativeMaximum", "{\"type\":\"integer\",\"format\":\"int64\",\"maximum\":-5}");
         SCHEMAS.put("numberNegativeMaximum", "{\"type\":\"number\",\"maximum\":-0.5}");
@@ -182,6 +188,10 @@ public class ExampleConstraintConformanceTest {
         assertThat((System.nanoTime() - start) / 1_000_000, lessThan(5_000L));
     }
 
+    // 980 characters outside Latin-1, each its own item when java.util.regex matches a code point against the class
+    private static final String LARGE_CLASS = java.util.stream.IntStream.range(0x4e00, 0x4e00 + 980)
+        .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
+
     private static final List<String> BACKTRACKING_SCHEMAS = List.of(
         "{\"type\":\"array\",\"minItems\":3,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"^([A-Za-z]+ ?){1,50}$\",\"default\":\"Lorem ipsum dolor sit amet consectetur adip\"}}",
         "{\"type\":\"string\",\"pattern\":\"^([a-z]+ ?){1,40}\\\\.$\",\"minLength\":5000}",
@@ -198,7 +208,9 @@ public class ExampleConstraintConformanceTest {
         "{\"type\":\"string\",\"pattern\":\"" + "(?:)?".repeat(40) + "\\\\z\",\"minLength\":10}",
         "{\"type\":\"string\",\"pattern\":\"" + "(|)".repeat(40) + "\\\\z\",\"minLength\":10}",
         "{\"type\":\"string\",\"pattern\":\"" + "()??".repeat(40) + "\\\\z\",\"minLength\":10}",
-        "{\"type\":\"array\",\"minItems\":5,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"" + "(?:)?".repeat(40) + "\\\\z\",\"default\":\"a\"}}"
+        "{\"type\":\"array\",\"minItems\":5,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"" + "(?:)?".repeat(40) + "\\\\z\",\"default\":\"a\"}}",
+        "{\"type\":\"string\",\"format\":\"email\",\"pattern\":\"(?:[b" + LARGE_CLASS + "]?){2000}42\",\"minLength\":40}",
+        "{\"type\":\"string\",\"format\":\"email\",\"pattern\":\"(?:[b" + LARGE_CLASS + "]?){200}42\",\"minLength\":40}"
     );
 
     private static long timeLimitMillis(String schema) {
@@ -231,6 +243,26 @@ public class ExampleConstraintConformanceTest {
                 assertThat(schema, (System.nanoTime() - start) / 1_000_000, lessThan(timeLimitMillis(schema)));
             }
         }
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldImportManyItemsSharingAPatternWhoseLengthFitIsRefused() throws Exception {
+        // 190 classes, so a fit is charged more than one check, and items that can never reach their minLength
+        String classes = java.util.stream.IntStream.range(0, 190).mapToObj(index -> "[" + (char) (0x5000 + index) + "x]")
+            .collect(java.util.stream.Collectors.joining("|"));
+        StringBuilder paths = new StringBuilder();
+        for (int operation = 0; operation < 20; operation++) {
+            paths.append(operation > 0 ? "," : "").append("\"/x").append(operation).append("\":{\"get\":{\"operationId\":\"x").append(operation)
+                .append("\",\"responses\":{\"200\":{\"description\":\"ok\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/L\"}}}}}}}");
+        }
+        String spec = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{" + paths + "},\"components\":{\"schemas\":{\"L\":"
+            + "{\"type\":\"array\",\"minItems\":90000,\"items\":{\"type\":\"string\",\"pattern\":\"^(?:(?:" + classes + ")y?){1,2}$\",\"minLength\":200}}}}}";
+        long start = System.nanoTime();
+        List<Expectation> expectations = new OpenAPIConverter(QUIET_LOGGER, Configuration.configuration()).buildExpectations(spec, null);
+        assertThat(expectations, hasSize(20));
+        assertThat(JSON.readTree(expectations.get(0).getHttpResponse().getBodyAsString()).size(), is(90000));
+        // 1,800,000 refused fits of one pattern, which must not parse it again for each item
+        assertThat((System.nanoTime() - start) / 1_000_000, lessThan(10_000L));
     }
 
     @Test

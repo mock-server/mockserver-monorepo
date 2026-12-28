@@ -245,8 +245,8 @@ final class ExampleConstraints {
 
     /**
      * Whether {@code value} is {@code local@domain}, at most 320 characters with no whitespace and one
-     * {@code @}, and a domain holding a {@code .} that neither starts nor ends it. A scan, not a regex, since
-     * a regex with overlapping parts is quadratic on a long value that fails.
+     * {@code @}, a local part of at most 64 characters, and a domain holding a {@code .} that neither starts nor
+     * ends it. A scan, not a regex, since a regex with overlapping parts is quadratic on a long value that fails.
      */
     static boolean isEmail(String value) {
         if (value.length() > MAX_EMAIL) {
@@ -265,7 +265,7 @@ final class ExampleConstraints {
                 at = index;
             }
         }
-        int dot = at > 0 ? value.indexOf('.', at + 2) : -1;
+        int dot = at > 0 && at <= MAX_EMAIL_LOCAL_PART ? value.indexOf('.', at + 2) : -1;
         return dot >= 0 && dot < value.length() - 1;
     }
 
