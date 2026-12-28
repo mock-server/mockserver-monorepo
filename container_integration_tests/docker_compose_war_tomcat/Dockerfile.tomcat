@@ -2,7 +2,7 @@
 # Deploys mockserver-war into Tomcat 11.0 (Jakarta EE 11 / Servlet 6.1).
 # The WAR is deployed at the ROOT context (/) so all paths route to MockServer.
 #
-FROM tomcat:11.0-jdk17-temurin@sha256:5ffdb67b06f0f5fd53579201aafcc0d8f7a54434f0ec1cce487becc639fe09f0
+FROM tomcat:11.0-jdk17-temurin@sha256:93e5ed98ba6c99dd6ee8fe3c9d50a25814f7651bb50b470174175d6c7278271a
 
 # Remove the default ROOT webapp so our WAR gets the / context.
 RUN rm -rf /usr/local/tomcat/webapps/ROOT
