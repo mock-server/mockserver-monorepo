@@ -23,7 +23,6 @@ import org.mockserver.codec.MockServerHttpContentDecompressor;
 import org.mockserver.codec.MockServerHttpServerCodec;
 import org.mockserver.codec.PreserveHeadersNettyRemoves;
 import org.mockserver.configuration.Configuration;
-import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.configuration.ControlPlaneAuthenticationSettings;
 import org.mockserver.configuration.ServerTlsSettings;
 import org.mockserver.dashboard.DashboardWebSocketHandler;
@@ -261,8 +260,8 @@ public class PortUnificationHandler extends ReplayingDecoder<Void> {
         // establishment, so deferring the first read reproduces it more faithfully than a sleep.
         Delay connectionDelay = configuration.connectionDelay();
         if (connectionDelay == null) {
-            long configuredMillis = ConfigurationProperties.connectionDelayMillis();
-            if (configuredMillis > 0) {
+            Long configuredMillis = configuration.connectionDelayMillis();
+            if (configuredMillis != null && configuredMillis > 0) {
                 connectionDelay = Delay.milliseconds(configuredMillis);
             }
         }

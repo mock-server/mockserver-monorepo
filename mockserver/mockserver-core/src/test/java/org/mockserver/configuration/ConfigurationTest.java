@@ -10,6 +10,7 @@ import org.mockserver.socket.tls.ForwardProxyTLSX509CertificatesTrustManager;
 import org.mockserver.socket.tls.KeyAndCertificateFactory;
 
 import org.mockserver.log.model.LogEntry;
+import org.mockserver.model.Delay;
 import org.mockserver.responseheaders.DefaultResponseHeaders;
 import org.slf4j.event.Level;
 
@@ -36,6 +37,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.sameInstance;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -5759,4 +5761,79 @@ public class ConfigurationTest {
         assertThat(restored.recordTruncatedStreamTiming(), is(true));
     }
 
+
+    @Test
+    public void shouldReadConnectionDelayFromSystemProperty() {
+        try {
+            clearPropertyAndCache("mockserver.connectionDelay");
+            assertThat(ConfigurationProperties.connectionDelay(), nullValue());
+            assertThat(new Configuration().connectionDelay(), nullValue());
+
+            clearPropertyAndCache("mockserver.connectionDelay");
+            System.setProperty("mockserver.connectionDelay", "{\"timeUnit\": \"SECONDS\", \"value\": 2}");
+
+            assertThat(ConfigurationProperties.connectionDelay(), equalTo(Delay.seconds(2)));
+            assertThat(new Configuration().connectionDelay(), equalTo(Delay.seconds(2)));
+        } finally {
+            clearPropertyAndCache("mockserver.connectionDelay");
+        }
+    }
+
+    @Test
+    public void shouldParseConnectionDelayAgainOnlyWhenItsTextChanges() {
+        try {
+            ConfigurationProperties.connectionDelay(Delay.uniform(TimeUnit.MILLISECONDS, 5, 25));
+            Delay first = ConfigurationProperties.connectionDelay();
+            assertThat(first, equalTo(Delay.uniform(TimeUnit.MILLISECONDS, 5, 25)));
+            assertThat("unchanged text is not parsed again", ConfigurationProperties.connectionDelay(), sameInstance(first));
+
+            ConfigurationProperties.connectionDelay(Delay.milliseconds(40));
+            assertThat(ConfigurationProperties.connectionDelay(), equalTo(Delay.milliseconds(40)));
+
+            ConfigurationProperties.connectionDelay(null);
+            assertThat(ConfigurationProperties.connectionDelay(), nullValue());
+        } finally {
+            clearPropertyAndCache("mockserver.connectionDelay");
+        }
+    }
+
+    @Test
+    public void shouldIgnoreInvalidConnectionDelaySoConnectionDelayMillisApplies() {
+        long originalMillis = ConfigurationProperties.connectionDelayMillis();
+        try {
+            ConfigurationProperties.connectionDelayMillis(75);
+            for (String invalid : List.of("not json", "{\"timeUnit\": \"FORTNIGHTS\", \"value\": 2}", "{\"value\": 2}")) {
+                clearPropertyAndCache("mockserver.connectionDelay");
+                System.setProperty("mockserver.connectionDelay", invalid);
+
+                assertThat(invalid, ConfigurationProperties.connectionDelay(), nullValue());
+                assertThat(invalid, new Configuration().connectionDelay(), nullValue());
+                assertThat(invalid, new Configuration().connectionDelayMillis(), equalTo(75L));
+            }
+        } finally {
+            clearPropertyAndCache("mockserver.connectionDelay");
+            ConfigurationProperties.connectionDelayMillis(originalMillis);
+        }
+    }
+
+    @Test
+    public void shouldPreferInstanceThenStaticConnectionDelayOverConnectionDelayMillis() {
+        long originalMillis = ConfigurationProperties.connectionDelayMillis();
+        try {
+            ConfigurationProperties.connectionDelayMillis(10);
+            assertThat(configuration.connectionDelayMillis(), equalTo(10L));
+            configuration.connectionDelayMillis(20L);
+            assertThat(configuration.connectionDelayMillis(), equalTo(20L));
+            assertThat(configuration.connectionDelay(), nullValue());
+
+            ConfigurationProperties.connectionDelay(Delay.milliseconds(30));
+            assertThat(configuration.connectionDelay(), equalTo(Delay.milliseconds(30)));
+
+            configuration.connectionDelay(Delay.milliseconds(40));
+            assertThat(configuration.connectionDelay(), equalTo(Delay.milliseconds(40)));
+        } finally {
+            clearPropertyAndCache("mockserver.connectionDelay");
+            ConfigurationProperties.connectionDelayMillis(originalMillis);
+        }
+    }
 }

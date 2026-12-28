@@ -12,8 +12,10 @@ import org.mockserver.file.FileReader;
 import org.mockserver.llm.codec.EmbeddingWire;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.model.Delay;
 import org.mockserver.model.ProxyPassMapping;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.serialization.model.DelayDTO;
 import org.mockserver.socket.SocketAddresses;
 import org.mockserver.socket.tls.ForwardProxyTLSX509CertificatesTrustManager;
 import org.mockserver.socket.tls.KeyAndCertificateFactory;
@@ -179,6 +181,7 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_SOCKET_CONNECTION_TIMEOUT = "mockserver.socketConnectionTimeout";
     private static final String MOCKSERVER_SOCKET_CONNECTION_TIMEOUT_IN_MILLIS = "mockserver.socketConnectionTimeoutInMillis";
     private static final String MOCKSERVER_CONNECTION_DELAY_MILLIS = "mockserver.connectionDelayMillis";
+    private static final String MOCKSERVER_CONNECTION_DELAY = "mockserver.connectionDelay";
     private static final String MOCKSERVER_ALWAYS_CLOSE_SOCKET_CONNECTIONS = "mockserver.alwaysCloseSocketConnections";
     private static final String MOCKSERVER_LOCAL_BOUND_IP = "mockserver.localBoundIP";
 
@@ -683,7 +686,7 @@ public class ConfigurationProperties {
     // How a JSON property file's array or object value becomes a property string, keyed by the
     // lower-cased JSON key and taken from each property's parser. Declared above PROPERTIES for the
     // same <clinit> ordering reason as the sets above. Any other property's items are joined with ",".
-    private static final Set<String> JSON_TEXT_PROPERTIES = Set.of("proxypass", "logleveloverrides");
+    private static final Set<String> JSON_TEXT_PROPERTIES = Set.of("proxypass", "logleveloverrides", "connectiondelay");
     private static final Map<String, String> JSON_ARRAY_SEPARATORS = Map.of(
         "defaultresponseheaders", "|",
         "controlplanebasicauthenticationcredentials", ";"
@@ -3478,6 +3481,68 @@ public class ConfigurationProperties {
 
     public static void connectionDelayMillis(long milliseconds) {
         setProperty(MOCKSERVER_CONNECTION_DELAY_MILLIS, "" + milliseconds);
+    }
+
+    // Read on every new connection, so the delay is parsed again only when the property text changes.
+    private static volatile ParsedConnectionDelay parsedConnectionDelay;
+
+    private record ParsedConnectionDelay(String text, Delay delay) {
+    }
+
+    /**
+     * A delay, as JSON, before protocol detection on each new connection, for example
+     * {@code {"timeUnit": "MILLISECONDS", "value": 500}} or a delay with a {@code distribution}.
+     * When set, it is used instead of {@link #connectionDelayMillis()}. An invalid value is logged and ignored.
+     */
+    public static Delay connectionDelay() {
+        String value = readPropertyHierarchically(PROPERTIES, MOCKSERVER_CONNECTION_DELAY, "MOCKSERVER_CONNECTION_DELAY", "");
+        if (isBlank(value)) {
+            return null;
+        }
+        ParsedConnectionDelay parsed = parsedConnectionDelay;
+        if (parsed == null || !parsed.text().equals(value)) {
+            parsed = new ParsedConnectionDelay(value, parseConnectionDelay(value));
+            parsedConnectionDelay = parsed;
+        }
+        return parsed.delay();
+    }
+
+    private static Delay parseConnectionDelay(String value) {
+        try {
+            DelayDTO delay = ObjectMapperFactory.createObjectMapper().readValue(value, DelayDTO.class);
+            if (delay == null || delay.getTimeUnit() == null) {
+                throw new IllegalArgumentException("a connection delay needs a valid timeUnit, such as MILLISECONDS");
+            }
+            return delay.buildObject();
+        } catch (Exception e) {
+            if (LoggerHolder.LOGGER != null) {
+                LoggerHolder.LOGGER.logEvent(
+                    new LogEntry()
+                        .setType(SERVER_CONFIGURATION)
+                        .setLogLevel(Level.ERROR)
+                        .setMessageFormat("invalid " + MOCKSERVER_CONNECTION_DELAY + " value, so it is ignored: " + value)
+                        .setThrowable(e)
+                );
+            }
+            return null;
+        }
+    }
+
+    /**
+     * A delay before protocol detection on each new connection, used instead of {@link #connectionDelayMillis()}.
+     *
+     * @param delay the delay, or null to remove it
+     */
+    public static void connectionDelay(Delay delay) {
+        if (delay == null) {
+            clearProperty(MOCKSERVER_CONNECTION_DELAY);
+            return;
+        }
+        try {
+            setProperty(MOCKSERVER_CONNECTION_DELAY, ObjectMapperFactory.createObjectMapper().writeValueAsString(new DelayDTO(delay)));
+        } catch (IOException e) {
+            throw new IllegalArgumentException("connection delay cannot be written as JSON", e);
+        }
     }
 
     /**
@@ -8072,6 +8137,8 @@ public class ConfigurationProperties {
             }
         }
 
+        dropMaskedCredentials(properties);
+
         if (!properties.isEmpty()) {
             Enumeration<?> propertyNames = properties.propertyNames();
 
@@ -8097,6 +8164,39 @@ public class ConfigurationProperties {
         }
 
         return properties;
+    }
+
+    /**
+     * Removes each credential whose value holds the {@link #REDACTED_VALUE} mask, as a file saved from
+     * {@code GET /mockserver/configuration} does. Kept, the mask would outrank the environment variable and
+     * be used as the credential; removed, the next source supplies it.
+     */
+    private static void dropMaskedCredentials(Properties properties) {
+        for (String key : properties.stringPropertyNames()) {
+            if (isCredentialProperty(key) && containsRedactionMask(properties.getProperty(key))) {
+                properties.remove(key);
+                logOncePropertiesLoaded(() -> {
+                    if (LoggerHolder.LOGGER != null) {
+                        LoggerHolder.LOGGER.logEvent(
+                            new LogEntry()
+                                .setType(SERVER_CONFIGURATION)
+                                .setAlwaysLog(true)
+                                .setLogLevel(Level.WARN)
+                                .setMessageFormat("ignoring " + key + " in property file [" + propertyFile() + "] because its value contains the mask "
+                                    + REDACTED_VALUE + ", which GET /mockserver/configuration returns in place of a credential, so a system property or environment variable supplies it instead;"
+                                    + " to stop this warning, put the real value in the file or remove the key")
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    private static boolean isCredentialProperty(String propertyName) {
+        String normalised = normalisePropertyName(propertyName);
+        return isSensitivePropertyName(propertyName)
+            || HEADER_LIST_CREDENTIAL_PROPERTIES.contains(normalised)
+            || JSON_DOCUMENT_CREDENTIAL_PROPERTIES.contains(normalised);
     }
 
     /**

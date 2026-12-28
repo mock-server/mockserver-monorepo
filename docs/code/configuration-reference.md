@@ -21,6 +21,8 @@ This means system properties override properties file entries, which override en
 
 The loader logs the resolved property source on startup at `TRACE` — useful when a value isn't what you expect.
 
+**A masked credential in a file is ignored.** A file saved from `GET /mockserver/configuration` holds `***REDACTED***` in place of a credential. `readPropertyFile()` drops every credential whose value contains that mask, with one `WARN` naming the property, so the environment variable supplies it rather than being outranked by the mask (see [domain-model.md](domain-model.md#json-configuration-file)).
+
 **Nothing logs before `PROPERTIES` is assigned.** `readPropertyFile()` runs inside `<clinit>`, and logging reads the logging properties (`logLevel` and `javaLoggerLogLevel`, `logLevelOverrides`, `disableLogging`, `compactLogFormat`, `redactSecretsInLog`, `fixtureBodyRedactFields`) through `readPropertyHierarchically`, which caches every value it resolves. A read while `PROPERTIES` is still null would cache the default or environment value, and the property file's value would never be seen. So `readPropertyFile()` queues its log events in `LOG_EVENTS_AWAITING_PROPERTIES`. The static block then clears the property cache, configures the logger and only then runs the queued events. `PropertyFileLoggingSettingsInitializationTest` checks this in a fresh JVM for a JSON file and a filesystem `.properties` file.
 
 ## Unknown-key warning

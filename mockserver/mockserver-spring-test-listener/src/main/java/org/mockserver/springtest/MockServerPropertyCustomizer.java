@@ -34,14 +34,14 @@ public class MockServerPropertyCustomizer implements ContextCustomizer {
      * cannot express; each is warned about and ignored.
      */
     static final Set<String> UNSUPPORTED_PROPERTIES = Collections.unmodifiableSet(new TreeSet<>(Arrays.asList(
-        "logLevelOverrides", "controlPlaneJWTAuthenticationMatchingClaims", "proxyPass", "proxyPassMappings"
+        "logLevelOverrides", "controlPlaneJWTAuthenticationMatchingClaims", "proxyPass", "proxyPassMappings", "connectionDelay"
     )));
     /**
      * {@link Configuration} setters that are not configuration properties: they trigger an action or take a Java
-     * object (a listener, a delay, a test stub) rather than a value.
+     * object (a listener, a test stub) rather than a value.
      */
     static final Set<String> NOT_PROPERTIES = Collections.unmodifiableSet(new TreeSet<>(Arrays.asList(
-        "rebuildTLSContext", "rebuildServerTLSContext", "logEventListener", "binaryProxyListener", "connectionDelay", "extensionTemplateHelperStub"
+        "rebuildTLSContext", "rebuildServerTLSContext", "logEventListener", "binaryProxyListener", "extensionTemplateHelperStub"
     )));
     private static final Map<String, Method> SIMPLE_SETTERS = simpleSetters();
 

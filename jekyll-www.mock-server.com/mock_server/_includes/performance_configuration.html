@@ -57,7 +57,7 @@
     <p>Type: <span class="keyword">long</span> Default: <span class="this_value">0</span></p>
     <p>Java Code:</p>
     <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.connectionDelayMillis(long millis)</code></pre>
-    <pre class="prettyprint lang-java code"><code class="code">Configuration.connectionDelay(Delay delay)</code></pre>
+    <pre class="prettyprint lang-java code"><code class="code">Configuration.connectionDelayMillis(Long millis)</code></pre>
     <p>System Property:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.connectionDelayMillis=...</code></pre>
     <p>Environment Variable:</p>
@@ -66,6 +66,19 @@
     <pre class="code" style="padding: 2px;"><code class="code">mockserver.connectionDelayMillis=...</code></pre>
     <p>Example:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.connectionDelayMillis="500"</code></pre>
+    <p>To vary the delay from one connection to the next, set <span class="inline_code">connectionDelay</span> to a delay written as JSON, in the same form as a response delay, for example <span class="inline_code">{"timeUnit": "MILLISECONDS", "distribution": {"type": "UNIFORM", "min": 20, "max": 200}}</span>. When it is set, it is used instead of <span class="inline_code">connectionDelayMillis</span>. An invalid value, such as a missing or unknown <span class="inline_code">timeUnit</span>, is logged and ignored, so <span class="inline_code">connectionDelayMillis</span> applies.</p>
+    <p>When more than one is set, the first of these applies: <span class="inline_code">connectionDelay</span> set on a <span class="inline_code">Configuration</span> object (or with <span class="inline_code">PUT /mockserver/configuration</span>), then the <span class="inline_code">mockserver.connectionDelay</span> property, then <span class="inline_code">connectionDelayMillis</span> set on a <span class="inline_code">Configuration</span> object, then the <span class="inline_code">mockserver.connectionDelayMillis</span> property.</p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.connectionDelay(Delay delay)</code></pre>
+    <pre class="prettyprint lang-java code"><code class="code">Configuration.connectionDelay(Delay delay)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.connectionDelay=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_CONNECTION_DELAY=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.connectionDelay=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.connectionDelay='{"timeUnit": "SECONDS", "value": 2}'</code></pre>
 </div>
 
 <a id="troubleshooting_performance" class="anchor" href="#troubleshooting_performance">&nbsp;</a>

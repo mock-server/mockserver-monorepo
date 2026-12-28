@@ -72,6 +72,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Long maxSocketTimeoutInMillis;
     private Long socketConnectionTimeoutInMillis;
     private DelayDTO connectionDelay;
+    private Long connectionDelayMillis;
     private Boolean alwaysCloseSocketConnections;
     private String localBoundIP;
 
@@ -485,6 +486,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
             if (configuration.connectionDelay() != null) {
                 this.connectionDelay = new DelayDTO(configuration.connectionDelay());
             }
+            this.connectionDelayMillis = configuration.connectionDelayMillis();
             this.alwaysCloseSocketConnections = configuration.alwaysCloseSocketConnections();
             this.localBoundIP = configuration.localBoundIP();
 
@@ -1011,6 +1013,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
         if (connectionDelay != null) {
             configuration.connectionDelay(connectionDelay.buildObject());
         }
+        configuration.connectionDelayMillis(connectionDelayMillis);
         configuration.alwaysCloseSocketConnections(alwaysCloseSocketConnections);
         configuration.localBoundIP(localBoundIP);
 
@@ -1667,6 +1670,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (connectionDelay != null) {
             target.connectionDelay(connectionDelay.buildObject());
+        }
+        if (connectionDelayMillis != null) {
+            target.connectionDelayMillis(connectionDelayMillis);
         }
         if (alwaysCloseSocketConnections != null) {
             target.alwaysCloseSocketConnections(alwaysCloseSocketConnections);
@@ -2998,6 +3004,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setConnectionDelay(DelayDTO connectionDelay) {
         this.connectionDelay = connectionDelay;
+        return this;
+    }
+
+    public Long getConnectionDelayMillis() {
+        return connectionDelayMillis;
+    }
+
+    public ConfigurationDTO setConnectionDelayMillis(Long connectionDelayMillis) {
+        this.connectionDelayMillis = connectionDelayMillis;
         return this;
     }
 

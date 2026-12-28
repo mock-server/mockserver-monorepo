@@ -304,9 +304,9 @@ BinaryRequestProxyingHandler"]
 
 ### Connection Delay
 
-A configurable connection delay can be applied before protocol detection begins. When `connectionDelayMillis` is set to a non-zero value, `PortUnificationHandler.channelActive()` suppresses auto-read on the new channel and schedules the first read to resume after the configured duration, so the first inbound bytes (and protocol detection) are deferred without blocking the event loop. This simulates slow connection establishment for testing timeout handling in clients.
+A configurable connection delay can be applied before protocol detection begins. When `connectionDelay` (a `Delay`, which may have a distribution) or, if that is unset, `connectionDelayMillis` gives a non-zero delay, `PortUnificationHandler.channelActive()` suppresses auto-read on the new channel and schedules the first read to resume after the configured duration, so the first inbound bytes (and protocol detection) are deferred without blocking the event loop. This simulates slow connection establishment for testing timeout handling in clients.
 
-Configuration: `ConfigurationProperties.connectionDelayMillis(long millis)`, system property `mockserver.connectionDelayMillis`, environment variable `MOCKSERVER_CONNECTION_DELAY_MILLIS`. Default: 0 (no delay).
+Configuration: `Configuration.connectionDelayMillis(Long)` or `ConfigurationProperties.connectionDelayMillis(long millis)`, system property `mockserver.connectionDelayMillis`, environment variable `MOCKSERVER_CONNECTION_DELAY_MILLIS`. Default: 0 (no delay). `Configuration.connectionDelay(Delay)` or `mockserver.connectionDelay` / `MOCKSERVER_CONNECTION_DELAY`, whose value is a delay as JSON, takes precedence. The order is: the instance `connectionDelay`, then the static `connectionDelay` property, then the instance `connectionDelayMillis`, then the static `connectionDelayMillis` property. An invalid `connectionDelay` (bad JSON, or a missing or unknown `timeUnit`) is logged and treated as unset. `ConfigurationProperties.connectionDelay()` parses that JSON only when its text changes, because it is read on every new connection.
 
 **Non-blocking:** The delay defers the first read via the event loop's scheduler instead of sleeping, so it does not stall other channels sharing the same worker thread. The delay is applied once per channel at `channelActive`.
 

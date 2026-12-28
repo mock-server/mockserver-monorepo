@@ -198,6 +198,7 @@ public class Configuration {
     private volatile Long maxSocketTimeoutInMillis;
     private volatile Long socketConnectionTimeoutInMillis;
     private volatile Delay connectionDelay;
+    private volatile Long connectionDelayMillis;
     private volatile Boolean alwaysCloseSocketConnections;
     private volatile String localBoundIP;
 
@@ -2880,12 +2881,36 @@ public class Configuration {
         return this;
     }
 
+    /**
+     * A delay before protocol detection on each new connection, used instead of {@link #connectionDelayMillis()}.
+     */
     public Delay connectionDelay() {
+        if (connectionDelay == null) {
+            return ConfigurationProperties.connectionDelay();
+        }
         return connectionDelay;
     }
 
     public Configuration connectionDelay(Delay connectionDelay) {
         this.connectionDelay = connectionDelay;
+        return this;
+    }
+
+    /**
+     * A fixed delay in milliseconds before protocol detection on each new connection, used when
+     * {@link #connectionDelay()} is not set.
+     * <p>
+     * Default is 0 ms
+     */
+    public Long connectionDelayMillis() {
+        if (connectionDelayMillis == null) {
+            return ConfigurationProperties.connectionDelayMillis();
+        }
+        return connectionDelayMillis;
+    }
+
+    public Configuration connectionDelayMillis(Long connectionDelayMillis) {
+        this.connectionDelayMillis = connectionDelayMillis;
         return this;
     }
 
