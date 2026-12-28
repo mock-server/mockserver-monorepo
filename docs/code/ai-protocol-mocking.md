@@ -1319,7 +1319,7 @@ The server teaches a coding agent how to use it, from material shipped in the sa
 
 | Surface | What it serves | Source |
 |---|---|---|
-| `mockserver://guide` (`text/markdown`) | Create, verify, retrieve, debug a 404, common mistakes | `org/mockserver/netty/mcp/agent-guide.md` in mockserver-netty |
+| `mockserver://guide` (`text/markdown`) | Create, verify, retrieve, debug a 404, using a shared server, common mistakes | `org/mockserver/netty/mcp/agent-guide.md` in mockserver-netty |
 | `mockserver://schema/expectation` (`application/schema+json`) | The expectation JSON Schema | `JsonSchemaExpectationValidator.getSchema()`: the combined schema the validator compiled, not a copy |
 | `mockserver://examples` (`application/json`) | Tool name plus exact arguments, with a request each expectation answers | `org/mockserver/netty/mcp/agent-examples.json`; entries with a `source` are copied from `examples/json/` |
 | Prompts `mock_from_openapi`, `debug_404`, `verify_calls` | Step-by-step recipes naming the tools to call | `McpPromptRegistry`; the last two end with the facts-then-interpretation block |

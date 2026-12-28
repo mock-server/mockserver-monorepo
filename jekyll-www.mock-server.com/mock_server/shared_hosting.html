@@ -1,0 +1,527 @@
+---
+title: Run MockServer as a Shared Service
+shortTitle: Shared Service Guide
+description: Run MockServer as a shared service: pick a topology, size it, secure the control plane, and deploy on Docker, Helm, ECS, Cloud Run, or Azure Container Apps.
+layout: page
+pageOrder: 4.5
+section: 'Operations'
+subsection: true
+sitemap:
+  priority: 0.8
+  changefreq: 'monthly'
+  lastmod: 2026-12-28T00:00:00+00:00
+keywords: shared mockserver service, host mockserver for a team, mockserver as a service, multi-team mockserver, mockserver namespace isolation, mockserver systemd, mockserver ecs, mockserver cloud run, mockserver azure container apps, mockserver scale to zero, mockserver control plane auth
+---
+
+<p>
+    This page is for whoever runs MockServer centrally &mdash; a platform or SRE team standing up one instance that
+    several other teams, test suites, or CI pipelines will share, rather than each running their own. It picks a
+    topology, sizes the instance, secures and watches it, and gives a short recipe for each hosting platform.
+</p>
+
+<ul>
+    <li><a href="#topology">Choosing a topology</a></li>
+    <li><a href="#namespaces">Isolation on a shared instance: what namespaces do and do not do</a></li>
+    <li><a href="#sizing">Sizing</a></li>
+    <li><a href="#auth">Securing the control plane</a></li>
+    <li><a href="#data-plane">Data plane and outbound proxying</a></li>
+    <li><a href="#network">Shared CA, TLS, and network exposure</a></li>
+    <li><a href="#observability">Observability</a></li>
+    <li><a href="#upgrades">Upgrades, persistence, and backup</a></li>
+    <li><a href="#cost">Scale-to-zero and cost</a></li>
+    <li><a href="#platforms">Platform recipes</a></li>
+</ul>
+
+<a id="topology" class="anchor" href="#topology">&nbsp;</a>
+<h2>Choosing a Topology</h2>
+
+<p>Start from who is sharing the instance, not from which platform you happen to deploy on:</p>
+
+<table class="table table-bordered table-striped">
+    <thead>
+        <tr><th>Who shares it</th><th>Recommended topology</th><th>Why</th></tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>One team, or one CI pipeline</td>
+            <td>A single instance &mdash; Docker, Compose, Helm with <code class="inline_code">replicaCount: 1</code>, or scale-to-zero on Cloud Run / Azure Container Apps</td>
+            <td>No sharing problem to solve. MockServer starts in under a second on a typical host (see <a href="#sizing">Sizing</a>), so per-team or per-pipeline instances are cheap &mdash; expect it to be noticeably slower on a fractional-vCPU container (for example Cloud Run or Azure Container Apps at 0.5 vCPU)</td>
+        </tr>
+        <tr>
+            <td>Several teams, or a department</td>
+            <td><strong>One small instance per team (the recommended default today)</strong> &mdash; one Helm release per team, each in its own Kubernetes namespace, or one container per team</td>
+            <td>Namespaces (below) give cooperative isolation only. Until identity-bound namespace enforcement, per-namespace quotas, and a namespaced event log ship, the only hard isolation between teams is a separate process</td>
+        </tr>
+        <tr>
+            <td>Several teams, willing to accept cooperative isolation</td>
+            <td>One shared instance with namespaces</td>
+            <td>Lower cost and one thing to operate, in exchange for the limits in <a href="#namespaces">Isolation</a> below. Reasonable for trusted internal teams, not for isolating hostile or careless tenants from each other</td>
+        </tr>
+        <tr>
+            <td>Company-wide, high availability required</td>
+            <td>Clustered image with the Infinispan state backend, <code class="inline_code">replicaCount: 3</code> or more, a shared CA, and a PodDisruptionBudget (the chart has no PDB template; create one separately)</td>
+            <td>Survives a node failure and a same-version rolling restart without losing expectations &mdash; a <em>version</em> upgrade needs blue/green, not a rolling replacement (see <a href="#upgrades">Upgrades</a> below). See <a href="/mock_server/centralized_deployment.html#option2">Option 2: Clustered HA Fleet</a> for the full clustering guide</td>
+        </tr>
+    </tbody>
+</table>
+
+<p>
+    This page assumes you have already read <a href="/mock_server/centralized_deployment.html">Centralised Deployment</a>,
+    which covers the single-node, clustered, and persistence-only options in detail. This page adds what that one does
+    not: tenancy, sizing for several teams, control-plane auth and network exposure for a shared instance,
+    observability set-up, upgrade/backup procedure, and platforms beyond Docker and Helm.
+</p>
+
+<a id="namespaces" class="anchor" href="#namespaces">&nbsp;</a>
+<h2>Isolation on a Shared Instance: What Namespaces Do and Do Not Do</h2>
+
+<p>
+    MockServer has a built-in expectation namespace (tenant) feature, unrelated to a Kubernetes namespace: an
+    expectation carries a <code class="inline_code">namespace</code> field (Java <code class="inline_code">withNamespace(...)</code>),
+    set when the expectation is created &mdash; creating an expectation does <strong>not</strong> read the
+    <code class="inline_code">X-MockServer-Namespace</code> header, only the JSON field. A data-plane request, and a
+    namespace-scoped clear or retrieve, instead choose their namespace by sending that header (configurable via
+    <a href="/mock_server/configuration_properties.html#button_configuration_match_namespace_header">matchNamespaceHeader</a>).
+    Read the full mechanics in <a href="/mock_server/configuration_properties.html#multi_tenancy_configuration">Multi-Tenancy (Namespacing) Configuration</a>.
+    On a shared instance:
+</p>
+
+<ul>
+    <li><strong>Do</strong> set <code class="inline_code">"namespace": "&lt;your-team&gt;"</code> on every expectation you create (Java <code class="inline_code">withNamespace(&quot;&lt;your-team&gt;&quot;)</code>), and send the <code class="inline_code">X-MockServer-Namespace: &lt;your-team&gt;</code> header on every request your code under test sends, so your expectations only match your own team's traffic (plus any global, no-namespace expectations). A request that omits the header matches only global, no-namespace expectations, never your team's &mdash; if the service under test cannot be made to send the header, set <code class="inline_code">matchNamespaceHeader</code> to a header it already sends instead of adding a new one.</li>
+    <li><strong>Do</strong> clear and retrieve with that same header, or the equivalent query parameter: <code class="inline_code">PUT /mockserver/clear?type=expectations&amp;namespace=&lt;your-team&gt;</code>. This leaves every other team's expectations untouched. Leaving both off returns or clears every namespace at once &mdash; see below. <strong>A clear with <code class="inline_code">type=log</code> is never namespace-scoped</strong>, with or without the header or query parameter: it always clears the shared event log (or the entries matching its body) for every team, because the event log carries no namespace to filter by.</li>
+    <li><strong>Never</strong> call an unscoped <code class="inline_code">PUT /mockserver/reset</code> on a shared instance. Reset has no namespace concept at all &mdash; it wipes every team's expectations, the entire event log, scenario state, and every other registry, for everyone, with no way to scope it to one tenant.</li>
+</ul>
+
+<p><strong>What namespaces isolate today:</strong> expectation matching and namespace-scoped clear/retrieve of expectations.</p>
+
+<p><strong>What namespaces do not isolate today</strong> &mdash; be honest with teams about this before recommending a shared instance:</p>
+
+<ul>
+    <li><strong>The namespace is not tied to who you are.</strong> It is whatever value a request happens to send in the header; nothing authenticates it. Anyone who can reach the control plane and knows (or guesses) another team's namespace name can read, match against, or clear that namespace.</li>
+    <li><strong>Leaving the namespace off a retrieve or clear is not the same as scoping to "mine".</strong> An unscoped <code class="inline_code">PUT /mockserver/retrieve?type=active_expectations</code> returns every namespace's expectations together (the endpoint's default <code class="inline_code">type</code> is <code class="inline_code">REQUESTS</code>, not expectations, so this only applies when you ask for <code class="inline_code">active_expectations</code>), and a bodyless <code class="inline_code">PUT /mockserver/clear</code> (its default <code class="inline_code">type</code> is <code class="inline_code">ALL</code>) wipes every namespace's expectations plus the entire event log, not just the caller's.</li>
+    <li><strong>The event log is never namespaced.</strong> Recorded requests, <code class="inline_code">verify</code>, <code class="inline_code">explainUnmatched</code>, and the dashboard show every team's traffic, mixed together, regardless of namespace. A namespaced <code class="inline_code">verify</code> can still count another team's identical-looking request.</li>
+    <li><strong><code class="inline_code">maxExpectations</code> is one global ring buffer shared by every namespace.</strong> There is no per-namespace quota: one team's bulk import can silently evict another team's expectations once the global cap is reached, with no error to either team.</li>
+    <li><strong>Role-based control-plane authorization is global, not per-namespace.</strong> Any principal with the <code class="inline_code">mutate</code> role (see <a href="/mock_server/control_plane_authorisation.html#control_plane_authorization">Control Plane Authorization</a>) can clear or reset every namespace, not just their own.</li>
+</ul>
+
+<p>
+    In short: namespaces stop one team's expectations from <em>matching</em> another team's requests. They do not stop one
+    team from <em>seeing</em>, <em>evicting</em>, or <em>wiping</em> another team's data. Until that changes, treat a
+    shared namespaced instance as cooperative isolation for trusted teams &mdash; if you need a hard boundary, give
+    each team its own small instance instead (see <a href="#topology">Topology</a> above).
+</p>
+
+<a id="sizing" class="anchor" href="#sizing">&nbsp;</a>
+<h2>Sizing</h2>
+
+<p>
+    The two memory guards that matter most for a shared instance are <code class="inline_code">maxExpectations</code>
+    (how many expectations the ring buffer holds across every team and namespace) and, at the default log level
+    (<code class="inline_code">INFO</code>/<code class="inline_code">WARN</code>/<code class="inline_code">ERROR</code>/<code class="inline_code">OFF</code>),
+    <code class="inline_code">maxEventLogSizeInBytes</code> &mdash; a byte bound on the event log that is on by default and
+    normally binds before the count-based <code class="inline_code">maxLogEntries</code> does. Both are documented in full,
+    with their heap-based defaults and power-of-2 sizing notes, in
+    <a href="/mock_server/configuration_properties.html#memory_configuration">Memory Usage Configuration</a>.
+    Pick values that cover every team's combined expectation and traffic volume, not one team's, and leave headroom:
+    MockServer estimates roughly 10 KB of heap per stored expectation including its matcher (see
+    <a href="https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/memory-management.md#expectation-memory-analysis" target="_blank" rel="noopener noreferrer">the per-expectation estimate</a>), so
+    <code class="inline_code">maxExpectations</code> alone can consume most of a small heap if sized without the
+    container memory to back it. On a shared instance, also set <code class="inline_code">maxExpectationsSizeInBytes</code>
+    to roughly an eighth of the heap, so one team's unusually large expectations cannot by themselves starve the rest
+    of the heap the count cap alone cannot see.
+</p>
+
+<table class="table table-bordered table-striped">
+    <thead>
+        <tr><th>Scenario</th><th>Container memory limit (resulting heap)</th><th><code class="inline_code">maxExpectations</code></th><th><code class="inline_code">maxLogEntries</code></th></tr>
+    </thead>
+    <tbody>
+        <tr><td>One team, light use</td><td>512 MiB (&asymp;230 MiB heap)</td><td>1,024&ndash;2,048</td><td>4,096&ndash;8,192</td></tr>
+        <tr><td>A department, several teams</td><td>1 GiB (&asymp;460 MiB heap)</td><td>8,192&ndash;16,384</td><td>16,384&ndash;65,536</td></tr>
+        <tr><td>Company-wide, clustered</td><td>2 GiB per replica (&asymp;920 MiB heap)</td><td>16,384&ndash;32,768</td><td>65,536 or more, or raise <code class="inline_code">maxEventLogSizeInBytes</code> instead of the count</td></tr>
+    </tbody>
+</table>
+
+<p>
+    These pairings keep <code class="inline_code">maxExpectations</code> at roughly a third of the heap at the 10 KB
+    estimate above, leaving the rest for the event log, in-flight Netty buffers and JVM overhead; a
+    <code class="inline_code">maxExpectations</code> this high on a smaller container &mdash; for example 16,384 on
+    512 MiB, or 32,768 on 768 MiB &mdash; can consume most of the available heap on expectations alone and leave too
+    little for everything else. Lower the count, or raise the container memory limit, rather than running the two
+    numbers independently.
+</p>
+
+<p>
+    The Docker image sets <code class="inline_code">-XX:MaxRAMPercentage=45.0</code>, so by default (no explicit
+    <code class="inline_code">-Xmx</code>) the JVM heap is about 45% of whatever memory limit you give the container,
+    not a fixed amount &mdash; there is no 256 MB "default heap".
+    Raise the container's memory limit to raise the heap; see <a href="/mock_server/performance.html#memory_tuning">Memory Tuning Guide</a>
+    for the full derivation.
+</p>
+
+<p>
+    For a feel of what a small instance actually costs: a default-configured standard image, run with a 512 MiB
+    container memory cap, answered its first control-plane request about 0.4&nbsp;s after <code class="inline_code">docker run</code>
+    returned and settled at roughly 181&nbsp;MiB resident, idle. Those are measured figures for one example run on one
+    machine, not a guaranteed number for your workload &mdash; re-measure for your own image variant, heap, and
+    expectation volume. See <a href="/mock_server/performance.html">Scalability &amp; Latency</a> for throughput benchmarks and
+    <a href="/mock_server/performance.html#memory_tuning">Memory Tuning Guide</a> for the full memory tuning guide.
+</p>
+
+<a id="auth" class="anchor" href="#auth">&nbsp;</a>
+<h2>Securing the Control Plane</h2>
+
+<p>
+    A shared instance's control plane &mdash; create, clear, reset, verify, retrieve &mdash; is far more sensitive than
+    a single-team instance's: it can read or wipe every team's data, not just your own. Lock it down before you share
+    the instance, not after.
+</p>
+
+<ul>
+    <li><strong>Authentication:</strong> MockServer supports mTLS, JWT, OIDC, and HTTP Basic on the control plane, any combination enabled together. See <a href="/mock_server/control_plane_authorisation.html#control_plane_authentication">Control Plane Authentication</a> for the full set-up for each.</li>
+    <li><strong>Authorization:</strong> layer the three-role hierarchy (<code class="inline_code">read</code> / <code class="inline_code">mutate</code> / <code class="inline_code">admin</code>) on top of OIDC authentication so a CI pipeline's token can be scoped to <code class="inline_code">read</code>-only verification while your platform team keeps <code class="inline_code">mutate</code>. See <a href="/mock_server/control_plane_authorisation.html#control_plane_authorization">Control Plane Authorization</a>. Remember this is global, not per-namespace &mdash; see <a href="#namespaces">Isolation</a> above.</li>
+    <li><strong>A shared service needs a JWKS file, an mTLS client-CA bundle, or Basic credentials mounted into the pod.</strong> The chart has no <code class="inline_code">extraVolumes</code>/<code class="inline_code">extraVolumeMounts</code> values; use <code class="inline_code">app.tls</code> to mount shared TLS/CA material from a Secret, <code class="inline_code">app.config.extraFiles</code> (which needs <code class="inline_code">app.config.enabled: true</code>, as does <code class="inline_code">app.config.properties</code> &mdash; both render only inside the chart's own ConfigMap template, which is skipped when that flag is off) to add arbitrary files to the chart's own config map, or <code class="inline_code">app.mountConfigMap</code>/<code class="inline_code">app.mountedConfigMapName</code> to mount an external ConfigMap you manage yourself; a secret value that does not need to be a file at all, such as a single token, can instead go through <code class="inline_code">app.extraEnv</code> sourced from a Secret (<code class="inline_code">valueFrom.secretKeyRef</code>). <strong>Basic credentials are password hashes and belong in a Secret, not a ConfigMap</strong> &mdash; the chart has no built-in Secret-backed mount for an arbitrary file like a Basic-credentials file (only <code class="inline_code">app.tls</code> mounts a Secret, and that is for TLS material), so either fit the credentials file into the <code class="inline_code">app.tls</code> Secret's mount path, or add the volume and mount yourself with a Helm post-renderer or Kustomize patch rather than through <code class="inline_code">app.config.extraFiles</code>. See <a href="/where/kubernetes.html">Helm &amp; Kubernetes</a> for the full values reference.</li>
+    <li><strong>The dashboard shares the same gate.</strong> When control-plane authentication is enabled, the dashboard and its WebSocket require it too, so sharing the dashboard URL does not bypass authentication. A token/OIDC-authenticated dashboard needs an authenticating reverse proxy in front of it, because a browser cannot attach a bearer token to a WebSocket upgrade.</li>
+    <li><strong>MCP tool calls go through the same role-based authorization as the HTTP control plane.</strong> Each tool is classed as a read or a mutating operation and needs the matching <code class="inline_code">read</code> or <code class="inline_code">mutate</code> role, so a <code class="inline_code">read</code>-scoped principal cannot call a mutating tool over <code class="inline_code">/mockserver/mcp</code> any more than over the REST endpoints. This authorization is still global, not per-namespace — see <a href="#mcp-agents">below</a>.</li>
+</ul>
+
+<a id="data-plane" class="anchor" href="#data-plane">&nbsp;</a>
+<h3>Data Plane and Outbound Proxying</h3>
+
+<p>
+    Everything above locks down the <em>control plane</em> &mdash; create, clear, verify, retrieve. The
+    <strong>data plane is unauthenticated by default and nothing above protects it</strong>: any request that reaches
+    MockServer's main port is matched against expectations as normal, with no credential check at all, control-plane
+    authentication enabled or not. On a shared instance reachable from more places than a single-team instance
+    typically is, two permissive defaults turn that into an open forward proxy:
+</p>
+
+<ul>
+    <li><code class="inline_code">attemptToProxyIfNoMatchingExpectation</code> defaults to <code class="inline_code">true</code>: a request whose <code class="inline_code">Host</code> header does not match MockServer itself and that matches no expectation is forwarded as a plain proxy request, to whatever host the header names, before falling back to a <code class="inline_code">404</code>.</li>
+    <li><code class="inline_code">forwardProxyBlockPrivateNetworks</code> defaults to <code class="inline_code">false</code>: a forward, proxied request, replay or webhook may target loopback, link-local, RFC&nbsp;1918 private, RFC&nbsp;6598 carrier-grade-NAT, or cloud metadata addresses (such as <code class="inline_code">169.254.169.254</code>) exactly like any other target.</li>
+</ul>
+
+<p>
+    Together, on a platform such as Cloud Run where the container sits on the same network as the cloud metadata
+    endpoint, anyone who can invoke the service at all &mdash; the data plane, not the control plane &mdash; could
+    proxy a request to the metadata server and read instance credentials, with no authentication of any kind
+    involved. <strong>Control-plane authentication does not protect the data plane</strong>; the two are independent
+    gates, and only the control-plane one is covered above. Before sharing an instance:
+</p>
+
+<ul>
+    <li>Set <code class="inline_code">MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS=true</code> to refuse forwards, proxied requests, replays and webhooks that target a private or metadata address.</li>
+    <li>If some teams legitimately forward to an internal upstream, <code class="inline_code">MOCKSERVER_FORWARD_PROXY_ALLOWED_HOSTS</code> does <strong>not</strong> exempt that host from the block above: the allow list and <code class="inline_code">forwardProxyBlockPrivateNetworks</code> are both checked, so while <code class="inline_code">forwardProxyBlockPrivateNetworks</code> is <code class="inline_code">true</code>, a private-address target is still refused however it is listed. To let those teams through, keep <code class="inline_code">MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS=false</code> instead, and either (a) set <code class="inline_code">MOCKSERVER_FORWARD_PROXY_ALLOWED_HOSTS</code> to the <strong>complete</strong> list of permitted targets, internal and external alike (comma-separated host names, <code class="inline_code">*.domain</code> suffixes, IP addresses or CIDR blocks) &mdash; every unlisted host is then refused with a <code class="inline_code">502</code> &mdash; or (b) set <code class="inline_code">MOCKSERVER_FORWARD_PROXY_DENIED_HOSTS</code> to at least the metadata and link-local ranges, for example <code class="inline_code">169.254.0.0/16,fd00:ec2::254,metadata.google.internal,127.0.0.0/8,::1</code>, and accept that anything else private is reachable.</li>
+    <li>Set <code class="inline_code">MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION=false</code> unless you actually want MockServer to double as a forward proxy, so an unmatched request with a foreign <code class="inline_code">Host</code> header gets a <code class="inline_code">404</code> instead of being forwarded at all.</li>
+</ul>
+
+<p>
+    See <a href="/mock_server/configuration_properties.html#button_configuration_forward_proxy_block_private_networks">Block Forwarding To Private Networks (SSRF Protection)</a>
+    for the full set of related properties, including <code class="inline_code">forwardProxyDeniedHosts</code>.
+    <code class="inline_code">forwardProxyBlockPrivateNetworks</code>, <code class="inline_code">forwardProxyAllowedHosts</code> and <code class="inline_code">forwardProxyDeniedHosts</code>
+    are fixed at startup and cannot be changed by a control-plane request, so once set they need no further guarding.
+    <code class="inline_code">attemptToProxyIfNoMatchingExpectation</code> is not fixed at startup &mdash; it can be
+    changed later with <code class="inline_code">PUT /mockserver/configuration</code>, so a <code class="inline_code">mutate</code>-scoped
+    control-plane principal could turn proxying back on; the control-plane authorization above is what guards that.
+</p>
+
+<a id="mcp-agents" class="anchor" href="#mcp-agents">&nbsp;</a>
+<h3>AI Agents on a Shared Instance</h3>
+
+<p>
+    An AI coding agent driving MockServer through MCP follows the same namespace rules as any other client, with two
+    MCP-specific gaps to tell it about:
+</p>
+
+<ul>
+    <li>The <code class="inline_code">create_expectation</code> tool has no namespace field. Have the agent use
+        <code class="inline_code">raw_expectation</code> instead, and put a <code class="inline_code">"namespace"</code>
+        field on the expectation it sends &mdash; the header does nothing on a create call.</li>
+    <li>The <code class="inline_code">clear_expectations</code> tool has no namespace argument at all, and its default
+        <code class="inline_code">type</code> is <code class="inline_code">ALL</code>, which wipes every team's
+        expectations and the entire event log. On a shared server, only let an agent call it with
+        <code class="inline_code">type: "EXPECTATIONS"</code> and a <code class="inline_code">method</code>/<code class="inline_code">path</code>
+        filter narrow enough to hit just its own expectations; never with the default <code class="inline_code">type</code>.</li>
+</ul>
+
+<p>
+    The MCP agent guide the server itself exposes (<code class="inline_code">mockserver://guide</code>) carries both of
+    these, so an agent reading only that resource still learns them without reading this page.
+</p>
+
+<a id="network" class="anchor" href="#network">&nbsp;</a>
+<h2>Shared CA, TLS, and Network Exposure</h2>
+
+<p>
+    Every replica in a shared or clustered deployment needs the <strong>same</strong> certificate authority, otherwise
+    each node presents a different, mutually untrusted certificate and TLS validation between clients, or between
+    replicas, fails intermittently depending on which pod answers. Mount one CA into every replica from a Secret
+    rather than letting each generate its own dynamic CA. See the Helm chart's <code class="inline_code">app.tls</code>
+    section (<a href="/where/kubernetes.html">Helm &amp; Kubernetes</a>) for the exact values, and
+    <a href="/mock_server/HTTPS_TLS.html">TLS Configuration</a> for certificate set-up generally.
+</p>
+
+<p>
+    The control plane and data plane share one port, so a network that reaches one reaches the other &mdash; there
+    is no way to expose a shared instance to the teams using it while keeping its control plane off the same path.
+    Keep the whole instance off the public internet, and off any network path a team's own service-under-test does
+    not already need. See <a href="/mock_server/control_plane_authorisation.html#hardening_network">Network exposure</a>
+    and <a href="/mock_server/control_plane_authorisation.html#metrics_scrape_endpoint">Securing the metrics scrape endpoint</a>
+    in Control Plane Auth for the specific hardening steps, including what the Prometheus endpoint's labels can leak.
+</p>
+
+<a id="observability" class="anchor" href="#observability">&nbsp;</a>
+<h2>Observability</h2>
+
+<p>A shared instance needs to be watched by the team that runs it, not only by the teams that use it:</p>
+
+<ul>
+    <li><strong>Health and readiness:</strong> <code class="inline_code">/mockserver/status</code> and <code class="inline_code">/mockserver/ready</code> are always reachable, unauthenticated, for health-check infrastructure. <code class="inline_code">/liveness/probe</code> needs <code class="inline_code">MOCKSERVER_LIVENESS_HTTP_GET_PATH</code> set to work — see <a href="/where/docker.html#docker_healthcheck">Docker Health Checks</a>.</li>
+    <li><strong>Metrics:</strong> enable <code class="inline_code">metricsEnabled</code> to expose the Prometheus scrape endpoint, covering matching, latency, JVM, memory, ring-buffer, and (when clustered) cluster-membership metrics. See <a href="/mock_server/observability.html#prometheus">Prometheus Metrics</a> for the full catalogue and the bundled Grafana dashboard.</li>
+    <li><strong>Traces:</strong> OpenTelemetry (OTLP) export covers request spans and, for LLM mocking, GenAI spans with W3C trace-context propagation. See <a href="/mock_server/observability.html#otel">OpenTelemetry (OTLP) Export</a>.</li>
+    <li>The metrics endpoint goes through the same control-plane auth gate as every other endpoint &mdash; see <a href="#auth">Securing the control plane</a> above.</li>
+</ul>
+
+<a id="upgrades" class="anchor" href="#upgrades">&nbsp;</a>
+<h2>Upgrades, Persistence, and Backup</h2>
+
+<ul>
+    <li><strong>Upgrading:</strong> read <a href="/mock_server/upgrading_to_9.html">Upgrading to 9.0.0</a> (or the current major's upgrade notes) for breaking changes before rolling a shared instance forward — every team on it is affected at once, unlike a per-team instance each team upgrades on its own schedule.</li>
+    <li><strong>Rolling a single instance:</strong> a plain restart drops in-flight requests and, without persistence, every expectation in memory. <code class="inline_code">stopDrainMillis</code> (default 15 s) only has anything to drain on <code class="inline_code">SIGTERM</code> when a persistence property is set (<code class="inline_code">persistExpectations</code>, <code class="inline_code">persistRecordedExpectations</code>, <code class="inline_code">persistRecordedRequestsToDisk</code> or <code class="inline_code">recordOpenStreamsOnStop</code>) — with none of them on, no shutdown hook is registered and the JVM exits at once on <code class="inline_code">SIGTERM</code>, drain or no drain. The 15 s default also exceeds <code class="inline_code">docker stop</code>'s 10 s grace period before <code class="inline_code">SIGKILL</code>, so raise the stop timeout (<code class="inline_code">docker stop -t</code>, Compose <code class="inline_code">stop_grace_period</code>) or lower <code class="inline_code">stopDrainMillis</code> to fit it. For removing the instance from traffic before it stops serving, rely on the chart's <code class="inline_code">preStopSleepSeconds</code>, not on the drain itself.</li>
+    <li><strong>Rolling a clustered fleet:</strong> keep every replica on the same MockServer version — mixed versions in one Infinispan/JGroups cluster are not a documented or supported configuration, so a one-at-a-time rolling replacement that briefly mixes versions is not safe either. Upgrade with blue/green instead: stand up the new version as a separate cluster under a new <code class="inline_code">clusterName</code> &mdash; which starts with no expectations, since a new cluster name means a new, empty Infinispan cache, not a copy of the old one's state. Before cutting traffic over, carry the state across explicitly: export the old cluster's expectations with <code class="inline_code">PUT /mockserver/retrieve?type=active_expectations&amp;format=json</code> and load the result into the new cluster with <code class="inline_code">PUT /mockserver/expectation</code> (it accepts the retrieved JSON array directly), or point the new cluster's <code class="inline_code">initializationJsonPath</code> at the exported file, or re-seed from whatever initializer or persistence source created the old cluster's expectations in the first place. Confirm the new cluster is healthy and holds the expected expectations, then cut traffic over and tear down the old cluster.</li>
+    <li><strong>Backup:</strong> if you enable filesystem persistence (<code class="inline_code">persistExpectations</code> / <code class="inline_code">persistedExpectationsPath</code>), back up that file the same way you back up any other stateful file on the volume it lives on. See <a href="/mock_server/persisting_expectations.html">Persisting Expectations</a> for filesystem and cloud blob-store persistence, and <a href="/mock_server/centralized_deployment.html#cloud-blob">Cloud Blob Storage</a> if several replicas need to share durable storage without a shared POSIX volume.</li>
+</ul>
+
+<a id="cost" class="anchor" href="#cost">&nbsp;</a>
+<h2>Scale-to-Zero and Cost</h2>
+
+<p>
+    MockServer's low idle footprint and sub-second start-up (see <a href="#sizing">Sizing</a> above) make two cost
+    patterns cheap, even though neither needs special support from MockServer itself:
+</p>
+
+<ul>
+    <li><strong>One small instance per team.</strong> At a 512 MiB-class memory floor per team, ten teams cost on the order of 5&nbsp;GiB of memory requests total — often cheaper than the operational cost of building and policing hard tenancy on one shared instance.</li>
+    <li><strong>Scale-to-zero</strong> on platforms that support it natively — Cloud Run and Azure Container Apps with a minimum instance count of zero, or KEDA's HTTP add-on on Kubernetes. Re-seed expectations on each cold start from <code class="inline_code">initializationJsonPath</code>, an OpenAPI spec, or a blob store (see <a href="/mock_server/initializing_expectations.html">Expectation Initializers</a>), rather than relying on in-memory state surviving between invocations.</li>
+</ul>
+
+<p>Clustered mode costs more by design: at least three replicas, each sized from 768 MiB (the clustered image's floor) up to 2 GiB per replica at company-wide volume, running the larger clustered image — the right trade only when you actually need the HA it buys.</p>
+
+<a id="platforms" class="anchor" href="#platforms">&nbsp;</a>
+<h2>Platform Recipes</h2>
+
+<p>
+    None of the recipes below enable any control-plane auth, and the control plane and data plane share one port
+    (see <a href="#network">Shared CA, TLS, and Network Exposure</a> above) &mdash; so a network that can reach one
+    of these instances can reach both planes. Run them only on a private network until you apply
+    <a href="#auth">Securing the control plane</a>.
+</p>
+
+<p>
+    Each recipe below is a starting point to adapt for your own platform and sizing &mdash; most are runnable as
+    shown, but the Helm recipe is prose pointing at the full chart reference rather than a standalone manifest, and
+    the Azure Container Apps YAML omits fields such as <code class="inline_code">managedEnvironmentId</code> and
+    <code class="inline_code">location</code> that your environment supplies.
+</p>
+
+<button id="button_shared_hosting_platforms" class="accordion">per-platform set-up</button>
+<div class="panel">
+    <button class="accordion inner">Docker</button>
+    <div class="panel">
+        <p>A single container, as in <a href="/mock_server/centralized_deployment.html#option1">Option 1: Single Shared Instance</a>, sized for every team sharing it:</p>
+        <pre class="prettyprint lang-bash code"><code class="code">docker run -d --restart unless-stopped --memory 1g -p 1080:1080 \
+  --env MOCKSERVER_MAX_EXPECTATIONS=16384 \
+  --env MOCKSERVER_MAX_LOG_ENTRIES=65536 \
+  --env MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS=true \
+  --env MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION=false \
+  mockserver/mockserver:{{ site.mockserver_version }}</code></pre>
+        <p><code class="inline_code">MOCKSERVER_MATCH_NAMESPACE_HEADER</code> is omitted above because its default is already <code class="inline_code">X-MockServer-Namespace</code>; set it only if you need a different header name. See <a href="#data-plane">Data plane and outbound proxying</a> above for why the two SSRF-hardening variables are included in every recipe on this page, and for how to let some teams forward to an internal upstream without reopening the private-network block.</p>
+        <p>See <a href="/where/docker.html">Docker Container</a> for the full environment-variable reference and <a href="/where/docker.html#docker_healthcheck">Docker Health Checks</a> for the healthcheck set-up.</p>
+    </div>
+    <button class="accordion inner">Docker Compose</button>
+    <div class="panel">
+        <pre class="prettyprint lang-yaml code"><code class="code">services:
+  mockserver:
+    image: mockserver/mockserver:{{ site.mockserver_version }}
+    ports:
+      - "1080:1080"
+    environment:
+      MOCKSERVER_MAX_EXPECTATIONS: "16384"
+      MOCKSERVER_MAX_LOG_ENTRIES: "65536"
+      MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS: "true"
+      MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION: "false"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1g</code></pre>
+        <p>See the <a href="https://github.com/mock-server/mockserver-monorepo/tree/master/examples/docker-compose" target="_blank" rel="noopener noreferrer">Docker Compose recipes</a> for ready-to-run starting points (mTLS, persistence, record-replay).</p>
+    </div>
+    <button class="accordion inner">Kubernetes / Helm</button>
+    <div class="panel">
+        <p>
+            Install one Helm release per team, each in its own Kubernetes namespace (the recommended default), or one
+            shared release with MockServer's own namespace feature accepted as cooperative isolation only (see
+            <a href="#namespaces">Isolation</a> above — a Kubernetes namespace and a MockServer namespace are
+            unrelated concepts that happen to share a name). The chart, its persistence, shared-CA, and clustering
+            values are documented in full on <a href="/where/kubernetes.html">Helm &amp; Kubernetes</a> — this page
+            does not repeat that reference, only points at it with the shared-hosting sizing above, and the
+            <a href="#data-plane">data-plane SSRF hardening</a> (<code class="inline_code">forwardProxyBlockPrivateNetworks</code>,
+            <code class="inline_code">attemptToProxyIfNoMatchingExpectation</code>), applied via
+            <code class="inline_code">app.config.properties</code> (which needs <code class="inline_code">app.config.enabled: true</code>, see <a href="#auth">Securing the control plane</a> above).
+        </p>
+    </div>
+    <button class="accordion inner">VM / systemd</button>
+    <div class="panel">
+        <p>Run the standalone JAR under a systemd unit so it restarts on crash and starts on boot:</p>
+        <pre class="prettyprint lang-ini code"><code class="code">[Unit]
+Description=MockServer (shared instance)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/java -Xmx1g -Dmockserver.maxExpectations=16384 \
+  -Dmockserver.maxLogEntries=65536 \
+  -Dmockserver.forwardProxyBlockPrivateNetworks=true \
+  -Dmockserver.attemptToProxyIfNoMatchingExpectation=false \
+  -jar /opt/mockserver/mockserver-netty-{{ site.mockserver_version }}-jar-with-dependencies.jar \
+  run -p 1080
+Restart=on-failure
+User=mockserver
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+        <p>See <a href="/mock_server/running_mock_server.html">Running MockServer</a> for the standalone JAR download and command-line flags.</p>
+    </div>
+    <button class="accordion inner">Amazon ECS</button>
+    <div class="panel">
+        <p>A Fargate task definition, with the static health-check binary (see <a href="/where/docker.html#docker_healthcheck">Docker Health Checks</a> for why <code class="inline_code">CMD-SHELL</code> does not work on this image):</p>
+        <pre class="prettyprint lang-json code"><code class="code">{
+  "family": "mockserver-shared",
+  "requiresCompatibilities": ["FARGATE"],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "containerDefinitions": [{
+    "name": "mockserver",
+    "image": "mockserver/mockserver:{{ site.mockserver_version }}",
+    "portMappings": [{"containerPort": 1080}],
+    "environment": [
+      {"name": "MOCKSERVER_MAX_EXPECTATIONS", "value": "16384"},
+      {"name": "MOCKSERVER_MAX_LOG_ENTRIES", "value": "65536"},
+      {"name": "MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS", "value": "true"},
+      {"name": "MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION", "value": "false"}
+    ],
+    "healthCheck": {
+      "command": ["CMD", "/mockserver-healthcheck"],
+      "interval": 10,
+      "timeout": 5,
+      "retries": 3,
+      "startPeriod": 120
+    }
+  }]
+}</code></pre>
+    </div>
+    <button class="accordion inner">Google Cloud Run</button>
+    <div class="panel">
+        <p>
+            Cloud Run can scale to zero between bursts of traffic; re-seed expectations from
+            <code class="inline_code">MOCKSERVER_INITIALIZATION_JSON_PATH</code> on each cold start if state must not
+            be lost between invocations. The file itself has to reach the container some way Cloud Run supports:
+            mount it from a Secret (Cloud Run's Secrets-as-volumes) or from a Cloud Storage bucket via a Cloud
+            Storage FUSE volume mount, and point <code class="inline_code">MOCKSERVER_INITIALIZATION_JSON_PATH</code>
+            at that mount path &mdash; the YAML below omits this for brevity. <code class="inline_code">maxScale</code> is capped at <code class="inline_code">1</code>:
+            this is the non-clustered in-memory image, so a second concurrent replica would hold its own, different
+            set of expectations and split state across whichever replica answers a given request. Use the
+            <a href="/mock_server/centralized_deployment.html#option2">clustered image</a> instead if you need more
+            than one replica. The <code class="inline_code">run.googleapis.com/ingress: internal</code> annotation
+            below restricts the service to internal traffic (VPC networks, internal Application Load Balancers and some Google Cloud services; use <code class="inline_code">internal-and-cloud-load-balancing</code> to put an external load balancer in front),
+            because this is the unauthenticated control plane as well as the data plane (see
+            <a href="#data-plane">Data plane and outbound proxying</a> above) &mdash; allow public ingress only once
+            you have configured <a href="#auth">control-plane authentication</a>, and even then never grant the
+            <code class="inline_code">roles/run.invoker</code> role to <code class="inline_code">allUsers</code> on a
+            shared instance.
+        </p>
+        <pre class="prettyprint lang-yaml code"><code class="code">apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: mockserver-shared
+  annotations:
+    run.googleapis.com/ingress: internal
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "1"
+    spec:
+      containers:
+        - image: mockserver/mockserver:{{ site.mockserver_version }}
+          ports:
+            - containerPort: 1080
+          resources:
+            limits:
+              memory: 1Gi
+          env:
+            - name: MOCKSERVER_MAX_EXPECTATIONS
+              value: "16384"
+            - name: MOCKSERVER_MAX_LOG_ENTRIES
+              value: "65536"
+            - name: MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS
+              value: "true"
+            - name: MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION
+              value: "false"</code></pre>
+    </div>
+    <button class="accordion inner">Azure Container Apps</button>
+    <div class="panel">
+        <p>
+            Azure Container Apps also supports scaling to zero via <code class="inline_code">minReplicas: 0</code>.
+            <code class="inline_code">maxReplicas</code> is capped at <code class="inline_code">1</code> for the same
+            reason as Cloud Run above: this is the non-clustered in-memory image, so a second concurrent replica would
+            split state. Use the <a href="/mock_server/centralized_deployment.html#option2">clustered image</a> if you
+            need more than one replica. <code class="inline_code">ingress.external</code> is <code class="inline_code">false</code>
+            (VNet-internal only) because this is the unauthenticated control plane as well as the data plane &mdash;
+            set it to <code class="inline_code">true</code> only once you have configured
+            <a href="#auth">control-plane authentication</a>, and even then prefer keeping it internal. The
+            <code class="inline_code">cpu</code>/<code class="inline_code">memory</code> pair must be one of the
+            Consumption plan's fixed combinations; <code class="inline_code">0.5</code>/<code class="inline_code">1Gi</code>
+            is the smallest that fits the sizing above.
+        </p>
+        <pre class="prettyprint lang-yaml code"><code class="code">properties:
+  configuration:
+    ingress:
+      external: false
+      targetPort: 1080
+  template:
+    containers:
+      - name: mockserver
+        image: mockserver/mockserver:{{ site.mockserver_version }}
+        resources:
+          cpu: 0.5
+          memory: 1Gi
+        env:
+          - name: MOCKSERVER_MAX_EXPECTATIONS
+            value: "16384"
+          - name: MOCKSERVER_MAX_LOG_ENTRIES
+            value: "65536"
+          - name: MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS
+            value: "true"
+          - name: MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION
+            value: "false"
+    scale:
+      minReplicas: 0
+      maxReplicas: 1</code></pre>
+    </div>
+</div>
+
+<a id="related" class="anchor" href="#related">&nbsp;</a>
+<h2>Related Pages</h2>
+
+<ul>
+    <li><a href="/mock_server/centralized_deployment.html">Centralised Deployment</a> &mdash; the single-node, clustered, and persistence-only options this page builds on</li>
+    <li><a href="/mock_server/configuration_properties.html#multi_tenancy_configuration">Multi-Tenancy (Namespacing) Configuration</a> &mdash; the full namespace mechanics</li>
+    <li><a href="/mock_server/control_plane_authorisation.html">Control Plane Auth</a> &mdash; mTLS, JWT, OIDC, Basic authentication, and role-based authorization</li>
+    <li><a href="/mock_server/observability.html">Observability</a> &mdash; Prometheus metrics and OpenTelemetry traces</li>
+    <li><a href="/mock_server/running_tests_in_parallel.html">Running Tests In Parallel</a> &mdash; session-ID and namespace isolation for parallel test suites</li>
+    <li><a href="/where/kubernetes.html">Helm &amp; Kubernetes</a> &mdash; the Helm chart reference</li>
+    <li><a href="/mock_server/persisting_expectations.html">Persisting Expectations</a> &mdash; filesystem and cloud blob persistence</li>
+</ul>

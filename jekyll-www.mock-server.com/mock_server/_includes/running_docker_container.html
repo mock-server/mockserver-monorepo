@@ -263,7 +263,7 @@ For example to add all jar files in the current directory, map <strong>$(pwd)</s
 
 <h3>Amazon ECS Health Check</h3>
 
-<p>For ECS task definitions, the built-in <span class="inline_code">HEALTHCHECK</span> in the Docker image is used automatically. Alternatively, configure an explicit health check &mdash; call the bundled probe directly, because the image has no shell or <code>curl</code> for a <span class="inline_code">CMD-SHELL</span> command to use:</p>
+<p>ECS does not run a Docker image's <span class="inline_code">HEALTHCHECK</span> automatically &mdash; it only looks at the <span class="inline_code">healthCheck</span> block in the task definition, so you must declare one explicitly. The MockServer image is distroless (no shell, no <span class="inline_code">curl</span>), and a <span class="inline_code">CMD-SHELL</span> health check runs <em>inside</em> that container, so a shell-based command would fail. Call the bundled static probe binary directly with the <span class="inline_code">CMD</span> form instead:</p>
 
 <pre class="prettyprint lang-json code"><code class="code">{
   "containerDefinitions": [{
@@ -278,8 +278,6 @@ For example to add all jar files in the current directory, map <strong>$(pwd)</s
     }
   }]
 }</code></pre>
-
-<p><strong>Note:</strong> The ECS <span class="inline_code">CMD-SHELL</span> health check runs on the host, not inside the distroless container, so <span class="inline_code">curl</span> is available.</p>
 
 <p>For more information on the liveness endpoint configuration, see <a href="/mock_server/configuration_properties.html#liveness_configuration">liveness configuration properties</a>.</p>
 

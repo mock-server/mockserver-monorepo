@@ -9,13 +9,20 @@ subsection: true
 sitemap:
   priority: 0.8
   changefreq: 'monthly'
-  lastmod: 2026-06-11T00:00:00+00:00
+  lastmod: 2026-12-28T00:00:00+00:00
 keywords: shared mockserver, centralised mock server, centralized mock server, clustered mockserver, infinispan clustering, shared test environment, mockserver ha, mockserver kubernetes cluster, stateBackend, clusterEnabled, cloud blob storage, s3 gcs azure blob store
 ---
 
 <p>
     Many teams share a single MockServer deployment across multiple CI pipelines, test suites, or squads rather than running one instance per test.
     This page describes the deployment models available and helps you choose the right one for your needs.
+</p>
+
+<p>
+    If you are standing up a shared instance for <strong>several different teams or a department</strong> &mdash; not just
+    one team's CI pipelines &mdash; see <a href="/mock_server/shared_hosting.html">Run MockServer as a Shared Service</a>
+    for topology choice, tenant isolation limits, sizing, control-plane auth, observability, upgrades, and per-platform
+    recipes beyond Docker and Helm.
 </p>
 
 <ul>
@@ -76,6 +83,17 @@ app:
     (such as a UUID) in every expectation's request matcher &mdash; for example as a header or cookie value &mdash;
     so expectations from one test run do not match requests from another.
     See <a href="/mock_server/running_tests_in_parallel.html">Running Tests In Parallel</a>.
+</p>
+
+<p>
+    Alternatively, give each team or test suite its own expectation <strong>namespace</strong> instead of threading a
+    unique value through every matcher: set via the expectation's <code class="inline_code">namespace</code> field
+    when it is created, and selected per request by the <code class="inline_code">X-MockServer-Namespace</code>
+    header (the header name itself is set instance-wide by <code class="inline_code">matchNamespaceHeader</code>,
+    not per team). This isolates <em>matching</em> only &mdash; the event log, <code class="inline_code">verify</code>, and
+    the dashboard are not namespaced, and an unscoped <code class="inline_code">reset</code> still wipes every
+    namespace. See <a href="/mock_server/shared_hosting.html#namespaces">Isolation on a Shared Instance</a> for exactly
+    what namespaces do and do not cover before relying on them for several teams.
 </p>
 
 <h3>Trade-offs</h3>
@@ -708,6 +726,7 @@ app:
 <h2>Related Pages</h2>
 
 <ul>
+    <li><a href="/mock_server/shared_hosting.html">Run MockServer as a Shared Service</a> &mdash; topology, tenant isolation limits, sizing, control-plane auth, observability, upgrades, and recipes for Docker, Compose, Helm, VM/systemd, ECS, Cloud Run, and Azure Container Apps</li>
     <li><a href="/mock_server/configuration_properties.html">Configuration Properties</a> &mdash; full reference for <code class="inline code">stateBackend</code>, <code class="inline code">clusterEnabled</code>, <code class="inline code">clusterName</code>, <code class="inline code">clusterTransportConfig</code>, <code class="inline code">blobStoreType</code>, and all other properties</li>
     <li><a href="/mock_server/persisting_expectations.html">Persisting Expectations</a> &mdash; filesystem and cloud blob persistence in detail, including record-and-replay</li>
     <li><a href="/mock_server/running_tests_in_parallel.html">Running Tests In Parallel</a> &mdash; session-ID isolation when multiple teams share one instance</li>

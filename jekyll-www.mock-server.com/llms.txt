@@ -46,6 +46,8 @@
 
 ## Deployment & Scaling
 - [Centralized Deployment](https://www.mock-server.com/mock_server/centralized_deployment.html): Deploy MockServer as a shared instance across multiple teams or CI pipelines, with options for single-node, persistence-only durability, and clustered HA using the Infinispan state backend
+- [Run MockServer as a Shared Service](https://www.mock-server.com/mock_server/shared_hosting.html): Host one MockServer instance for a team, department, or company — topology choice, what the namespace header does and does not isolate, sizing, control-plane auth, observability, upgrades/backup, scale-to-zero cost, and recipes for Docker, Compose, Helm, VM/systemd, ECS, Cloud Run, and Azure Container Apps
+- [Helm & Kubernetes](https://www.mock-server.com/where/kubernetes.html): Deploy the MockServer Helm OCI chart into any Kubernetes cluster — persistence, shared TLS, extensions, and clustering values
 
 ## Client Libraries
 - [Java Client](https://www.mock-server.com/mock_server/mockserver_clients.html): Java client library (Maven: org.mock-server:mockserver-client-java)

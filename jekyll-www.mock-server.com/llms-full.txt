@@ -1796,6 +1796,111 @@ Using command line arguments:
 - Configuration files are loaded from /config if present
 - Additional JARs for classpath are loaded from /libs
 
+## Shared Hosting & Multi-Team Deployment
+
+Full guide: https://www.mock-server.com/mock_server/shared_hosting.html . Also see
+Centralized Deployment: https://www.mock-server.com/mock_server/centralized_deployment.html
+and Helm & Kubernetes: https://www.mock-server.com/where/kubernetes.html
+
+### Choosing a topology
+
+- One team, or one CI pipeline: a single instance (Docker, Compose, or Helm with replicaCount 1), or
+  scale-to-zero on Cloud Run / Azure Container Apps
+- Several teams or a department: one small instance per team is the recommended default today, because
+  tenant isolation on a shared instance is cooperative, not enforced (see Namespaces below)
+- Several teams, cooperative isolation acceptable: one shared instance using namespaces
+- Company-wide, HA required: the clustered image with the Infinispan state backend, replicaCount 3+, a
+  shared CA, and a PodDisruptionBudget (the chart has no PDB template — create one separately). Survives a
+  node failure and a same-version rolling restart without losing expectations; a MockServer *version*
+  upgrade needs blue/green (see Upgrading a clustered fleet below), not a rolling replacement, because
+  mixed versions in one Infinispan/JGroups cluster are not supported
+
+### Namespaces (X-MockServer-Namespace) — what is and is not isolated
+
+Give an expectation a `namespace` field; a request chooses its namespace with the `X-MockServer-Namespace`
+header (configurable via `matchNamespaceHeader`). A request in namespace T matches expectations in
+namespace T plus global (no-namespace) expectations, never another namespace's.
+
+Isolated: expectation matching; namespace-scoped clear and retrieve of expectations
+(`PUT /mockserver/clear?type=expectations&namespace=T`).
+
+NOT isolated — be explicit about this with every team sharing an instance:
+
+- The namespace is not tied to an authenticated identity — anyone who can reach the control plane and
+  knows another namespace's name can read, match against, or clear it
+- The event log is never namespaced: recorded requests, verify, explainUnmatched, and the dashboard mix
+  every namespace's traffic together
+- `maxExpectations` is one global ring buffer shared by every namespace — no per-namespace quota, so one
+  team's bulk import can silently evict another team's expectations
+- Role-based control-plane authorization (read/mutate/admin) is global, not per-namespace
+
+**An unscoped `PUT /mockserver/reset` has no namespace concept at all and wipes every namespace's
+expectations, the whole event log, and every other registry — never call it on a shared instance.**
+
+An AI agent driving a shared instance through MCP follows the same rule, with two MCP-specific gaps: the
+`create_expectation` tool has no namespace field (use `raw_expectation` and set a `namespace` field on the
+expectation instead — the header does nothing on a create call), and `clear_expectations` has no namespace
+argument at all and defaults to clearing everything, so only call it with `type: EXPECTATIONS` and a
+method/path filter, never unscoped, on a shared server. Never call an unscoped reset.
+
+### Sizing a shared instance
+
+Size `maxExpectations` and, at the default log level, `maxEventLogSizeInBytes` (a byte bound that is on
+by default and normally binds before the count-based `maxLogEntries` does) for every team's combined
+volume, not one team's. MockServer estimates roughly 10 KB of heap per stored expectation including its
+matcher, so pair `maxExpectations` with enough container memory: roughly 1 GiB for up to 16,384
+expectations, roughly 2 GiB for up to 32,768 — a count this high on a smaller container (16,384 on 512
+MiB, say) can consume most of the heap on expectations alone. Set `maxExpectationsSizeInBytes` to roughly
+an eighth of the heap on a shared instance, so one team's unusually large expectations cannot starve the
+rest. A default image on a 512 MiB container cap was ready for its first request in about 0.4s and settled
+at roughly 181 MiB resident — a measured example on one machine, not a guaranteed number (and noticeably
+slower on a fractional-vCPU container such as Cloud Run or Azure Container Apps at 0.5 vCPU); re-measure
+for your own workload. See the Memory Tuning Guide: https://www.mock-server.com/mock_server/performance.html#memory_tuning
+
+### Data plane and outbound proxying
+
+The data plane (the main port, not the control plane) is unauthenticated by default, and two permissive
+settings turn that into an open forward proxy: `attemptToProxyIfNoMatchingExpectation` (default `true`)
+forwards an unmatched request with a foreign `Host` header as a plain proxy request, and
+`forwardProxyBlockPrivateNetworks` (default `false`) lets a forward, proxy, replay or webhook target
+loopback, private, carrier-grade-NAT or cloud metadata addresses (e.g. `169.254.169.254`). On a platform
+such as Cloud Run, where the container shares a network with the metadata endpoint, anyone who can invoke
+the service at all — not just the control plane — could reach it. **Control-plane authentication does not
+protect the data plane.** Set `MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS=true` and
+`MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION=false` on every shared instance unless proxying is
+actually wanted. `MOCKSERVER_FORWARD_PROXY_ALLOWED_HOSTS` does **not** exempt a listed host from the
+private-network block above — both checks apply together. To let a team forward to a legitimate internal
+upstream, keep `MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS=false` instead, and either set
+`MOCKSERVER_FORWARD_PROXY_ALLOWED_HOSTS` to the complete list of permitted targets (every unlisted host is
+then refused with a 502), or set `MOCKSERVER_FORWARD_PROXY_DENIED_HOSTS` to at least the metadata and
+link-local ranges (e.g. `169.254.0.0/16,fd00:ec2::254,metadata.google.internal,127.0.0.0/8,::1`). See
+https://www.mock-server.com/mock_server/configuration_properties.html#button_configuration_forward_proxy_block_private_networks
+
+### Upgrading a clustered fleet
+
+Keep every replica on the same MockServer version; upgrade with blue/green, not a rolling replacement.
+Standing up the new version under a new `clusterName` starts it with an empty Infinispan cache, not a copy
+of the old one's state — before cutting traffic over, export the old cluster's expectations with
+`PUT /mockserver/retrieve?type=active_expectations&format=json` and load the result into the new cluster
+with `PUT /mockserver/expectation` (it accepts the retrieved JSON array directly), point the new cluster's
+`initializationJsonPath` at the exported file, or re-seed from whatever initializer or persistence created
+the old cluster's expectations.
+
+### Control-plane auth and observability
+
+Secure a shared control plane with mTLS, JWT, OIDC, or Basic authentication, plus role-based authorization
+(read/mutate/admin) — see https://www.mock-server.com/mock_server/control_plane_authorisation.html . Watch
+it with Prometheus metrics (`metricsEnabled`) and OpenTelemetry (OTLP) traces — see
+https://www.mock-server.com/mock_server/observability.html . `/mockserver/status` and `/mockserver/ready`
+are always reachable and unauthenticated for health-check infrastructure.
+
+### Platforms
+
+Beyond Docker, Compose, and Helm, the shared-hosting guide gives recipes for a VM/systemd unit, Amazon ECS
+(Fargate task definition, using the static `/mockserver-healthcheck` binary — not CMD-SHELL, since the image
+is distroless), Google Cloud Run, and Azure Container Apps, including scale-to-zero configuration for the
+platforms that support it.
+
 ## Common Patterns
 
 ### Match Any Request

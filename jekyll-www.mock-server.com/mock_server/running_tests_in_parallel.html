@@ -8,7 +8,7 @@ subsection: true
 sitemap:
   priority: 0.7
   changefreq: 'monthly'
-  lastmod: 2026-06-24T00:00:00+00:00
+  lastmod: 2026-12-28T00:00:00+00:00
 ---
 
 <p>To ensure all tests can run in parallel with completely isolated independent data use a unique value for each test. The unique value for a test should be specified in each request matcher for all expectations for that test.  This ensures that expectations created by one test are not visible by other tests and therefore keeps test isolated without needing multiple separate instances of MockServer.</p>
@@ -18,6 +18,8 @@ sitemap:
 <p><strong>Note:</strong> the drawback with this approach is that the logs will be more complex to understand because there will be a large number of expectation match failures, therefore it is recommended to either use a unique instance of MockServer per test or to run tests in series and clear all expectations prior to each test.</p>
 
 <p><strong>Cleaner isolation &mdash; separate instances:</strong> the simplest way to get complete isolation between parallel tests is to run a <strong>separate MockServer instance per test</strong> (a different port, or a separate container). Each test then owns its own expectations and event log, so there is no cross-test interference and no need to thread a unique value through every matcher. The unique-value technique above is the right choice only when sharing a single instance is unavoidable.</p>
+
+<p><strong>A built-in alternative to a unique matcher value &mdash; namespaces:</strong> instead of adding a unique value to every request matcher, you can give each test suite its own expectation <strong>namespace</strong> and send the <code class="inline_code">X-MockServer-Namespace</code> header (see <a href="/mock_server/configuration_properties.html#multi_tenancy_configuration">Multi-Tenancy (Namespacing) Configuration</a>). This isolates expectation <em>matching</em> cleanly, with less matcher boilerplate than a UUID in every request. It does not isolate the event log, <code class="inline_code">verify</code>, or the dashboard &mdash; those still show every namespace's traffic together &mdash; and an unscoped <code class="inline_code">reset</code> still clears every namespace. See <a href="/mock_server/shared_hosting.html#namespaces">Isolation on a Shared Instance</a> for the exact limits before relying on namespaces alone for parallel-test isolation.</p>
 
 <p>For the full set of recommendations &mdash; including how the shared event log behaves under load and how to avoid intermittent failures &mdash; see <a href="/mock_server/verification.html#how_verification_works">Verify Requests &rarr; Best practices for parallel tests</a> and the <a href="/mock_server/verification.html#how_verification_works">Important notes for parallel testing</a> section.</p>
 

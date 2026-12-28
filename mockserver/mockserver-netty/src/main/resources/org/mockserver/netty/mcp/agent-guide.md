@@ -87,7 +87,31 @@ MockServer answers 404 when no expectation matches.
 The `debug_404` prompt runs these in order. If no request reached MockServer at all, call 'get_status' to check
 the port your code should call.
 
-## 5. Common mistakes
+## 5. On a shared server
+
+You may be talking to a MockServer instance that other teams or test suites share, not one of your own. If so:
+
+- Expectations choose their namespace from a `"namespace"` field in the expectation JSON, not from a header: a
+  header on the create request is ignored. 'create_expectation' has no namespace field, so use 'raw_expectation'
+  and add `"namespace": "<your-team>"` to the expectation. Example:
+  `{"expectation": {"namespace": "<your-team>", "httpRequest": {...}, "httpResponse": {...}}}`.
+- Send `X-MockServer-Namespace: <your-team>` (or whatever header `matchNamespaceHeader` is configured to) on every
+  request your code under test sends, so only your own namespace's expectations (plus any global, no-namespace
+  expectations) match it.
+- 'clear_expectations' cannot be scoped to a namespace — it has no namespace argument, and its default `type` is
+  `ALL`, which wipes every team's expectations and the entire event log. On a shared server only call it with
+  `type: "EXPECTATIONS"` and a `method`/`path` filter narrow enough to hit just your own expectations; an unscoped
+  bodyless `PUT /mockserver/clear` (the REST endpoint it calls, also defaulting to `ALL`) is just as destructive.
+- An unscoped 'list_expectations' returns every namespace's expectations together, not just yours.
+- **Never call 'reset'** on a shared server. It has no namespace concept: it wipes every team's expectations and the
+  entire event log for everyone, with no way to scope it to your own namespace.
+- Namespaces isolate matching only. The event log, 'verify_request', and 'retrieve_recorded_requests' are not
+  namespaced and show every namespace's traffic together, so a namespaced verification can still count another
+  team's request. There is no namespaced verify tool — if you need to narrow a verification to your own traffic,
+  call 'raw_verify' with the namespace header added to the request matcher itself, for example
+  `{"verification": {"httpRequest": {"headers": {"X-MockServer-Namespace": ["<your-team>"]}}, "times": {...}}}`.
+
+## 6. Common mistakes
 
 - Sending `body`, `headers` or `status` to 'create_expectation': the names are `responseBody`, `responseHeaders`
   and `statusCode`. Request headers, query parameters and bodies need 'raw_expectation'.
