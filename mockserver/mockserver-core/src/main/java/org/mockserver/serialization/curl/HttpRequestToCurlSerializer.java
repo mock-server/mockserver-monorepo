@@ -13,6 +13,7 @@ import org.mockserver.model.NottableString;
 
 import javax.annotation.Nullable;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -25,6 +26,8 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
  * @author jamesdbloom
  */
 public class HttpRequestToCurlSerializer {
+
+    private static final char[] HEX_DIGITS = "0123456789ABCDEF".toCharArray();
 
     private final MockServerLogger mockServerLogger;
 
@@ -43,12 +46,7 @@ public class HttpRequestToCurlSerializer {
                 boolean isSsl = request.isSecure() != null && request.isSecure();
                 curlString.append("curl -v");
                 curlString.append(" ");
-                curlString.append("'");
-                curlString.append((isSsl ? "https" : "http"));
-                curlString.append("://");
-                curlString.append(getHostAndPort(request, remoteAddress));
-                curlString.append(getUri(request));
-                curlString.append("'");
+                curlString.append(singleQuote((isSsl ? "https" : "http") + "://" + getHostAndPort(request, remoteAddress) + getUri(request)));
                 if (!hasDefaultMethod(request)) {
                     curlString.append(" -X ").append(request.getMethod().getValue());
                 }
@@ -87,12 +85,48 @@ public class HttpRequestToCurlSerializer {
 
     private String getUri(HttpRequest request) {
         String uri = new MockServerHttpRequestToFullHttpRequest(mockServerLogger, null).getURI(request, null);
-        if (isBlank(uri)) {
-            uri = "/";
-        } else if (!Strings.CS.startsWith(uri, "/")) {
-            uri = "/" + uri;
+        String path = request.getPath() != null ? request.getPath().getValue() : null;
+        String query = uri;
+        if (path != null && uri.startsWith(path)) {
+            // getURI appends the query to the path verbatim, so what follows the path is the query as it is sent today
+            query = uri.substring(path.length());
+        } else {
+            path = "";
         }
-        return uri;
+        path = encodePath(path);
+        if (isBlank(path) && isBlank(query)) {
+            path = "/";
+        } else if (!Strings.CS.startsWith(path, "/")) {
+            path = "/" + path;
+        }
+        return path + query;
+    }
+
+    /**
+     * Percent-encode every byte of the UTF-8 path that is not an RFC 3986 path character, leaving '/' alone. A '%'
+     * that already starts a valid escape is kept: Netty keeps a received path encoded, so re-encoding it would turn
+     * {@code %2F} into {@code %252F}. Servlet and API paths are decoded, so a literal %XX in them is the one ambiguous case.
+     */
+    private static String encodePath(String path) {
+        byte[] bytes = path.getBytes(StandardCharsets.UTF_8);
+        StringBuilder encoded = new StringBuilder(bytes.length + 16);
+        for (int i = 0; i < bytes.length; i++) {
+            int b = bytes[i] & 0xFF;
+            if (isPathCharacter(b) || (b == '%' && i + 2 < bytes.length && isHexDigit(bytes[i + 1]) && isHexDigit(bytes[i + 2]))) {
+                encoded.append((char) b);
+            } else {
+                encoded.append('%').append(HEX_DIGITS[b >> 4]).append(HEX_DIGITS[b & 0xF]);
+            }
+        }
+        return encoded.toString();
+    }
+
+    private static boolean isPathCharacter(int b) {
+        return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || "/-._~!$&'()*+,;=:@".indexOf(b) >= 0;
+    }
+
+    private static boolean isHexDigit(byte b) {
+        return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F');
     }
 
     private String getHostAndPort(HttpRequest request, InetSocketAddress remoteAddress) {

@@ -116,6 +116,23 @@ public class FullHttpRequestToMockServerHttpRequestTest {
     }
 
     @Test
+    public void shouldKeepPercentEncodedPathAsReceived() {
+        // given
+        FullHttpRequest nettyRequest = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/a%2Fb/some%20path/caf%C3%A9%23x?q=1");
+
+        try {
+            // when
+            HttpRequest result = createMapper(false, 80)
+                .mapFullHttpRequestToMockServerRequest(nettyRequest, null, null, null, Protocol.HTTP_1_1);
+
+            // then - the path is not decoded, so anything that renders it must not encode it again
+            assertThat(result.getPath(), equalTo(string("/a%2Fb/some%20path/caf%C3%A9%23x")));
+        } finally {
+            nettyRequest.release();
+        }
+    }
+
+    @Test
     public void shouldMapPathWithQueryString() {
         // given
         FullHttpRequest nettyRequest = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET,
