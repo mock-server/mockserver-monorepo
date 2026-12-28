@@ -4,6 +4,7 @@ import org.junit.Test;
 import org.mockserver.model.Delay;
 import org.mockserver.model.DelayDistribution;
 import org.mockserver.model.HttpTemplate;
+import org.mockserver.serialization.ObjectMapperFactory;
 
 import java.util.concurrent.TimeUnit;
 
@@ -49,6 +50,52 @@ public class DelayDTOTest {
         assertThat(delay.getTimeUnit(), is(nullValue()));
         assertThat(delay.getValue(), is(0L));
         assertThat(delay.getDistribution(), is(nullValue()));
+    }
+
+    @Test
+    public void shouldDefaultOmittedTimeUnitToMilliseconds() throws Exception {
+        // when
+        Delay built = ObjectMapperFactory.createObjectMapper().readValue("{\"value\": 250}", DelayDTO.class).buildObject();
+
+        // then
+        assertThat(built.getTimeUnit(), is(TimeUnit.MILLISECONDS));
+        assertThat(built.getValue(), is(250L));
+        assertThat(built.sampleValueMillis(), is(250L));
+    }
+
+    @Test
+    public void shouldDefaultOmittedTimeUnitAndValueToNoDelay() throws Exception {
+        // when
+        Delay built = ObjectMapperFactory.createObjectMapper().readValue("{}", DelayDTO.class).buildObject();
+
+        // then
+        assertThat(built.getTimeUnit(), is(TimeUnit.MILLISECONDS));
+        assertThat(built.getValue(), is(0L));
+        assertThat(built.sampleValueMillis(), is(0L));
+    }
+
+    @Test
+    public void shouldApplyMillisecondsToDistributionWithOmittedTimeUnit() throws Exception {
+        // when
+        Delay built = ObjectMapperFactory.createObjectMapper()
+            .readValue("{\"distribution\": {\"type\": \"UNIFORM\", \"min\": 40, \"max\": 40}}", DelayDTO.class)
+            .buildObject();
+
+        // then
+        assertThat(built.getTimeUnit(), is(TimeUnit.MILLISECONDS));
+        assertThat(built.sampleValueMillis(), is(40L));
+    }
+
+    @Test
+    public void shouldKeepExplicitTimeUnit() throws Exception {
+        // when
+        Delay built = ObjectMapperFactory.createObjectMapper()
+            .readValue("{\"timeUnit\": \"SECONDS\", \"value\": 2}", DelayDTO.class)
+            .buildObject();
+
+        // then
+        assertThat(built.getTimeUnit(), is(TimeUnit.SECONDS));
+        assertThat(built.sampleValueMillis(), is(2000L));
     }
 
     @Test

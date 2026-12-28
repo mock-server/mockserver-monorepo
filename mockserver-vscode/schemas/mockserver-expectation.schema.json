@@ -3269,10 +3269,14 @@
             "MILLISECONDS",
             "MICROSECONDS",
             "NANOSECONDS"
-          ]
+          ],
+          "default": "MILLISECONDS",
+          "description": "unit of value and of any distribution; MILLISECONDS when left out"
         },
         "value": {
-          "type": "integer"
+          "type": "integer",
+          "default": 0,
+          "description": "length of the delay in timeUnit; 0 when left out"
         },
         "template": {
           "type": "string",

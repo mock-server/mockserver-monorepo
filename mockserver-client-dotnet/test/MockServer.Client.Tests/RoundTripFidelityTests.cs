@@ -33,7 +33,7 @@ namespace MockServer.Client.Tests;
 /// a scratch copy) else from the copied <c>fixtures/known-gaps.json</c> next to the assembly.
 /// This test needs no live MockServer — it is a pure serialization round-trip.
 /// </summary>
-public class RoundTripFidelityTests
+public partial class RoundTripFidelityTests
 {
     private const string Lang = "dotnet";
 
@@ -164,9 +164,11 @@ public class RoundTripFidelityTests
     private static string UnrepresentableFor(string fixtureName) =>
         $"{Unrepresentable}:{Path.GetFileNameWithoutExtension(fixtureName)}";
 
-    private static List<string> ComputeDiffs(string fixturePath)
+    private static List<string> ComputeDiffs(string fixturePath) =>
+        ComputeDiffs(File.ReadAllText(fixturePath), Path.GetFileName(fixturePath));
+
+    private static List<string> ComputeDiffs(string inputText, string fixtureName)
     {
-        var inputText = File.ReadAllText(fixturePath);
         var original = JsonNode.Parse(inputText)!;
 
         // Deserialize with the client's real options and re-serialize. Unknown fields are ignored and
@@ -178,7 +180,7 @@ public class RoundTripFidelityTests
         }
         catch (JsonException)
         {
-            return new List<string> { UnrepresentableFor(Path.GetFileName(fixturePath)) };
+            return new List<string> { UnrepresentableFor(fixtureName) };
         }
 
         var outputText = JsonSerializer.Serialize(expectation, JsonOptions);

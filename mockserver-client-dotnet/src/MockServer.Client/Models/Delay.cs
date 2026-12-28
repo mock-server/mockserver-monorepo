@@ -7,11 +7,45 @@ namespace MockServer.Client.Models;
 /// </summary>
 public sealed class Delay
 {
-    [JsonPropertyName("timeUnit")]
-    public TimeUnit TimeUnit { get; set; } = TimeUnit.MILLISECONDS;
+    private TimeUnit? _timeUnit;
+    private long? _value;
 
+    /// <summary>
+    /// Unit of <see cref="Value"/> and of any <see cref="Distribution"/>. Sent only once set; the server then
+    /// applies MILLISECONDS, which is also what this property reads until it is set.
+    /// </summary>
+    [JsonIgnore]
+    public TimeUnit TimeUnit
+    {
+        get => _timeUnit ?? TimeUnit.MILLISECONDS;
+        set => _timeUnit = value;
+    }
+
+    /// <summary>Length of the delay in <see cref="TimeUnit"/>. Sent only once set; the server then applies 0.</summary>
+    [JsonIgnore]
+    public long Value
+    {
+        get => _value ?? 0;
+        set => _value = value;
+    }
+
+    [JsonInclude]
+    [JsonPropertyName("timeUnit")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private TimeUnit? WireTimeUnit
+    {
+        get => _timeUnit;
+        set => _timeUnit = value;
+    }
+
+    [JsonInclude]
     [JsonPropertyName("value")]
-    public long Value { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private long? WireValue
+    {
+        get => _value;
+        set => _value = value;
+    }
 
     /// <summary>
     /// Template rendered against the request whose output is the delay in milliseconds; the server falls back
@@ -77,7 +111,7 @@ public enum DelayDistributionType
 }
 
 /// <summary>
-/// Time unit for delays (matches MockServer's Java TimeUnit names).
+/// Time unit for delays and time-to-live (matches MockServer's Java TimeUnit names).
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum TimeUnit
@@ -86,5 +120,7 @@ public enum TimeUnit
     SECONDS,
     MINUTES,
     HOURS,
-    DAYS
+    DAYS,
+    MICROSECONDS,
+    NANOSECONDS
 }

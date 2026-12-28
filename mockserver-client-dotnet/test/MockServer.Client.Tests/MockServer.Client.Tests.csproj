@@ -31,6 +31,8 @@
   -->
   <ItemGroup>
     <Content Include="..\..\..\test-fixtures\expectations\*.json" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The server's expectation JSON schemas, which the schema probes in RoundTripFidelityTests walk. -->
+    <Content Include="..\..\..\mockserver\mockserver-core\src\main\resources\org\mockserver\model\schema\*.json" Link="schemas\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

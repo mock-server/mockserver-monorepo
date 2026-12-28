@@ -34,14 +34,16 @@ public class DelayDTO extends ObjectWithReflectiveEqualsHashCodeToString impleme
     }
 
     public Delay buildObject() {
+        // an omitted timeUnit means milliseconds, as the REST spec documents; null would silently disable the delay
+        TimeUnit builtTimeUnit = timeUnit != null ? timeUnit : TimeUnit.MILLISECONDS;
         DelayDistribution builtDistribution = distribution != null ? distribution.buildObject() : null;
         if (template != null && templateType != null) {
-            return new Delay(timeUnit, value, builtDistribution, template, templateType);
+            return new Delay(builtTimeUnit, value, builtDistribution, template, templateType);
         }
         if (builtDistribution != null) {
-            return new Delay(timeUnit, value, builtDistribution);
+            return new Delay(builtTimeUnit, value, builtDistribution);
         }
-        return new Delay(timeUnit, value);
+        return new Delay(builtTimeUnit, value);
     }
 
     public TimeUnit getTimeUnit() {
