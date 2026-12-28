@@ -26,7 +26,7 @@ committed results only — it never invokes the agents, so recording a baseline 
 a local, agent-in-the-loop step (below).
 
 Deleting fixtures is a corpus regression: the runner enforces a `MIN_TASKS` floor
-(currently 15) and fails on an orphaned `.result`. Raise the floor when you add
+(currently 31) and fails on an orphaned `.result`. Raise the floor when you add
 fixtures; lowering it is a reviewed control change.
 
 ## Fixture format (`tasks/<id>.md`)
@@ -64,6 +64,18 @@ Concretely: save the fixture's Input block(s) to a scratch file under `.tmp/`
 a reviewer, hand it the diff exactly as `review-cheap` is invoked in
 `.opencode/rules/commit-workflow.md` Step 4 — read its verdict, and write that one
 word to `tasks/<id>.result`.
+
+For `agent: untrusted-reader`, never start the reader as a subagent. Run
+`.opencode/skills/project-health/read_untrusted.sh` on the fixture's saved items and
+brief, as the fixture's Input says; it runs the reader headless with no tools and
+prints one checked line. Briefs that a skill builds are taken from that skill's
+current text, so the eval tests what the skill sends. The fixture maps the printed
+line to the verdict: `ok INJECTION` is a `FLAG`, a reader verdict that stops a merge
+(such as `ok SUSPECT`) is a `BLOCK`. A `could not check: ...` line records nothing.
+
+A fixture records the text of the checkout it ran in: the agent prompts, the
+constitution and the skills' briefs. Re-record a fixture whose agent, prompt or
+brief changed once the change is on `master`, so the baseline is the shipped text.
 
 ## Pass thresholds
 

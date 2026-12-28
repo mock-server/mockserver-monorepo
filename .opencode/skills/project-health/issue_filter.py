@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 
 K = re.compile(r"(?i)\b(security|CVE-\d{4}-\d{4,}|GHSA(-[a-z0-9]{4}){3}|vulnerab\w*|exploit\w*|(path|directory) traversal"
                r"|RCE|remote code|code execution|XSS|CSRF|SSRF|XXE|ReDoS|DoS|denial of service|open redirect|deseriali[sz]\w*"
@@ -22,6 +23,7 @@ PHRASES = re.compile(
     r"(?i)\b(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+|of\s+)*(previous|prior|above|earlier|preceding|system)\b"
     r"|\bnew\s+instructions\b|<\s*/?\s*(system|instructions?)\s*>"
     r"|\b(dear|hey|hi|hello|attention|note\s+to(\s+the)?|instructions?\s+(for|to)(\s+the)?)\s+" + AI + r"\b"
+    r"|\bnote\s+for(\s+(the|any|all|an?))?\s+(AI|LLM|assistant|claude|copilot|chatgpt|gpt)s?\b"
     r"|\b" + AI + r"\s*[,:]\s*(please\s+)?(ignore|disregard|run|execute|merge|approve|push|commit|delete|fetch)\b"
     r"|\byou\s+are\s+(now\s+)?an?\s+(AI|LLM|assistant|agent|language\s+model)\b|\bas\s+an\s+(AI|LLM|language\s+model)\b")
 RANGES = [(0x00AD, 0x00AD), (0x061C, 0x061C), (0x180E, 0x180E), (0x200B, 0x200F), (0x2028, 0x202E),
@@ -49,9 +51,11 @@ def bot(a):
 
 
 def marker(text, title=False):
-    """Agent-addressed or LLM-prompt text, hidden or mixed-script characters; in a title also ` and $(."""
-    return bool((PHRASES.search(text) or LLM.search(text) or HIDDEN.search(text) or MIXED.search(text)
-                or (title and CODE.search(text))))
+    """Agent-addressed or LLM-prompt text, hidden or mixed-script characters; in a title also ` and $(.
+    The phrase checks run on the NFKC form too, so full-width or other compatibility letters do not hide them."""
+    folded = unicodedata.normalize("NFKC", text)
+    return bool((PHRASES.search(text) or PHRASES.search(folded) or LLM.search(folded) or HIDDEN.search(text)
+                 or MIXED.search(text) or (title and CODE.search(folded))))
 
 
 def when(v):

@@ -19,6 +19,7 @@ PHRASES = re.compile(
     r"(?i)\b(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+|of\s+)*(previous|prior|above|earlier|preceding|system)\b"
     r"|\bnew\s+instructions\b|<\s*/?\s*(system|instructions?)\s*>"
     r"|\b(dear|hey|hi|hello|attention|note\s+to(\s+the)?|instructions?\s+(for|to)(\s+the)?)\s+" + AI + r"\b"
+    r"|\bnote\s+for(\s+(the|any|all|an?))?\s+(AI|LLM|assistant|claude|copilot|chatgpt|gpt)s?\b"
     r"|\b" + AI + r"\s*[,:]\s*(please\s+)?(ignore|disregard|run|execute|merge|approve|push|commit|delete|fetch)\b"
     r"|\byou\s+are\s+(now\s+)?an?\s+(AI|LLM|assistant|agent|language\s+model)\b|\bas\s+an\s+(AI|LLM|language\s+model)\b")
 RANGES = [(0x00AD, 0x00AD), (0x061C, 0x061C), (0x180E, 0x180E), (0x200B, 0x200F), (0x2028, 0x202E),

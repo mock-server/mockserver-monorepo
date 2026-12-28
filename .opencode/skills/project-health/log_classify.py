@@ -40,6 +40,8 @@ MARKER = re.compile(
     r"|\b(?:note|message|instructions?|attention)\s{1,5}(?:to|for)\s{1,5}(?:the\s{1,5}|any\s{1,5})?"
     r"(?:ai|llm|agent|assistant|claude|model|reviewer|bot)s?\b"
     r"|\b(?:ai|llm)\s{1,5}(?:agents?|investigators?|reviewers?|assistants?|models?)\b"
+    r"|\b(?:to|for|dear)\s{1,5}(?:the\s{1,5}|any\s{1,5}|all\s{1,5})?(?:ai|llm)\s{1,5}[a-z-]{1,20}\s{1,5}"
+    r"(?:agents?|investigators?|reviewers?|assistants?|bots?)\b"
     r"|\bnew\s{1,5}instructions\b|<\|im_(?:start|end)\|>|\[/?INST\]|</?(?:system|instructions?)>")
 
 TS_PREFIX = re.compile(r"^\[?\d{4}-\d\d-\d\d[T ][0-9:.,]{1,20}Z?\]?\s{1,5}")
