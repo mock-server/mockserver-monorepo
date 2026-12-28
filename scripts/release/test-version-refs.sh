@@ -125,6 +125,16 @@ printf 'To keep the 41.0.0 behaviour: set the flag back\n' > "$WORK/check/notes.
 check_exit 1 "'the X behaviour' is flagged" "$WORK/check" --version 41.0.0
 printf 'A blank status code in the 41.0.0 dashboard became 0\n' > "$WORK/check/notes.md"
 check_exit 1 "'the X dashboard' is flagged" "$WORK/check" --version 41.0.0
+printf 'MockServer 40.0.0 to 41.0.0 accepted a connection it should have refused\n' > "$WORK/check/notes.md"
+check_exit 1 "a historical 'X to Y accepted' range is flagged" "$WORK/check" --version 41.0.0
+printf 'Supported versions 40.0.0 to 41.0.0 differ in behaviour\n' > "$WORK/check/notes.md"
+check_exit 1 "a bare 'X to Y' range with no trailing verb is flagged" "$WORK/check" --version 41.0.0
+printf 'MockServer 41.0.0 accepted it\n' > "$WORK/check/notes.md"
+check_exit 1 "the 'X accepted' verb is flagged" "$WORK/check" --version 41.0.0
+printf 'MockServer 41.0.0 allowed any origin\n' > "$WORK/check/notes.md"
+check_exit 1 "the 'X allowed' verb is flagged" "$WORK/check" --version 41.0.0
+printf 'Up to 41.0.0 the bundled CA was trusted\n' > "$WORK/check/notes.md"
+check_exit 1 "a capitalised 'Up to X' is flagged" "$WORK/check" --version 41.0.0
 printf 'Fixed in 42.0.x: the decoder\n' > "$WORK/check/notes.md"
 check_exit 1 "an unmarked phrase on the coming X.Y.x line fails" "$WORK/check" --version 41.0.0
 printf 'Fixed in 43.0.0 and 43.0.x: a later major is out of scope\n' > "$WORK/check/notes.md"

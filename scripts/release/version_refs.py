@@ -99,13 +99,14 @@ HISTORICAL_PATTERNS = [
     r'|[Mm]inimum version:?|switched [^.]+ in|moved [^.]+ in|migrated [^.]+ in'
     r'|renamed [^.]+ in|published [^.]+ in)\s+' + _ANY,
     r'\b[Ii]n\s+' + _ANY,
-    r'\b(?:from|than|after|up to|through|against|inside|vs\.?|leaving|half-published|shipped)\s+' + _ANY,
+    r'\b(?i:from|than|after|up to|through|against|inside|vs\.?|leaving|half-published|shipped)\s+' + _ANY,
     _ANY + r"(?:'s\b|\s+(?:and|or)\s+(?:earlier|older|later|newer)\b|-(?:alpha|beta|rc|M)\b)",
     r'\b(?:pre|post)-' + _ANY,
     r'-vs-' + _ANY,
     r'\b[Tt]he\s+' + _ANY + r'\s+(?:[\w/-]+\s+)?(?:release|changelog|migration|case|incident|regression|behaviour|behavior|dashboard|defaults?)\b',
     _ANY + r'\s+(?:logged|raised|hashed|ran|runs|sent|forwarded|shipped|had|was|were|did|made|'
-            r'opened|closed|treated|returned|used|still|bundled|half-published)\b',
+            r'opened|closed|treated|returned|used|still|bundled|half-published|accepted|allowed)\b',
+    _ANY + r'\s+(?:to|through|until)\s+' + _ANY,
 ]
 HISTORICAL = [re.compile(p) for p in HISTORICAL_PATTERNS]
 
