@@ -1,0 +1,27 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- $pdb := .Values.podDisruptionBudget }}
+{{- $hasMin := not (kindIs "invalid" $pdb.minAvailable) | and (ne (toString $pdb.minAvailable) "") }}
+{{- $hasMax := not (kindIs "invalid" $pdb.maxUnavailable) | and (ne (toString $pdb.maxUnavailable) "") }}
+{{- if eq $hasMin $hasMax }}
+{{- fail "podDisruptionBudget: set exactly one of minAvailable or maxUnavailable" }}
+{{- end }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ template "release.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ template "chart.name" . }}
+    release: {{ .Release.Name }}
+    chart: {{ template "chart.name_version" . }}
+spec:
+{{- if $hasMin }}
+  minAvailable: {{ $pdb.minAvailable }}
+{{- else }}
+  maxUnavailable: {{ $pdb.maxUnavailable }}
+{{- end }}
+  selector:
+    matchLabels:
+      app: {{ template "chart.name" . }}
+      release: {{ .Release.Name }}
+{{- end }}

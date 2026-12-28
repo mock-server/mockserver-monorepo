@@ -1,0 +1,37 @@
+# MockServer as a systemd service on a VM. Install steps: examples/hosting/systemd/README.md
+[Unit]
+Description=MockServer
+Documentation=https://www.mock-server.com
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=mockserver
+WorkingDirectory=/var/lib/mockserver
+Environment=MOCKSERVER_CERTIFICATE_DIRECTORY_TO_SAVE_DYNAMIC_SSL_CERTIFICATE=/var/lib/mockserver
+ExecStart=/usr/bin/java -Xmx512m -XX:+UseZGC -Dfile.encoding=UTF-8 \
+    -Dmockserver.propertyFile=/etc/mockserver/mockserver.properties \
+    -jar /opt/mockserver/mockserver.jar -serverPort 1080
+# Without a persistence property the JVM exits at once on SIGTERM, with status 143.
+SuccessExitStatus=143
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+MemoryMax=1G
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

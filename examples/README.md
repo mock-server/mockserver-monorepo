@@ -21,6 +21,8 @@ topic** folders (`chaos/`, `wasm/`) that apply regardless of client:
 | [`curl/`](curl/) | Raw REST control-plane examples as runnable `curl` scripts (+ original reference markdown) |
 | [`json/`](json/) | Expectation & initializer JSON payloads (+ original reference markdown) |
 | [`docker-compose/`](docker-compose/) | Deployment scenarios: ports, env vars, mTLS, persistence, expectation initialiser |
+| [`hosting/`](hosting/) | Running MockServer as a team service: Helm per team, clustered Compose, systemd, ECS, Cloud Run, Azure Container Apps |
+| [`prometheus/`](prometheus/) | Prometheus alert rules for MockServer, with a runbook per alert |
 | [`kubernetes/`](kubernetes/) | Kubernetes deployments on local k3s (k3d) — incl. load-injection metrics in Grafana over Prometheus + OpenTelemetry |
 | [`wasm/`](wasm/) | Custom WASM body-matcher rules — [`rust/`](wasm/rust/) (prebuilt) and [`go/`](wasm/go/) |
 | [`chaos/`](chaos/) | Fault injection across HTTP, TCP, gRPC and LLM layers — MockServer's flagship differentiator |

@@ -354,6 +354,84 @@ app:
 
 <p>See <a href="/mock_server/persisting_expectations.html">Persisting &amp; Clustering Expectations</a> for more details on how MockServer clustering works.</p>
 
+<a id="helm_shared_service" class="anchor" href="#helm_shared_service">&nbsp;</a>
+
+<h2>Running MockServer as a Shared Service</h2>
+
+<p>To share MockServer across several teams, install <strong>one small release per team namespace</strong>. Each team then has its own expectations and request log, so one team's <span class="inline_code">reset</span>, or a full expectation store, cannot affect another team. A ready-made values file is in <a target="_blank" href="https://github.com/mock-server/mockserver-monorepo/tree/master/examples/hosting/kubernetes-per-team" rel="noopener noreferrer">examples/hosting/kubernetes-per-team</a>:</p>
+
+<pre class="prettyprint code"><code class="code">for team in team-a team-b team-c; do
+  helm upgrade --install mockserver oci://ghcr.io/mock-server/charts/mockserver \
+    --version {{ site.mockserver_version }} --namespace "$team" --create-namespace -f values-team.yaml
+done</code></pre>
+
+<p>The chart has these values for shared and locked-down clusters. They are all off by default, so an existing install is unchanged until you turn one on:</p>
+
+<ul>
+    <li><span class="keyword">restrictedSecurityContext.enabled</span> (default: <span class="this_value">false</span>) &mdash; runs the container so it passes the Pod Security <strong>restricted</strong> profile, which many shared clusters enforce: non-root, all Linux capabilities dropped, the default seccomp profile, and a read-only root file system. MockServer still gets a writable <span class="inline_code">/tmp</span> (without it, it falls back to a slower network transport) and a writable directory for the TLS certificates it generates. It cannot be combined with <span class="keyword">sidecar.transparentProxy</span>, which needs extra privileges</li>
+    <li><span class="keyword">networkPolicy.enabled</span> (default: <span class="this_value">false</span>) &mdash; only the pods and namespaces listed in <span class="keyword">networkPolicy.ingressFrom</span> can reach MockServer; with the list empty, only pods in the same namespace can. Outgoing traffic is not restricted, so forwarding and proxying still work. Add your Prometheus and ingress-controller namespaces if they need to reach MockServer. With clustering on, the cluster port between MockServer pods is opened too</li>
+    <li><span class="keyword">podDisruptionBudget.enabled</span> (default: <span class="this_value">false</span>) &mdash; stops a node drain from removing every replica at once. Set <span class="keyword">minAvailable</span> or <span class="keyword">maxUnavailable</span> (default <span class="this_value">1</span>), not both</li>
+    <li><span class="keyword">autoscaling.enabled</span> (default: <span class="this_value">false</span>) &mdash; adds a HorizontalPodAutoscaler. It is safe only when nobody verifies or retrieves recorded requests through the Service, or your tests check every pod: each pod keeps its own record of the requests it received, even with clustering. <span class="keyword">clusterVerifyFanIn</span> cannot help here, because its list of peers is fixed when MockServer starts and does not follow pods the autoscaler adds. Without clustering, each pod also has its own expectations. Turning this on for an existing release removes the Deployment's replica count, so it can drop to one pod until the autoscaler scales it back up. A CPU or memory target needs the matching <span class="keyword">resources.requests</span> value. If clients use TLS, set <span class="keyword">app.tls</span> so every pod presents one private shared certificate authority. With dynamic CA generation on (as in the mockserver-config chart), each pod creates its own, so a client that trusts one pod gets TLS errors from the others; otherwise every pod uses MockServer's public built-in CA</li>
+    <li><span class="keyword">topologySpreadConstraints</span> (default: <span class="this_value">[]</span>) &mdash; spreads replicas across zones or nodes; an entry without a <span class="inline_code">labelSelector</span> is given one that matches this release's pods</li>
+    <li><span class="keyword">priorityClassName</span> (default: <span class="this_value">""</span>) &mdash; the PriorityClass for the MockServer pod</li>
+</ul>
+
+<pre class="prettyprint code"><code class="code">service:
+  type: ClusterIP
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 512Mi
+restrictedSecurityContext:
+  enabled: true
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - podSelector: {}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway</code></pre>
+
+<p>Recipes for other platforms (a systemd unit for a VM, an Amazon ECS task definition, Google Cloud Run, Azure Container Apps and a two-node clustered Docker Compose file) are in <a target="_blank" href="https://github.com/mock-server/mockserver-monorepo/tree/master/examples/hosting" rel="noopener noreferrer">examples/hosting</a>.</p>
+
+<a id="helm_alerts" class="anchor" href="#helm_alerts">&nbsp;</a>
+
+<h2>Alerts</h2>
+
+<p>With the Prometheus Operator installed, set <span class="keyword">prometheusRule.enabled=true</span> to add alerts for this release. They need metrics turned on (<span class="keyword">mockserver.metricsEnabled=true</span>) and scraped through <span class="keyword">serviceMonitor.enabled=true</span>:</p>
+
+<ul>
+    <li><strong>MockServerDown</strong> &mdash; Prometheus cannot scrape MockServer for 5 minutes</li>
+    <li><strong>MockServerReplicasUnavailable</strong> &mdash; fewer pods than desired are ready (needs kube-state-metrics)</li>
+    <li><strong>MockServerHeapNearLimit</strong> &mdash; the Java heap stays above 90% of its limit for 15 minutes (<span class="keyword">prometheusRule.heapUsedRatio</span>)</li>
+    <li><strong>MockServerDroppingLogEvents</strong> &mdash; requests are answered but not recorded, so verifications can miss them</li>
+    <li><strong>MockServerEvictingLogEntries</strong> &mdash; the request log is full and its oldest entries are being removed</li>
+    <li><strong>MockServerEvictingExpectations</strong> &mdash; expectations are being removed to stay within <span class="keyword">maxExpectationsSizeInBytes</span></li>
+    <li><strong>MockServerForwardErrors</strong> &mdash; more than 5% of forwarded requests to one upstream return a 5xx status (<span class="keyword">prometheusRule.forwardErrorRatio</span>)</li>
+    <li><strong>MockServerClusterMembersMissing</strong> &mdash; with clustering on, a pod sees fewer cluster members than there are pods</li>
+</ul>
+
+<pre class="prettyprint code"><code class="code">serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+prometheusRule:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+app:
+  extraEnv:
+    - name: MOCKSERVER_METRICS_ENABLED
+      value: "true"</code></pre>
+
+<p>Each alert links to a short runbook. Without the Prometheus Operator, load the same alerts from <a target="_blank" href="https://github.com/mock-server/mockserver-monorepo/blob/master/examples/prometheus/mockserver-alerts.yaml" rel="noopener noreferrer">examples/prometheus/mockserver-alerts.yaml</a>. See <a href="/mock_server/observability.html">Observability</a> for every metric MockServer exports.</p>
+
 <a id="mockserver_url" class="anchor" href="#mockserver_url">&nbsp</a>
 
 <h2>MockServer URL</h2>

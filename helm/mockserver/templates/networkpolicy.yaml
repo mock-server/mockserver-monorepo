@@ -1,0 +1,42 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ template "release.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ template "chart.name" . }}
+    release: {{ .Release.Name }}
+    chart: {{ template "chart.name_version" . }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ template "chart.name" . }}
+      release: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: serviceport
+          protocol: TCP
+      from:
+{{- if .Values.networkPolicy.ingressFrom }}
+{{ toYaml .Values.networkPolicy.ingressFrom | indent 8 }}
+{{- else }}
+        # Only pods in this namespace; an empty from list would allow every source.
+        - podSelector: {}
+{{- end }}
+{{- if .Values.clustering.enabled }}
+    - ports:
+        - port: jgroups
+          protocol: TCP
+      from:
+        - podSelector:
+            matchLabels:
+              app: {{ template "chart.name" . }}
+              release: {{ .Release.Name }}
+{{- end }}
+{{- with .Values.networkPolicy.extraIngress }}
+{{ toYaml . | indent 4 }}
+{{- end }}
+{{- end }}

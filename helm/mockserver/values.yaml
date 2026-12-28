@@ -12,6 +12,14 @@ releasenameOverride: ""
 #     fsGroupChangePolicy: OnRootMismatch
 podSecurityContext: {}
 
+# Opt-in container hardening that passes Pod Security "restricted" admission: runAsNonRoot,
+# capabilities.drop [ALL], seccompProfile RuntimeDefault and a read-only root filesystem, with
+# writable emptyDirs at /tmp (Netty extracts its native transport there; without it MockServer
+# falls back to the slower NIO transport) and at app.dynamicCertificateDir.path. Needs a numeric
+# app.runAsUser, and cannot be combined with sidecar.transparentProxy (NET_ADMIN, root init container).
+restrictedSecurityContext:
+  enabled: false
+
 app:
   logLevel: "INFO"
   serverPort: "1080"
@@ -302,6 +310,24 @@ serviceMonitor:
   # -- metric_relabel_configs applied to scraped samples before ingestion.
   metricRelabelings: []
 
+# Prometheus Operator PrometheusRule with MockServer alerts (down, replicas unavailable, heap near
+# its cap, dropped or evicted log events, expectation evictions, forward 5xx, and missing cluster
+# members when clustering.enabled). Needs the monitoring.coreos.com/v1 CRDs, metrics enabled
+# (mockserver.metricsEnabled=true) and a scrape via serviceMonitor above; the replicas alert also
+# needs kube-state-metrics. Runbook: docs/code/metrics.md#alert-rules-and-runbook.
+prometheusRule:
+  enabled: false
+  # -- Namespace for the PrometheusRule. Defaults to the release namespace.
+  namespace: ""
+  # -- Extra labels (match your Prometheus ruleSelector, e.g. release: kube-prometheus-stack).
+  labels: {}
+  # -- Heap used / heap max ratio above which MockServerHeapNearLimit fires.
+  heapUsedRatio: 0.9
+  # -- Share of forwarded requests answered 5xx above which MockServerForwardErrors fires.
+  forwardErrorRatio: 0.05
+  # -- Extra Prometheus rules appended to the group, rendered verbatim.
+  additionalRules: []
+
 ingress:
   enabled: false
   className: ""
@@ -339,6 +365,56 @@ nodeSelector: {}
 tolerations: []
 
 affinity: {}
+
+# -- Pod topologySpreadConstraints, rendered verbatim. An entry without a labelSelector gets this
+# release's pod labels. Example (spread replicas across zones):
+#   topologySpreadConstraints:
+#     - maxSkew: 1
+#       topologyKey: topology.kubernetes.io/zone
+#       whenUnsatisfiable: ScheduleAnyway
+topologySpreadConstraints: []
+
+# -- PriorityClass for the MockServer pod. Empty: the cluster default.
+priorityClassName: ""
+
+# PodDisruptionBudget, so a node drain cannot evict every replica at once. Set exactly one of
+# minAvailable / maxUnavailable. The default maxUnavailable 1 still lets a single-replica release
+# drain (with downtime); minAvailable 1 on one replica would block drains entirely.
+podDisruptionBudget:
+  enabled: false
+  minAvailable: ""
+  maxUnavailable: 1
+
+# Ingress-only NetworkPolicy for the MockServer port (egress stays open for forwarding). An empty
+# ingressFrom admits only pods in the release namespace; keep that namespace (podSelector: {}) to
+# run helm test, and add your Prometheus and ingress-controller namespaces. With clustering.enabled
+# the JGroups port is opened between this release's pods. Example:
+#   ingressFrom:
+#     - podSelector: {}
+#     - namespaceSelector:
+#         matchLabels:
+#           kubernetes.io/metadata.name: monitoring
+networkPolicy:
+  enabled: false
+  # -- NetworkPolicyPeer entries (namespaceSelector / podSelector / ipBlock) allowed to the server port.
+  ingressFrom: []
+  # -- Extra ingress rules, rendered verbatim (for example for an HTTP/3 UDP port).
+  extraIngress: []
+
+# HorizontalPodAutoscaler. Safe only when nobody verifies or retrieves recorded requests through the
+# Service (or verification goes to every pod): each pod keeps its own request log, even clustered.
+# clusterVerifyFanIn cannot follow an HPA, because clusterVerifyFanInPeers is a fixed startup list.
+# Without clustering each pod also has its own expectations. The Deployment then omits replicas, so
+# enabling this on an existing release can drop it to 1 replica until the HPA scales it back up.
+# A utilization target needs the matching resources.requests. With TLS, set app.tls so every pod
+# presents one private shared CA: with dynamic CA generation on (as in the mockserver-config chart)
+# each pod creates its own, which clients trust for one pod only; otherwise every pod uses the public built-in CA.
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: ""
 
 # Sidecar / transparent proxy mode
 #

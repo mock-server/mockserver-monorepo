@@ -261,7 +261,10 @@ trigger_if_changed "^docker_build/maven/" "mockserver-build-image" "MockServer B
 # are enumerated AI-component control paths (commit-workflow.md, AGENTS.md), and both
 # the opencode config lint and the AI eval gate validate them — without this, a commit
 # that only weakens .claude/agents/review-final.md would trigger no pipeline at all.
-if grep -qE -- "^(\.buildkite/|\.github/|terraform/|docker/|scripts/|helm/|docs/|examples/|jekyll-www\.mock-server\.com/mockserver-openapi\.yaml|AGENTS\.md|CLAUDE\.md|opencode\.jsonc|\.opencode/|\.claude/)" <<<"$CHANGED_FILES"; then
+#
+# The metrics sources route here so a metric rename runs hosting-validate, which checks the
+# alert rules against the names and labels the server registers.
+if grep -qE -- "^(\.buildkite/|\.github/|terraform/|docker/|scripts/|helm/|docs/|examples/|jekyll-www\.mock-server\.com/mockserver-openapi\.yaml|mockserver/mockserver-core/src/main/java/org/mockserver/metrics/|AGENTS\.md|CLAUDE\.md|opencode\.jsonc|\.opencode/|\.claude/)" <<<"$CHANGED_FILES"; then
   echo "--- :pipeline: Triggering MockServer Infra (infra changes)"
   # Same hybrid as every other trigger (native on push, command on PR).
   emit_trigger "mockserver-infra" "MockServer Infra"

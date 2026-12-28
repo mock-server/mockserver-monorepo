@@ -1,0 +1,63 @@
+# MockServer on Google Cloud Run. Deploy: gcloud run services replace service.yaml --region <region>
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: mockserver
+  annotations:
+    # Reachable only from inside the project's VPC and load balancers.
+    run.googleapis.com/ingress: internal
+spec:
+  template:
+    metadata:
+      annotations:
+        # Scale to zero when idle. Keep maxScale at 1: each instance has its own
+        # expectations and request log, so a second instance would split them.
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "1"
+    spec:
+      containerConcurrency: 200
+      timeoutSeconds: 300
+      containers:
+        - name: mockserver
+          image: docker.io/mockserver/mockserver:9.4.1
+          ports:
+            - name: http1
+              containerPort: 1080
+          env:
+            - name: MOCKSERVER_LOG_LEVEL
+              value: INFO
+            - name: MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION
+              value: "false"
+            # Refuse forwards to private or metadata addresses; remove if a mock must forward to one.
+            - name: MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS
+              value: "true"
+            - name: MOCKSERVER_LIVENESS_HTTP_GET_PATH
+              value: /liveness/probe
+            # Expectations loaded at every cold start; see README.md.
+            - name: MOCKSERVER_INITIALIZATION_JSON_PATH
+              value: /expectations/initializerJson.json
+          resources:
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /mockserver/ready
+              port: 1080
+            periodSeconds: 1
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /liveness/probe
+              port: 1080
+            periodSeconds: 10
+          volumeMounts:
+            - name: expectations
+              mountPath: /expectations
+      volumes:
+        - name: expectations
+          secret:
+            secretName: mockserver-expectations
+            items:
+              - key: latest
+                path: initializerJson.json

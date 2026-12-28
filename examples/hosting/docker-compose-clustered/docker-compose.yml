@@ -1,0 +1,44 @@
+# Two MockServer nodes sharing expectations through the clustered (Infinispan) image.
+# Run: docker compose up -d, then create an expectation on one node and call the other.
+x-mockserver-node: &mockserver-node
+  image: ${MOCKSERVER_IMAGE:-mockserver/mockserver:clustered-9.4.1}
+  environment:
+    MOCKSERVER_STATE_BACKEND: infinispan
+    MOCKSERVER_CLUSTER_ENABLED: "true"
+    MOCKSERVER_CLUSTER_NAME: mockserver-compose
+    # The bundled TCP + DNS_PING stack. Docker's DNS answers the shared network alias
+    # below with every node's address, which is how the nodes find each other.
+    MOCKSERVER_CLUSTER_TRANSPORT_CONFIG: jgroups-kubernetes.xml
+    JGROUPS_DNS_QUERY: mockserver-cluster
+    # Return 404 for unmatched requests instead of proxying them, and refuse to forward to
+    # private, loopback or cloud-metadata addresses (remove if a mock must forward to one).
+    MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION: "false"
+    MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS: "true"
+  # The clustered image needs at least 768 MiB (Infinispan and JGroups live off-heap too).
+  mem_limit: 768m
+  stop_grace_period: 30s
+  healthcheck:
+    test: ["CMD", "/mockserver-healthcheck"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+
+services:
+  mockserver-a:
+    <<: *mockserver-node
+    networks:
+      mockserver:
+        aliases: [mockserver-cluster]
+    ports:
+      - "127.0.0.1:1080:1080"
+
+  mockserver-b:
+    <<: *mockserver-node
+    networks:
+      mockserver:
+        aliases: [mockserver-cluster]
+    ports:
+      - "127.0.0.1:1081:1080"
+
+networks:
+  mockserver: {}

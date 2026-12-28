@@ -17,5 +17,22 @@ spec:
     - name: curl
       image: {{ .Values.service.test.image}}
       command: ['curl']
+{{- if .Values.networkPolicy.enabled }}
+      # A NetworkPolicy admits a new pod only once the policy agent has seen its IP, so retry.
+      args: ['-v', '-fsS', '--retry', '15', '--retry-all-errors', '--retry-delay', '1', '-X', 'PUT', 'http://{{ template "release.name" . }}:{{ .Values.service.port }}/mockserver/status']
+{{- else }}
       args: ['-v', '-fsS', '-X', 'PUT', 'http://{{ template "release.name" . }}:{{ .Values.service.port }}/mockserver/status']
+{{- end }}
+{{- if .Values.restrictedSecurityContext.enabled }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+{{- end }}
   restartPolicy: Never

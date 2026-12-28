@@ -1,0 +1,98 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $name := include "release.name" . }}
+{{- $sel := printf "namespace=\"%s\", service=\"%s\"" .Release.Namespace $name }}
+{{- $heapRatio := float64 .Values.prometheusRule.heapUsedRatio }}
+{{- $forwardRatio := float64 .Values.prometheusRule.forwardErrorRatio }}
+{{- $runbook := "https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md" }}
+# Alerts for this release, keyed on the namespace and service labels the Prometheus Operator adds
+# to targets scraped through the ServiceMonitor. Runbook: docs/code/metrics.md#alert-rules-and-runbook
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Values.prometheusRule.namespace | default .Release.Namespace }}
+  labels:
+    {{- $labels := dict "app" (include "chart.name" .) "release" .Release.Name "chart" (include "chart.name_version" .) }}
+    {{- range $key, $value := .Values.prometheusRule.labels }}
+    {{- $_ := set $labels $key $value }}
+    {{- end }}
+{{ toYaml $labels | indent 4 }}
+spec:
+  groups:
+    - name: {{ $name }}.rules
+      rules:
+        - alert: MockServerDown
+          expr: up{ {{- $sel -}} } == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: MockServer pod {{ "{{ $labels.pod }}" }} cannot be scraped
+            description: Prometheus has not scraped {{ "{{ $labels.namespace }}/{{ $labels.pod }}" }} for 5 minutes; the process is down, restarting, or metrics are disabled.
+            runbook_url: {{ $runbook }}#mockserverdown
+        - alert: MockServerReplicasUnavailable
+          expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="{{ $name }}"} < kube_deployment_spec_replicas{namespace="{{ .Release.Namespace }}", deployment="{{ $name }}"}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: MockServer {{ $name }} has fewer ready replicas than desired
+            description: Fewer pods than desired have passed /mockserver/ready for 10 minutes (needs kube-state-metrics).
+            runbook_url: {{ $runbook }}#mockserverreplicasunavailable
+        - alert: MockServerHeapNearLimit
+          expr: max by (namespace, pod) (jvm_memory_used_bytes{area="heap", {{ $sel }}} / jvm_memory_max_bytes{area="heap", {{ $sel }}}) > {{ $heapRatio }}
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: MockServer pod {{ "{{ $labels.pod }}" }} heap is above {{ mulf $heapRatio 100 }}% of its cap
+            description: Heap use has stayed above the threshold for 15 minutes; the request log and expectations size off the heap.
+            runbook_url: {{ $runbook }}#mockserverheapnearlimit
+        - alert: MockServerDroppingLogEvents
+          expr: sum by (namespace, pod, reason) (increase(mock_server_dropped_log_events_total{ {{- $sel -}} }[10m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: MockServer pod {{ "{{ $labels.pod }}" }} is dropping log events ({{ "{{ $labels.reason }}" }})
+            description: Requests are being served but not recorded, so retrieve and verify calls can miss them.
+            runbook_url: {{ $runbook }}#mockserverdroppinglogevents
+        - alert: MockServerEvictingLogEntries
+          expr: sum by (namespace, pod) (increase(mock_server_evicted_log_entries_total{ {{- $sel -}} }[15m])) > 0
+          labels:
+            severity: info
+          annotations:
+            summary: MockServer pod {{ "{{ $labels.pod }}" }} is evicting old request-log entries
+            description: The request log is full and the oldest entries are being removed, so verifications over older traffic can no longer be answered.
+            runbook_url: {{ $runbook }}#mockserverevictinglogentries
+        - alert: MockServerEvictingExpectations
+          expr: sum by (namespace, pod) (increase(mock_server_expectations_byte_evicted_total{ {{- $sel -}} }[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: MockServer pod {{ "{{ $labels.pod }}" }} is evicting expectations to stay within maxExpectationsSizeInBytes
+            description: Expectations are being removed to stay within the byte budget, so mocks that were set up have silently stopped matching.
+            runbook_url: {{ $runbook }}#mockserverevictingexpectations
+        - alert: MockServerForwardErrors
+          expr: (sum by (namespace, service, upstream_host) (rate(mock_server_forward_requests_total{status_class="5xx", {{ $sel }}}[5m])) / sum by (namespace, service, upstream_host) (rate(mock_server_forward_requests_total{ {{- $sel -}} }[5m]))) > {{ $forwardRatio }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Forwarded requests to {{ "{{ $labels.upstream_host }}" }} are failing with 5xx
+            description: More than {{ mulf $forwardRatio 100 }}% of forwarded or proxied requests to this upstream returned 5xx for 10 minutes.
+            runbook_url: {{ $runbook }}#mockserverforwarderrors
+{{- if .Values.clustering.enabled }}
+        - alert: MockServerClusterMembersMissing
+          expr: min by (namespace, service) (mock_server_cluster_members{ {{- $sel -}} }) < count by (namespace, service) (up{ {{- $sel -}} } == 1)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: MockServer cluster {{ $name }} has split or lost members
+            description: A pod sees fewer cluster members than there are running pods, so state is not shared across the fleet.
+            runbook_url: {{ $runbook }}#mockserverclustermembersmissing
+{{- end }}
+{{- with .Values.prometheusRule.additionalRules }}
+{{ toYaml . | indent 8 }}
+{{- end }}
+{{- end }}

@@ -320,7 +320,12 @@ The `mockserver-infra` pipeline (`pipeline-infra.yml`) runs lightweight validati
 steps in Docker: opencode config lint, the **AI eval gate**, shell-script lint,
 the release-script **Maven `unzip` prelude guard** (`check-release-maven-prelude.sh`,
 `trigger` queue, no Docker; see [release-process.md](../operations/release-process.md#maven-runs-install-unzip-first)),
-Dockerfile sync, Helm chart validation, the **SES email forwarder unit tests**
+Dockerfile sync, Helm chart validation, the **hosting examples and alert rules** check
+(`hosting-validate.sh`: parses `examples/hosting/**` and `examples/prometheus/**`, checks their image
+tags against the chart's `appVersion`, checks every server metric the alert rules name is registered in
+`Metrics.java` or `JvmMetricsCollector.java`, with `_total` only on a counter and only labels the server
+registers for it (a change under `org/mockserver/metrics/` routes to this pipeline for that reason), asserts what the per-team values render, and runs
+`promtool check rules` on the example rules and the chart's PrometheusRule, requiring each file's rule count; see [helm.md](helm.md#static-validation-ci)), the **SES email forwarder unit tests**
 (`ses-forwarder-test.sh`, `node --test` in `node:24`, the Lambda's runtime; the step fails unless at
 least one test ran and every test passed, with no skipped or todo tests or suites; see
 [aws-ses-email-forwarding.md](aws-ses-email-forwarding.md)), the **performance headline lint fixtures**

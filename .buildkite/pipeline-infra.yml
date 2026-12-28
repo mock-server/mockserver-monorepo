@@ -85,6 +85,17 @@ steps:
         - exit_status: 255  # agent forced shutdown
           limit: 2
 
+  - label: ":helm: validate hosting examples and alert rules"
+    if: "build.source != 'schedule'"
+    command: ".buildkite/scripts/steps/hosting-validate.sh"
+    timeout_in_minutes: 10
+    retry:
+      automatic:
+        - exit_status: -1   # agent lost (e.g. Spot reclamation)
+          limit: 2
+        - exit_status: 255  # agent forced shutdown
+          limit: 2
+
   # The SES email forwarder Lambda's verdict handling (drop / tag / forward), From parsing
   # and subject tagging, on the Node.js major of its Lambda runtime. No AWS access.
   - label: ":email: SES email forwarder unit tests"

@@ -1,0 +1,54 @@
+# Values for one MockServer release per team namespace. Install one release per team, from a
+# checkout until the chart release after 9.4.1 is published (chart 9.4.1 and earlier silently # version-ref:keep
+# ignore restrictedSecurityContext, networkPolicy and prometheusRule):
+#   helm upgrade --install mockserver ./helm/mockserver \
+#     --namespace team-a --create-namespace -f examples/hosting/kubernetes-per-team/values-team.yaml
+# Every option used here is documented in helm/mockserver/values.yaml.
+
+# A ClusterIP Service: reachable inside the cluster only.
+service:
+  type: ClusterIP
+
+# 512Mi is the smallest supported memory limit; the JVM heap is 45% of it.
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 512Mi
+
+# Passes Pod Security "restricted" admission.
+restrictedSecurityContext:
+  enabled: true
+
+# Only pods in this namespace, and Prometheus in the monitoring namespace, can reach MockServer.
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - podSelector: {}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+
+app:
+  extraEnv:
+    - name: MOCKSERVER_METRICS_ENABLED
+      value: "true"
+    # Return 404 for unmatched requests instead of acting as an open proxy.
+    - name: MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION
+      value: "false"
+    # Refuse forwards to private or metadata addresses; remove if a mock must forward to one.
+    - name: MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS
+      value: "true"
+    - name: MOCKSERVER_MAX_EXPECTATIONS
+      value: "5000"
+
+# With the Prometheus Operator installed, uncomment to scrape and alert:
+# serviceMonitor:
+#   enabled: true
+#   labels:
+#     release: kube-prometheus-stack
+# prometheusRule:
+#   enabled: true
+#   labels:
+#     release: kube-prometheus-stack

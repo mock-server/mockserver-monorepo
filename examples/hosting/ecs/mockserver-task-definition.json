@@ -1,0 +1,74 @@
+{
+  "family": "mockserver",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "executionRoleArn": "arn:aws:iam::123456789012:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "mockserver",
+      "image": "public.ecr.aws/t2x9c0i6/mockserver:9.4.1",
+      "essential": true,
+      "portMappings": [
+        {
+          "name": "mockserver",
+          "containerPort": 1080,
+          "protocol": "tcp",
+          "appProtocol": "http"
+        }
+      ],
+      "environment": [
+        {
+          "name": "MOCKSERVER_LOG_LEVEL",
+          "value": "INFO"
+        },
+        {
+          "name": "MOCKSERVER_METRICS_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION",
+          "value": "false"
+        },
+        {
+          "name": "MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS",
+          "value": "true"
+        }
+      ],
+      "healthCheck": {
+        "command": [
+          "CMD",
+          "/mockserver-healthcheck"
+        ],
+        "interval": 10,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 30
+      },
+      "stopTimeout": 30,
+      "linuxParameters": {
+        "initProcessEnabled": true,
+        "capabilities": {
+          "drop": [
+            "ALL"
+          ]
+        }
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/mockserver",
+          "awslogs-region": "eu-west-2",
+          "awslogs-stream-prefix": "mockserver"
+        }
+      }
+    }
+  ]
+}

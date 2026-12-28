@@ -1,3 +1,13 @@
+{{- $restricted := .Values.restrictedSecurityContext.enabled }}
+{{- $dynamicCerts := or .Values.app.dynamicCertificateDir.enabled $restricted }}
+{{- if $restricted }}
+{{- if .Values.sidecar.transparentProxy }}
+{{- fail "restrictedSecurityContext.enabled cannot be combined with sidecar.transparentProxy: the transparent proxy needs NET_ADMIN (and the iptables init container root), which Pod Security \"restricted\" forbids" }}
+{{- end }}
+{{- if not (gt (int (.Values.app.runAsUser | default 0)) 0) }}
+{{- fail "restrictedSecurityContext.enabled needs a numeric non-zero app.runAsUser: the image's user is named (nonroot), so the kubelet cannot verify runAsNonRoot without one" }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,7 +18,9 @@ metadata:
     release: {{ .Release.Name }}
     chart: {{ template "chart.name_version" . }}
 spec:
+{{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+{{- end }}
   selector:
     matchLabels:
       app: {{ template "chart.name" . }}
@@ -37,6 +49,9 @@ spec:
     spec:
       serviceAccountName: {{ .Values.app.serviceAccountName }}
       terminationGracePeriodSeconds: {{ .Values.app.terminationGracePeriodSeconds | default 45 }}
+{{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+{{- end }}
 {{- with .Values.podSecurityContext }}
       securityContext:
 {{ toYaml . | indent 8 }}
@@ -85,8 +100,19 @@ spec:
 {{- if .Values.app.runAsUser }}
             runAsUser: {{ .Values.app.runAsUser }}
 {{- end }}
+{{- if $restricted }}
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+{{- else }}
             readOnlyRootFilesystem: {{ .Values.app.readOnlyRootFilesystem }}
             allowPrivilegeEscalation: false
+{{- end }}
 {{- if and .Values.sidecar.transparentProxy .Values.sidecar.netAdmin }}
             capabilities:
               add:
@@ -214,7 +240,7 @@ spec:
               value: {{ .Values.app.tls.mountPath }}/PrivateKey.pem
 {{- end }}
 {{- end }}
-{{- if .Values.app.dynamicCertificateDir.enabled }}
+{{- if $dynamicCerts }}
             # Writable emptyDir so dynamically generated certificates have somewhere to
             # be written (the default "." is not writable under a non-root uid / cwd "/").
             - name: MOCKSERVER_CERTIFICATE_DIRECTORY_TO_SAVE_DYNAMIC_SSL_CERTIFICATE
@@ -239,9 +265,13 @@ spec:
               mountPath: {{ .Values.app.tls.mountPath }}
               readOnly: true
 {{- end }}
-{{- if .Values.app.dynamicCertificateDir.enabled }}
+{{- if $dynamicCerts }}
             - name: dynamic-certificates
               mountPath: {{ .Values.app.dynamicCertificateDir.path }}
+{{- end }}
+{{- if $restricted }}
+            - name: tmp
+              mountPath: /tmp
 {{- end }}
 {{- if and .Values.app.mountedLibsConfigMapName (not .Values.clustering.enabled) }}
             - name: libs-volume
@@ -270,8 +300,12 @@ spec:
           secret:
             secretName: {{ if .Values.app.tls.create }}{{ template "release.name" . }}-tls{{ else }}{{ required "app.tls.existingSecretName is required when app.tls.enabled=true and app.tls.create=false" .Values.app.tls.existingSecretName }}{{ end }}
 {{- end }}
-{{- if .Values.app.dynamicCertificateDir.enabled }}
+{{- if $dynamicCerts }}
         - name: dynamic-certificates
+          emptyDir: {}
+{{- end }}
+{{- if $restricted }}
+        - name: tmp
           emptyDir: {}
 {{- end }}
 {{- if and .Values.app.mountedLibsConfigMapName (not .Values.clustering.enabled) }}
@@ -300,4 +334,14 @@ spec:
 {{- with .Values.tolerations }}
       tolerations:
 {{ toYaml . | indent 8 }}
+{{- end }}
+{{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+{{- range . }}
+{{- $constraint := deepCopy . }}
+{{- if not (hasKey $constraint "labelSelector") }}
+{{- $_ := set $constraint "labelSelector" (dict "matchLabels" (dict "app" (include "chart.name" $) "release" $.Release.Name)) }}
+{{- end }}
+        - {{ toYaml $constraint | indent 10 | trim }}
+{{- end }}
 {{- end }}

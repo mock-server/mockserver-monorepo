@@ -119,10 +119,96 @@ EOF
       echo "PASS: image.variant=bogus rejected by the schema"
     fi
 
+    # Opt-in hardening values (PDB, NetworkPolicy, HPA, spread, priority, restricted profile,
+    # PrometheusRule): each must render its resource when on, and the default must render none.
+    # render_has <description> <template> <needle> <helm args...>: renders only templates/<template>
+    # and fails unless it contains needle. The render is flattened (runs of spaces squeezed, each
+    # newline turned into "|"), so a needle like "drop:| - ALL|" pins consecutive lines.
+    render_has() {
+      desc="$1"; template="$2"; needle="$3"; shift 3
+      out=$(helm template test-release helm/mockserver --show-only "templates/$template" "$@" 2>&1) || { echo "FAILED: $desc: render failed: $out"; errors=$((errors + 1)); return; }
+      flat=$(printf "%s\n" "$out" | tr -s " " | tr "\n" "|")
+      case "$flat" in
+        *"$needle"*) echo "PASS: $desc" ;;
+        *) echo "FAILED: $desc: \"$needle\" not rendered in templates/$template"; errors=$((errors + 1)) ;;
+      esac
+    }
+    # render_fails <description> <expected message> <helm args...>: the chart must refuse this
+    # combination with its own message, not fail for some unrelated reason.
+    render_fails() {
+      desc="$1"; message="$2"; shift 2
+      if out=$(helm template test-release helm/mockserver "$@" 2>&1); then
+        echo "FAILED: $desc rendered; the chart must refuse it"; errors=$((errors + 1))
+      else
+        case "$out" in
+          *"$message"*) echo "PASS: $desc refused" ;;
+          *) echo "FAILED: $desc failed without \"$message\": $out"; errors=$((errors + 1)) ;;
+        esac
+      fi
+    }
+    echo "--- Asserting the opt-in hardening values render only when enabled"
+    case "$rendered_default" in
+      *"kind: PodDisruptionBudget"*|*"kind: NetworkPolicy"*|*"kind: HorizontalPodAutoscaler"*|*"kind: PrometheusRule"*|*topologySpreadConstraints*|*priorityClassName*|*seccompProfile*|*"name: tmp"*)
+        echo "FAILED: the default render contains an opt-in hardening resource or field"; errors=$((errors + 1)) ;;
+      *"replicas: 1"*) echo "PASS: default render has none of the opt-in hardening values and keeps replicas: 1" ;;
+      *) echo "FAILED: the default render lost replicas: 1"; errors=$((errors + 1)) ;;
+    esac
+    pdb=poddisruptionbudget.yaml
+    netpol=networkpolicy.yaml
+    deploy=deployment.yaml
+    labels="matchLabels:| app: mockserver| release: test-release|"
+    render_has "podDisruptionBudget renders maxUnavailable 1 for this release" $pdb "maxUnavailable: 1| selector:| $labels" --set podDisruptionBudget.enabled=true
+    render_has "podDisruptionBudget.minAvailable renders" $pdb "spec:| minAvailable: 2| selector:|" --set podDisruptionBudget.enabled=true --set podDisruptionBudget.minAvailable=2 --set podDisruptionBudget.maxUnavailable=null
+    render_fails "podDisruptionBudget with both minAvailable and maxUnavailable" "set exactly one of minAvailable or maxUnavailable" --set podDisruptionBudget.enabled=true --set podDisruptionBudget.minAvailable=1
+    render_has "networkPolicy selects the release pods" $netpol "podSelector:| $labels policyTypes:| - Ingress|" --set networkPolicy.enabled=true
+    render_has "networkPolicy admits the server port" $netpol "ingress:| - ports:| - port: serviceport| protocol: TCP| from:|" --set networkPolicy.enabled=true
+    render_has "networkPolicy admits only this namespace by default" $netpol "from:| # Only pods in this namespace; an empty from list would allow every source.| - podSelector: {}|" --set networkPolicy.enabled=true
+    render_has "networkPolicy opens JGroups between clustered pods" $netpol "- port: jgroups| protocol: TCP| from:| - podSelector:| $labels" --set networkPolicy.enabled=true --set clustering.enabled=true
+    render_has "networkPolicy.ingressFrom renders" $netpol "from:| - namespaceSelector:| matchLabels:| kubernetes.io/metadata.name: team-a|" --set networkPolicy.enabled=true --set "networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=team-a"
+    render_has "autoscaling renders an HPA on the CPU request" horizontalpodautoscaler.yaml "kind: HorizontalPodAutoscaler|" --set autoscaling.enabled=true --set resources.requests.cpu=250m
+    render_has "autoscaling targets the release Deployment" horizontalpodautoscaler.yaml "kind: Deployment| name: test-release-mockserver| minReplicas: 1| maxReplicas: 3|" --set autoscaling.enabled=true --set resources.requests.cpu=250m
+    hpa_render=$(helm template test-release helm/mockserver --set autoscaling.enabled=true --set resources.requests.cpu=250m --show-only templates/deployment.yaml 2>&1) || hpa_render="RENDER-FAILED"
+    case "$hpa_render" in
+      *"replicas:"*|RENDER-FAILED) echo "FAILED: with autoscaling on the Deployment must leave replicas to the HPA"; errors=$((errors + 1)) ;;
+      *) echo "PASS: autoscaling leaves replicas to the HPA" ;;
+    esac
+    render_fails "autoscaling CPU target without resources.requests.cpu" "needs resources.requests.cpu" --set autoscaling.enabled=true
+    render_has "topologySpreadConstraints gets the release labelSelector" $deploy "topologySpreadConstraints:| - labelSelector:| $labels maxSkew: 1|" --set "topologySpreadConstraints[0].maxSkew=1" --set "topologySpreadConstraints[0].topologyKey=topology.kubernetes.io/zone" --set "topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway"
+    render_has "priorityClassName renders" $deploy "priorityClassName: \"high-priority\"|" --set priorityClassName=high-priority
+    render_has "restricted profile drops ALL capabilities" $deploy "capabilities:| drop:| - ALL|" --set restrictedSecurityContext.enabled=true
+    render_has "restricted profile sets seccomp RuntimeDefault" $deploy "seccompProfile:| type: RuntimeDefault|" --set restrictedSecurityContext.enabled=true
+    render_has "restricted profile sets runAsNonRoot" $deploy "runAsNonRoot: true|" --set restrictedSecurityContext.enabled=true
+    render_has "restricted profile makes the root filesystem read-only" $deploy "readOnlyRootFilesystem: true|" --set restrictedSecurityContext.enabled=true
+    render_has "restricted profile disables privilege escalation" $deploy "readOnlyRootFilesystem: true| allowPrivilegeEscalation: false| capabilities:|" --set restrictedSecurityContext.enabled=true
+    render_has "restricted profile mounts a writable /tmp" $deploy "- name: tmp| mountPath: /tmp|" --set restrictedSecurityContext.enabled=true
+    render_has "restricted profile backs /tmp with an emptyDir" $deploy "- name: tmp| emptyDir: {}|" --set restrictedSecurityContext.enabled=true
+    render_has "restricted profile points dynamic certificates at the emptyDir" $deploy "- name: MOCKSERVER_CERTIFICATE_DIRECTORY_TO_SAVE_DYNAMIC_SSL_CERTIFICATE|" --set restrictedSecurityContext.enabled=true
+    render_fails "restricted profile with sidecar.transparentProxy" "cannot be combined with sidecar.transparentProxy" --set restrictedSecurityContext.enabled=true --set sidecar.transparentProxy=true
+    render_fails "restricted profile without a numeric app.runAsUser" "needs a numeric non-zero app.runAsUser" --set restrictedSecurityContext.enabled=true --set app.runAsUser=""
+    for alert in MockServerDown MockServerReplicasUnavailable MockServerHeapNearLimit MockServerDroppingLogEvents MockServerEvictingLogEntries MockServerEvictingExpectations MockServerForwardErrors; do
+      render_has "prometheusRule renders $alert" prometheusrule.yaml "- alert: $alert| expr:" --set prometheusRule.enabled=true
+    done
+    render_has "prometheusRule thresholds accept --set strings" prometheusrule.yaml "> 0.8| for: 15m|" --set prometheusRule.enabled=true --set prometheusRule.heapUsedRatio=0.8 --set prometheusRule.forwardErrorRatio=0.1
+    render_has "prometheusRule forward-error threshold accepts --set strings" prometheusrule.yaml "[5m]))) > 0.1| for: 10m|" --set prometheusRule.enabled=true --set prometheusRule.forwardErrorRatio=0.1
+    # Every selector in every alert expression must be scoped to this release, or one release
+    # alerts on another release in the same cluster.
+    selectors=$(helm template test-release helm/mockserver --namespace team-x --set prometheusRule.enabled=true --set clustering.enabled=true --show-only templates/prometheusrule.yaml 2>&1 | grep "expr:" | grep -o "{[^}]*}" || true)
+    unscoped=$(printf "%s\n" "$selectors" | grep -vE "namespace=\"team-x\", (service|deployment)=\"test-release-mockserver\"" || true)
+    if [ "$(printf "%s\n" "$selectors" | grep -c "{")" -lt 12 ] || [ -n "$unscoped" ]; then
+      echo "FAILED: prometheusRule alert selectors not all scoped to the release: ${unscoped:-fewer than 12 selectors}"; errors=$((errors + 1))
+    else
+      echo "PASS: every prometheusRule alert selector is scoped to the release namespace and service"
+    fi
+    render_has "prometheusRule adds the cluster alert when clustered" prometheusrule.yaml "- alert: MockServerClusterMembersMissing| expr:" --set prometheusRule.enabled=true --set clustering.enabled=true
+    case "$(helm template test-release helm/mockserver --set prometheusRule.enabled=true 2>&1)" in
+      *MockServerClusterMembersMissing*) echo "FAILED: the cluster alert rendered without clustering"; errors=$((errors + 1)) ;;
+      *) echo "PASS: the cluster alert renders only with clustering" ;;
+    esac
+
     if [ "$errors" -eq 0 ]; then
       echo "All Helm validations passed"
     else
       echo "FAILED: $errors validation(s) failed"
     fi
-    exit $errors
+    exit $((errors > 0))
   '

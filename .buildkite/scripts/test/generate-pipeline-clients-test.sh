@@ -93,6 +93,14 @@ change mockserver/mockserver-maven-plugin/src/main/java/org/mockserver/maven/Moc
 run_case maven_plugin
 check "maven plugin: no clients" "" "$(clients maven_plugin)"
 
+echo "--- 1b. a metrics source change runs infra, which checks the alert rules against it"
+for p in Metrics.java JvmMetricsCollector.java; do
+  change "mockserver/mockserver-core/src/main/java/org/mockserver/metrics/$p"
+  run_case metrics_src
+  check "metrics $p: runs infra" "yes" "$(has metrics_src mockserver-infra)"
+done
+check "netty internal: no infra" "no" "$(has netty_internal mockserver-infra)"
+
 echo "--- 2. wire-contract changes run all seven clients"
 for p in \
     mockserver/mockserver-core/src/main/java/org/mockserver/model/HttpRequest.java \

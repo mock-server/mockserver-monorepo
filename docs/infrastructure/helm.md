@@ -45,6 +45,10 @@ initializerJson.json"]
 | `secret-tls.yaml` | Optional Secret holding shared TLS CA (and optional server cert/key) material (when `app.tls.enabled` and `app.tls.create`) |
 | `pvc.yaml` | Optional PersistentVolumeClaim (when `app.persistence.enabled` and no `existingClaimName`) |
 | `service-test.yaml` | Helm test pod (curl readiness check) |
+| `poddisruptionbudget.yaml` | Optional PodDisruptionBudget (when `podDisruptionBudget.enabled`) |
+| `networkpolicy.yaml` | Optional ingress NetworkPolicy, plus the JGroups port between clustered pods (when `networkPolicy.enabled`) |
+| `horizontalpodautoscaler.yaml` | Optional `autoscaling/v2` HorizontalPodAutoscaler (when `autoscaling.enabled`) |
+| `prometheusrule.yaml` | Optional Prometheus Operator PrometheusRule with the MockServer alerts (when `prometheusRule.enabled`) |
 | `_helpers.tpl` | Template helper functions |
 | `NOTES.txt` | Post-install instructions |
 | `headless-service.yaml` | Headless Service for JGroups DNS_PING pod discovery (when `clustering.enabled`) |
@@ -94,6 +98,8 @@ app:
     mountPath: /persistence
     annotations: {}
 podSecurityContext: {}   # pod-level securityContext, e.g. {fsGroup: 2000}
+restrictedSecurityContext:
+  enabled: false         # Pod Security "restricted" container profile (see below)
 image:
   repository: mockserver
   snapshot: false
@@ -122,6 +128,13 @@ serviceMonitor:
   namespaceSelector: {}
   relabelings: []
   metricRelabelings: []
+prometheusRule:
+  enabled: false
+  namespace: ""
+  labels: {}
+  heapUsedRatio: 0.9
+  forwardErrorRatio: 0.05
+  additionalRules: []
 ingress:
   enabled: false
   className: ""
@@ -138,6 +151,22 @@ resources: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+topologySpreadConstraints: []   # an entry without labelSelector gets the release's pod labels
+priorityClassName: ""
+podDisruptionBudget:
+  enabled: false
+  minAvailable: ""
+  maxUnavailable: 1
+networkPolicy:
+  enabled: false
+  ingressFrom: []        # empty: only pods in the release namespace
+  extraIngress: []
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: ""
 clustering:
   enabled: false
   clusterName: "mockserver-cluster"
@@ -175,6 +204,34 @@ wins), so setting `serviceMonitor.labels.release` cleanly overrides the default
 `release` label instead of producing a duplicate key. A ready-to-import Grafana
 dashboard for the scraped server metrics lives at
 [`examples/grafana/mockserver-server.json`](../../examples/grafana/mockserver-server.json).
+
+### Hardening and Availability (opt-in)
+
+**Outcome:** seven opt-in values let the chart run as a shared service on a locked-down cluster: a PodDisruptionBudget, an ingress NetworkPolicy, a HorizontalPodAutoscaler, `topologySpreadConstraints`, `priorityClassName`, a Pod Security "restricted" container profile, and a PrometheusRule. All are off by default, and the default render is byte-for-byte what it was before they were added (`helm-validate.sh` asserts the default contains none of them). Making the restricted profile, `service.type: ClusterIP` and a default memory limit the defaults is a later, breaking change.
+
+```mermaid
+flowchart LR
+    V["values.yaml opt-ins"] --> PDB["PodDisruptionBudget\npodDisruptionBudget.enabled"]
+    V --> NP["NetworkPolicy\nnetworkPolicy.enabled"]
+    V --> HPA["HorizontalPodAutoscaler\nautoscaling.enabled"]
+    V --> SC["restricted securityContext\n+ /tmp and certificate emptyDirs"]
+    V --> PR["PrometheusRule\nprometheusRule.enabled"]
+    V --> SP["topologySpreadConstraints\npriorityClassName"]
+```
+
+| Value | Renders | Notes |
+|---|---|---|
+| `podDisruptionBudget.enabled` | `policy/v1` PodDisruptionBudget selecting the release's pods | Set exactly one of `minAvailable` / `maxUnavailable` (the chart fails otherwise). The default `maxUnavailable: 1` still lets a single-replica release drain; `minAvailable: 1` on one replica blocks drains |
+| `networkPolicy.enabled` | NetworkPolicy, `policyTypes: [Ingress]` | Admits `networkPolicy.ingressFrom` peers to the named `serviceport`; empty means only pods in the release namespace (`podSelector: {}`), because an empty `from` would admit everything. With `clustering.enabled` it also opens the named `jgroups` port between the release's own pods. Egress is not restricted, so forward and proxy actions still reach their upstreams. Add the Prometheus and ingress-controller namespaces when they reach MockServer, and keep the release namespace in `ingressFrom` to run `helm test`. `extraIngress` adds raw rules (for example a UDP HTTP/3 port) |
+| `autoscaling.enabled` | `autoscaling/v2` HPA; the Deployment omits `replicas` | Safe only when nobody verifies or retrieves recorded requests through the Service, or verification goes to every pod (for example through a headless Service). Each pod keeps its own request log, even with clustering, which shares expectations but not the log. `clusterVerifyFanIn` cannot follow an HPA: `clusterVerifyFanInPeers` is a fixed list read at startup. Without clustering each pod also has its own expectations. Enabling it on an existing release removes `spec.replicas`, so the Deployment can drop to 1 replica until the HPA scales it back up. A CPU or memory target needs the matching `resources.requests` value (the chart fails otherwise). With TLS, set `app.tls` so every pod presents one private shared CA. With dynamic CA generation on (as in the mockserver-config chart), each pod creates its own CA, so a client that trusts one pod fails TLS on another (see [clustered-state.md → Per-Node Dynamic CA](../code/clustered-state.md#per-node-dynamic-ca-tls-trust)); otherwise every pod uses MockServer's public built-in CA |
+| `topologySpreadConstraints` | Rendered verbatim into the pod spec | An entry without `labelSelector` gets `app`/`release` match labels, so the usual zone spread is three lines |
+| `priorityClassName` | `spec.template.spec.priorityClassName` | |
+| `restrictedSecurityContext.enabled` | Container `securityContext` with `runAsNonRoot`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`; emptyDirs at `/tmp` and `app.dynamicCertificateDir.path` | Needs a numeric non-zero `app.runAsUser` (the image's user is the name `nonroot`, which the kubelet cannot check against `runAsNonRoot`); refused with `sidecar.transparentProxy` (NET_ADMIN and a root iptables init container). The Helm test pod gets the same profile. The admission webhook's own Deployment is not covered |
+| `prometheusRule.enabled` | PrometheusRule with the alerts in [metrics.md → Alert Rules and Runbook](../code/metrics.md#alert-rules-and-runbook) | Needs the `monitoring.coreos.com/v1` CRDs, `mockserver.metricsEnabled=true` and the ServiceMonitor; the rules select on the `namespace` and `service` target labels the Prometheus Operator adds. `MockServerClusterMembersMissing` renders only with `clustering.enabled`; `MockServerReplicasUnavailable` needs kube-state-metrics |
+
+**Why the two emptyDirs.** A read-only root filesystem leaves the server two places it must write. Netty extracts its native epoll transport to `java.io.tmpdir` (`/tmp`): measured with `docker run --read-only` on the standard image, startup logs `using NIO transport (native epoll transport unavailable: /tmp/libshaded_…so: Read-only file system)` and the server runs on the slower NIO transport; with a writable, executable `/tmp` it logs `using native epoll transport`. (A Docker `--tmpfs` mount is `noexec` by default and fails the same way; a Kubernetes emptyDir is executable.) The `-graaljs`, `-clustered` and `-aot` images also extract the QUIC native there. The second is the dynamic-certificate directory, so the profile turns on the same mount and `MOCKSERVER_CERTIFICATE_DIRECTORY_TO_SAVE_DYNAMIC_SSL_CERTIFICATE` setting as `app.dynamicCertificateDir.enabled`.
+
+**Verified on k3d** (k3s with its built-in NetworkPolicy controller, namespace labelled `pod-security.kubernetes.io/enforce=restricted`): the default chart is refused (`violates PodSecurity "restricted:latest": unrestricted capabilities … runAsNonRoot != true … seccompProfile`); with `examples/hosting/kubernetes-per-team/values-team.yaml` plus a PDB and HPA the pod is admitted and Ready and logs `using native epoll transport`; a pod in the release namespace reaches the Service and a pod in another namespace does not. A brand-new client pod can be refused for a second or two until the policy agent has seen its IP, which is why the Helm test pod retries when `networkPolicy.enabled`.
 
 ### Image variant (`image.variant`)
 
@@ -704,7 +761,8 @@ aws s3 cp helm/charts/index.yaml s3://<website-bucket>/
 The infra pipeline runs `helm lint` and `helm template` against both charts on every change to `helm/`. This catches syntax errors, rendering issues, and invalid template logic without needing a Kubernetes cluster.
 
 - **Pipeline step:** `.buildkite/scripts/steps/helm-validate.sh`
-- **Validates:** default values, inline config enabled, ingress enabled, persistence enabled (chart-managed and existing PVC)
+- **Validates:** default values, inline config enabled, ingress enabled, persistence enabled (chart-managed and existing PVC), and asserting renders for the pod securityContext, extensions, image variants and each opt-in hardening value (PDB, NetworkPolicy with and without clustering, HPA leaving `replicas` to the HPA, spread constraints, priority class, the restricted profile, and every PrometheusRule alert, including thresholds given with `--set`). Each opt-in assertion renders only the template it checks (`--show-only`) and matches consecutive lines, so another resource such as the Helm test pod or the Deployment probes cannot satisfy it; each was checked by breaking a copy of the chart and seeing the step fail. The default render must contain none of the opt-ins, and the refused combinations (both PDB fields, an HPA target without a request, the restricted profile with the transparent proxy or without a numeric user) must fail with the chart's own message.
+- **Hosting examples step:** `.buildkite/scripts/steps/hosting-validate.sh` parses every JSON/YAML file under `examples/hosting/` and `examples/prometheus/`, fails if a MockServer image tag there is not the chart's `appVersion`, checks that every server metric named in the chart's PrometheusRule and in `examples/prometheus/mockserver-alerts.yaml` is registered in `Metrics.java` or `JvmMetricsCollector.java` (a counter without its `_total` suffix), lints the chart with `examples/hosting/kubernetes-per-team/values-team.yaml` and asserts what it renders template by template, and runs `promtool check rules` (pinned `prom/prometheus:v3.1.0` digest) on `examples/prometheus/mockserver-alerts.yaml` and on the chart's rendered PrometheusRule, standalone and clustered. A failed render fails the step, and promtool must report the expected rule count for each file (8, 7 and 8), because it reports `0 rules found` and passes for an empty group. The step does not check the rendered manifests against the Kubernetes API schemas (no kubeconform). No CI image ships systemd, so `systemd-analyze verify` of `examples/hosting/systemd/mockserver.service` is skipped with a note.
 
 ### k3d-Based Integration Testing
 

@@ -1,0 +1,82 @@
+# Prometheus alerting rules for MockServer. Load with rule_files in prometheus.yml.
+# MockServer must run with mockserver.metricsEnabled=true. Change job="mockserver" to the
+# scrape job that collects /mockserver/metrics. The Helm chart renders the same alerts as a
+# PrometheusRule (prometheusRule.enabled). Runbook: docs/code/metrics.md#alert-rules-and-runbook
+groups:
+  - name: mockserver
+    rules:
+      - alert: MockServerDown
+        expr: up{job="mockserver"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: MockServer {{ $labels.instance }} cannot be scraped
+          description: Prometheus has not scraped {{ $labels.instance }} for 5 minutes; the process is down, restarting, or metrics are disabled.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverdown
+      - alert: MockServerHeapNearLimit
+        expr: max by (instance) (jvm_memory_used_bytes{area="heap", job="mockserver"} / jvm_memory_max_bytes{area="heap", job="mockserver"}) > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: MockServer {{ $labels.instance }} heap is above 90% of its cap
+          description: Heap use has stayed above 90% for 15 minutes; the request log and expectations size off the heap.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverheapnearlimit
+      - alert: MockServerDroppingLogEvents
+        expr: sum by (instance, reason) (increase(mock_server_dropped_log_events_total{job="mockserver"}[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: MockServer {{ $labels.instance }} is dropping log events ({{ $labels.reason }})
+          description: Requests are being served but not recorded, so retrieve and verify calls can miss them.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverdroppinglogevents
+      - alert: MockServerEvictingLogEntries
+        expr: sum by (instance) (increase(mock_server_evicted_log_entries_total{job="mockserver"}[15m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: MockServer {{ $labels.instance }} is evicting old request-log entries
+          description: The request log is full and the oldest entries are being removed, so verifications over older traffic can no longer be answered.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverevictinglogentries
+      - alert: MockServerEvictingExpectations
+        expr: sum by (instance) (increase(mock_server_expectations_byte_evicted_total{job="mockserver"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: MockServer {{ $labels.instance }} is evicting expectations to stay within maxExpectationsSizeInBytes
+          description: Expectations are being removed to stay within the byte budget, so mocks that were set up have silently stopped matching.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverevictingexpectations
+      - alert: MockServerForwardErrors
+        expr: (sum by (instance, upstream_host) (rate(mock_server_forward_requests_total{status_class="5xx", job="mockserver"}[5m])) / sum by (instance, upstream_host) (rate(mock_server_forward_requests_total{job="mockserver"}[5m]))) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Forwarded requests to {{ $labels.upstream_host }} are failing with 5xx
+          description: More than 5% of forwarded or proxied requests to this upstream returned 5xx for 10 minutes.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverforwarderrors
+  # Only for the clustered image (Infinispan state backend). Delete the group otherwise.
+  - name: mockserver-cluster
+    rules:
+      - alert: MockServerClusterMembersMissing
+        expr: min by (job) (mock_server_cluster_members{job="mockserver"}) < count by (job) (up{job="mockserver"} == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: MockServer cluster {{ $labels.job }} has split or lost members
+          description: A node sees fewer cluster members than there are running nodes, so state is not shared across the fleet.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverclustermembersmissing
+  # Only on Kubernetes with kube-state-metrics. Change the deployment name, or delete the group.
+  - name: mockserver-kubernetes
+    rules:
+      - alert: MockServerReplicasUnavailable
+        expr: kube_deployment_status_replicas_available{deployment="mockserver"} < kube_deployment_spec_replicas{deployment="mockserver"}
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: MockServer deployment {{ $labels.namespace }}/{{ $labels.deployment }} has fewer ready replicas than desired
+          description: Fewer pods than desired have passed /mockserver/ready for 10 minutes.
+          runbook_url: https://github.com/mock-server/mockserver-monorepo/blob/master/docs/code/metrics.md#mockserverreplicasunavailable

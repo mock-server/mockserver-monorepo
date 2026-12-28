@@ -602,6 +602,55 @@ In Kubernetes, the MockServer Helm chart can create a **Prometheus Operator
 `metricsEnabled=true`). See [helm.md](../infrastructure/helm.md) and
 `helm/mockserver/values.yaml`.
 
+### Alert Rules and Runbook
+
+Two copies of the same alerts ship: [`examples/prometheus/mockserver-alerts.yaml`](../../examples/prometheus/mockserver-alerts.yaml), a plain Prometheus rules file selecting `job="mockserver"`, and the Helm chart's opt-in PrometheusRule (`prometheusRule.enabled`, `helm/mockserver/templates/prometheusrule.yaml`), which selects the release's `namespace` and `service` target labels. Every metric they use is registered in `Metrics.java` or `JvmMetricsCollector.java` and was read from a live `/mockserver/metrics` scrape. CI (`hosting-validate.sh`) runs `promtool check rules` on both and checks each metric name, `_total` suffix (counters only) and label against those two files. Each alert's `runbook_url` points at its heading below.
+
+| Alert | Severity | Expression (simplified) |
+|---|---|---|
+| `MockServerDown` | critical | `up == 0` for 5m |
+| `MockServerReplicasUnavailable` | warning | `kube_deployment_status_replicas_available < kube_deployment_spec_replicas` for 10m (kube-state-metrics) |
+| `MockServerHeapNearLimit` | warning | `jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"} > 0.9` for 15m |
+| `MockServerDroppingLogEvents` | warning | `increase(mock_server_dropped_log_events_total[10m]) > 0` |
+| `MockServerEvictingLogEntries` | info | `increase(mock_server_evicted_log_entries_total[15m]) > 0` |
+| `MockServerEvictingExpectations` | warning | `increase(mock_server_expectations_byte_evicted_total[15m]) > 0` |
+| `MockServerForwardErrors` | warning | 5xx share of `mock_server_forward_requests_total` per upstream `> 0.05` for 10m |
+| `MockServerClusterMembersMissing` | critical | `min(mock_server_cluster_members) < count(up == 1)` for 5m (clustered only) |
+
+There is no alert for expectations evicted by the **count** bound (`maxExpectations`): the store does not export that count, only the byte-bound one. A shared instance that may hit `maxExpectations` should size it explicitly and watch the `*_actions_count` levels instead.
+
+#### MockServerDown
+
+Prometheus cannot scrape `/mockserver/metrics`. Check, in order: is the pod or process running (`kubectl get pods`, `systemctl status mockserver`) and restarting (an OOM kill shows as `OOMKilled`); was `mockserver.metricsEnabled` turned off (the endpoint then returns 404); does a NetworkPolicy admit the Prometheus namespace. If the pod was OOM-killed, raise the memory limit (512Mi minimum, 768Mi clustered) and read [memory-management.md](memory-management.md).
+
+#### MockServerReplicasUnavailable
+
+Fewer pods than desired pass `GET /mockserver/ready`. Readiness stays at 503 until expectation initializers and OpenAPI seeding finish, so look at the pod log for an initializer error or a slow seed, then at events for scheduling problems (`kubectl describe pod`), image pulls, or a Pod Security admission refusal on the ReplicaSet (`kubectl describe rs`).
+
+#### MockServerHeapNearLimit
+
+The heap has stayed near its cap. ZGC lets the heap fill before collecting, so short peaks are normal; the 15-minute window filters them. Sustained use means the request log or the expectation store is near its bound: lower `logLevel` (each request writes 2-3 log entries), set `maxLogEntries` or `maxEventLogSizeInBytes`, clear expectations a test no longer needs, or raise the memory limit (the heap is 45% of it). See [memory-management.md](memory-management.md).
+
+#### MockServerDroppingLogEvents
+
+Requests are served but not recorded, so `retrieve` and `verify` can miss them; a fail-closed verify names the cause. The `reason` label says why: `ring_full` (entries arrive faster than the log thread records them: lower the log level; a bigger `ringBufferSize` only absorbs bursts) or `in_flight_bytes` (large bodies waiting to be logged: lower the log level or raise `maxEventLogSizeInBytes`). See [Dropped Log Events Counter](#dropped-log-events-counter).
+
+#### MockServerEvictingLogEntries
+
+The request log reached `maxLogEntries` or `maxEventLogSizeInBytes` and is removing its oldest entries. That is normal for a long-running server, so the alert is `info`. It matters on a shared instance where one team's traffic can push out entries another team still wants to verify: give each team its own instance, raise the bounds, or verify sooner after the traffic.
+
+#### MockServerEvictingExpectations
+
+Expectations are being removed to stay within `maxExpectationsSizeInBytes`, so a mock that was set up silently stops matching. Fires only when that byte budget is set. Raise the budget, clear unused expectations, or give the heaviest user its own instance. Compare `mock_server_expectations_bytes` with `mock_server_max_expectations_bytes`.
+
+#### MockServerForwardErrors
+
+More than 5% of forwarded or proxied requests to one `upstream_host` returned 5xx for 10 minutes. Usually the upstream itself is failing: check it directly. Also check `mock_server_upstream_circuit_open` and whether a chaos experiment or `httpForward` chaos is injecting the errors on purpose; raise `prometheusRule.forwardErrorRatio` for a deliberately faulty upstream.
+
+#### MockServerClusterMembersMissing
+
+A clustered pod sees fewer members (`mock_server_cluster_members`) than there are scraped pods, so expectations created on one side of the split are not served by the other. Check the pod logs for JGroups `view` changes, that every pod uses the same `clusterName`, that the headless Service resolves to every pod, and that a NetworkPolicy opens the JGroups port (the chart does this when `networkPolicy.enabled` and `clustering.enabled`). See [clustered-state.md](clustered-state.md).
+
 ## Prometheus Remote Write (push)
 
 As an alternative (or complement) to being scraped, MockServer can **push** its metrics to a Prometheus **Remote-Write** endpoint on an interval. This suits short-lived pods, agentless setups, and vendor endpoints that ingest remote write — Prometheus (`--web.enable-remote-write-receiver`), Grafana Cloud / Mimir, **New Relic**, VictoriaMetrics, and Thanos Receive. It is off by default and fail-soft: a push failure logs one line and never affects request handling.

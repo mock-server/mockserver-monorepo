@@ -1,0 +1,51 @@
+# MockServer on Azure Container Apps.
+# Deploy: az containerapp create --name mockserver --resource-group <group> --yaml containerapp.yaml
+properties:
+  managedEnvironmentId: /subscriptions/<subscription-id>/resourceGroups/<group>/providers/Microsoft.App/managedEnvironments/<environment>
+  configuration:
+    activeRevisionsMode: Single
+    ingress:
+      # Reachable only from inside the Container Apps environment.
+      external: false
+      targetPort: 1080
+      transport: http
+  template:
+    containers:
+      - name: mockserver
+        image: docker.io/mockserver/mockserver:9.4.1
+        resources:
+          cpu: 0.5
+          memory: 1Gi
+        env:
+          - name: MOCKSERVER_LOG_LEVEL
+            value: INFO
+          - name: MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION
+            value: "false"
+          # Refuse forwards to private or metadata addresses; remove if a mock must forward to one.
+          - name: MOCKSERVER_FORWARD_PROXY_BLOCK_PRIVATE_NETWORKS
+            value: "true"
+          - name: MOCKSERVER_LIVENESS_HTTP_GET_PATH
+            value: /liveness/probe
+        probes:
+          # Container Apps caps failureThreshold at 10.
+          - type: Startup
+            httpGet:
+              path: /mockserver/ready
+              port: 1080
+            periodSeconds: 2
+            failureThreshold: 10
+          - type: Readiness
+            httpGet:
+              path: /mockserver/ready
+              port: 1080
+            periodSeconds: 5
+          - type: Liveness
+            httpGet:
+              path: /liveness/probe
+              port: 1080
+            periodSeconds: 10
+    scale:
+      # Scale to zero when idle. Keep maxReplicas at 1: each replica has its own
+      # expectations and request log, so a second replica would split them.
+      minReplicas: 0
+      maxReplicas: 1

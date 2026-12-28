@@ -332,6 +332,19 @@ The `/.*` request matcher means every path is forwarded to the upstream with cha
 
 The `chaos` block supports probabilistic errors, latency, connection drops, count-based and time-based outage windows, response-body corruption, slow (dribbled) responses, and a stateful request quota. See the [Chaos Testing & Fault Injection](https://www.mock-server.com/mock_server/chaos_testing.html) reference and the [Chaos Proxy in Kubernetes](https://www.mock-server.com/mock_server/chaos_testing_kubernetes.html) guide (reverse-proxy, egress/forward-proxy, and sidecar patterns, plus CA-trust setup for TLS interception).
 
+### Shared Service: Hardening and Alerts
+
+All of these are off by default. For one release per team namespace, see [examples/hosting/kubernetes-per-team](https://github.com/mock-server/mockserver-monorepo/tree/master/examples/hosting/kubernetes-per-team).
+
+| Value | What it adds |
+|---|---|
+| `restrictedSecurityContext.enabled` | Container settings that pass Pod Security "restricted" (non-root, all capabilities dropped, seccomp `RuntimeDefault`, read-only root filesystem with writable `/tmp` and certificate directories). Not with `sidecar.transparentProxy` |
+| `networkPolicy.enabled` | Only `networkPolicy.ingressFrom` peers (default: the release namespace) reach MockServer; the JGroups port is opened between clustered pods |
+| `podDisruptionBudget.enabled` | A PodDisruptionBudget (`maxUnavailable: 1` by default) |
+| `autoscaling.enabled` | A HorizontalPodAutoscaler. Safe only when nobody verifies or retrieves requests through the Service (or verification goes to every pod): each pod keeps its own request log, even with clustering, and `clusterVerifyFanIn` cannot follow an HPA because its peer list is fixed at startup. Without clustering each pod also has its own expectations. Enabling it on an existing release removes `spec.replicas`, so the release can drop to 1 replica until the HPA scales it back up. With TLS, set `app.tls` so every pod presents one private shared CA. With dynamic CA generation on (as in the mockserver-config chart), each pod creates its own, which a client trusts for that pod only; otherwise every pod uses MockServer's public built-in CA |
+| `topologySpreadConstraints`, `priorityClassName` | Pod placement and priority |
+| `prometheusRule.enabled` | Prometheus Operator alerts (down, unready, heap near its cap, dropped or evicted log entries, evicted expectations, forward 5xx, missing cluster members). Needs metrics enabled and `serviceMonitor.enabled` |
+
 ### MockServer URL
 
 #### Local Kubernetes Cluster (i.e. [minikube](https://github.com/kubernetes/minikube), [microk8s](https://microk8s.io/))
