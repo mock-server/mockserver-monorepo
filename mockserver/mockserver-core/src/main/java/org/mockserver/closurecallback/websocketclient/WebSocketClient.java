@@ -23,6 +23,7 @@ import org.mockserver.model.HttpMessage;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpRequestAndHttpResponse;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.proxyconfiguration.ProxyConfiguration;
 import org.mockserver.serialization.WebSocketMessageSerializer;
 import org.mockserver.serialization.model.WebSocketClientIdDTO;
 import org.mockserver.serialization.model.WebSocketErrorDTO;
@@ -58,6 +59,7 @@ public class WebSocketClient<T extends HttpMessage> {
     private final String clientId;
     private final Supplier<SslContext> sslContextSupplier;
     private volatile Supplier<String> authorizationSupplier;
+    private volatile ProxyConfiguration proxyConfiguration;
     public static final String CLIENT_REGISTRATION_ID_HEADER = "X-CLIENT-REGISTRATION-ID";
 
     /**
@@ -99,12 +101,24 @@ public class WebSocketClient<T extends HttpMessage> {
         return this;
     }
 
+    /**
+     * @param proxyConfiguration the proxy the WebSocket is tunnelled through, as {@link WebSocketProxyTunnel} opens
+     *                           it; null connects directly
+     */
+    public WebSocketClient<T> withProxyConfiguration(ProxyConfiguration proxyConfiguration) {
+        this.proxyConfiguration = proxyConfiguration;
+        return this;
+    }
+
     private Future<String> register(final InetSocketAddress serverAddress, final String contextPath, final boolean isSecure, int reconnectAttempts) {
         CompletableFuture<String> registrationFuture = new CompletableFuture<>();
         try {
             final SslContext sslContext = isSecure ? sslContextSupplier.get() : null;
             final String authorization = authorization();
-            new Bootstrap()
+            final ProxyConfiguration proxy = proxyConfiguration;
+            Bootstrap bootstrap = new Bootstrap();
+            InetSocketAddress connectAddress = WebSocketProxyTunnel.connectAddress(bootstrap, serverAddress, proxy);
+            bootstrap
                 .group(this.eventLoopGroup)
                 .channel(NioSocketChannel.class)
                 .option(ChannelOption.ALLOCATOR, NettyAllocator.ALLOCATOR)
@@ -112,6 +126,7 @@ public class WebSocketClient<T extends HttpMessage> {
                 .handler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel ch) throws URISyntaxException {
+                        WebSocketProxyTunnel.addTunnelHandler(ch.pipeline(), proxy, mockServerLogger);
                         if (sslContext != null) {
                             ch.pipeline().addLast(sslContext.newHandler(ch.alloc(), serverAddress.getHostName(), serverAddress.getPort()));
                         }
@@ -125,7 +140,7 @@ public class WebSocketClient<T extends HttpMessage> {
                         }
                     }
                 })
-                .connect(serverAddress)
+                .connect(connectAddress)
                 .addListener((ChannelFutureListener) connectChannelFuture -> {
                     channel = connectChannelFuture.channel();
                     channel.closeFuture().addListener((ChannelFutureListener) closeChannelFuture -> {

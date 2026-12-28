@@ -27,12 +27,14 @@ import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketVersion;
 import io.netty.handler.ssl.SslContext;
 import io.netty.util.AttributeKey;
+import org.mockserver.closurecallback.websocketclient.WebSocketProxyTunnel;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpMessage;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpRequestAndHttpResponse;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.proxyconfiguration.ProxyConfiguration;
 import org.mockserver.serialization.WebSocketMessageSerializer;
 import org.mockserver.serialization.model.BreakpointReleasedDTO;
 import org.mockserver.serialization.model.PausedStreamFrameDTO;
@@ -92,6 +94,7 @@ class BreakpointWebSocketClient {
     private final EventLoopGroup eventLoopGroup;
     private final String clientId;
     private final Supplier<SslContext> sslContextSupplier;
+    private volatile ProxyConfiguration proxyConfiguration;
     private volatile Supplier<String> authorizationSupplier;
     private volatile Channel channel;
     private volatile boolean isStopped = false;
@@ -165,6 +168,15 @@ class BreakpointWebSocketClient {
     }
 
     /**
+     * @param proxyConfiguration the proxy the WebSocket is tunnelled through, as {@link WebSocketProxyTunnel} opens
+     *                           it; null connects directly
+     */
+    BreakpointWebSocketClient withProxyConfiguration(ProxyConfiguration proxyConfiguration) {
+        this.proxyConfiguration = proxyConfiguration;
+        return this;
+    }
+
+    /**
      * Remove all handlers for all breakpoints.
      */
     void clearHandlers() {
@@ -183,7 +195,10 @@ class BreakpointWebSocketClient {
             final SslContext sslContext = isSecure ? sslContextSupplier.get() : null;
             final Supplier<String> supplier = authorizationSupplier;
             final String authorization = supplier != null ? supplier.get() : null;
-            new Bootstrap()
+            final ProxyConfiguration proxy = proxyConfiguration;
+            Bootstrap bootstrap = new Bootstrap();
+            InetSocketAddress connectAddress = WebSocketProxyTunnel.connectAddress(bootstrap, serverAddress, proxy);
+            bootstrap
                 .group(this.eventLoopGroup)
                 .channel(NioSocketChannel.class)
                 .option(ChannelOption.ALLOCATOR, NettyAllocator.ALLOCATOR)
@@ -191,6 +206,7 @@ class BreakpointWebSocketClient {
                 .handler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel ch) throws URISyntaxException {
+                        WebSocketProxyTunnel.addTunnelHandler(ch.pipeline(), proxy, mockServerLogger);
                         if (sslContext != null) {
                             ch.pipeline().addLast(sslContext.newHandler(ch.alloc(), serverAddress.getHostName(), serverAddress.getPort()));
                         }
@@ -203,7 +219,7 @@ class BreakpointWebSocketClient {
                         ));
                     }
                 })
-                .connect(serverAddress)
+                .connect(connectAddress)
                 .addListener((ChannelFutureListener) connectChannelFuture -> {
                     channel = connectChannelFuture.channel();
                     channel.closeFuture().addListener((ChannelFutureListener) closeChannelFuture -> {

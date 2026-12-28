@@ -613,7 +613,9 @@ public class ForwardChainExpectation {
                 mockServerLogger,
                 () -> mockServerClient.webSocketSslContext()
             );
-            webSocketClient.withAuthorization(mockServerClient::webSocketAuthorization);
+            webSocketClient
+                .withAuthorization(mockServerClient::webSocketAuthorization)
+                .withProxyConfiguration(mockServerClient.webSocketProxyConfiguration());
             final Future<String> register = webSocketClient.registerExpectationCallback(
                 expectationCallback,
                 expectationForwardResponseCallback,

@@ -31,6 +31,7 @@ import org.mockserver.mock.OpenAPIExpectation;
 import org.mockserver.mock.breakpoint.BreakpointPhase;
 import org.mockserver.oidc.OidcProviderConfiguration;
 import org.mockserver.model.*;
+import org.mockserver.proxyconfiguration.NoProxyHostsUtils;
 import org.mockserver.proxyconfiguration.ProxyConfiguration;
 import org.mockserver.saml.SamlProviderConfiguration;
 import org.mockserver.scim.ScimProviderConfiguration;
@@ -707,6 +708,20 @@ public class MockServerClient implements Stoppable {
             }
         }
         return null;
+    }
+
+    /**
+     * The proxy this client's callback and breakpoint WebSockets are tunnelled through, or null: the one its HTTP
+     * requests go through, so an HTTP proxy without TLS, an HTTPS proxy with TLS, or a SOCKS proxy, and none when
+     * MockServer's host is on {@code noProxyHosts}.
+     */
+    ProxyConfiguration webSocketProxyConfiguration() {
+        ProxyConfiguration proxy = proxyConfiguration;
+        if (proxy == null || NoProxyHostsUtils.isHostOnNoProxyList(host, configuration.toServerConfiguration().noProxyHosts())) {
+            return null;
+        }
+        boolean usedForThisScheme = proxy.getType() == ProxyConfiguration.Type.SOCKS5 || (proxy.getType() == ProxyConfiguration.Type.HTTPS) == isSecure();
+        return usedForThisScheme ? proxy : null;
     }
 
     /**
@@ -4578,7 +4593,8 @@ public class MockServerClient implements Stoppable {
                 bpClientId,
                 MOCK_SERVER_LOGGER,
                 this::webSocketSslContext
-            ).withAuthorization(this::webSocketAuthorization);
+            ).withAuthorization(this::webSocketAuthorization)
+                .withProxyConfiguration(webSocketProxyConfiguration());
             wsClient.register(
                 remoteAddress(),
                 contextPath(),

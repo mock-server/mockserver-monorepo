@@ -111,7 +111,7 @@ public class HttpClientInitializer extends ChannelInitializer<SocketChannel> {
      * have been looked up: an unresolved address fails the connect with an
      * {@link java.nio.channels.UnresolvedAddressException}.
      */
-    static ProxyHandler tunnelHandler(ProxyConfiguration tunnelProxy, InetSocketAddress proxyAddress, MockServerLogger mockServerLogger, int maxHeaderSize) {
+    public static ProxyHandler tunnelHandler(ProxyConfiguration tunnelProxy, InetSocketAddress proxyAddress, MockServerLogger mockServerLogger, int maxHeaderSize) {
         if (tunnelProxy.getType() != ProxyConfiguration.Type.SOCKS5) {
             boolean credentials = isNotBlank(tunnelProxy.getUsername()) && isNotBlank(tunnelProxy.getPassword());
             return new HttpConnectProxyHandler(proxyAddress, credentials ? tunnelProxy.getUsername() : null, credentials ? tunnelProxy.getPassword() : null, mockServerLogger, maxHeaderSize);

@@ -1,7 +1,5 @@
 package org.mockserver.proxyconfiguration;
 
-import io.netty.buffer.Unpooled;
-import io.netty.handler.codec.base64.Base64;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.ObjectWithJsonToString;
@@ -10,6 +8,7 @@ import org.mockserver.socket.SocketAddresses;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.PROXY_AUTHORIZATION;
@@ -109,7 +108,8 @@ public class ProxyConfiguration extends ObjectWithJsonToString {
         if (isNotBlank(username) && isNotBlank(password)) {
             httpRequest.withHeader(
                 PROXY_AUTHORIZATION.toString(),
-                "Basic " + Base64.encode(Unpooled.copiedBuffer(username + ':' + password, StandardCharsets.UTF_8), false).toString(StandardCharsets.US_ASCII)
+                // java.util.Base64: Netty's returns ByteBufs the caller must release; this needs none
+                "Basic " + Base64.getEncoder().encodeToString((username + ':' + password).getBytes(StandardCharsets.UTF_8))
             );
         }
         return this;

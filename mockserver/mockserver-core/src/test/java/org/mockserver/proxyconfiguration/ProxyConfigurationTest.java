@@ -5,6 +5,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.model.HttpRequest;
 
 import java.net.InetSocketAddress;
 import java.util.List;
@@ -15,6 +16,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.Assert.assertThrows;
 import static org.mockserver.configuration.Configuration.configuration;
+import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.proxyconfiguration.ProxyConfiguration.proxyConfiguration;
 
 public class ProxyConfigurationTest {
@@ -291,6 +293,27 @@ public class ProxyConfigurationTest {
         assertThat(System.getProperty("mockserver.forwardSocksProxy"), is(proxyAddress));
         IllegalArgumentException illegalArgumentException = assertThrows(IllegalArgumentException.class, () -> proxyConfiguration(configuration()));
         assertThat(illegalArgumentException.getMessage(), equalTo("Invalid proxy configuration it is not possible to configure HTTP or HTTPS proxy at the same time as a SOCKS proxy, please choose either HTTP(S) proxy OR a SOCKS proxy"));
+    }
+
+    @Test
+    public void shouldAddBasicProxyAuthorizationHeaderEncodedAsUtf8() {
+        HttpRequest httpRequest = request();
+
+        proxyConfiguration(ProxyConfiguration.Type.HTTP, "127.0.0.1:1090", "proxy-user", "p\u00e4ssw\u00f6rd").addProxyAuthenticationHeader(httpRequest);
+
+        assertThat(httpRequest.getFirstHeader("Proxy-Authorization"), is("Basic cHJveHktdXNlcjpww6Rzc3fDtnJk"));
+    }
+
+    @Test
+    public void shouldNotAddProxyAuthorizationHeaderUnlessBothUsernameAndPasswordAreSet() {
+        HttpRequest noPassword = request();
+        HttpRequest noUsername = request();
+
+        proxyConfiguration(ProxyConfiguration.Type.HTTP, "127.0.0.1:1090", "proxy-user", " ").addProxyAuthenticationHeader(noPassword);
+        proxyConfiguration(ProxyConfiguration.Type.HTTP, "127.0.0.1:1090", null, "password").addProxyAuthenticationHeader(noUsername);
+
+        assertThat(noPassword.containsHeader("Proxy-Authorization"), is(false));
+        assertThat(noUsername.containsHeader("Proxy-Authorization"), is(false));
     }
 
 }
