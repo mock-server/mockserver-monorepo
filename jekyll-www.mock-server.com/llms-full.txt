@@ -2501,6 +2501,7 @@ Full guides: https://www.mock-server.com/mock_server/upgrading.html (index, newe
 Full guide: https://www.mock-server.com/mock_server/upgrading_to_10.html
 
 - A `verify` request with no `times` now checks "at least once" instead of "exactly once" — affects `PUT /mockserver/verify` and every client that leaves `times` out.
+- `SIGTERM` and Ctrl+C now always stop the command line and Docker image gracefully, draining in-flight requests for up to `stopDrainMillis` before exiting (previously immediate unless a persistence property was on); the `stopDrainMillis` default drops from 15 seconds to 5 seconds, to fit inside `docker stop`'s 10-second grace period; also applies to `PUT /mockserver/stop` and Java's `stop()`.
 - Node client: an expectation created with no `times` now matches unlimited times instead of exactly once.
 - Node client: `mockSimpleResponse` returns a string body exactly as given (no added quotes), and sends only the fields you set.
 - Node client: a rejected control-plane call now rejects with a `MockServerError` object (has `.statusCode` and `.body`), not a plain string.
