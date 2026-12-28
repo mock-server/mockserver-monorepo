@@ -7,6 +7,8 @@ MockServer, verify the calls, and debug any request that got a 404.
 This guide, the schema in `mockserver://schema/expectation` and the examples in `mockserver://examples` are served
 by the running server, so they match its version (see `_meta` in `resources/list`).
 
+When moving to another MockServer version, see https://www.mock-server.com/mock_server/upgrading.html.
+
 ## 1. Create expectations
 
 - 'create_expectation': the quick way. It takes `method`, `path`, `statusCode`, `responseBody`, `responseHeaders`,

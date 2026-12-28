@@ -64,6 +64,10 @@ mock_server/upgrading_to_9.html#loose-3d77d111821e:
   status: not_compared
   digest: 3d77d111821e
   reason: A migration fragment outside any accordion, so there is no REST API tab to compare with.
+mock_server/upgrading_to_10.html#loose-5a9e28417b54:
+  status: not_compared
+  digest: 5a9e28417b54
+  reason: A migration fragment outside any accordion, so there is no REST API tab to compare with.
 mock_server/using_openapi.html#button_wsdl_inline:
   status: differs
   digest: b996b93a35f3

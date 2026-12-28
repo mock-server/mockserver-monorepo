@@ -10,7 +10,8 @@ Every bounded occurrence of the old version (8.0.0 never matches inside 18.0.0 o
 
   - the line carries `version-ref:keep`
   - the line sits between `version-ref:keep-begin` and `version-ref:keep-end`
-  - the file is in KEEP_FILES (wholly historical)
+  - the file is in KEEP_FILES, or matches a KEEP_FILE_PATTERNS regex (wholly historical,
+    such as a major release's upgrade guide)
   - it sits inside a KEEP_LINES fragment (for a file that cannot carry a marker)
   - the line is a SHA-pinned `uses:` (its `# vX.Y.Z` names that action's release)
 
@@ -46,11 +47,15 @@ KEEP_FILES = {
     'scripts/perf/startup-variants.json',
     # the plan for the 9.0.0 release itself
     'docs/plans/release-9-follow-ups.md',
-    # what changed between releases; listed before it lands, which is harmless
-    'jekyll-www.mock-server.com/mock_server/upgrading_to_9.html',
     # a parked plan whose version mentions all record decisions already taken
     'docs/plans/later/security-defaults.md',
 }
+# Every major release's upgrade guide, and the index that lists them, name the
+# versions they cover and must never be rewritten at a later release. Matches
+# go_module_major.py's EXCLUDED pattern for the same files.
+KEEP_FILE_PATTERNS = [
+    re.compile(r'^jekyll-www\.mock-server\.com/mock_server/upgrading(_to_\d+)?\.html$'),
+]
 # Historical lines in files that cannot carry a marker: JSON, plain text read as-is
 # by LLMs, plan docs, and CI/agent control files whose edits need separate approval.
 # Each entry is a fragment of one line, version included; it keeps the occurrences
@@ -71,6 +76,12 @@ KEEP_LINES = {
     'jekyll-www.mock-server.com/llms-full.txt': [
         'Changed in 9.0.0 (breaking): 8.0.0 forwarded each message',
         'to log every comparison (the default before 9.0.0)',
+        '### MockServer 10.0.0',
+        '### MockServer 9.0.0 – 9.4.1',
+    ],
+    'jekyll-www.mock-server.com/llms.txt': [
+        '[Upgrading to MockServer 10.0.0](https://www.mock-server.com/mock_server/upgrading_to_10.html): Breaking changes in MockServer 10.0.0',
+        '[Upgrading to MockServer 9.4.1](https://www.mock-server.com/mock_server/upgrading_to_9.html): Breaking changes in MockServer 9.0.0–9.4.1',
     ],
     'mockserver-performance-test/perf-budgets.json': [
         'the class of change the 8.0.0 HTTP/2-multiplex migration',
@@ -151,7 +162,8 @@ def classify(rel, lines, versions):
             in_block, block_start = True, n
         hits = [(m.start(), m.end(), v) for v, rx in finders for m in rx.finditer(line)]
         if hits:
-            keep = rel in KEEP_FILES or in_block or KEEP_LINE.search(line) or PINNED_ACTION.search(line)
+            keep = (rel in KEEP_FILES or any(p.match(rel) for p in KEEP_FILE_PATTERNS)
+                    or in_block or KEEP_LINE.search(line) or PINNED_ACTION.search(line))
             # A KEEP_LINES fragment keeps only the occurrences inside it.
             fragment_spans = [(m.start(), m.end()) for f in fragments for m in re.finditer(re.escape(f), line)]
             accepted = BUMP_LINE.search(line)

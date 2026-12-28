@@ -216,7 +216,9 @@ rejects the tag; 8.0.0 shipped with `/v7` and no suffix and was never installabl
   with the rewrite) and run `go_module_major.py --check <major>` before tagging; a
   mismatch fails the step instead of pushing an uninstallable tag. A dry run only
   reports the mismatch, because prepare's rewrite has not run.
-- `changelog.md` and `docs/plans/` are historical and are never rewritten.
+- `changelog.md`, `docs/plans/` and the website upgrade guides (matched by
+  `KEEP_FILE_PATTERNS` in `version_refs.py`: `jekyll-www.mock-server.com/mock_server/upgrading.html`
+  and `upgrading_to_<N>.html` for each major `N`) are historical and are never rewritten.
 
 ### Release preflight performance gate
 
@@ -481,7 +483,7 @@ The release pipeline writes every version-bearing file in the repo, so contribut
 
 ```mermaid
 flowchart TD
-    A["occurrence of the old version"] --> B{"version-ref:keep, keep block,\nKEEP_FILES, KEEP_LINES\nor a SHA-pinned uses: line?"}
+    A["occurrence of the old version"] --> B{"version-ref:keep, keep block,\nKEEP_FILES, KEEP_FILE_PATTERNS, KEEP_LINES\nor a SHA-pinned uses: line?"}
     B -- yes --> K["kept as written"]
     B -- no --> U["bumped"]
     U --> C{"check: covered by a historical\nphrase, and no version-ref:bump?"}
@@ -494,6 +496,7 @@ flowchart TD
 | `version-ref:keep` anywhere on the line | the whole line | Markdown/HTML: `<!-- version-ref:keep -->` at the end of the line, or inside the last cell of a table row. YAML: `# version-ref:keep` |
 | `version-ref:keep-begin` ... `version-ref:keep-end` | every line between them | a code block or a table that records a past result. A begin with no end fails the check |
 | `KEEP_FILES` in `version_refs.py` | the whole file | a file that is wholly a historical pin, such as `scripts/perf/startup-variants.json` |
+| `KEEP_FILE_PATTERNS` in `version_refs.py` | the whole file, for every file whose path matches the regex | a whole class of wholly historical files, such as each major release's upgrade guide (`mock_server/upgrading.html`, `mock_server/upgrading_to_<N>.html`) |
 | `KEEP_LINES` in `version_refs.py` | the occurrences inside the fragment; others on that line are still bumped | a file that cannot carry a marker (JSON, `llms-full.txt`), plan docs, and CI or agent control files whose edits need separate approval. The check fails unless each fragment is on exactly one line of its file (a deleted file is ignored) |
 | `uses: owner/action@<40-hex SHA>` on the line | every version on that line | nothing to add: the `# vX.Y.Z` after a SHA pin names that action's release, which must match the SHA, never MockServer's |
 | `version-ref:bump` | nothing | silences the check on a line that reads as history but should follow each release |

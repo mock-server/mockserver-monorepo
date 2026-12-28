@@ -73,6 +73,23 @@ else
   cat "$WORK/check.out" >&2
 fi
 
+echo "--- KEEP_FILE_PATTERNS keeps every major's upgrade guide, not lookalike files"
+mkdir -p "$WORK/patterns/jekyll-www.mock-server.com/mock_server"
+printf 'Upgrading to MockServer 41.0.0: see 41.0.0 for details\n' \
+  > "$WORK/patterns/jekyll-www.mock-server.com/mock_server/upgrading_to_41.html"
+cp "$WORK/patterns/jekyll-www.mock-server.com/mock_server/upgrading_to_41.html" "$WORK/patterns-upgrading-before.html"
+printf 'Notes on 41.0.0, not an upgrade guide\n' \
+  > "$WORK/patterns/jekyll-www.mock-server.com/mock_server/upgrading_to_41_notes.html"
+python3 "$TOOL" rewrite "$WORK/patterns" --old 41.0.0 --new 42.0.0 > /dev/null 2>&1
+same "$WORK/patterns-upgrading-before.html" \
+  "$WORK/patterns/jekyll-www.mock-server.com/mock_server/upgrading_to_41.html" \
+  "an upgrade guide matching KEEP_FILE_PATTERNS is left as written"
+if grep -q '42\.0\.0' "$WORK/patterns/jekyll-www.mock-server.com/mock_server/upgrading_to_41_notes.html"; then
+  pass "a near-miss filename outside KEEP_FILE_PATTERNS is still bumped"
+else
+  fail "upgrading_to_41_notes.html was kept, but it does not match KEEP_FILE_PATTERNS"
+fi
+
 echo "--- a SHA-pinned action's version comment is never MockServer's"
 mkdir -p "$WORK/pinned/.github/workflows"
 printf '      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v41.0.0\n' > "$WORK/pinned/.github/workflows/label.yml"

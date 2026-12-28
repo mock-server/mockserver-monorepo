@@ -10,8 +10,8 @@ the /vN suffix.
   go_module_major.py --check N   exit 1 unless every reference uses /vN
   go_module_major.py --set N     rewrite every reference to /vN, print changed files
 
-References are found in tracked text files. changelog.md and docs/plans/ are
-historical records and are never rewritten or checked.
+References are found in tracked text files. changelog.md, docs/plans/ and the
+website upgrade guides are historical records and are never rewritten or checked.
 """
 import argparse
 import pathlib
@@ -21,7 +21,9 @@ import sys
 
 MODULE_DIRS = ("mockserver-client-go", "mockserver-testcontainers/go")
 REPO_PREFIX = "github.com/mock-server/mockserver-monorepo/"
-EXCLUDED = (re.compile(r"^changelog\.md$"), re.compile(r"^docs/plans/"), re.compile(r"^\.tmp/"))
+# Upgrade guides name the /vN of the release they describe, which a release must not rewrite.
+EXCLUDED = (re.compile(r"^changelog\.md$"), re.compile(r"^docs/plans/"), re.compile(r"^\.tmp/"),
+            re.compile(r"^jekyll-www\.mock-server\.com/mock_server/upgrading(_to_\d+)?\.html$"))
 
 # A module path: a module base, optionally followed by a /vN suffix. A suffixed
 # path may continue into a package ("/vN/internal", "/vN/..."), but not into a

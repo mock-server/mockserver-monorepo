@@ -112,6 +112,7 @@ Full install options (SNAPSHOT repository, WAR deployment, Testcontainers module
 - **What changed:** [changelog](changelog.md) and [GitHub releases](https://github.com/mock-server/mockserver-monorepo/releases) (every version is also a [git tag](https://github.com/mock-server/mockserver-monorepo/tags) `mockserver-<version>`).
 - **API docs for a version:** Java API at `https://mock-server.com/versions/<version>/apidocs/index.html`; REST API on [SwaggerHub](https://app.swaggerhub.com/apis/jamesdbloom/mock-server-openapi) (one spec per `major.minor.x`).
 - **Java 11:** the last Java 11-compatible release is [5.15.0](https://github.com/mock-server/mockserver-monorepo/tree/mockserver-5.15.0) (January 2023).
+- **Upgrading:** see the [upgrade guide index](https://www.mock-server.com/mock_server/upgrading.html) for every major release's breaking changes and migration steps, including the [10.0.0 guide](https://www.mock-server.com/mock_server/upgrading_to_10.html). <!-- version-ref:keep -->
 
 > **6.0.0 breaking change:** the `<classifier>shaded</classifier>` Maven form was removed. Replace `mockserver-netty:<version>:shaded` with `mockserver-netty-no-dependencies:<version>` (same shaded bytes, new coordinates).
 

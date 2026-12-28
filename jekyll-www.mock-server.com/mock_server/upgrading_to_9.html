@@ -1,7 +1,7 @@
 ---
-title: Upgrading to MockServer 9.0.0
+title: Upgrading to MockServer 9.4.1
 description: Every breaking change in MockServer 9.0.0 — who is affected and what to change, grouped by configuration, Docker/Helm, binary proxying, initialisation files, verification, and each client library.
-shortTitle: Upgrading to 9.0.0
+shortTitle: Upgrading to 9.4.1
 layout: page
 pageOrder: 3
 section: 'Operations'
@@ -9,8 +9,11 @@ subsection: true
 sitemap:
   priority: 0.8
   changefreq: 'monthly'
-  lastmod: 2026-11-16T08:00:00+00:00
+  lastmod: 2026-12-27T08:00:00+00:00
+keywords: "mockserver upgrade, mockserver breaking changes, mockserver 9.0.0, mockserver 9.4.1, mockserver migration guide"
 ---
+
+<p><em>Applies to: MockServer 9.0.0 and later 9.x releases (current: 9.4.1). Last updated: 2026-12-27. See also the <a href="/mock_server/upgrading.html">index of every upgrade guide</a> and <a href="/mock_server/upgrading_to_10.html">Upgrading to MockServer 10.0.0</a>.</em></p>
 
 <p style="background-color: #f8f9fa; border-left: 4px solid #9c0000; padding: 12px; margin-bottom: 16px;">
     <strong>Most of these changes need an action only if you use the specific feature or client they name.</strong> But five of them can affect a plain HTTP mock with no special configuration: a <span class="inline_code">statusCode</span> outside 100&ndash;999 is now rejected (no opt-out), an unexpected control-plane failure now answers <span class="inline_code">500</span> instead of <span class="inline_code">400</span>, an over-count verification failure's message wording changed, a repeated <span class="inline_code">id</span> in an initialisation file now keeps the last entry instead of the first, and <span class="inline_code">maxLoggedMatchFailures</span> now caps did-not-match log entries at 50 by default. Check the table below against what you use.
@@ -46,9 +49,6 @@ sitemap:
         <tr><td><a href="#initialization_paths_startup_only">initializationJsonPath and initializationOpenAPIPath can only be set at startup</a> (later 9.x)</td><td>Anyone who changes <span class="inline_code">initializationJsonPath</span> or <span class="inline_code">initializationOpenAPIPath</span> with <span class="inline_code">PUT /mockserver/configuration</span> or a client's <span class="inline_code">updateConfiguration</span></td><td>Set them before the server starts, or send the expectations with <span class="inline_code">PUT /mockserver/expectation</span> or <span class="inline_code">PUT /mockserver/openapi</span></td></tr>
         <tr><td><a href="#forward_unmatched_to_needs_mutate">retrieve with forwardUnmatchedTo needs a role that may change state</a> (later 9.x)</td><td>Anyone with <span class="inline_code">controlPlaneAuthorizationEnabled</span> whose read-only principal calls <span class="inline_code">retrieve</span> with <span class="inline_code">forwardUnmatchedTo</span></td><td>Grant that principal the <span class="inline_code">MUTATE</span> role, or arm recording with a principal that has it</td></tr>
         <tr><td><a href="#thin_integration_jars">The JUnit and Spring <span class="inline_code">-no-dependencies</span> jars now bring in mockserver-netty-no-dependencies</a> (later 9.x)</td><td>Anyone using <span class="inline_code">mockserver-junit-rule-no-dependencies</span>, <span class="inline_code">mockserver-junit-jupiter-no-dependencies</span> or <span class="inline_code">mockserver-spring-test-listener-no-dependencies</span> from a <span class="inline_code">module-info.java</span>, or relying on the OpenSSL TLS libraries those jars bundled</td><td>Add <span class="inline_code">requires org.mockserver.netty;</span> to <span class="inline_code">module-info.java</span>; for OpenSSL, switch to the plain artifact (for example <span class="inline_code">mockserver-junit-jupiter</span>, which brings in <span class="inline_code">mockserver-netty</span> and Netty's OpenSSL library); otherwise Maven and Gradle builds need no change</td></tr>
-        <tr><td><a href="#node_expectation_times_unlimited">Node expectations with no times now match unlimited times</a> (later 9.x)</td><td>Anyone using the Node client whose test relies on a mock answering only the first matching request when no <span class="inline_code">times</span> is given</td><td>Pass <span class="inline_code">times</span>, for example <span class="inline_code">.withTimes(1)</span> or <span class="inline_code">{ remainingTimes: 1, unlimited: false }</span></td></tr>
-        <tr><td><a href="#node_simple_response_string_body">Node <span class="inline_code">mockSimpleResponse</span> returns a string body without added quotes</a> (later 9.x)</td><td>Anyone using the Node client whose test passes a string body to <span class="inline_code">mockSimpleResponse</span> and expects it back wrapped in double quotes</td><td>Pass the quoted text yourself, for example <span class="inline_code">JSON.stringify('hello')</span></td></tr>
-        <tr><td><a href="#verify_default_at_least_once">verify with no times now checks at least once</a> (later 9.x)</td><td>Anyone who sends <span class="inline_code">PUT /mockserver/verify</span> with no <span class="inline_code">times</span>, or calls verify with no count from the Python, Ruby, PHP, .NET, Rust or Go client, and relies on it failing when the request arrived more than once</td><td>Send <span class="inline_code">"times": {"atLeast": 1, "atMost": 1}</span>, or pass an exactly-once count from your client</td></tr>
         <tr><td><a href="#templates_500">Failed template answers 500</a></td><td>Anyone using a response or forward template</td><td>Handle a <span class="inline_code">500</span> instead of a <span class="inline_code">404</span>/<span class="inline_code">502</span>, or set <span class="inline_code">templateFailureAsServerError=false</span></td></tr>
         <tr><td><a href="#max_logged_match_failures">maxLoggedMatchFailures defaults to 50</a></td><td>Anyone with &gt;50 expectations who reads did-not-match log entries at <span class="inline_code">INFO</span></td><td>Set <span class="inline_code">maxLoggedMatchFailures=-1</span> to keep logging every comparison</td></tr>
         <tr><td><a href="#init_duplicate_id">Init files: repeated id keeps the last entry</a></td><td>Anyone with a repeated <span class="inline_code">id</span> across expectations in an initialisation file</td><td>Remove the repeated ids, or reorder so the one you want is last</td></tr>
@@ -257,17 +257,9 @@ sitemap:
 
 <a id="verify_default_at_least_once" class="anchor" href="#verify_default_at_least_once">&nbsp;</a>
 
-<h3>verify with no times now checks at least once (later 9.x)</h3>
+<h3>verify with no times now checks at least once (moved to 10.0.0)</h3>
 
-<p>A <span class="inline_code">PUT /mockserver/verify</span> with no <span class="inline_code">times</span>, or with an empty <span class="inline_code">"times": {}</span>, now checks that the request (or response) was received <strong>at least once</strong>. Before, the server checked for <strong>exactly once</strong>, so a verification with no count failed when the request arrived twice.</p>
-
-<p>This affects you if you call the REST API directly, or call verify with no count from the Python, Ruby, PHP, .NET, Rust (<span class="inline_code">verify_raw</span>) or Go (<span class="inline_code">nil</span> times) client, or the MCP <span class="inline_code">raw_verify</span> tool. Those sent no <span class="inline_code">times</span> and got exactly once. The Java, Kotlin and Node clients already checked at least once, so their behaviour does not change.</p>
-
-<p><strong>To migrate:</strong> if a test relied on a verification with no count failing when a request arrived more than once, give the count explicitly:</p>
-
-<pre class="prettyprint lang-json code"><code class="code">{ "httpRequest": { "path": "/some/path" }, "times": { "atLeast": 1, "atMost": 1 } }</code></pre>
-
-<p>Or pass your client's exactly-once count, for example <span class="inline_code">VerificationTimes.once()</span> in Java. An explicit count behaves as before. A Java, Kotlin or Node client from this release now sends no <span class="inline_code">times</span> either, so against an older server it gets that server's exactly-once default.</p>
+<p>This change is not in any 9.x release; it ships in MockServer 10.0.0. See <a href="/mock_server/upgrading_to_10.html#verify_default_at_least_once">Upgrading to MockServer 10.0.0</a>.</p>
 
 <a id="verification_wording" class="anchor" href="#verification_wording">&nbsp;</a>
 
@@ -358,28 +350,15 @@ sitemap:
 
 <a id="node_expectation_times_unlimited" class="anchor" href="#node_expectation_times_unlimited">&nbsp;</a>
 
-<h3>Expectations with no times now match unlimited times (later 9.x)</h3>
+<h3>Expectations with no times now match unlimited times (moved to 10.0.0)</h3>
 
-<p>A Node client expectation created without <span class="inline_code">times</span> now matches <strong>unlimited times</strong>, as on the server and in the other clients. Before, the Node client sent <span class="inline_code">times</span> of exactly one, so the mock answered the first matching request and later requests got <span class="inline_code">404</span>. This affects <span class="inline_code">mockSimpleResponse</span>, <span class="inline_code">when(...)</span>, <span class="inline_code">mockWithCallback</span>, <span class="inline_code">mockWithForwardCallback</span>, <span class="inline_code">mockWithForwardAndResponseCallback</span>, the class-callback methods and the <span class="inline_code">respondWith...</span> methods. An expectation with no <span class="inline_code">timeToLive</span> still never expires.</p>
-
-<p><strong>To migrate:</strong> if a test relied on a mock answering only once, give the count explicitly. If you set up several expectations for the same request so they answer in turn, give each one except the last a <span class="inline_code">times</span>:</p>
-
-<pre class="prettyprint lang-javascript code"><code class="code">client.when({ path: '/some/path' }).withTimes(1).respond({ statusCode: 200 });
-client.respondWithDns(requestMatcher, dnsResponse, 1);</code></pre>
+<p>This change is not in any 9.x release; it ships in MockServer 10.0.0. See <a href="/mock_server/upgrading_to_10.html#node_expectation_times_unlimited">Upgrading to MockServer 10.0.0</a>.</p>
 
 <a id="node_simple_response_string_body" class="anchor" href="#node_simple_response_string_body">&nbsp;</a>
 
-<h3>mockSimpleResponse returns a string body without added quotes (later 9.x)</h3>
+<h3>mockSimpleResponse returns a string body without added quotes (moved to 10.0.0)</h3>
 
-<p>The Node client's <span class="inline_code">mockSimpleResponse(path, body, statusCode)</span> now returns a string body exactly as you give it. Before, it turned every body into JSON text, so <span class="inline_code">mockSimpleResponse('/hello', 'hello')</span> returned <span class="inline_code">"hello"</span>, with the double quotes, and now returns <span class="inline_code">hello</span>. A body you already turned into JSON text, such as <span class="inline_code">JSON.stringify(obj)</span>, is now returned as that JSON instead of as a quoted string. An object, array, number or boolean body is returned as its JSON text, as before. A <span class="inline_code">null</span> body is now left out, so the response has an empty body instead of the text <span class="inline_code">null</span>.</p>
-
-<p>A status code of <span class="inline_code">0</span>, or another value that is not a number such as <span class="inline_code">NaN</span>, <span class="inline_code">''</span> or <span class="inline_code">false</span>, is now passed on to MockServer, which rejects the expectation. Before, the client replaced it with <span class="inline_code">200</span>.</p>
-
-<p>The call, and <span class="inline_code">when(...)</span>, the <span class="inline_code">respondWith...</span> methods and the class-callback methods given a path string, also stop sending fields you did not set: an empty method, body, cookie and query-string matcher, a zero delay and empty response cookies. <span class="inline_code">mockSimpleResponse</span> also no longer sends a status code of <span class="inline_code">200</span> when you give none. None of them changed which requests match or how fast the response comes back, but <span class="inline_code">retrieveActiveExpectations</span> and <span class="inline_code">retrieveExpectationsAsCode</span> no longer show the request body of <span class="inline_code">""</span>, the zero delay or the status code of <span class="inline_code">200</span>. With no status code the server still returns <span class="inline_code">200</span>.</p>
-
-<p><strong>To migrate:</strong> if a test expects the quoted text, pass it yourself:</p>
-
-<pre class="prettyprint lang-javascript code"><code class="code">client.mockSimpleResponse('/hello', JSON.stringify('hello'));</code></pre>
+<p>This change is not in any 9.x release; it ships in MockServer 10.0.0. See <a href="/mock_server/upgrading_to_10.html#node_simple_response_body_and_fields">Upgrading to MockServer 10.0.0</a>.</p>
 
 <a id="node_llm_typings" class="anchor" href="#node_llm_typings">&nbsp;</a>
 

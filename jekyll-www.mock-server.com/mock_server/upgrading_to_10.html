@@ -1,0 +1,234 @@
+---
+title: Upgrading to MockServer 10.0.0
+description: Every breaking change in MockServer 10.0.0 — who is affected and what to change, covering verify with no count, the Node, Rust and Go clients, and Datafaker 3 response templates.
+shortTitle: Upgrading to 10.0.0
+layout: page
+pageOrder: 2.9
+section: 'Operations'
+subsection: true
+sitemap:
+  priority: 0.8
+  changefreq: 'monthly'
+  lastmod: 2026-12-27T08:00:00+00:00
+keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, mockserver migration guide, node mockserver-client breaking change, datafaker 3 migration, mockserver go module v10"
+---
+
+<p><em>Applies to: MockServer 10.0.0 &mdash; see the <span class="inline_code">changelog.md</span> 10.0.0 section. Last updated: 2026-12-27.</em></p>
+
+<p>Breaking changes in MockServer 10.0.0, in plain text for quick scanning or extraction:</p>
+
+<ul>
+  <li>Server: a <span class="inline_code">verify</span> request with no <span class="inline_code">times</span> now checks "at least once" instead of "exactly once" &mdash; affects REST callers of <span class="inline_code">PUT /mockserver/verify</span>, the MCP <span class="inline_code">raw_verify</span> tool, and the Python, Ruby, PHP, .NET, Rust (<span class="inline_code">verify_raw</span>) and Go clients.</li>
+  <li>Node client: an expectation created with no <span class="inline_code">times</span> now matches unlimited times instead of exactly once.</li>
+  <li>Node client: <span class="inline_code">mockSimpleResponse</span> returns a string body exactly as given (no added quotes), and sends only the fields you set.</li>
+  <li>Node client: a rejected control-plane call now rejects with a <span class="inline_code">MockServerError</span> object instead of a plain string.</li>
+  <li>Node client: <span class="inline_code">retrieveExpectationsAsCode</span> and <span class="inline_code">retrieveRecordedExpectationsAsCode</span> with no format now return JSON instead of Java.</li>
+  <li>Rust client: <span class="inline_code">HttpRequest</span> gains new fields, so a struct literal built without <span class="inline_code">..Default::default()</span> no longer compiles.</li>
+  <li>Response templates: Datafaker 3 removes several <span class="inline_code">faker</span> template methods (date, currency, username/password, some finance and country ID-number methods, and <span class="inline_code">aviation.flight</span> with a string: in Velocity any string but <span class="inline_code">'ICAO'</span> or <span class="inline_code">'IATA'</span>, in JavaScript any string).</li>
+  <li>Go client: the module path moves from <span class="inline_code">/v9</span> to <span class="inline_code">/v10</span>.</li>
+</ul>
+
+<p style="background-color: #f8f9fa; border-left: 4px solid #9c0000; padding: 12px; margin-bottom: 16px;">
+    <strong>Most of these changes only need an action if you call <span class="inline_code">verify</span> with no count, use the Node, Rust or Go client, or use a response template that calls a removed <span class="inline_code">faker</span> method.</strong> Check the table below against what you use.
+</p>
+
+<p>MockServer 10.0.0 is a major release. This page lists every <span class="inline_code">BREAKING</span> entry from the <a href="https://github.com/mock-server/mockserver-monorepo/blob/master/changelog.md" target="_blank" rel="noopener noreferrer">changelog</a>, with the exact behaviour that changed and how to migrate. See also the <a href="/mock_server/upgrading.html">index of every upgrade guide</a>.</p>
+
+<a id="who_needs_to_act" class="anchor" href="#who_needs_to_act">&nbsp;</a>
+
+<h2>Who needs to act</h2>
+
+<table class="table-scroll">
+    <thead>
+        <tr>
+            <th>Change</th>
+            <th>Who's affected</th>
+            <th>What to do</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr><td><a href="#verify_default_at_least_once">verify with no times now checks at least once</a></td><td>Anyone who sends <span class="inline_code">PUT /mockserver/verify</span> with no <span class="inline_code">times</span>, or calls verify with no count from any client, and relies on it failing when the request arrived more than once</td><td>Send <span class="inline_code">"times": {"atLeast": 1, "atMost": 1}</span> (or <span class="inline_code">VerificationTimes.once()</span>) to keep checking for exactly one</td></tr>
+        <tr><td><a href="#node_expectation_times_unlimited">Node client: expectations with no times now match unlimited times</a></td><td>Anyone using the Node client whose test relies on a mock answering only the first matching request when no <span class="inline_code">times</span> is given</td><td>Pass <span class="inline_code">times</span>, for example <span class="inline_code">.withTimes(1)</span> or <span class="inline_code">{ remainingTimes: 1, unlimited: false }</span></td></tr>
+        <tr><td><a href="#node_simple_response_body_and_fields">Node client: mockSimpleResponse returns a string body without added quotes, and sends only the fields you set</a></td><td>Anyone using the Node client's <span class="inline_code">mockSimpleResponse</span>, <span class="inline_code">when(...)</span>, <span class="inline_code">respondWith*</span> or class-callback methods given a path string</td><td>Pass the quoted text yourself, for example <span class="inline_code">JSON.stringify('hello')</span>; check any code that depends on the empty fields the Node client no longer sends</td></tr>
+        <tr><td><a href="#node_mockservererror">Node client: a rejected control-plane call now rejects with MockServerError, not a string</a></td><td>Anyone using the Node or browser client whose code compares a rejection with <span class="inline_code">===</span>, <span class="inline_code">assert.strictEqual</span> or Jest <span class="inline_code">toBe</span>, or calls string methods such as <span class="inline_code">indexOf</span> on it</td><td>Compare <span class="inline_code">error.message</span> or <span class="inline_code">String(error)</span> instead of the rejection itself, or check <span class="inline_code">error.statusCode</span></td></tr>
+        <tr><td><a href="#node_expectations_as_code_default_json">Node client: retrieveExpectationsAsCode and retrieveRecordedExpectationsAsCode with no format now return JSON</a></td><td>JavaScript code that calls either method with no format (or <span class="inline_code">null</span> or <span class="inline_code">''</span>) and expects Java</td><td>Pass <span class="inline_code">'java'</span></td></tr>
+        <tr><td><a href="#rust_httprequest_new_fields">Rust client: HttpRequest gains new fields</a></td><td>Rust code that builds an <span class="inline_code">HttpRequest</span> as a struct literal without <span class="inline_code">..Default::default()</span></td><td>Add <span class="inline_code">..Default::default()</span>, or add the new fields to the literal</td></tr>
+        <tr><td><a href="#go_module_path">Go module path moves to <span class="inline_code">/v10</span></a></td><td>Go users of <span class="inline_code">mockserver-client-go</span> or <span class="inline_code">mockserver-testcontainers</span>'s Go module</td><td>Update the import path and run <span class="inline_code">go get .../v10</span></td></tr>
+        <tr><td><a href="#datafaker_3">Datafaker 3 removes some faker template methods</a></td><td>Anyone whose response template or <span class="inline_code">faker.expression(...)</span> calls a removed method, such as <span class="inline_code">faker.date</span>, <span class="inline_code">faker.currency</span> or a country-specific <span class="inline_code">faker.idNumber</span> method</td><td>Use the method's replacement (see below); re-record any fixture that pins seeded <span class="inline_code">faker</span> output</td></tr>
+    </tbody>
+</table>
+
+<a id="verify_default_at_least_once" class="anchor" href="#verify_default_at_least_once">&nbsp;</a>
+
+<h2>Verification</h2>
+
+<h3>verify with no times now checks at least once</h3>
+
+<p>A verify request with no <span class="inline_code">times</span> now checks that the request or response was received <strong>at least once</strong>; before, it checked for exactly once. This applies to <span class="inline_code">PUT /mockserver/verify</span> sent directly (including the MCP <span class="inline_code">raw_verify</span> tool), to an empty <span class="inline_code">"times": {}</span>, and to every client. The Java, Kotlin and Node clients used to send <span class="inline_code">atLeast: 1</span> themselves, so they already checked at least once. The Python, Ruby, PHP, .NET, Rust (<span class="inline_code">verify_raw</span>) and Go clients already left <span class="inline_code">times</span> out for a verify with no count, and now get the server's new at-least-once default instead of exactly once.</p>
+
+<p><strong>If your test relied on the old default and must still fail when the request arrived more than once:</strong></p>
+
+<pre class="code" style="padding: 2px;"><code class="code">{"times": {"atLeast": 1, "atMost": 1}}</code></pre>
+
+<p>or, in a client, its exactly-once helper, for example Java/Kotlin <span class="inline_code">VerificationTimes.once()</span>, Go <span class="inline_code">ExactlyTimes(1)</span>, or passing an exact count in Python, Ruby, PHP, .NET or Rust.</p>
+
+<p>A new Java, Kotlin or Node client talking to an <strong>older</strong> server now gets exactly once for a verify with no count, which is stricter than before.</p>
+
+<p>Two client-specific details:</p>
+<ul>
+  <li><strong>Go:</strong> a zero <span class="inline_code">VerificationTimes</span> struct literal, <span class="inline_code">&amp;VerificationTimes{}</span> or <span class="inline_code">&amp;VerificationTimes{AtLeast: 0, AtMost: 0}</span>, is now rejected with an error. It used to be sent as an empty <span class="inline_code">times</span> object, which a 9.4.1 server checked as <strong>exactly once</strong> &mdash; not "any number of times". Use <span class="inline_code">ExactlyTimes(1)</span> to keep that old behaviour; <span class="inline_code">Never()</span> (new), <span class="inline_code">ExactlyTimes(0)</span> or <span class="inline_code">AtMost(0)</span> for never, and <span class="inline_code">nil</span> or <span class="inline_code">AtLeast(1)</span> for the new at-least-once default. A struct literal with a non-zero field is now sent with its bounds as written instead of as an empty object: <span class="inline_code">&amp;VerificationTimes{AtLeast: 2}</span> used to be sent as <span class="inline_code">{}</span> and checked as exactly once, so a test that relied on that may now fail.</li>
+  <li><strong>Rust:</strong> a <span class="inline_code">VerificationTimes</span> with neither bound set no longer passes every verification. Both bounds used to be sent as <span class="inline_code">-1</span>, which the server read as "any number of times"; a bound that is not set is now left out, and with no bound at all you get the server's at-least-once default.</li>
+</ul>
+
+<a id="node_client" class="anchor" href="#node_client">&nbsp;</a>
+
+<h2>Node client</h2>
+
+<a id="node_expectation_times_unlimited" class="anchor" href="#node_expectation_times_unlimited">&nbsp;</a>
+
+<h3>Expectations created with no times now match unlimited times</h3>
+
+<p>An expectation created without <span class="inline_code">times</span> now matches <strong>unlimited times</strong>, as on the server and in every other client. Before, the Node client sent <span class="inline_code">times</span> of exactly one, so the mock answered the first matching request and later requests got <span class="inline_code">404</span>. This affects <span class="inline_code">mockSimpleResponse</span>, <span class="inline_code">when(...)</span> with <span class="inline_code">respond</span>, <span class="inline_code">forward</span>, <span class="inline_code">error</span>, <span class="inline_code">callback</span> and <span class="inline_code">forwardCallback</span>, <span class="inline_code">mockWithCallback</span>, <span class="inline_code">mockWithForwardCallback</span>, <span class="inline_code">mockWithForwardAndResponseCallback</span>, <span class="inline_code">respondWithClassCallback</span>, <span class="inline_code">forwardWithClassCallback</span> and the <span class="inline_code">respondWith*</span> builders.</p>
+
+<p><strong>If a test relied on a mock answering only once:</strong></p>
+
+<pre class="prettyprint lang-javascript code"><code class="code">mockServerClient.when({ path: '/hello' }, 1).respond({ statusCode: 200 });
+// or
+mockServerClient.when({ path: '/hello' }).withTimes(1).respond({ statusCode: 200 });</code></pre>
+
+<p>If you set up several expectations for the same request so they answer in turn, give each one except the last a <span class="inline_code">times</span>. The client also no longer sends <span class="inline_code">timeToLive</span> when it is not set; the server's default is the same, no expiry.</p>
+
+<a id="node_simple_response_body_and_fields" class="anchor" href="#node_simple_response_body_and_fields">&nbsp;</a>
+
+<h3>mockSimpleResponse returns a string body without added quotes, and sends only the fields you set</h3>
+
+<p><span class="inline_code">mockSimpleResponse(path, body, statusCode)</span> now returns a string body exactly as given. Before, it turned every body into JSON text, so <span class="inline_code">mockSimpleResponse('/hello', 'hello')</span> returned <span class="inline_code">"hello"</span>, with the double quotes; now it returns <span class="inline_code">hello</span>.</p>
+
+<pre class="prettyprint lang-javascript code"><code class="code">// before: response body was "hello" (quoted)
+// after:  response body is hello (unquoted)
+mockServerClient.mockSimpleResponse('/hello', 'hello');
+
+// to keep the quotes:
+mockServerClient.mockSimpleResponse('/hello', JSON.stringify('hello'));</code></pre>
+
+<p>A body you already turned into JSON text, such as <span class="inline_code">JSON.stringify(obj)</span>, is now returned as that JSON instead of as a quoted string. An object, array, number or boolean body is still returned as its JSON text, and a <span class="inline_code">null</span> body now gives an empty body instead of the text <span class="inline_code">null</span>. A status code MockServer does not accept, such as <span class="inline_code">0</span>, <span class="inline_code">NaN</span> or <span class="inline_code">''</span>, is now passed on and MockServer rejects the expectation; before, the client replaced it with <span class="inline_code">200</span>. With no status code MockServer still returns <span class="inline_code">200</span>.</p>
+
+<p><span class="inline_code">mockSimpleResponse</span>, and <span class="inline_code">when(...)</span>, the <span class="inline_code">respondWith*</span> methods and the class-callback methods given a path string, now send only the fields you set: no empty <span class="inline_code">method</span>, <span class="inline_code">body</span>, <span class="inline_code">cookies</span> or <span class="inline_code">queryStringParameters</span> matcher, no zero <span class="inline_code">delay</span>, no empty response <span class="inline_code">cookies</span> and no <span class="inline_code">statusCode</span> of <span class="inline_code">200</span>. Which requests match, the status code and how fast MockServer responds are unchanged, but <span class="inline_code">retrieveActiveExpectations</span> and <span class="inline_code">retrieveExpectationsAsCode</span> no longer show the request <span class="inline_code">body</span> of <span class="inline_code">""</span>, the zero <span class="inline_code">delay</span> or the <span class="inline_code">statusCode</span> of <span class="inline_code">200</span>. Headers set with <span class="inline_code">setDefaultHeaders</span> are still added.</p>
+
+<p><strong>If your code or snapshot tests inspect a retrieved expectation's exact JSON shape</strong>, update it so those empty fields are absent.</p>
+
+<a id="node_mockservererror" class="anchor" href="#node_mockservererror">&nbsp;</a>
+
+<h3>A rejected control-plane call now rejects with MockServerError, not a string</h3>
+
+<p>When MockServer gives an answer the method cannot use (usually a 4xx or 5xx), the promise now rejects with a <span class="inline_code">MockServerError</span> (exported from <span class="inline_code">mockserver-client</span>) instead of a string. This breaks code that compares a rejection with <span class="inline_code">===</span>, <span class="inline_code">assert.strictEqual</span> or Jest <span class="inline_code">toBe</span>, or calls string methods such as <span class="inline_code">indexOf</span> on it. This applies to every control-plane method, in Node and in the browser, including the verify methods, <span class="inline_code">verifySLO</span>, <span class="inline_code">explain</span>, <span class="inline_code">debugMismatch</span>, <span class="inline_code">explainUnmatched</span>, <span class="inline_code">pactVerify</span>, <span class="inline_code">retrieveFile</span>, <span class="inline_code">wsdlExpectation</span> and <span class="inline_code">startLoadScenarios</span>. A request that gets no answer at all, for example because the connection is refused, still rejects with a string.</p>
+
+<p><span class="inline_code">MockServerError</span>'s <span class="inline_code">statusCode</span> and <span class="inline_code">body</span> are MockServer's answer, so a caller can tell a rejected request matcher (<span class="inline_code">400</span>) from a failed verification (<span class="inline_code">406</span>) or a server error (<span class="inline_code">500</span>); before, the status was lost, and a <span class="inline_code">404</span>'s body was replaced by <span class="inline_code">"404 Not Found"</span>. Its <span class="inline_code">message</span>, and <span class="inline_code">String(error)</span>, is the text the rejection carried before, so <span class="inline_code">String(error) === "Request not found at least once"</span> still holds.</p>
+
+<pre class="prettyprint lang-javascript code"><code class="code">// before
+try {
+  await mockServerClient.verify(request);
+} catch (error) {
+  assert.strictEqual(error, 'Request not found at least once');
+}
+
+// after
+try {
+  await mockServerClient.verify(request);
+} catch (error) {
+  assert.strictEqual(error.message, 'Request not found at least once');
+  // or: assert.strictEqual(String(error), 'Request not found at least once');
+  // error.statusCode tells a rejected matcher (400) from a failed verification (406)
+}</code></pre>
+
+<a id="node_expectations_as_code_default_json" class="anchor" href="#node_expectations_as_code_default_json">&nbsp;</a>
+
+<h3>retrieveExpectationsAsCode and retrieveRecordedExpectationsAsCode with no format now return JSON</h3>
+
+<p>With no format, the Node client now sends no format and MockServer returns its default, JSON. Before, the client sent <span class="inline_code">java</span>. A call that names a format is unchanged, and TypeScript code already had to name one.</p>
+
+<p><strong>To migrate:</strong> pass <span class="inline_code">'java'</span>:</p>
+
+<pre class="prettyprint lang-javascript code"><code class="code">mockServerClient.retrieveExpectationsAsCode('java');
+mockServerClient.retrieveRecordedExpectationsAsCode('java');</code></pre>
+
+<a id="rust_client" class="anchor" href="#rust_client">&nbsp;</a>
+
+<h2>Rust client</h2>
+
+<a id="rust_httprequest_new_fields" class="anchor" href="#rust_httprequest_new_fields">&nbsp;</a>
+
+<h3>HttpRequest gains new fields</h3>
+
+<p><span class="inline_code">HttpRequest</span> gains new public fields for <span class="inline_code">keyMatchStyle</span> on headers, query parameters and path parameters (<span class="inline_code">header_key_match_style</span> and so on), with a builder method for each. Code that builds an <span class="inline_code">HttpRequest</span> as a struct literal without <span class="inline_code">..Default::default()</span> no longer compiles.</p>
+
+<pre class="prettyprint lang-rust code"><code class="code">// after: end every HttpRequest struct literal with ..Default::default()
+let request = HttpRequest {
+    method: Some("GET".into()),
+    path: Some("/hello".into()),
+    ..Default::default()   // add this if it's missing
+};</code></pre>
+
+<a id="go_client" class="anchor" href="#go_client">&nbsp;</a>
+
+<h2>Go client</h2>
+
+<a id="go_module_path" class="anchor" href="#go_module_path">&nbsp;</a>
+
+<h3>Go module path moves to /v10</h3>
+
+<p>Following Go's module-versioning rules for a major version, the Go client's module path and the Testcontainers-Go module's path move from the <span class="inline_code">/v9</span> suffix to <span class="inline_code">/v10</span>.</p>
+
+<p><strong>To migrate:</strong> fetch the new major version:</p>
+
+<pre class="code" style="padding: 2px;"><code class="code">go get github.com/mock-server/mockserver-monorepo/mockserver-client-go/v10</code></pre>
+
+<p>and change your import statements from the <span class="inline_code">/v9</span> path to the <span class="inline_code">/v10</span> path. Do the same for the Testcontainers-Go module (<span class="inline_code">mockserver-testcontainers/go/v10</span>) if you use it.</p>
+
+<a id="datafaker_3" class="anchor" href="#datafaker_3">&nbsp;</a>
+
+<h2>Templates</h2>
+
+<h3>Datafaker 3 removes some faker template methods</h3>
+
+<p>MockServer now uses Datafaker 3.0.0 instead of 2.7.0, the library behind the response-template <span class="inline_code">faker</span> helper and realistic OpenAPI example values. A removed method is written as literal text by a Velocity template and as nothing by a Mustache template, and fails a JavaScript template. A <span class="inline_code">faker.expression(...)</span> that names one, such as <span class="inline_code">'#{Name.username}'</span>, fails in Velocity and JavaScript. The template dry run (<span class="inline_code">PUT /mockserver/template/test</span>) finds both: unresolved references in its <span class="inline_code">warnings</span>, failures in its <span class="inline_code">error</span>.</p>
+
+<table class="table-scroll">
+    <thead>
+        <tr><th>Removed</th><th>Use instead</th></tr>
+    </thead>
+    <tbody>
+        <tr><td><span class="inline_code">faker.date</span></td><td><span class="inline_code">faker.timeAndDate</span></td></tr>
+        <tr><td><span class="inline_code">faker.currency</span></td><td><span class="inline_code">faker.money</span> (not reproducible with <span class="inline_code">templateFakerSeed</span>; <span class="inline_code">faker.expression('#{currency.code}')</span> is)</td></tr>
+        <tr><td><span class="inline_code">faker.internet.password</span>, <span class="inline_code">faker.internet.username</span>, <span class="inline_code">faker.name.username</span></td><td><span class="inline_code">faker.credentials</span></td></tr>
+        <tr><td><span class="inline_code">faker.finance.nasdaqTicker</span>, <span class="inline_code">nyseTicker</span>, <span class="inline_code">stockMarket</span></td><td><span class="inline_code">faker.stock</span> (<span class="inline_code">nsdqSymbol</span>, <span class="inline_code">nyseSymbol</span>, <span class="inline_code">exchanges</span>)</td></tr>
+        <tr><td>Country-specific <span class="inline_code">faker.idNumber</span> methods (such as <span class="inline_code">validSvSeSsn</span>, both <span class="inline_code">peselNumber</span> methods)</td><td><span class="inline_code">idNumber.valid</span> or <span class="inline_code">invalid</span> with a locale naming the country, such as <span class="inline_code">faker.locale('sv-SE')</span>. There is no <span class="inline_code">pl-PL</span>, <span class="inline_code">pt-PT</span>, <span class="inline_code">ko-KR</span> or <span class="inline_code">ka-GE</span> locale (<span class="inline_code">pt-BR</span> gives Brazilian CPF numbers), so PESEL, Portuguese NIF, Korean RRN and Georgian ID numbers can no longer be generated</td></tr>
+        <tr><td><span class="inline_code">faker.name.malefirstName</span></td><td><span class="inline_code">maleFirstName</span></td></tr>
+        <tr><td><span class="inline_code">faker.number.randomNumber(digits, strict)</span></td><td><span class="inline_code">randomNumber(digits)</span></td></tr>
+        <tr><td><span class="inline_code">faker.twitter.createdTime</span></td><td><span class="inline_code">faker.timeAndDate</span></td></tr>
+        <tr><td><span class="inline_code">faker.locality.allSupportedLocales(locales)</span></td><td><span class="inline_code">allSupportedLocales()</span></td></tr>
+        <tr><td><span class="inline_code">faker.aviation.flight</span> with a string other than <span class="inline_code">'ICAO'</span>/<span class="inline_code">'IATA'</span> in Velocity, or with any string in JavaScript</td><td><span class="inline_code">flight()</span> for an IATA flight number, or <span class="inline_code">faker.expression("#{Aviation.flight 'ICAO'}")</span> for an ICAO one</td></tr>
+    </tbody>
+</table>
+
+<p>See Datafaker's <a href="https://www.datafaker.net/documentation/upgrade-3.0/" target="_blank" rel="noopener noreferrer">upgrade guide</a> and <a href="https://github.com/datafaker-net/datafaker/releases/tag/3.0.0" target="_blank" rel="noopener noreferrer">3.0.0 release notes</a> for the full list.</p>
+
+<p><strong>Two further effects of the upgrade:</strong></p>
+<ul>
+  <li><span class="inline_code">timeAndDate().future()</span> overloads that take no pattern now keep the sub-millisecond digits of the current time (microseconds or nanoseconds, depending on the operating system — for example <span class="inline_code">2028-08-18T23:46:16.820928341Z</span> in the Docker image). Use an overload that takes a pattern for a fixed format.</li>
+  <li>Seeded <span class="inline_code">faker</span> values (<span class="inline_code">templateFakerSeed</span>) can differ after the upgrade. Most English values stay the same, but some methods, such as <span class="inline_code">internet.publicIpV4Address</span> and <span class="inline_code">idNumber.invalid</span>, use a different number of random draws, which changes every later value from the same faker; data in most non-English locales changed too. Re-record any fixtures that pin seeded <span class="inline_code">faker</span> output. <span class="inline_code">faker.locale('pt')</span> <span class="inline_code">idNumber.valid()</span>/<span class="inline_code">invalid()</span>, and <span class="inline_code">faker.locale('ka')</span> <span class="inline_code">idNumber.valid()</span>, now return US social security numbers instead of Portuguese NIF and Georgian ID numbers, with no warning.</li>
+</ul>
+
+<p>OpenAPI example values are unchanged by this upgrade.</p>
+
+<a id="see_also" class="anchor" href="#see_also">&nbsp;</a>
+
+<h2>See also</h2>
+
+<ul>
+  <li><a href="https://github.com/mock-server/mockserver-monorepo/blob/master/changelog.md" target="_blank" rel="noopener noreferrer">Full changelog</a> &mdash; every change in 10.0.0, not only the breaking ones</li>
+  <li><a href="/mock_server/upgrading_to_9.html">Upgrading to MockServer 9.4.1</a> &mdash; breaking changes from the previous major release</li>
+  <li><a href="/mock_server/verification.html">Verification</a></li>
+  <li><a href="/mock_server/response_templates.html">Response Templates</a></li>
+  <li><a href="/mock_server/getting_started.html">Getting Started</a></li>
+</ul>

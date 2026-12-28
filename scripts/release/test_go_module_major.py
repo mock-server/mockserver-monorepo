@@ -63,6 +63,21 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(rewrite(once), once)
 
 
+class ExcludedTest(unittest.TestCase):
+    def test_upgrade_guides_are_excluded(self):
+        for rel in ("jekyll-www.mock-server.com/mock_server/upgrading.html",
+                    "jekyll-www.mock-server.com/mock_server/upgrading_to_9.html",
+                    "jekyll-www.mock-server.com/mock_server/upgrading_to_10.html"):
+            with self.subTest(rel=rel):
+                self.assertTrue(any(p.search(rel) for p in gmm.EXCLUDED))
+
+    def test_go_module_files_are_not_excluded(self):
+        for rel in ("mockserver-client-go/go.mod", "mockserver-client-go/client.go",
+                    "mockserver-testcontainers/go/container.go"):
+            with self.subTest(rel=rel):
+                self.assertFalse(any(p.search(rel) for p in gmm.EXCLUDED))
+
+
 class StaleTest(unittest.TestCase):
     def test_another_major_or_a_missing_suffix_is_stale(self):
         self.assertEqual(stale(f'"{CLIENT}/v9"'), [f"{CLIENT}/v9"])
