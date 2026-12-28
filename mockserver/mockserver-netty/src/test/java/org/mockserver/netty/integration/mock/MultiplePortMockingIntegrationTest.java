@@ -6,9 +6,9 @@ import org.junit.Test;
 import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.model.HttpResponse;
 import org.mockserver.model.MediaType;
 import org.mockserver.serialization.PortBindingSerializer;
-import org.mockserver.socket.PortFactory;
 import org.mockserver.testing.integration.mock.AbstractBasicMockingSameJVMIntegrationTest;
 
 import java.util.ArrayList;
@@ -26,6 +26,9 @@ import static org.mockserver.model.JsonBody.json;
 import static org.mockserver.model.PortBinding.portBinding;
 import static org.mockserver.stop.Stop.stopQuietly;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.core.Is.is;
 
 /**
@@ -38,9 +41,11 @@ public class MultiplePortMockingIntegrationTest extends AbstractBasicMockingSame
 
     @BeforeClass
     public static void startServer() {
-        mockServerClient = startClientAndServer(0, PortFactory.findFreePort(), 0, PortFactory.findFreePort());
+        // port 0 everywhere, read back below: a port chosen before the bind can be taken by another process first
+        mockServerClient = startClientAndServer(0, 0, 0, 0);
         List<Integer> boundPorts = ((ClientAndServer) mockServerClient).getLocalPorts();
         severHttpPort = boundPorts.toArray(new Integer[0]);
+        assertThat(severHttpPort.length, is(4));
     }
 
     @AfterClass
@@ -131,21 +136,14 @@ public class MultiplePortMockingIntegrationTest extends AbstractBasicMockingSame
     @Test
     public void shouldBindToNewSocket() {
         // given
-        int firstNewPort = PortFactory.findFreePort();
-        int secondNewPort = PortFactory.findFreePort();
         PortBindingSerializer portBindingSerializer = new PortBindingSerializer(new MockServerLogger());
 
         // then
         // - in http
-        assertThat(makeRequest(
-                request()
-                    .withPath(calculatePath("mockserver/bind"))
-                    .withMethod("PUT")
-                    .withBody("{" + NEW_LINE +
-                        "  \"ports\" : [ " + firstNewPort + " ]" + NEW_LINE +
-                        "}"),
-                getHeadersToRemove()
-            ), is(response()
+        HttpResponse firstBind = bindNewPort(false);
+        int firstNewPort = boundPort(portBindingSerializer, firstBind);
+        assertThat(Arrays.asList(severHttpPort), not(hasItem(firstNewPort)));
+        assertThat(firstBind, is(response()
                 .withStatusCode(OK_200.code())
                 .withReasonPhrase(OK_200.reasonPhrase())
                 .withHeader(CONTENT_TYPE.toString(), "application/json; charset=utf-8")
@@ -167,16 +165,10 @@ public class MultiplePortMockingIntegrationTest extends AbstractBasicMockingSame
                     portBinding(ports)
                 ), MediaType.JSON_UTF_8))));
         // - in https
-        assertThat(makeRequest(
-                request()
-                    .withSecure(true)
-                    .withPath(calculatePath("mockserver/bind"))
-                    .withMethod("PUT")
-                    .withBody("{" + NEW_LINE +
-                        "  \"ports\" : [ " + secondNewPort + " ]" + NEW_LINE +
-                        "}"),
-                getHeadersToRemove()
-            ), is(response()
+        HttpResponse secondBind = bindNewPort(true);
+        int secondNewPort = boundPort(portBindingSerializer, secondBind);
+        assertThat(ports, not(hasItem(secondNewPort)));
+        assertThat(secondBind, is(response()
                 .withStatusCode(OK_200.code())
                 .withReasonPhrase(OK_200.reasonPhrase())
                 .withHeader(CONTENT_TYPE.toString(), "application/json; charset=utf-8")
@@ -200,5 +192,26 @@ public class MultiplePortMockingIntegrationTest extends AbstractBasicMockingSame
                 .withBody(json(portBindingSerializer.serialize(
                     portBinding(ports)
                 ), MediaType.JSON_UTF_8))));
+    }
+
+    private HttpResponse bindNewPort(boolean secure) {
+        return makeRequest(
+            request()
+                .withSecure(secure)
+                .withPath(calculatePath("mockserver/bind"))
+                .withMethod("PUT")
+                .withBody("{" + NEW_LINE +
+                    "  \"ports\" : [ 0 ]" + NEW_LINE +
+                    "}"),
+            getHeadersToRemove()
+        );
+    }
+
+    private static int boundPort(PortBindingSerializer portBindingSerializer, HttpResponse bindResponse) {
+        assertThat(bindResponse.getBodyAsString(), bindResponse.getStatusCode(), is(OK_200.code()));
+        List<Integer> bound = portBindingSerializer.deserialize(bindResponse.getBodyAsString()).getPorts();
+        assertThat(bound.size(), is(1));
+        assertThat(bound.get(0), greaterThan(0));
+        return bound.get(0);
     }
 }

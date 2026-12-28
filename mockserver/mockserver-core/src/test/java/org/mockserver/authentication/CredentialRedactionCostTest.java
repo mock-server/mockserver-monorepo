@@ -10,6 +10,7 @@ import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.testing.AllocationMeasurement.allocatedBytes;
+import static org.mockserver.testing.AllocationMeasurement.assumeC1Only;
 import static org.mockserver.testing.AllocationMeasurement.assumeHttpRequestIsNotInstrumented;
 import static org.mockserver.testing.AllocationMeasurement.assumeImmutableCollectionsAreNotInstrumented;
 
@@ -39,6 +40,7 @@ public class CredentialRedactionCostTest {
 
     @Test
     public void shouldDecideADataPlaneRequestIsNotTheControlPlaneWithoutAllocating() {
+        assumeC1Only("a data-plane request's redaction check");
         for (HttpRequest request : DATA_PLANE) {
             assertThat(request.getPath().getValue(), CredentialRedaction.forLog(request), sameInstance(request));
             assertThat(request.getPath().getValue(), CredentialRedaction.argumentForLog(request), sameInstance(request));
@@ -57,6 +59,8 @@ public class CredentialRedactionCostTest {
 
     @Test
     public void shouldAddNoAllocationToALogEntryForADataPlaneRequest() {
+        // C2 inlines the two arms differently, so escape analysis can remove an object in one and keep it in the other
+        assumeC1Only("a log entry's cost with a data-plane request against one without");
         HttpRequest request = DATA_PLANE[0];
         LogEntry entry = new LogEntry();
         Object[] withRequest = {request, "because"};

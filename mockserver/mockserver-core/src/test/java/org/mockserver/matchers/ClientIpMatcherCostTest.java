@@ -9,6 +9,7 @@ import org.mockserver.model.HttpRequest;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockserver.testing.AllocationMeasurement.allocatedBytes;
+import static org.mockserver.testing.AllocationMeasurement.assumeConfigurationIsNotInstrumented;
 import static org.mockserver.testing.AllocationMeasurement.assumeHttpRequestIsNotInstrumented;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
@@ -63,6 +64,8 @@ public class ClientIpMatcherCostTest {
         long without = perMatch(withoutClientIp, context, request);
         long with = perMatch(withClientIp, context, request);
         assumeHttpRequestIsNotInstrumented();
+        // the client IP field adds a configuration read, which a Configuration spy elsewhere makes allocate
+        assumeConfigurationIsNotInstrumented();
         assertThat("bytes per match with a client IP (" + with + ") beyond one without (" + without + ")", Math.abs(with - without), lessThan(8L));
     }
 

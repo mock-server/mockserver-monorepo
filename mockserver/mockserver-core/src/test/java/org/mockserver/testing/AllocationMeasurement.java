@@ -1,6 +1,7 @@
 package org.mockserver.testing;
 
 import org.junit.Assume;
+import org.mockserver.configuration.Configuration;
 import org.mockserver.model.HttpRequest;
 
 import java.lang.management.ManagementFactory;
@@ -61,6 +62,23 @@ public final class AllocationMeasurement {
         }
         long perCall = (allocatedBytes() - before) / PROBE_CALLS;
         assumeNotInstrumented("the immutable collections are instrumented in this JVM (" + perCall + " bytes per probe), so allocations through them cannot be measured here", perCall);
+    }
+
+    /**
+     * As {@link #assumeHttpRequestIsNotInstrumented()}, for {@link Configuration}, which a Mockito spy of any
+     * instance leaves instrumented for every instance.
+     */
+    public static void assumeConfigurationIsNotInstrumented() {
+        Configuration probe = Configuration.configuration().matchersFailFast(true);
+        for (int i = 0; i < PROBE_CALLS; i++) {
+            sink = probe.matchersFailFast();
+        }
+        long before = allocatedBytes();
+        for (int i = 0; i < PROBE_CALLS; i++) {
+            sink = probe.matchersFailFast();
+        }
+        long perCall = (allocatedBytes() - before) / PROBE_CALLS;
+        assumeNotInstrumented("Configuration is instrumented in this JVM (" + perCall + " bytes per getter call), so allocations through it cannot be measured here", perCall);
     }
 
     /**

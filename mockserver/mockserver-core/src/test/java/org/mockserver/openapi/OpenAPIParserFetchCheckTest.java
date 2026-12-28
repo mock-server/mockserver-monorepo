@@ -25,8 +25,6 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.Assert.assertThrows;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.spy;
 import static org.mockserver.configuration.Configuration.configuration;
 
 /**
@@ -154,8 +152,15 @@ public class OpenAPIParserFetchCheckTest {
     @Test
     public void shouldRefuseASpecUrlWhenTheSettingIsTurnedOffDuringTheParse() {
         documents.put(prefix + "/spec.json", openApi3("#/components/schemas/Pet"));
-        Configuration configuration = spy(blocking(true));
-        doReturn(true, false).when(configuration).forwardProxyBlockPrivateNetworks();
+        // a subclass, not a Mockito spy: a spy instruments Configuration for the whole JVM, so every
+        // Configuration call then allocates, which breaks the allocation tests sharing the JVM
+        AtomicInteger reads = new AtomicInteger();
+        Configuration configuration = new Configuration() {
+            @Override
+            public Boolean forwardProxyBlockPrivateNetworks() {
+                return reads.getAndIncrement() == 0;
+            }
+        };
 
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
             () -> OpenAPIParser.buildOpenAPI(url("127.0.0.1", prefix + "/spec.json"), LOGGER, configuration));

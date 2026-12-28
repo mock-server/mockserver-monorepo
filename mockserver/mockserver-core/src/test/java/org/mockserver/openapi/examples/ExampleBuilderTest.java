@@ -41,9 +41,10 @@ import static org.mockserver.openapi.examples.ExampleBuilder.*;
 /**
  * Deterministic (flag-off) coverage of {@link ExampleBuilder} default example generation.
  *
- * <p>Every test leaves {@code generateRealisticExampleValues} OFF (the default); the few realistic
- * cases ask for it per run through {@link GenerationOptions}, so no global configuration state is
- * mutated and this test belongs in the parallel phase.
+ * <p>Every test chooses realistic values per run through {@link GenerationOptions} (off, except the
+ * few realistic cases), so it neither reads nor writes the JVM-wide {@code generateRealisticExampleValues}
+ * and belongs in the parallel phase, even beside a class that sets it. The two-argument overload,
+ * which reads that setting, is covered by {@link ExampleBuilderRealisticValuesTest}.
  *
  * <p>Locks in the correct default value for each primitive, format, container, composition and
  * OAS-3.1 form so regressions (e.g. a no-format {@code default}/{@code enum} being discarded, or
@@ -54,7 +55,12 @@ public class ExampleBuilderTest {
     private static final Map<String, Schema> NO_DEFINITIONS = new HashMap<>();
 
     private static Example build(Schema<?> schema) {
-        return fromSchema(schema, NO_DEFINITIONS);
+        return fromSchema(schema, NO_DEFINITIONS, staticValues());
+    }
+
+    // realistic values explicitly off, so no test here reads the JVM-wide generateRealisticExampleValues
+    private static GenerationOptions staticValues() {
+        return new GenerationOptions(null, null, Boolean.FALSE);
     }
 
     // --- strings ---
@@ -409,7 +415,7 @@ public class ExampleBuilderTest {
         Map<String, Schema> definitions = new HashMap<>();
         definitions.put("node", node);
 
-        Example result = fromSchema(node, definitions);
+        Example result = fromSchema(node, definitions, staticValues());
 
         // terminates without StackOverflow (the forward/circular ref is logged and dropped)
         assertThat(result, is(instanceOf(ObjectExample.class)));
@@ -442,7 +448,7 @@ public class ExampleBuilderTest {
         schema.setItems(new StringSchema());
         schema.setMinItems(100);
         GeneratedExampleTooLargeException tooLarge = assertThrows(GeneratedExampleTooLargeException.class,
-            () -> fromSchema(schema, NO_DEFINITIONS, new GenerationOptions(null, null, null, 50, 1_000_000)));
+            () -> fromSchema(schema, NO_DEFINITIONS, new GenerationOptions(null, null, Boolean.FALSE, 50, 1_000_000)));
         assertThat(tooLarge.getMessage(), containsString("exceeds the limit of 50 values"));
     }
 
@@ -809,7 +815,7 @@ public class ExampleBuilderTest {
         parent.addProperty("second", new Schema<>().$ref("#/components/schemas/Untyped"));
         parent.addProperty("name", new StringSchema());
 
-        ObjectExample example = (ObjectExample) fromSchema(parent, definitions);
+        ObjectExample example = (ObjectExample) fromSchema(parent, definitions, staticValues());
 
         assertThat(example.get("name"), is(notNullValue()));
         assertThat(example.get("first"), is(nullValue()));
