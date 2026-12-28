@@ -991,6 +991,8 @@
                         <exclude>**/RequestSpansTest.java</exclude>
                         <!-- Mutates the static MockServerLogger.globalLogEventListener (setGlobalLogEventListener) -->
                         <exclude>**/MockServerLoggerTest.java</exclude>
+                        <!-- Creates MockServerJsonLogFormatter, which switches the process-wide JSON log path on, and sets logFormat -->
+                        <exclude>**/MockServerJsonLogFormatterTest.java</exclude>
                         <!-- Mutates the static KeyAndCertificateFactoryFactory.customKeyAndCertificateFactorySupplier -->
                         <exclude>**/CustomKeyAndCertificateFactorySupplierTest.java</exclude>
                         <!-- Asserts exact deltas on the process-wide TemplateFileContentCache disk-read counter -->
@@ -1199,6 +1201,8 @@
                                 <include>**/RequestSpansTest.java</include>
                                 <!-- Mutates the static MockServerLogger.globalLogEventListener (setGlobalLogEventListener) -->
                                 <include>**/MockServerLoggerTest.java</include>
+                                <!-- Creates MockServerJsonLogFormatter, which switches the process-wide JSON log path on, and sets logFormat -->
+                                <include>**/MockServerJsonLogFormatterTest.java</include>
                                 <!-- Mutates the static KeyAndCertificateFactoryFactory.customKeyAndCertificateFactorySupplier -->
                                 <include>**/CustomKeyAndCertificateFactorySupplierTest.java</include>
                                 <include>**/TemplateFileContentCacheTest.java</include>
@@ -1223,7 +1227,7 @@
                             <reuseForks>false</reuseForks>
                             <!-- set here, not as includes, so a -Dtest run does not run its classes here too, and a
                                  rename fails the build rather than running nothing -->
-                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest</test>
+                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest,JsonLogFormatOffCostTest</test>
                             <argLine>@{argLine} -Duser.language=en -Duser.country=GB -Dmockserver.testOutput=${mockserver.testOutput} -Dmockserver.maxLogEntries=1000 ${mockserver.leakArgLine} ${mockserver.testArgLine} -XX:TieredStopAtLevel=1</argLine>
                             <!-- its own report files, so the parallel phase's report of the class is kept -->
                             <reportNameSuffix>without-c2</reportNameSuffix>

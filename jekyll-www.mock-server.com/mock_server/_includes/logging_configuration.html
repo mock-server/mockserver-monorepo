@@ -16,6 +16,7 @@
         <tr><td><a href="#button_configuration_disable_system_out"><code>disableSystemOut</code></a></td><td>Suppress stdout output</td><td><code>false</code></td></tr>
         <tr><td><a href="#button_configuration_disable_logging"><code>disableLogging</code></a></td><td>Silence all log output (entries are still recorded)</td><td><code>false</code></td></tr>
         <tr><td><a href="#button_configuration_compact_log_format"><code>compactLogFormat</code></a></td><td>One-line summaries instead of full JSON in stdout</td><td><code>false</code></td></tr>
+        <tr><td><a href="#button_configuration_log_format"><code>logFormat</code></a></td><td><code>json</code> writes one JSON object per log line, for Loki, ELK, Cloud Logging and similar</td><td><code>text</code></td></tr>
         <tr><td><a href="#button_configuration_log_level_overrides"><code>logLevelOverrides</code></a></td><td>Per-type/category log level overrides</td><td><code>{}</code></td></tr>
         <tr><td><a href="#button_configuration_detailed_match_failures"><code>detailedMatchFailures</code></a></td><td>Include per-field match failure reasons</td><td><code>true</code></td></tr>
         <tr><td><a href="#button_configuration_max_logged_match_failures"><code>maxLoggedMatchFailures</code></a></td><td>Most "didn't match" log events per request</td><td><code>50</code></td></tr>
@@ -116,6 +117,38 @@
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.compactLogFormat="true"</code></pre>
     <p>Tip: combine with <a href="#button_configuration_log_level_overrides">logLevelOverrides</a> for maximum control. For example, enable compact format and suppress startup/shutdown noise:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.compactLogFormat="true" -Dmockserver.logLevelOverrides='{"SERVER":"WARN"}'</code></pre>
+</div>
+
+<button id="button_configuration_log_format" class="accordion title"><strong>Log Format (JSON Lines)</strong></button>
+<div class="panel title">
+    <p>Set to <span class="inline_code">json</span> to write every log line as one JSON object, which log platforms such as Loki, Elasticsearch / OpenSearch, Splunk and Google Cloud Logging can parse without a custom pattern. The default, <span class="inline_code">text</span>, keeps the usual human-readable lines.</p>
+    <p>Each line has these fields, and leaves out any the log entry does not have:</p>
+    <ul>
+        <li><span class="inline_code">timestamp</span> &mdash; ISO-8601 in UTC with milliseconds, for example <span class="inline_code">2026-12-28T10:15:30.123Z</span></li>
+        <li><span class="inline_code">level</span> &mdash; <span class="inline_code">TRACE</span>, <span class="inline_code">DEBUG</span>, <span class="inline_code">INFO</span>, <span class="inline_code">WARN</span> or <span class="inline_code">ERROR</span></li>
+        <li><span class="inline_code">type</span> &mdash; the log type, for example <span class="inline_code">RECEIVED_REQUEST</span> or <span class="inline_code">EXPECTATION_MATCHED</span>; the same names <a href="#button_configuration_log_level_overrides">logLevelOverrides</a> uses</li>
+        <li><span class="inline_code">correlationId</span> &mdash; the same id for every line about one request</li>
+        <li><span class="inline_code">namespace</span> &mdash; the namespace of the expectation the line is about, if it has one</li>
+        <li><span class="inline_code">port</span> &mdash; the MockServer port the request arrived on</li>
+        <li><span class="inline_code">logger</span>, <span class="inline_code">version</span>, <span class="inline_code">message</span> and, for an error, <span class="inline_code">exception</span> (the stack trace)</li>
+    </ul>
+    <p>The message is exactly what the text format writes, so <a href="/mock_server/configuration_properties.html#button_configuration_redact_secrets_in_log">redactSecretsInLog</a> and <a href="#button_configuration_compact_log_format">compactLogFormat</a> apply to it in the same way. Line breaks, quotes and control characters inside a message are escaped, so a multi-line request body or stack trace stays on one line. Non-ASCII characters are written as <code class="inline_code">\uXXXX</code> escapes, so search a decoded field rather than the raw line for them. Lines that other libraries (such as Netty) write through MockServer's console logger are JSON too, without the MockServer-specific fields.</p>
+    <p>It changes only the console logger MockServer sets up itself. If your application logs through its own SLF4J backend (such as Logback or Log4j), this setting does not change MockServer's lines, which your backend writes in its own format; configure JSON output there. If you set <span class="inline_code">java.util.logging.config.file</span>, name <span class="inline_code">org.mockserver.logging.MockServerJsonLogFormatter</span> as your handler's formatter.</p>
+    <p>Type: <span class="keyword">string</span> (<span class="inline_code">text</span> or <span class="inline_code">json</span>) Default: <span class="this_value">text</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.logFormat(String format)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.logFormat=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_LOG_FORMAT=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.logFormat=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">docker run -e MOCKSERVER_LOG_FORMAT=json -p 1080:1080 mockserver/mockserver</code></pre>
+    <p>Example line (wrapped here for reading; it is one line in the log):</p>
+    <pre class="code" style="padding: 2px;"><code class="code">{"timestamp":"2026-12-28T10:15:30.123Z","level":"INFO","type":"RECEIVED_REQUEST",
+ "correlationId":"5b1c6f7e-4a8d-4c55-9a51-0f1f6f5e2a10","port":1080,"logger":"org.mockserver.log.MockServerEventLog",
+ "version":"{{ site.mockserver_version }}","message":"received request:\n\n  {\n    \"method\" : \"GET\",\n    \"path\" : \"/orders\"\n  }\n"}</code></pre>
 </div>
 
 <button id="button_configuration_log_level_overrides" class="accordion title"><strong>Log Level Overrides (Per-Category)</strong></button>

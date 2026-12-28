@@ -155,6 +155,18 @@ Users can override the log level per category or per individual type via the `lo
 
 The `compactLogFormat` configuration property (default `false`) controls log output verbosity for stdout/SLF4J. When enabled, log messages use a compact single-line format showing summary information (e.g., `POST /path`, `200`, expectation ID) instead of full pretty-printed JSON. This only affects console output — the dashboard UI, verification, and REST API log retrieval continue to use the full structured format. The compact formatter is implemented in `StringFormatter.formatCompactLogMessage()` and called via `LogEntry.getCompactMessage()`, which is independent of the cached `getMessage()` used by the REST API.
 
+### JSON log lines (`logFormat`)
+
+`logFormat=json` (system property, `MOCKSERVER_LOG_FORMAT`, property file or `ConfigurationProperties.logFormat(String)`; static store only, default `text`) makes the console handler MockServer installs write one JSON object per line. It costs nothing while off.
+
+| Piece | Role |
+|---|---|
+| `MockServerLogger.configureLogger()` | Names `MockServerJsonLogFormatter` instead of `MockServerLogFormatter` as the `StandardOutConsoleHandler` formatter, and sets `JsonLogFields.formatterInstalled`. An unknown value logs one WARN and writes text. |
+| `MockServerLogger.writeLogEntry` | When `formatterInstalled` is set, puts the entry in the `JsonLogFields.ENTRY_BEING_WRITTEN` thread-local around the SLF4J call and leaves the port out of the message; otherwise the text path is unchanged. |
+| `MockServerJsonLogFormatter` | Writes `timestamp` (ISO-8601 UTC, ms), `level` (SLF4J names), `type`, `correlationId`, `namespace` (`LogEntry.getExpectationNamespace()`, the real expectation's only, so a synthetic one is never derived), `port`, `logger`, `version`, `message` and `exception` with Jackson's generator, which escapes quotes, backslashes and control characters, and every non-ASCII character as `\uXXXX` so the line is the same whatever charset the console handler encodes with, so a multi-line message or stack trace stays on one line. A record from another logger (Netty, a direct SLF4J call) gets the same shape without the entry fields. |
+
+The message is the same `RedactedView` text the text format writes (compact when `compactLogFormat` is on), so `redactSecretsInLog` and the `LogMessageFormatGuardTest` rules cover JSON output unchanged. The fields come through a thread-local because slf4j-jdk14 passes the JUL handler only the formatted message; java.util.logging calls the formatter on the writing thread, inside the SLF4J call. Creating the formatter sets the flag too, so naming it in a `java.util.logging.config.file` works. The JSON path is taken only when the flag is set and the writing SLF4J logger is the slf4j-jdk14 adapter, relocated or not (`LogOutputProbe.writesToJavaUtilLogging`), because only that adapter reaches the formatter: with another SLF4J backend (Logback, Log4j) MockServer's lines stay in the text form, port prefix included, and the user configures JSON in that backend. `JsonLogFormatOffCostTest` (in the `allocation-tests-without-c2` execution) checks that with the formatter not installed, writing an entry allocates no more than the text path did before; `MockServerJsonLogFormatterTest` covers shape, escaping and redaction, and `JsonLogFormatInitializationTest` each property form in a fresh JVM.
+
 ### Key Fields
 
 | Field | Type | Purpose |

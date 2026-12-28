@@ -101,6 +101,7 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_BREAKPOINT_MAX_HELD = "mockserver.breakpointMaxHeld";
     private static final String MOCKSERVER_LOG_LEVEL_OVERRIDES = "mockserver.logLevelOverrides";
     private static final String MOCKSERVER_COMPACT_LOG_FORMAT = "mockserver.compactLogFormat";
+    private static final String MOCKSERVER_LOG_FORMAT = "mockserver.logFormat";
 
     // dev mode
     private static final String MOCKSERVER_DEV_MODE = "mockserver.devMode";
@@ -1528,7 +1529,7 @@ public class ConfigurationProperties {
     }
 
     public static long stopDrainMillis() {
-        return Math.max(0L, readLongProperty(MOCKSERVER_STOP_DRAIN_MILLIS, "MOCKSERVER_STOP_DRAIN_MILLIS", 15_000L));
+        return Math.max(0L, readLongProperty(MOCKSERVER_STOP_DRAIN_MILLIS, "MOCKSERVER_STOP_DRAIN_MILLIS", 5_000L));
     }
 
     /**
@@ -1536,8 +1537,9 @@ public class ConfigurationProperties {
      * stopped (graceful shutdown connection drain). On stop, the server stops accepting new
      * connections and then waits up to this timeout for any requests still being processed to
      * finish before shutting down the event loops. If the timeout elapses a warning is logged with
-     * the number of remaining in-flight requests and shutdown proceeds anyway. Default is 15000
-     * (15 seconds). Set to 0 to disable draining (stop immediately, the pre-7.2 behaviour).
+     * the number of remaining in-flight requests and shutdown proceeds anyway. Default is 5000
+     * (5 seconds), short enough to finish inside Docker's 10 second stop grace period. Set to 0 to disable
+     * draining (stop immediately, the pre-7.2 behaviour).
      *
      * @param millis drain timeout in milliseconds, 0 to disable draining
      */
@@ -2178,6 +2180,33 @@ public class ConfigurationProperties {
      */
     public static void compactLogFormat(boolean enable) {
         setProperty(MOCKSERVER_COMPACT_LOG_FORMAT, "" + enable);
+    }
+
+    /**
+     * @return the console log line format, {@code text} (the default) or {@code json}, lower-cased and trimmed; any
+     * other value is returned as given and the logger treats it as {@code text} with a warning
+     */
+    public static String logFormat() {
+        return readPropertyHierarchically(PROPERTIES, MOCKSERVER_LOG_FORMAT, "MOCKSERVER_LOG_FORMAT", "text").trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Selects the format of the lines MockServer's built-in console logger writes: {@code text} (the default) or
+     * {@code json}, one JSON object per line with the timestamp, level, log type, correlation id, expectation
+     * namespace and port where known, and the same redacted message the text format writes. It applies to the
+     * java.util.logging console handler MockServer installs, so it has no effect with another SLF4J backend or a
+     * {@code java.util.logging.config.file}; name {@code org.mockserver.logging.MockServerJsonLogFormatter} as the
+     * handler's formatter there instead.
+     *
+     * @param format {@code text} or {@code json}
+     */
+    public static void logFormat(String format) {
+        String normalised = format == null ? "" : format.trim().toLowerCase(Locale.ROOT);
+        if (!normalised.equals("text") && !normalised.equals("json")) {
+            throw new IllegalArgumentException("invalid logFormat \"" + format + "\", must be \"text\" or \"json\"");
+        }
+        setProperty(MOCKSERVER_LOG_FORMAT, normalised);
+        configureLogger();
     }
 
     // dev mode

@@ -211,14 +211,9 @@ public class MainTest {
     }
 
     @Test
-    public void shouldNotAddAShutdownHookWhenNothingIsPersisted() throws IOException {
-        MockServerClient mockServerClient = null;
+    public void shouldStopTheServerWhenTheJvmShutsDownWhenNothingIsPersisted() throws IOException {
         try (PersistenceProperties ignored = new PersistenceProperties()) {
-            mockServerClient = new MockServerClient("127.0.0.1", startServerOnEphemeralPort("-serverPort", "0"));
-
-            assertThat(Main.lastShutdownHook, is(nullValue()));
-        } finally {
-            stopQuietly(mockServerClient);
+            shouldStopTheServerWhenItsShutdownHookRuns();
         }
     }
 

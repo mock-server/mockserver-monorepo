@@ -239,7 +239,7 @@ Dependabot's `docker` ecosystem (see `.github/dependabot.yml`) opens digest-bump
 
 ### Stopping a Container (`SIGTERM`)
 
-The `ENTRYPOINT` runs `java` as PID 1, so `docker stop`'s `SIGTERM` reaches the JVM. When a persistence property (`persistExpectations`, `persistRecordedExpectations`, `persistRecordedRequestsToDisk`, `recordOpenStreamsOnStop`) is set at startup, `org.mockserver.cli.Main` stops the server cleanly from a shutdown hook and writes its files after draining in-flight requests for up to `stopDrainMillis` (15 s default). Docker's default 10 s grace is shorter, so the consumer page tells users to raise it (`docker stop -t`, `--stop-timeout`, Compose `stop_grace_period`) or lower `stopDrainMillis`; the Helm chart's 45 s `terminationGracePeriodSeconds` already covers it. See [cli.md](../code/cli.md#stopping-on-sigint--sigterm).
+The `ENTRYPOINT` is exec form and runs `java` as PID 1, with no `STOPSIGNAL`, so `docker stop`'s `SIGTERM` reaches the JVM. `org.mockserver.cli.Main` always stops the server from a shutdown hook: `/mockserver/ready` turns `503`, the port closes, in-flight requests drain for up to `stopDrainMillis` (5 s default, inside Docker's 10 s grace), then any persisted files are written. A user who raises `stopDrainMillis` must raise the grace period too (`docker stop -t`, `--stop-timeout`, Compose `stop_grace_period`); the Helm chart's 45 s `terminationGracePeriodSeconds` already covers the default. Keep the exec form and `java` as PID 1 in any new image: a shell wrapper as PID 1 does not forward `SIGTERM`, and the drain would not run. See [cli.md](../code/cli.md#stopping-on-sigint--sigterm).
 
 ### Docker HEALTHCHECK
 

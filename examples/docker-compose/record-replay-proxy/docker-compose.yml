@@ -19,8 +19,8 @@ services:
     image: mockserver/mockserver:latest
     depends_on:
       - upstream
-    # docker stop's default 10s is shorter than the in-flight drain (stopDrainMillis, 15s)
-    # that runs before the recording is written on stop.
+    # leaves room for the in-flight drain (stopDrainMillis, 5s) and the recording
+    # written after it, if stopDrainMillis is raised beyond docker stop's default 10s.
     stop_grace_period: 30s
     ports:
       - "1080:1080"

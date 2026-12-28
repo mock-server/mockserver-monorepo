@@ -302,8 +302,9 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                     // Readiness probe — distinct from liveness/status, which answer 200 the instant
                     // the port binds. Stays 503 until the synchronous expectation initializers and
                     // OpenAPI seeding have completed (HttpState.isInitializationComplete()), so an
-                    // orchestrator does not route traffic before the seeded expectations exist.
-                    if (httpState.isInitializationComplete()) {
+                    // orchestrator does not route traffic before the seeded expectations exist. A stop
+                    // makes it 503 again, so a keep-alive probe connection sees the drain.
+                    if (httpState.isInitializationComplete() && (server == null || !server.isStopping())) {
                         responseWriter.writeResponse(request, OK, "{\"status\":\"READY\"}", "application/json");
                     } else {
                         responseWriter.writeResponse(request, SERVICE_UNAVAILABLE, "{\"status\":\"NOT_READY\"}", "application/json");

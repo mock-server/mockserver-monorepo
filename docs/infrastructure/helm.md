@@ -432,6 +432,10 @@ docker build -t mockserver/mockserver-webhook:6.1.1-SNAPSHOT docker/webhook
 
 **Backward compatibility:** Disabled by default. When disabled, no webhook-related resources are rendered.
 
+### Graceful Shutdown on Pod Termination
+
+On every `SIGTERM` MockServer turns `/mockserver/ready` to `503`, closes its port, drains in-flight requests for up to `mockserver.stopDrainMillis` (5 s default) and exits (see [cli.md](../code/cli.md#stopping-on-sigint--sigterm)). Kubernetes removes the pod from Service endpoints in parallel with `SIGTERM`, so for a rolling update that drops nothing set `app.preStopSleepSeconds` to 5-10 (Kubernetes 1.30+, native `sleep` action, as the image has no shell) and keep `app.terminationGracePeriodSeconds` (45) above the sleep plus `stopDrainMillis` plus a few seconds.
+
 ### Simulating Graceful Shutdown with a preStop Hook
 
 The preemption simulation endpoint (`PUT /mockserver/preemption`) can be driven from a

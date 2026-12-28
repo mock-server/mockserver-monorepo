@@ -428,7 +428,7 @@ public abstract class LifeCycle implements Stoppable {
                 //
                 // The quiet period is redundant here: stopAsync() has ALREADY drained in-flight data-plane
                 // requests explicitly via drainInFlightRequests() (bounded by stopDrainMillis, default
-                // 15s) BEFORE this point, so there is no in-flight work for the quiet period to let settle.
+                // 5s) BEFORE this point, so there is no in-flight work for the quiet period to let settle.
                 // The timeout is kept non-zero so a task that is genuinely mid-execution still has a bounded
                 // window to finish before the loop is forced down. This mirrors the lazily-created forward
                 // group's own immediate-shutdown path above (shutdownGracefully(0, 0, ...)).
@@ -511,6 +511,13 @@ public abstract class LifeCycle implements Stoppable {
             stopTimeoutMillis += OpenRecordedStreams.STOP_WAIT_MILLIS;
         }
         return extensionRegistry != null ? stopTimeoutMillis + extensionRegistry.maximumStopMillis() : stopTimeoutMillis;
+    }
+
+    /**
+     * @return whether a stop has begun, so the readiness probe answers not ready while in-flight requests drain
+     */
+    public boolean isStopping() {
+        return stopping.get();
     }
 
     /**

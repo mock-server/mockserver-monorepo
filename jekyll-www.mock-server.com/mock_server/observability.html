@@ -16,7 +16,7 @@ keywords: prometheus metrics, opentelemetry, otlp, mockserver monitoring, grafan
 <p>
     MockServer provides two observability channels: <strong>Prometheus metrics</strong> for counters, gauges, and
     histograms; and <strong>OpenTelemetry (OTLP)</strong> for trace and metric export. Both are opt-in and
-    have zero overhead when disabled.
+    have zero overhead when disabled. It can also write its log as <a href="#json_logs">JSON lines</a>.
 </p>
 
 <ul>
@@ -25,6 +25,8 @@ keywords: prometheus metrics, opentelemetry, otlp, mockserver monitoring, grafan
     <li><a href="#otel">OpenTelemetry (OTLP) export</a></li>
     <li><a href="#genai_spans">GenAI spans</a></li>
     <li><a href="#trace_context">W3C trace context propagation</a></li>
+    <li><a href="#json_logs">JSON log lines</a></li>
+    <li><a href="#graceful_shutdown">Health checks and graceful shutdown</a></li>
     <li><a href="#config">Configuration reference</a></li>
 </ul>
 
@@ -497,6 +499,31 @@ sum(rate(mock_server_llm_cost_usd_total[1h]))</code></pre>
     <li><strong><span class="inline_code">otelPropagateTraceContext</span></strong> (default <span class="inline_code">false</span>) &mdash; when enabled, MockServer copies the incoming trace context headers to the response, so downstream tracing tooling can correlate the mock response with the original request trace.</li>
     <li><strong><span class="inline_code">otelGenerateTraceId</span></strong> (default <span class="inline_code">false</span>) &mdash; when enabled, MockServer generates a new random W3C trace ID for requests that arrive without a <span class="inline_code">traceparent</span> header.</li>
 </ul>
+
+<a id="json_logs" class="anchor" href="#json_logs">&nbsp;</a>
+<h2>JSON Log Lines</h2>
+
+<p>
+    Set <a href="/mock_server/configuration_properties.html#button_configuration_log_format"><span class="inline_code">logFormat</span></a>
+    to <span class="inline_code">json</span> (for example <span class="inline_code">MOCKSERVER_LOG_FORMAT=json</span>) and MockServer writes
+    one JSON object per log line, with <span class="inline_code">timestamp</span>, <span class="inline_code">level</span>,
+    <span class="inline_code">type</span>, <span class="inline_code">correlationId</span>, <span class="inline_code">namespace</span> and
+    <span class="inline_code">port</span> fields, so Loki, Elasticsearch, Splunk or Cloud Logging can index them without a parsing
+    rule. All lines about one request share a <span class="inline_code">correlationId</span>. Secrets are redacted exactly as in the
+    text format. It is off by default and costs nothing while off.
+</p>
+
+<a id="graceful_shutdown" class="anchor" href="#graceful_shutdown">&nbsp;</a>
+<h2>Health Checks and Graceful Shutdown</h2>
+
+<p>
+    <span class="inline_code">GET /mockserver/ready</span> answers <span class="inline_code">200</span> once startup has loaded its expectations,
+    and <span class="inline_code">503</span> again as soon as MockServer starts to stop. On <span class="inline_code">SIGTERM</span>
+    (<span class="inline_code">docker stop</span>, a Kubernetes rolling update) MockServer then stops accepting connections and lets requests
+    already in progress finish, for up to <a href="/mock_server/configuration_properties.html#button_configuration_stop_drain_millis"><span class="inline_code">stopDrainMillis</span></a>
+    (5 seconds by default), before it exits. In Kubernetes add a short <span class="inline_code">preStop</span> sleep so the pod leaves the
+    Service before it stops; see <a href="/mock_server/running_mock_server.html#docker_container_stopping">Stopping the Container</a>.
+</p>
 
 <a id="config" class="anchor" href="#config">&nbsp;</a>
 <h2>Configuration Reference</h2>

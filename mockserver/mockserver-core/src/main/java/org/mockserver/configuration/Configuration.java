@@ -1167,8 +1167,8 @@ public class Configuration {
      * stopped (graceful shutdown connection drain). On stop, the server stops accepting new
      * connections and then waits up to this timeout for any requests still being processed to
      * finish before shutting down the event loops. If the timeout elapses a warning is logged with
-     * the number of remaining in-flight requests and shutdown proceeds anyway. Default is 15000
-     * (15 seconds). Set to 0 to disable draining (stop immediately, the pre-7.2 behaviour).
+     * the number of remaining in-flight requests and shutdown proceeds anyway. Default is 5000
+     * (5 seconds). Set to 0 to disable draining (stop immediately, the pre-7.2 behaviour).
      *
      * @param stopDrainMillis drain timeout in milliseconds, 0 to disable draining
      */
@@ -5011,8 +5011,7 @@ public class Configuration {
 
     /**
      * @return true when a stop has something to write to disk: {@code persistExpectations},
-     * {@code persistRecordedExpectations}, {@code persistRecordedRequestsToDisk} or {@code recordOpenStreamsOnStop} is on,
-     * so the command line stops the server cleanly on {@code SIGINT} / {@code SIGTERM}
+     * {@code persistRecordedExpectations}, {@code persistRecordedRequestsToDisk} or {@code recordOpenStreamsOnStop} is on
      */
     public boolean persistsOnStop() {
         return Boolean.TRUE.equals(persistExpectations())

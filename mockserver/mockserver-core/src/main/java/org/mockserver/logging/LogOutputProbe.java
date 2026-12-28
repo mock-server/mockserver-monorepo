@@ -82,6 +82,17 @@ final class LogOutputProbe {
         return true;
     }
 
+    /**
+     * True when {@code logger} is the java.util.logging provider's (slf4j-jdk14, relocated or not), so a message
+     * logged through it reaches the java.util.logging handlers and formatters MockServer installs.
+     */
+    static boolean writesToJavaUtilLogging(Logger logger) {
+        if (logger instanceof SubstituteLogger) {
+            logger = ((SubstituteLogger) logger).delegate();
+        }
+        return logger != null && logger.getClass().getName().endsWith(JUL_ADAPTER_SUFFIX);
+    }
+
     private static java.util.logging.Logger julLogger(Logger logger) {
         if (logger == null) {
             return null;

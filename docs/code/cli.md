@@ -356,11 +356,30 @@ To make a *broken* initializer (malformed JSON/OpenAPI or a failing initializer 
 
 ## Stopping on `SIGINT` / `SIGTERM`
 
-`startServer` registers a shutdown hook (`Main.stopOnShutdown`) that calls the server's `stop()` when `Configuration.persistsOnStop()` is true at startup: any of `persistExpectations`, `persistRecordedExpectations`, `persistRecordedRequestsToDisk` or `recordOpenStreamsOnStop` is on. `SIGINT` or `SIGTERM` (Ctrl+C, `docker stop`) then stops the server exactly as `PUT /mockserver/stop` does, so (with `recordOpenStreamsOnStop`) open recorded streams are recorded, the event log drains into the recorded-requests NDJSON file before it closes, and `persistedRecordedExpectationsPath` gets its final synchronous write. With none of them on, no hook is registered and the JVM exits at once, as before. The decision is made once at startup, so turning a property on later with `PUT /mockserver/configuration` adds no hook. Once the server has stopped by any route (for example `PUT /mockserver/stop`) the hook removes itself, so it does not keep a stopped server reachable; a hook that runs after the server stopped returns at once.
+**Since 10.0.0 every `startServer` registers a shutdown hook (`Main.stopOnShutdown`), so `SIGINT` or `SIGTERM` (Ctrl+C, `docker stop`, a Kubernetes pod shutdown) always drains the server, whether or not anything is persisted.** Before, the hook was registered only when `Configuration.persistsOnStop()` was true, and otherwise the JVM exited at once and dropped in-flight requests. <!-- version-ref:keep -->
 
-The stop drains in-flight requests for up to `stopDrainMillis` (default 15 s) before `HttpState.stop()` writes and closes the files, while `docker stop` sends `SIGKILL` 10 s after `SIGTERM`. A request still in flight at `docker stop` can therefore cost the last writes unless the grace period exceeds `stopDrainMillis` plus a few seconds (`docker stop -t`, `--stop-timeout`, Compose `stop_grace_period`; the Helm chart's `terminationGracePeriodSeconds` is 45) or `stopDrainMillis` is lowered. The default is deliberately unchanged; the consumer Docker page documents this under "Stopping the Container". With nothing in flight the drain returns at once. Once the JVM is running its shutdown hooks a second `SIGINT` does not cut the stop short; lower `stopDrainMillis` if that matters.
+```mermaid
+sequenceDiagram
+    participant OS as SIGTERM
+    participant Hook as Main.stopOnShutdown
+    participant LC as LifeCycle.stopAsync
+    OS->>Hook: JVM runs shutdown hooks
+    Hook->>LC: stop()
+    LC->>LC: stopping = true, so /mockserver/ready answers 503
+    LC->>LC: close the listening sockets (new connections refused)
+    LC->>LC: end and record open recorded streams (recordOpenStreamsOnStop)
+    LC->>LC: drainInFlightRequests() for up to stopDrainMillis
+    LC->>LC: HttpState.stop() writes persisted files, event loops shut down
+    LC-->>Hook: stop future completes, JVM exits
+```
 
-`MainTest` runs the hook in-process for each property; `MainShutdownHookIntegrationTest` sends `SIGTERM` to a child JVM and checks both recorded files are complete.
+The hook calls the server's `stop()`, exactly as `PUT /mockserver/stop` does. `LifeCycle.isStopping()` turns true when the stop begins, and `HttpRequestHandler` then answers `GET /mockserver/ready` with `503 {"status":"NOT_READY"}`, which a probe on a keep-alive connection that is still open sees. The listening sockets close next. Then, with `recordOpenStreamsOnStop`, open recorded streams are ended and recorded, before the drain so that an open stream cannot hold the drain to its timeout. Then the drain waits up to `stopDrainMillis` for in-flight requests, the event log drains into the recorded-requests NDJSON file, and `persistedRecordedExpectationsPath` gets its final synchronous write. Once the server has stopped by any route (for example `PUT /mockserver/stop`) the hook removes itself, so it does not keep a stopped server reachable; a hook that runs after the server stopped returns at once. Embedded servers (`ClientAndServer`, the JUnit rules and extensions, Spring) do not go through `Main`, so they get no shutdown hook and still stop only by their own route (`stop()`, `close()` or `PUT /mockserver/stop`). That route runs the same `LifeCycle` stop, so they share the new 5 s `stopDrainMillis` default and answer `GET /mockserver/ready` with `503` while the stop runs.
+
+**Why the drain default dropped from 15 s to 5 s.** With the hook always on, the drain became visible to everyone: Ctrl+C or `docker stop` with a request still running (a long mock delay, a hung forward) waits for it. `docker stop` sends `SIGKILL` 10 s after `SIGTERM`, so a 15 s drain could never finish there, and with persistence on it could cost the last writes. 5 s fits inside Docker's default grace with room for the writes and the event-loop teardown; with nothing in flight the drain returns at once, so an idle server still stops in well under a second. `stopDrainMillis=0` restores exiting without waiting. Raise it for mocks with long delays, and raise the grace period with it (`docker stop -t`, `--stop-timeout`, Compose `stop_grace_period`; the Helm chart's `terminationGracePeriodSeconds` is 45). Once the JVM is running its shutdown hooks a second `SIGINT` does not cut the stop short.
+
+**Containers.** Every server image's `ENTRYPOINT` is exec form with `java` as PID 1 and no `STOPSIGNAL`, so `docker stop`'s `SIGTERM` reaches the JVM and runs the hook (see [docker.md](../infrastructure/docker.md#stopping-a-container-sigterm)). Kubernetes removes a terminating pod from its Service endpoints at the same time as it sends `SIGTERM`, so a few new connections can still arrive after the listener has closed and be refused. A short `preStop` sleep (the chart's `app.preStopSleepSeconds`, 5 to 10 s, Kubernetes 1.30+) lets endpoint removal propagate first; `terminationGracePeriodSeconds` must then exceed the sleep plus `stopDrainMillis` plus a few seconds. The AppCDS and AOT training runs in `docker/local` and `docker/aot` also end with `SIGTERM`; nothing is in flight then, so the hook adds only the stop path's few milliseconds to the build.
+
+`MainTest` runs the hook in-process for each persistence property and with none on; `MainShutdownDrainTest` runs it with a request in flight and checks that readiness turns `503` on an open connection, a new connection is refused, and the request still completes; `MainShutdownHookIntegrationTest` sends `SIGTERM` to a child JVM and checks both recorded files are complete.
 
 ## Source files
 

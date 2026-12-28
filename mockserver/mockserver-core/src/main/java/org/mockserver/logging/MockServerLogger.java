@@ -74,15 +74,17 @@ public class MockServerLogger {
         try {
             if (System.getProperty("java.util.logging.config.file") == null && System.getProperty("java.util.logging.config.class") == null) {
                 installDefaultJavaLoggingFormat();
+                boolean json = jsonLogFormat();
                 if (isNotBlank(ConfigurationProperties.javaLoggerLogLevel())) {
                     String loggingConfiguration = "" +
                         (!ConfigurationProperties.disableSystemOut() ? "handlers=org.mockserver.logging.StandardOutConsoleHandler" + NEW_LINE +
                             "org.mockserver.logging.StandardOutConsoleHandler.level=ALL" + NEW_LINE +
-                            "org.mockserver.logging.StandardOutConsoleHandler.formatter=org.mockserver.logging.MockServerLogFormatter" + NEW_LINE : "") +
+                            "org.mockserver.logging.StandardOutConsoleHandler.formatter=" + (json ? MockServerJsonLogFormatter.class : MockServerLogFormatter.class).getName() + NEW_LINE : "") +
                         "org.mockserver.level=" + ConfigurationProperties.javaLoggerLogLevel() + NEW_LINE +
                         "io.netty.level=" + (Arrays.asList("TRACE", "FINEST").contains(ConfigurationProperties.javaLoggerLogLevel()) ? "FINE" : "WARNING");
                     LogManager.getLogManager().readConfiguration(new ByteArrayInputStream(loggingConfiguration.getBytes(UTF_8)));
                 }
+                JsonLogFields.formatterInstalled = json && !ConfigurationProperties.disableSystemOut() && isNotBlank(ConfigurationProperties.javaLoggerLogLevel());
             }
         } catch (Throwable throwable) {
             new MockServerLogger().logEvent(
@@ -93,6 +95,24 @@ public class MockServerLogger {
                     .setThrowable(throwable)
             );
         }
+    }
+
+    // an unknown value is reported once per value, so a repeated configureLogger() does not repeat it
+    private static volatile String reportedUnknownLogFormat;
+
+    private static boolean jsonLogFormat() {
+        String logFormat = ConfigurationProperties.logFormat();
+        if (!logFormat.equals("json") && !logFormat.equals("text") && !logFormat.equals(reportedUnknownLogFormat)) {
+            reportedUnknownLogFormat = logFormat;
+            new MockServerLogger().logEvent(
+                new LogEntry()
+                    .setType(SERVER_CONFIGURATION)
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("unknown logFormat:{}so writing text log lines, set logFormat to text or json")
+                    .setArguments(logFormat)
+            );
+        }
+        return logFormat.equals("json");
     }
 
     private final Configuration configuration;
@@ -242,21 +262,36 @@ public class MockServerLogger {
     private static void writeLogEntry(Logger logger, LogEntry logEntry, LogEntry.RedactedView redacted, String renderedMessage, boolean compact) {
         String message = compact ? redacted.getCompactMessage() : renderedMessage;
         Throwable throwable = redacted.getThrowable();
-        switch (logEntry.getLogLevel()) {
+        if (JsonLogFields.formatterInstalled && LogOutputProbe.writesToJavaUtilLogging(logger)) {
+            // the JSON formatter writes the port, type and correlation id as fields, from this entry;
+            // a logger bound to another SLF4J backend never reaches it, so it keeps the text line's port prefix
+            JsonLogFields.ENTRY_BEING_WRITTEN.set(logEntry);
+            try {
+                write(logger, logEntry.getLogLevel(), message, throwable);
+            } finally {
+                JsonLogFields.ENTRY_BEING_WRITTEN.remove();
+            }
+            return;
+        }
+        write(logger, logEntry.getLogLevel(), portInformation(logEntry) + message, throwable);
+    }
+
+    private static void write(Logger logger, Level level, String message, Throwable throwable) {
+        switch (level) {
             case ERROR:
-                logger.error(portInformation(logEntry) + message, throwable);
+                logger.error(message, throwable);
                 break;
             case WARN:
-                logger.warn(portInformation(logEntry) + message, throwable);
+                logger.warn(message, throwable);
                 break;
             case INFO:
-                logger.info(portInformation(logEntry) + message, throwable);
+                logger.info(message, throwable);
                 break;
             case DEBUG:
-                logger.debug(portInformation(logEntry) + message, throwable);
+                logger.debug(message, throwable);
                 break;
             case TRACE:
-                logger.trace(portInformation(logEntry) + message, throwable);
+                logger.trace(message, throwable);
                 break;
         }
     }

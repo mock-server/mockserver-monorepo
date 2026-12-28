@@ -1333,6 +1333,8 @@ SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.<
 
 <pre><code class="code">-Djava.util.logging.config.file=/path/to/example_logging_configuration.properties</code></pre>
 
+<p>For one JSON object per log line (for Loki, Elasticsearch, Cloud Logging and similar), set <a href="/mock_server/configuration_properties.html#button_configuration_log_format">logFormat</a> to <span class="inline_code">json</span>, for example <span class="inline_code">-Dmockserver.logFormat=json</span> or <span class="inline_code">MOCKSERVER_LOG_FORMAT=json</span>. In your own logging configuration file, set the handler's formatter to <span class="inline_code">org.mockserver.logging.MockServerJsonLogFormatter</span> instead.</p>
+
 <p>It is possible to configure the logger programmatically, for example, as follows.</p>
 
 <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.logLevel("DEBUG");

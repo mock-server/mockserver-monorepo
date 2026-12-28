@@ -705,6 +705,15 @@ public class LogEntry implements EventTranslator<LogEntry> {
     }
 
     /**
+     * @return the namespace of the real expectation this entry carries, or {@code null}; a synthetic expectation has
+     * none, and is not derived to find that out
+     */
+    @JsonIgnore
+    public String getExpectationNamespace() {
+        return expectation != null ? expectation.getNamespace() : null;
+    }
+
+    /**
      * As {@link #getExpectation()}, but a synthetic expectation (the one derived from this entry's own
      * request and response) is rebuilt from their redacted copies when {@code redactSecretsInLog} is
      * enabled, keeping its id. A real expectation is returned unchanged: it is a user-authored matcher,
