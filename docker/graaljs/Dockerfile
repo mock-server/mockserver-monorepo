@@ -188,7 +188,7 @@ RUN case "$(uname -m)" in \
 
 # jdk: jlink the run-time modules of the distroless Java image this one used before, then the
 # default CDS archives the jlink image lacks (one per GC); see docs/infrastructure/docker.md#jdk-and-runtime.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS jdk
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS jdk
 COPY --from=jdk-download /jdk /jdk
 # --strip-java-debug-attributes, not --strip-debug: see docs/infrastructure/docker.md#jdk-and-runtime.
 RUN /jdk/bin/jlink \
