@@ -15,7 +15,7 @@
 #
 
 # jdk-download: sha256-pinned Temurin tarball, the same pin in every image; docs/infrastructure/docker.md#jdk-and-runtime
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS jdk-download
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS jdk-download
 # ca-bundle.pem is optional here (the [m] wildcard may match nothing): only a local build behind a
 # TLS-inspecting proxy stages one, with docker/ensure-ca-bundle.sh.
 COPY ca-bundle.pe[m] /tmp/ca/

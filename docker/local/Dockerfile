@@ -32,7 +32,7 @@
 # mockserver-jarprep.sh (canonical copy docker/jarprep/): it takes the arch from this stage's
 # uname -m, checks every kept .so's ELF machine, and fails the build if a required native is missing.
 # ca-bundle.pem (empty in CI; staged by docker/ensure-ca-bundle.sh) is trusted before `apk add`.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS jarprep
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS jarprep
 COPY ca-bundle.pem /tmp/local-ca.pem
 RUN if [ -s /tmp/local-ca.pem ]; then \
       mkdir -p /etc/ssl/certs && \
@@ -62,7 +62,7 @@ RUN set -eu; \
     ls -l /quic
 
 # jdk-download: sha256-pinned Temurin tarball, the same pin in every image; docs/infrastructure/docker.md#jdk-and-runtime
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS jdk-download
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS jdk-download
 COPY ca-bundle.pem /tmp/local-ca.pem
 RUN if [ -s /tmp/local-ca.pem ]; then \
       mkdir -p /etc/ssl/certs && \
