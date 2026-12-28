@@ -11,6 +11,7 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.mock.OpenAPIExpectation;
 import org.mockserver.openapi.OpenAPIConverter;
 import org.mockserver.serialization.model.OpenAPIExpectationDTO;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.mockserver.validator.jsonschema.JsonSchemaOpenAPIExpectationValidator;
 import org.slf4j.event.Level;
 
@@ -164,10 +165,14 @@ public class OpenAPIExpectationSerializer implements Serializer<OpenAPIExpectati
         } else {
             List<String> jsonOpenAPIExpectationList = jsonArraySerializer.splitJSONArray(jsonOpenAPIExpectations);
             if (!jsonOpenAPIExpectationList.isEmpty()) {
-                List<String> validationErrorsList = new ArrayList<String>();
-                for (String jsonExpectation : jsonOpenAPIExpectationList) {
+                BoundedValidationErrors validationErrorsList = new BoundedValidationErrors();
+                for (int i = 0; i < jsonOpenAPIExpectationList.size(); i++) {
+                    if (validationErrorsList.isFull()) {
+                        validationErrorsList.notChecked(jsonOpenAPIExpectationList.size() - i);
+                        break;
+                    }
                     try {
-                        expectations.add(deserialize(jsonExpectation));
+                        expectations.add(deserialize(jsonOpenAPIExpectationList.get(i)));
                     } catch (IllegalArgumentException iae) {
                         validationErrorsList.add(iae.getMessage());
                     }

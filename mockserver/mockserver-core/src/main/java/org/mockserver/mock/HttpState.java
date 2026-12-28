@@ -1436,6 +1436,7 @@ public class HttpState {
             List<HttpRequestMatcher> matchers = requestMatchers.retrieveRequestMatchers(null);
             com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
             com.fasterxml.jackson.databind.node.ArrayNode expectationResults = objectMapper.createArrayNode();
+            org.mockserver.validator.BoundedValidationErrors.Budget validationReports = new org.mockserver.validator.BoundedValidationErrors.Budget();
 
             int closestMatchFailures = Integer.MAX_VALUE;
             String closestMatchId = null;
@@ -1476,7 +1477,7 @@ public class HttpState {
                 // candidate would tie on the count, and "closest" would collapse to "first
                 // registered". The flag is scoped to this evaluation and does not affect the
                 // matching path for real requests.
-                MatchDifference matchDifference = new MatchDifference(true, clonedRequest)
+                MatchDifference matchDifference = new org.mockserver.matchers.ValidationReportLimitedMatchDifference(true, clonedRequest, validationReports)
                     .suppressMatchResultLogging()
                     .collectAllDifferences();
                 boolean matches = matcher.matches(matchDifference, clonedRequest);
@@ -1497,7 +1498,7 @@ public class HttpState {
                         }
                     }
                     matchResult.set("differences", differences);
-                    RequestMatchExplainer.addAnyOfBranches(objectMapper, matchResult, matcher, clonedRequest);
+                    RequestMatchExplainer.addAnyOfBranches(objectMapper, matchResult, matcher, clonedRequest, validationReports);
 
                     if (failures < closestMatchFailures && expectation != null) {
                         closestMatchFailures = failures;
@@ -1612,6 +1613,7 @@ public class HttpState {
                     com.fasterxml.jackson.databind.node.ArrayNode unmatchedArray = objectMapper.createArrayNode();
                     int totalEvaluations = 0;
                     boolean truncated = false;
+                    org.mockserver.validator.BoundedValidationErrors.Budget validationReports = new org.mockserver.validator.BoundedValidationErrors.Budget();
 
                     for (LogEntry entry : unmatchedEntries) {
                         if (truncated) {
@@ -1650,7 +1652,7 @@ public class HttpState {
                             if (expectation == null || !expectation.isActive()) {
                                 continue;
                             }
-                            com.fasterxml.jackson.databind.node.ObjectNode expResult = RequestMatchExplainer.compareFields(objectMapper, matcher, expectation, unmatchedRequest, sensitiveValues);
+                            com.fasterxml.jackson.databind.node.ObjectNode expResult = RequestMatchExplainer.compareFields(objectMapper, matcher, expectation, unmatchedRequest, sensitiveValues, validationReports);
                             totalEvaluations++;
                             expResults.add(expResult);
                             expectationsByResult.put(expResult, expectation);

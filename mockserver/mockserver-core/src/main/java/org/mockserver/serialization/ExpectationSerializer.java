@@ -14,6 +14,7 @@ import org.mockserver.openapi.OpenApiSyncPlanner;
 import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
 import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.serialization.model.ExpectationDTO;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator;
 import org.slf4j.event.Level;
 
@@ -310,10 +311,16 @@ public class ExpectationSerializer implements Serializer<Expectation> {
         if (isBlank(jsonExpectations)) {
             throw new IllegalArgumentException("1 error:" + NEW_LINE + " - an expectation or expectation array is required but value was \"" + jsonExpectations + "\"");
         } else {
-            List<String> validationErrorsList = new ArrayList<>();
+            BoundedValidationErrors.Budget validationErrorsBudget = new BoundedValidationErrors.Budget();
+            BoundedValidationErrors validationErrorsList = new BoundedValidationErrors(validationErrorsBudget);
             List<JsonNode> jsonExpectationList = jsonArraySerializer.splitJSONArrayToJSONNodes(jsonExpectations);
             if (!jsonExpectationList.isEmpty()) {
                 for (int i = 0; i < jsonExpectationList.size(); i++) {
+                    if (validationErrorsList.isFull()) {
+                        // the request already fails, so the remaining entries are only counted
+                        validationErrorsList.notChecked(jsonExpectationList.size() - i);
+                        break;
+                    }
                     String jsonExpectation = JsonPrettyPrinter.prettyPrint(jsonExpectationList.get(i));
                     if (jsonExpectationList.size() > 100) {
                         if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(DEBUG)) {
@@ -352,7 +359,7 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                         }
                     } catch (IllegalArgumentException iae) {
                         if (invalidEntryHandler != null) {
-                            invalidEntryHandler.accept(describeEntry(jsonExpectationList.get(i), i, jsonExpectationList.size()), iae.getMessage());
+                            invalidEntryHandler.accept(describeEntry(jsonExpectationList.get(i), i, jsonExpectationList.size()), validationErrorsBudget.keep(iae.getMessage()));
                         } else {
                             validationErrorsList.add(iae.getMessage());
                             if (iae instanceof GeneratedExampleTooLargeException tooLarge && tooLarge.isImportTotalExceeded()) {

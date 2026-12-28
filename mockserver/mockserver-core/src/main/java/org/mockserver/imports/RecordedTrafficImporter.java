@@ -4,6 +4,7 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequestAndHttpResponse;
 import org.mockserver.serialization.HttpRequestAndHttpResponseSerializer;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.slf4j.event.Level;
 
 import java.util.ArrayList;
@@ -96,6 +97,7 @@ public class RecordedTrafficImporter {
         int nonBlankLineCount = 0;
         String[] lines = ndjson.split("\\r?\\n");
         int lineNumber = 0;
+        BoundedValidationErrors.Budget skippedLineErrors = new BoundedValidationErrors.Budget();
         for (String line : lines) {
             lineNumber++;
             String trimmed = line.trim();
@@ -118,7 +120,8 @@ public class RecordedTrafficImporter {
                     mockServerLogger.logEvent(
                         new LogEntry()
                             .setLogLevel(Level.WARN)
-                            .setMessageFormat("skipping unparseable line " + lineNumber + " while re-importing recorded traffic archive: " + e.getMessage())
+                            .setMessageFormat("skipping unparseable line " + lineNumber + " while re-importing recorded traffic archive:{}")
+                            .setArguments(skippedLineErrors.keep(e.getMessage()))
                     );
                 }
             }

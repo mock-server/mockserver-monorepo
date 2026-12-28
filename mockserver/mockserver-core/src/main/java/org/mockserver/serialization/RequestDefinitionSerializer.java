@@ -11,6 +11,7 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.RequestDefinition;
 import org.mockserver.serialization.model.HttpRequestPrettyPrintedDTO;
 import org.mockserver.serialization.model.RequestDefinitionDTO;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.mockserver.validator.jsonschema.JsonSchemaRequestDefinitionValidator;
 import org.slf4j.event.Level;
 
@@ -250,14 +251,17 @@ public class RequestDefinitionSerializer implements Serializer<RequestDefinition
             if (jsonRequestList.isEmpty()) {
                 throw new IllegalArgumentException("1 error:" + NEW_LINE + " - a request or array of request is required");
             } else {
-                List<String> validationErrorsList = new ArrayList<>();
-                for (String jsonRequest : jsonRequestList) {
+                BoundedValidationErrors validationErrorsList = new BoundedValidationErrors();
+                for (int i = 0; i < jsonRequestList.size(); i++) {
+                    if (validationErrorsList.isFull()) {
+                        validationErrorsList.notChecked(jsonRequestList.size() - i);
+                        break;
+                    }
                     try {
-                        requestDefinitions.add(deserialize(jsonRequest));
+                        requestDefinitions.add(deserialize(jsonRequestList.get(i)));
                     } catch (IllegalArgumentException iae) {
                         validationErrorsList.add(iae.getMessage());
                     }
-
                 }
                 if (!validationErrorsList.isEmpty()) {
                     throw new IllegalArgumentException((validationErrorsList.size() > 1 ? "[" : "") + Joiner.on("," + NEW_LINE).join(validationErrorsList) + (validationErrorsList.size() > 1 ? "]" : ""));

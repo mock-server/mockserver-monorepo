@@ -243,6 +243,7 @@ mockserver.enableCORSForAllResponses=false</code></pre>
         <tr><td><a href="#button_configuration_xpath_matching_timeout_millis">XPath Matching Timeout</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_custom_json_unit_matchers_class">Custom JSON Body Matchers</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_json_schema_allow_remote_refs">JSON Schema Remote $ref Resolution</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
+        <tr><td><a href="#button_configuration_max_json_schema_error_characters">Maximum JSON Schema Error Characters</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_attach_mismatch_diagnostic_to_response">Attach Mismatch Diagnostic To Unmatched Response</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_closest_match_hint_enabled">Closest Match Hint On Unmatched Response</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
         <tr><td><a href="#button_configuration_static_files_directory">Static Files Directory</a></td><td><a href="#http_request_size_configuration">HTTP Request Parsing</a></td></tr>
@@ -1475,6 +1476,23 @@ mockserver.enableCORSForAllResponses=true</code></pre>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.jsonSchemaAllowRemoteRefs=...</code></pre>
     <p>Example:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.jsonSchemaAllowRemoteRefs="true"</code></pre>
+</div>
+
+<button id="button_configuration_max_json_schema_error_characters" class="accordion title"><strong>Maximum JSON Schema Error Characters</strong></button>
+<div class="panel title">
+    <p>The most characters of error text one JSON Schema validation reports. This covers JSON Schema body matchers, expectations sent to MockServer, and the OpenAPI and AsyncAPI checks. Once the errors listed reach this limit, the rest are left out and the report ends with how many were not shown. The validation still fails, so only the report is shorter. The same limit applies to the errors of all the entries in one request that sends several expectations, requests or responses: once it is reached, the remaining entries are not checked, and the request is rejected as before. It also applies across all the results of one traffic validation or contract test, across all the expectations and anyOf branches that <span class="inline_code">debugMismatch</span>, <span class="inline_code">explainUnmatched</span> and <span class="inline_code">explain</span> compare, and across the match-failure details recorded while one request is matched, for example when many values of one header each fail a schema: every result still passes or fails as before, but once the limit is reached the errors of each later result are only counted. Raise it only if you need to see more of a long report.</p>
+    <p>The value must be 1 or more. A value below 1, or one that is not a whole number, is logged as an error and the default is used. It cannot be set on a <span class="inline_code">Configuration</span> instance or with <span class="inline_code">PUT /mockserver/configuration</span>.</p>
+    <p>Type: <span class="keyword">long</span> Default: <span class="this_value">1000000</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.maxJsonSchemaErrorCharacters(long maxJsonSchemaErrorCharacters)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxJsonSchemaErrorCharacters=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MAX_JSON_SCHEMA_ERROR_CHARACTERS=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxJsonSchemaErrorCharacters=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxJsonSchemaErrorCharacters="5000000"</code></pre>
 </div>
 
 <button id="button_configuration_attach_mismatch_diagnostic_to_response" class="accordion title"><strong>Attach Mismatch Diagnostic To Unmatched Response</strong></button>

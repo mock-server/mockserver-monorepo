@@ -8,6 +8,7 @@ import org.apache.commons.lang3.Strings;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.ExpectationId;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.mockserver.validator.jsonschema.JsonSchemaExpectationIdValidator;
 import org.slf4j.event.Level;
 
@@ -167,14 +168,17 @@ public class ExpectationIdSerializer implements Serializer<ExpectationId> {
             if (jsonRequestList.isEmpty()) {
                 throw new IllegalArgumentException("1 error:" + NEW_LINE + " - a request or array of request is required");
             } else {
-                List<String> validationErrorsList = new ArrayList<>();
-                for (String jsonRequest : jsonRequestList) {
+                BoundedValidationErrors validationErrorsList = new BoundedValidationErrors();
+                for (int i = 0; i < jsonRequestList.size(); i++) {
+                    if (validationErrorsList.isFull()) {
+                        validationErrorsList.notChecked(jsonRequestList.size() - i);
+                        break;
+                    }
                     try {
-                        expectationIds.add(deserialize(jsonRequest));
+                        expectationIds.add(deserialize(jsonRequestList.get(i)));
                     } catch (IllegalArgumentException iae) {
                         validationErrorsList.add(iae.getMessage());
                     }
-
                 }
                 if (!validationErrorsList.isEmpty()) {
                     throw new IllegalArgumentException((validationErrorsList.size() > 1 ? "[" : "") + Joiner.on("," + NEW_LINE).join(validationErrorsList) + (validationErrorsList.size() > 1 ? "]" : ""));

@@ -7,6 +7,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.validator.BoundedValidationErrors;
 
 import java.util.*;
 
@@ -41,11 +42,13 @@ public class OpenApiTrafficValidator {
      *
      * @param specUrlOrPayload URL, file path, or inline JSON/YAML of the OpenAPI spec
      * @param requestResponsePairs list of request/response pairs to validate
-     * @return list of validation results, one per pair
+     * @return list of validation results, one per pair; every pair passes or fails as validated, but once the
+     * errors kept for the whole list reach {@code maxJsonSchemaErrorCharacters} each later error is only counted
      */
     public List<TrafficValidationResult> validate(String specUrlOrPayload, List<Pair<HttpRequest, HttpResponse>> requestResponsePairs) {
         List<TrafficValidationResult> results = new ArrayList<>();
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
+        BoundedValidationErrors.Budget budget = new BoundedValidationErrors.Budget();
 
         for (Pair<HttpRequest, HttpResponse> pair : requestResponsePairs) {
             HttpRequest request = pair.getLeft();
@@ -54,14 +57,14 @@ public class OpenApiTrafficValidator {
             // batch continues, rather than aborting and losing every other pair's result (parity with
             // OpenApiContractTest's per-operation guard).
             try {
-                results.add(validatePair(specUrlOrPayload, openAPI, request, response));
+                results.add(validatePair(specUrlOrPayload, openAPI, request, response, budget));
             } catch (Throwable throwable) {
                 String requestPath = request != null && request.getPath() != null ? request.getPath().getValue() : "/";
                 String requestMethod = request != null && request.getMethod() != null ? request.getMethod().getValue().toUpperCase() : "GET";
                 results.add(new TrafficValidationResult(
                     requestMethod, requestPath, null,
-                    Collections.singletonList(OpenAPIValidationErrors.unexpectedError(
-                        "OpenAPI traffic validation for " + requestMethod + " " + requestPath, throwable, mockServerLogger)),
+                    BoundedValidationErrors.within(budget, Collections.singletonList(OpenAPIValidationErrors.unexpectedError(
+                        "OpenAPI traffic validation for " + requestMethod + " " + requestPath, throwable, mockServerLogger))),
                     Collections.emptyList(),
                     false
                 ));
@@ -70,7 +73,7 @@ public class OpenApiTrafficValidator {
         return results;
     }
 
-    private TrafficValidationResult validatePair(String specUrlOrPayload, OpenAPI openAPI, HttpRequest request, HttpResponse response) {
+    private TrafficValidationResult validatePair(String specUrlOrPayload, OpenAPI openAPI, HttpRequest request, HttpResponse response, BoundedValidationErrors.Budget budget) {
         String requestPath = request.getPath() != null ? request.getPath().getValue() : "/";
         String requestMethod = request.getMethod() != null ? request.getMethod().getValue().toUpperCase() : "GET";
 
@@ -80,7 +83,7 @@ public class OpenApiTrafficValidator {
         if (!matchedOperation.isPresent()) {
             return new TrafficValidationResult(
                 requestMethod, requestPath, null,
-                Collections.singletonList("no matching operation found for " + requestMethod + " " + requestPath),
+                BoundedValidationErrors.within(budget, Collections.singletonList("no matching operation found for " + requestMethod + " " + requestPath)),
                 Collections.emptyList(),
                 false
             );
@@ -102,7 +105,7 @@ public class OpenApiTrafficValidator {
 
         return new TrafficValidationResult(
             requestMethod, requestPath, matchedMethodAndPath,
-            requestErrors, responseErrors, passed
+            BoundedValidationErrors.within(budget, requestErrors), BoundedValidationErrors.within(budget, responseErrors), passed
         );
     }
 

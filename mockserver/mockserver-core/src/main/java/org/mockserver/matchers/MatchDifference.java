@@ -4,6 +4,7 @@ import com.google.common.collect.Maps;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.RequestDefinition;
+import org.mockserver.validator.BoundedValidationErrors;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
@@ -179,6 +180,76 @@ public class MatchDifference {
 
     public boolean isCollectAllDifferences() {
         return collectAllDifferences;
+    }
+
+    /**
+     * The limit on validation text this context shares, or null for none: the serving scan's, through its
+     * {@link NotMatchedLogBudget}, unless a subclass keeps its own.
+     */
+    BoundedValidationErrors.Budget validationTextBudget() {
+        return notMatchedLogBudget != null ? notMatchedLogBudget.validationText() : null;
+    }
+
+    /**
+     * Records that a value failed validation: {@code messageFormat} with {@code expected}, {@code found} and
+     * {@code report} while this context's limit on validation text (or, when it has none, {@code otherwise}) has
+     * characters left for all three. Once it has none, the current field's first such failure records only that
+     * its errors were not shown, and later failures of the field record nothing; the field still differs.
+     */
+    @SuppressWarnings("UnusedReturnValue")
+    public MatchDifference addValidationFailure(MockServerLogger mockServerLogger, BoundedValidationErrors.Budget otherwise, String messageFormat, String expected, String found, String report) {
+        if (recordsNothing(mockServerLogger)) {
+            return this;
+        }
+        BoundedValidationErrors.Budget budget = validationTextBudget();
+        if (budget == null) {
+            budget = otherwise;
+        }
+        if (budget == null || budget.keeps(length(expected) + length(found) + length(report))) {
+            return addDifference(mockServerLogger, messageFormat, expected, found, report);
+        }
+        if (budget.firstNotShownIn(this, fieldName)) {
+            return addDifference(mockServerLogger, "validation failed:{}", (Object) budget.notShown(report));
+        }
+        return this;
+    }
+
+    /**
+     * Whether a validation failure recorded now would keep any of the validator's text: false when this context
+     * records nothing, or when its limit on validation text is used up and the current field already says so, so a
+     * matcher can check validity without building a report.
+     */
+    public boolean recordsValidationText(MockServerLogger mockServerLogger) {
+        if (recordsNothing(mockServerLogger)) {
+            return false;
+        }
+        BoundedValidationErrors.Budget budget = createdValidationTextBudget();
+        return budget == null || !budget.isNotShownIn(this, fieldName);
+    }
+
+    /**
+     * True when this context has a limit on validation text of its own or from its scan.
+     */
+    boolean hasValidationTextBudget() {
+        return notMatchedLogBudget != null;
+    }
+
+    /**
+     * As {@link #validationTextBudget}, but null rather than created when nothing has needed it yet.
+     */
+    BoundedValidationErrors.Budget createdValidationTextBudget() {
+        return notMatchedLogBudget != null ? notMatchedLogBudget.createdValidationText() : null;
+    }
+
+    private static long length(String text) {
+        return text == null ? 0 : text.length();
+    }
+
+    /**
+     * A context for a nested match whose differences are merged into this one, sharing this one's budgets.
+     */
+    public MatchDifference nestedContext(boolean detailedMatchFailures, RequestDefinition httpRequest) {
+        return new MatchDifference(detailedMatchFailures, httpRequest).withNotMatchedLogBudget(notMatchedLogBudget);
     }
 
     void decidedByMethodOrPath() {

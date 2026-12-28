@@ -267,6 +267,8 @@ public class ConfigurationProperties {
 
     // body matching extensions
     private static final String MOCKSERVER_CUSTOM_JSON_UNIT_MATCHERS_CLASS = "mockserver.customJsonUnitMatchersClass";
+    private static final String MOCKSERVER_MAX_JSON_SCHEMA_ERROR_CHARACTERS = "mockserver.maxJsonSchemaErrorCharacters";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_JSON_SCHEMA_ERROR_CHARACTERS = new AtomicReference<>();
 
     // WASM
     private static final String MOCKSERVER_WASM_ENABLED = "mockserver.wasmEnabled";
@@ -4899,6 +4901,23 @@ public class ConfigurationProperties {
      */
     public static void customJsonUnitMatchersClass(String customJsonUnitMatchersClass) {
         setProperty(MOCKSERVER_CUSTOM_JSON_UNIT_MATCHERS_CLASS, customJsonUnitMatchersClass);
+    }
+
+    /**
+     * <p>The most characters of error text one JSON Schema validation reports. Once the errors listed reach it, the
+     * rest are counted but not formatted, and the report ends with how many were left out. The validation still
+     * fails; only its report is shorter. A value below 1, or not a whole number, is read as the default.</p>
+     *
+     * <p>The default is 1000000</p>
+     *
+     * @param maxJsonSchemaErrorCharacters 1 or more
+     */
+    public static void maxJsonSchemaErrorCharacters(long maxJsonSchemaErrorCharacters) {
+        setProperty(MOCKSERVER_MAX_JSON_SCHEMA_ERROR_CHARACTERS, "" + maxJsonSchemaErrorCharacters);
+    }
+
+    public static long maxJsonSchemaErrorCharacters() {
+        return readPositiveLongOnceReported(MOCKSERVER_MAX_JSON_SCHEMA_ERROR_CHARACTERS, "MOCKSERVER_MAX_JSON_SCHEMA_ERROR_CHARACTERS", org.mockserver.validator.jsonschema.JsonSchemaValidator.DEFAULT_MAX_ERROR_CHARACTERS, REPORTED_INVALID_MAX_JSON_SCHEMA_ERROR_CHARACTERS);
     }
 
     /**

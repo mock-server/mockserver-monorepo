@@ -52,7 +52,7 @@ public class XmlSchemaMatcher extends BodyMatcher<String> {
                 result = validation.isEmpty();
 
                 if (!result && context != null) {
-                    context.addDifference(mockServerLogger, "xml schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation);
+                    context.addValidationFailure(mockServerLogger, null, "xml schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation);
                 }
             } catch (Throwable throwable) {
                 // a validation that fails decides nothing, so it is undecided, not invalid

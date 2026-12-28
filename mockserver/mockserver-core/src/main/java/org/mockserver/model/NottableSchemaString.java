@@ -186,10 +186,10 @@ public class NottableSchemaString extends NottableMatcherString {
                         }
                     }
                 }
-                String validationErrors = validate(json);
+                String validationErrors = validate(json, context != null && context.recordsValidationText(mockServerLogger));
                 boolean result = isNot() != validationErrors.isEmpty();
                 if (!result && context != null) {
-                    context.addDifference(mockServerLogger, "schema match failed expect:{}found:{}errors:{}", this.json, json, validationErrors);
+                    context.addValidationFailure(mockServerLogger, null, "schema match failed expect:{}found:{}errors:{}", this.json, json, validationErrors);
                 }
                 return result;
             } catch (Throwable throwable) {
@@ -205,13 +205,16 @@ public class NottableSchemaString extends NottableMatcherString {
         }
     }
 
-    private String validate(String json) {
+    /**
+     * @param report false when only whether {@code json} is valid is needed, so no report is built
+     */
+    private String validate(String json, boolean report) {
         if (schemaJsonNode.get("nullable") != null && TRUE.equals(schemaJsonNode.get("nullable").asText()) && StringUtils.isBlank(json)) {
             return "";
         } else if (StringUtils.isBlank(json)) {
             return "found blank value and value was not nullable";
         } else {
-            return jsonSchemaValidator.validate(json, false);
+            return report ? jsonSchemaValidator.validate(json, false) : jsonSchemaValidator.validateWithoutReport(json);
         }
     }
 

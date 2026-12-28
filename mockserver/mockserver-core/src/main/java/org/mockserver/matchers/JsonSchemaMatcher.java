@@ -44,12 +44,14 @@ public class JsonSchemaMatcher extends BodyMatcher<String> {
             result = true;
         } else if (!StringUtils.isBlank(matched)) {
             try {
-                String validation = jsonSchemaValidator.validate(matched, false);
+                String validation = context != null && context.recordsValidationText(mockServerLogger)
+                    ? jsonSchemaValidator.validate(matched, false)
+                    : jsonSchemaValidator.validateWithoutReport(matched);
 
                 result = validation.isEmpty();
 
                 if (!result && context != null) {
-                    context.addDifference(mockServerLogger, "json schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation);
+                    context.addValidationFailure(mockServerLogger, null, "json schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation);
                 }
             } catch (Throwable throwable) {
                 // a validation that fails decides nothing, so it is a non-match even when negated

@@ -38,18 +38,19 @@ public class SubSetMatcher {
             boolean subsetItemMatchedAny = false;
             for (int i = 0; i < supersetSize; i++) {
                 ImmutableEntry matchedItem = superset.get(i);
-                boolean keyMatches = regexStringMatcher.matches(mockServerLogger, context, matcherKey, matchedItem.getKey());
+                // a value is only compared for a matching key, so an entry costs one key comparison otherwise
+                if (!regexStringMatcher.matches(mockServerLogger, context, matcherKey, matchedItem.getKey())) {
+                    continue;
+                }
                 NottableString matchedValue = matchedItem.getValue();
-                // gated on keyMatches: the value comparison is irrelevant when the keys do not match, so
-                // there is no reason to normalise for every unrelated pair in the superset
                 boolean valueMatches;
-                if (keyMatches && binaryHeaderNormalization && BinaryHeaderValueNormalizer.shouldNormalize(matcherKey, matchedItem.getKey(), matcherValue, matchedValue)) {
+                if (binaryHeaderNormalization && BinaryHeaderValueNormalizer.shouldNormalize(matcherKey, matchedItem.getKey(), matcherValue, matchedValue)) {
                     valueMatches = BinaryHeaderValueNormalizer.matchesIgnoringPadding(
                         regexStringMatcher, mockServerLogger, context, matcherValue, matchedValue);
                 } else {
                     valueMatches = regexStringMatcher.matches(mockServerLogger, context, matcherValue, matchedValue);
                 }
-                if (keyMatches && valueMatches) {
+                if (valueMatches) {
                     subsetItemMatchedAny = true;
                     if (!matchedSupersetIndexes[i]) {
                         matchedSupersetIndexes[i] = true;

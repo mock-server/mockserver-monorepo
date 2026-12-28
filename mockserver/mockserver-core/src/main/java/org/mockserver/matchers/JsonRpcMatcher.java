@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
+import org.mockserver.validator.BoundedValidationErrors;
 
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -65,8 +66,10 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
                 JsonNode rootNode = OBJECT_MAPPER.readTree(matched);
 
                 if (rootNode.isArray()) {
+                    // the requests of one batch share one limit on the validation text they record, unless the context has one
+                    BoundedValidationErrors.Budget batchReports = context != null && !context.hasValidationTextBudget() ? new BoundedValidationErrors.Budget() : null;
                     for (JsonNode element : rootNode) {
-                        if (matchesSingleRequest(element, context)) {
+                        if (matchesSingleRequest(element, context, batchReports)) {
                             result = true;
                             break;
                         }
@@ -76,7 +79,7 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
                         alreadyLoggedMatchFailure = true;
                     }
                 } else {
-                    result = matchesSingleRequest(rootNode, context);
+                    result = matchesSingleRequest(rootNode, context, null);
                     if (!result && !alreadyLoggedMatchFailure && context != null) {
                         context.addDifference(mockServerLogger, "json-rpc match failed expected method:{}found:{}failed because:{}", method, matched, "method did not match or invalid JSON-RPC format");
                         alreadyLoggedMatchFailure = true;
@@ -100,7 +103,7 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
         return not != result;
     }
 
-    private boolean matchesSingleRequest(JsonNode node, MatchDifference context) {
+    private boolean matchesSingleRequest(JsonNode node, MatchDifference context, BoundedValidationErrors.Budget batchReports) {
         JsonNode jsonrpcNode = node.get("jsonrpc");
         if (jsonrpcNode == null || !"2.0".equals(jsonrpcNode.asText())) {
             return false;
@@ -129,7 +132,7 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
             }
             if (!validation.isEmpty()) {
                 if (context != null) {
-                    context.addDifference(mockServerLogger, "json-rpc params schema validation failed expected:{}found:{}failed because:{}", paramsSchema, paramsNode.toString(), validation);
+                    context.addValidationFailure(mockServerLogger, batchReports, "json-rpc params schema validation failed expected:{}found:{}failed because:{}", paramsSchema, paramsNode.toString(), validation);
                 }
                 return false;
             }

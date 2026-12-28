@@ -160,7 +160,7 @@ public class GraphQLMatcher extends BodyMatcher<String> {
             }
             if (!validation.isEmpty()) {
                 if (context != null) {
-                    context.addDifference(mockServerLogger, "graphql variables schema validation failed expected:{}found:{}failed because:{}", variablesSchema, variablesNode.toString(), validation);
+                    context.addValidationFailure(mockServerLogger, null, "graphql variables schema validation failed expected:{}found:{}failed because:{}", variablesSchema, variablesNode.toString(), validation);
                 }
                 return false;
             }

@@ -3,11 +3,13 @@ package org.mockserver.log;
 import org.mockserver.matchers.HttpRequestMatcher;
 import org.mockserver.matchers.HttpResponseMatcher;
 import org.mockserver.matchers.MatchDifference;
+import org.mockserver.matchers.ValidationReportLimitedMatchDifference;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.LogEventRequestAndResponse;
 import org.mockserver.model.NottableString;
 import org.mockserver.model.RequestDefinition;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.mockserver.verify.Disposition;
 import org.mockserver.verify.VerificationTimes;
 
@@ -301,7 +303,7 @@ final class VerificationFailureSummary {
         if (!(requestDefinition instanceof HttpRequest)) {
             return Collections.emptyList();
         }
-        MatchDifference difference = new MatchDifference(true, requestDefinition)
+        MatchDifference difference = new ValidationReportLimitedMatchDifference(true, requestDefinition, new BoundedValidationErrors.Budget())
             .collectAllDifferences()
             .suppressMatchResultLogging();
         if (matcher.matches(difference, requestDefinition)) {
@@ -312,7 +314,7 @@ final class VerificationFailureSummary {
 
     private static List<String> responseDifferences(HttpResponseMatcher matcher, LogEventRequestAndResponse exchange) {
         RequestDefinition diffRequest = exchange.getHttpRequest() != null ? exchange.getHttpRequest() : request();
-        MatchDifference difference = new MatchDifference(true, diffRequest)
+        MatchDifference difference = new ValidationReportLimitedMatchDifference(true, diffRequest, new BoundedValidationErrors.Budget())
             .collectAllDifferences()
             .suppressMatchResultLogging();
         if (matcher.matches(difference, exchange.getHttpResponse())) {

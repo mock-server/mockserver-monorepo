@@ -149,13 +149,14 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
     }
 
     private static boolean matchesKeepingClosestBranch(HttpRequestMatcher[] branchMatchers, MatchDifference context, RequestDefinition requestDefinition) {
-        List<BranchComparison> comparisons = compareBranches(branchMatchers, requestDefinition, context.isCollectAllDifferences());
+        List<BranchComparison> comparisons = compareBranches(branchMatchers, context, requestDefinition, context.isCollectAllDifferences());
         int closest = closestBranch(comparisons);
         if (closest < 0) {
             return false;
         }
         BranchComparison comparison = comparisons.get(closest);
         if (!comparison.matches()) {
+            // the branch contexts share this context's limit on validation text, so this adds no text beyond it
             context.addDifferences(comparison.getDifferences());
         }
         return comparison.matches();
@@ -166,13 +167,21 @@ public class AnyOfRequestMatcher extends AbstractHttpRequestMatcher {
      * difference and writes no match log entries. Allocates, so it never runs while serving a request.
      */
     public List<BranchComparison> compareBranches(RequestDefinition requestDefinition, boolean collectAllDifferences) {
-        return compareBranches(compiled.branchMatchers, requestDefinition, collectAllDifferences);
+        return compareBranches(new MatchDifference(true, requestDefinition), requestDefinition, collectAllDifferences);
     }
 
-    private static List<BranchComparison> compareBranches(HttpRequestMatcher[] branchMatchers, RequestDefinition requestDefinition, boolean collectAllDifferences) {
+    /**
+     * As {@link #compareBranches(RequestDefinition, boolean)}, with each branch context made by
+     * {@code context.nestedContext}, so the branches share any limit on validation text that {@code context} has.
+     */
+    public List<BranchComparison> compareBranches(MatchDifference context, RequestDefinition requestDefinition, boolean collectAllDifferences) {
+        return compareBranches(compiled.branchMatchers, context, requestDefinition, collectAllDifferences);
+    }
+
+    private static List<BranchComparison> compareBranches(HttpRequestMatcher[] branchMatchers, MatchDifference context, RequestDefinition requestDefinition, boolean collectAllDifferences) {
         List<BranchComparison> comparisons = new ArrayList<>(branchMatchers.length);
         for (HttpRequestMatcher branchMatcher : branchMatchers) {
-            MatchDifference branchContext = new MatchDifference(true, requestDefinition).suppressMatchResultLogging();
+            MatchDifference branchContext = context.nestedContext(true, requestDefinition).suppressMatchResultLogging();
             if (collectAllDifferences) {
                 branchContext.collectAllDifferences();
             }

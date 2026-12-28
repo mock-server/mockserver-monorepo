@@ -15,6 +15,7 @@ import org.mockserver.matchers.HttpResponseMatcher;
 import org.mockserver.matchers.MatchDifference;
 import org.mockserver.matchers.MatchDifferenceFormatter;
 import org.mockserver.matchers.MatcherBuilder;
+import org.mockserver.matchers.ValidationReportLimitedMatchDifference;
 import org.mockserver.metrics.Metrics;
 import org.mockserver.mock.Expectation;
 import org.mockserver.mock.RequestMatchers;
@@ -32,6 +33,7 @@ import org.mockserver.serialization.HttpResponseSerializer;
 import org.mockserver.serialization.RequestDefinitionSerializer;
 import org.mockserver.time.EpochService;
 import org.mockserver.uuid.UUIDService;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.mockserver.verify.Disposition;
 import org.mockserver.verify.Verification;
 import org.mockserver.verify.VerificationSequence;
@@ -2355,11 +2357,12 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             int closestMatchFailures = Integer.MAX_VALUE;
             Map<MatchDifference.Field, List<String>> closestDifferences = null;
             int totalFields = MatchDifference.Field.values().length;
+            BoundedValidationErrors.Budget validationText = new BoundedValidationErrors.Budget();
 
             for (RequestDefinition receivedRequest : allRequests) {
                 if (receivedRequest instanceof HttpRequest) {
                     HttpRequest received = (HttpRequest) receivedRequest;
-                    MatchDifference matchDifference = new MatchDifference(true, received);
+                    MatchDifference matchDifference = new ValidationReportLimitedMatchDifference(true, received, validationText);
                     verificationMatcher.matches(matchDifference, received);
                     Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
                     int failures = differences.size();
@@ -2440,6 +2443,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 : request();
             int closestMatchFailures = Integer.MAX_VALUE;
             Map<MatchDifference.Field, List<String>> closestDifferences = null;
+            BoundedValidationErrors.Budget validationText = new BoundedValidationErrors.Budget();
 
             for (HttpResponse recordedResponse : recordedResponses) {
                 // defensive: the call site already filters nulls, but guard here too so this helper is
@@ -2447,7 +2451,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 if (recordedResponse == null) {
                     continue;
                 }
-                MatchDifference matchDifference = new MatchDifference(true, diffRequest);
+                MatchDifference matchDifference = new ValidationReportLimitedMatchDifference(true, diffRequest, validationText);
                 verificationMatcher.matches(matchDifference, recordedResponse);
                 Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
                 int failures = differences.size();

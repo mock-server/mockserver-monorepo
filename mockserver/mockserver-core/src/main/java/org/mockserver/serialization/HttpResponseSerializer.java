@@ -9,6 +9,7 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.model.HttpResponseDTO;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.mockserver.validator.jsonschema.JsonSchemaHttpResponseValidator;
 import org.slf4j.event.Level;
 
@@ -153,14 +154,17 @@ public class HttpResponseSerializer implements Serializer<HttpResponse> {
             if (jsonResponseList.isEmpty()) {
                 throw new IllegalArgumentException("1 error:" + NEW_LINE + " - a response or array of response is required");
             } else {
-                List<String> validationErrorsList = new ArrayList<>();
-                for (String jsonExpectation : jsonResponseList) {
+                BoundedValidationErrors validationErrorsList = new BoundedValidationErrors();
+                for (int i = 0; i < jsonResponseList.size(); i++) {
+                    if (validationErrorsList.isFull()) {
+                        validationErrorsList.notChecked(jsonResponseList.size() - i);
+                        break;
+                    }
                     try {
-                        httpResponses.add(deserialize(jsonExpectation));
+                        httpResponses.add(deserialize(jsonResponseList.get(i)));
                     } catch (IllegalArgumentException iae) {
                         validationErrorsList.add(iae.getMessage());
                     }
-
                 }
                 if (!validationErrorsList.isEmpty()) {
                     throw new IllegalArgumentException((validationErrorsList.size() > 1 ? "[" : "") + Joiner.on("," + NEW_LINE).join(validationErrorsList) + (validationErrorsList.size() > 1 ? "]" : ""));

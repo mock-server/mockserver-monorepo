@@ -1212,9 +1212,9 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         final boolean diagnosticsEmittable = mockServerLogger.isEnabledForInstance(Level.INFO);
         final boolean recordDetailedDifferences = configuration.detailedMatchFailures()
             && diagnosticsEmittable;
-        // null (no limit) when maxLoggedMatchFailures is negative or INFO entries are not written
+        // null when INFO entries are not written; otherwise also the scan's limit on recorded validation text
         final NotMatchedLogBudget notMatchedLogBudget = diagnosticsEmittable
-            ? NotMatchedLogBudget.of(configuration.maxLoggedMatchFailures())
+            ? NotMatchedLogBudget.forScan(configuration.maxLoggedMatchFailures())
             : null;
         final MatchDifference sharedMatchDifference = recordDetailedDifferences
             ? null
@@ -1782,7 +1782,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
      */
     private void logEarlyMatchResults(HttpRequest request, String requestNamespace, List<HttpRequestMatcher> sortedMatchers, HttpRequestMatcher servedMatcher) {
         try {
-            NotMatchedLogBudget notMatchedLogBudget = NotMatchedLogBudget.of(configuration.maxLoggedMatchFailures());
+            NotMatchedLogBudget notMatchedLogBudget = NotMatchedLogBudget.forScan(configuration.maxLoggedMatchFailures());
             boolean recordDetailedDifferences = configuration.detailedMatchFailures();
             HttpRequest replayRequest = null;
             MatchDifference sharedMatchDifference = null;
@@ -2727,7 +2727,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                     // suppressMatchResultLogging: this re-evaluation is diagnostic-only — it must
                     // NOT write EXPECTATION_MATCHED / EXPECTATION_NOT_MATCHED events into the event
                     // log (those would be uncorrelated duplicates of the not-matched scan above).
-                    MatchDifference detailed = new MatchDifference(true, requestDefinition).suppressMatchResultLogging();
+                    MatchDifference detailed = new MatchDifference(true, requestDefinition).suppressMatchResultLogging().withNotMatchedLogBudget(NotMatchedLogBudget.forScan(-1));
                     nonFailFastMatcher.matches(detailed, requestDefinition);
                     Map<MatchDifference.Field, List<String>> differences = detailed.getAllDifferences();
                     int failed = 0;
@@ -2915,9 +2915,11 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         int size = sortedMatchers.size();
         int limit = Math.min(size, closestMatchMaxEvaluations);
         ClosestMatchState state = new ClosestMatchState();
+        // shared by the candidates' contexts for its limit on validation text; they write no match log entries
+        NotMatchedLogBudget validationText = limit > 0 ? NotMatchedLogBudget.forScan(-1) : null;
         for (int position = 0; position < limit; position++) {
             HttpRequestMatcher httpRequestMatcher = sortedMatchers.get(position);
-            MatchDifference matchDifference = closestMatchDifference(httpRequest);
+            MatchDifference matchDifference = closestMatchDifference(httpRequest, validationText);
             Map<MatchDifference.Field, List<String>> differences = evaluateForClosestMatch(httpRequestMatcher, matchDifference, httpRequest, state);
             if (recorder != null) {
                 if (differences != null && isReusableForSameMethodAndPath(httpRequestMatcher, matchDifference)) {
@@ -2941,12 +2943,12 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         return new MatchDifference(false, requestDefinition).suppressMatchResultLogging();
     }
 
-    private static MatchDifference closestMatchDifference(HttpRequest httpRequest) {
+    private static MatchDifference closestMatchDifference(HttpRequest httpRequest, NotMatchedLogBudget validationText) {
         // suppressMatchResultLogging: this is a read-only diagnostic re-evaluation (it runs
         // AFTER the request already failed to match), so it must NOT emit a second round of
         // EXPECTATION_NOT_MATCHED events into the event log — those would be uncorrelated and
         // would shift/duplicate the recorded log sequence.
-        return new MatchDifference(true, httpRequest).suppressMatchResultLogging();
+        return new MatchDifference(true, httpRequest).suppressMatchResultLogging().withNotMatchedLogBudget(validationText);
     }
 
     /**
@@ -3104,13 +3106,14 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         /** The scan, in the original serving order, over the kept reusable non-matches and the re-evaluated matchers. */
         private ClosestMatchHint replay(HttpRequest httpRequest) {
             ClosestMatchState state = new ClosestMatchState();
+            NotMatchedLogBudget validationText = recheckMatchers.length > 0 ? NotMatchedLogBudget.forScan(-1) : null;
             int reusable = 0;
             for (int recheck = 0; recheck < recheckMatchers.length; recheck++) {
                 while (reusable < reusablePositions.length && reusablePositions[reusable] < recheckPositions[recheck]) {
                     state.offer(reusableFailures[reusable], reusableDifferences.get(reusable), reusableExpectationIds[reusable]);
                     reusable++;
                 }
-                evaluateForClosestMatch(recheckMatchers[recheck], closestMatchDifference(httpRequest), httpRequest, state);
+                evaluateForClosestMatch(recheckMatchers[recheck], closestMatchDifference(httpRequest, validationText), httpRequest, state);
             }
             while (reusable < reusablePositions.length) {
                 state.offer(reusableFailures[reusable], reusableDifferences.get(reusable), reusableExpectationIds[reusable]);

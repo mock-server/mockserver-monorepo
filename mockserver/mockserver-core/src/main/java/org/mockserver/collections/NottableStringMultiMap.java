@@ -124,13 +124,23 @@ public class NottableStringMultiMap extends ObjectWithReflectiveEqualsHashCodeTo
                     }
 
                     List<NottableString> matcherValuesForKey = subset.getAll(matcherKey);
+                    // whether each schema matcher value matches the whole list, which is the same for every value index,
+                    // so it is validated once rather than once per value: 0 not yet known, 1 matches, 2 does not
+                    byte[] matchesAsList = null;
                     for (int valueIndex = 0; valueIndex < matchedValuesForKey.size(); valueIndex++) {
                         NottableString matchedValue = matchedValuesForKey.get(valueIndex);
                         NottableString matchedKey = matchedKeysForKey.get(valueIndex);
                         boolean matchesValue = false;
-                        for (NottableString matcherValue : matcherValuesForKey) {
+                        for (int matcherIndex = 0; matcherIndex < matcherValuesForKey.size(); matcherIndex++) {
+                            NottableString matcherValue = matcherValuesForKey.get(matcherIndex);
+                            if (matcherValue instanceof NottableSchemaString && matchesAsList == null) {
+                                matchesAsList = new byte[matcherValuesForKey.size()];
+                            }
+                            if (matcherValue instanceof NottableSchemaString && matchesAsList[matcherIndex] == 0) {
+                                matchesAsList[matcherIndex] = ((NottableSchemaString) matcherValue).matches(mockServerLogger, context, matchedValuesForKey) ? (byte) 1 : (byte) 2;
+                            }
                             // match first as list
-                            if (matcherValue instanceof NottableSchemaString && ((NottableSchemaString) matcherValue).matches(mockServerLogger, context, matchedValuesForKey)) {
+                            if (matcherValue instanceof NottableSchemaString && matchesAsList[matcherIndex] == 1) {
                                 matchesValue = true;
                                 break;
                                 // otherwise match item by item

@@ -921,6 +921,8 @@
                         <exclude>**/RegexStringMatcherTest.java</exclude>
                         <exclude>**/InetAddressValidatorTest.java</exclude>
                         <exclude>**/JsonSchemaValidatorRemoteRefTest.java</exclude>
+                        <exclude>**/JsonSchemaValidatorErrorLimitTest.java</exclude>
+                        <exclude>**/BoundedValidationErrorsTest.java</exclude>
                         <!-- Constructs a real HttpState (mutates ServiceChaosRegistry / Metrics / CrossProtocolEventBus singletons) -->
                         <exclude>**/HttpStateReadinessTest.java</exclude>
                         <!-- Constructs a real HttpState via a spy StateBackend registered on the StateBackendFactory
@@ -1175,6 +1177,8 @@
                                 <include>**/RegexStringMatcherTest.java</include>
                                 <include>**/InetAddressValidatorTest.java</include>
                                 <include>**/JsonSchemaValidatorRemoteRefTest.java</include>
+                                <include>**/JsonSchemaValidatorErrorLimitTest.java</include>
+                                <include>**/BoundedValidationErrorsTest.java</include>
                                 <include>**/HttpStateReadinessTest.java</include>
                                 <include>**/HttpStateClusteredListenerWiringTest.java</include>
                                 <include>**/ExpectationStoreFactoryTest.java</include>
@@ -1240,7 +1244,7 @@
                             <reuseForks>false</reuseForks>
                             <!-- set here, not as includes, so a -Dtest run does not run its classes here too, and a
                                  rename fails the build rather than running nothing -->
-                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest,FormParameterSplitCostTest,JsonLogFormatOffCostTest,PerHostServerCertificateLookupCostTest,CompactLogFormatCostTest</test>
+                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest,FormParameterSplitCostTest,JsonLogFormatOffCostTest,PerHostServerCertificateLookupCostTest,CompactLogFormatCostTest,MultiValueSchemaValidationTextLimitTest</test>
                             <argLine>@{argLine} -Duser.language=en -Duser.country=GB -Dmockserver.testOutput=${mockserver.testOutput} -Dmockserver.maxLogEntries=1000 ${mockserver.leakArgLine} ${mockserver.testArgLine} -XX:TieredStopAtLevel=1</argLine>
                             <!-- its own report files, so the parallel phase's report of the class is kept -->
                             <reportNameSuffix>without-c2</reportNameSuffix>

@@ -60,6 +60,7 @@ import org.mockserver.fixture.SseBodyParser;
 import org.mockserver.verify.Verification;
 import org.mockserver.verify.VerificationSequence;
 import org.mockserver.verify.VerificationTimes;
+import org.mockserver.validator.BoundedValidationErrors;
 import org.slf4j.event.Level;
 
 import java.io.File;
@@ -2494,8 +2495,12 @@ public class McpToolRegistry {
         } else {
             entries.add(expectationNode);
         }
-        List<String> errors = new ArrayList<>();
+        BoundedValidationErrors errors = new BoundedValidationErrors();
         for (int i = 0; i < entries.size(); i++) {
+            if (errors.isFull()) {
+                errors.notChecked(entries.size() - i);
+                break;
+            }
             JsonNode entry = entries.get(i);
             String prefix = entries.size() > 1 ? "expectation " + (i + 1) + ": " : "";
             if (!entry.isObject()) {
@@ -4649,6 +4654,7 @@ public class McpToolRegistry {
             int conforming = 0;
             int skipped = 0;
             ArrayNode results = objectMapper.createArrayNode();
+            BoundedValidationErrors.Budget reportBudget = new BoundedValidationErrors.Budget();
             for (LogEventRequestAndResponse pair : pairs) {
                 HttpResponse recordedResponse = pair.getHttpResponse();
                 if (recordedResponse == null) {
@@ -4676,7 +4682,7 @@ public class McpToolRegistry {
                 }
                 entry.put("conforms", conforms);
                 if (!conforms) {
-                    entry.put("error", error);
+                    entry.put("error", reportBudget.keep(error));
                 }
                 results.add(entry);
             }

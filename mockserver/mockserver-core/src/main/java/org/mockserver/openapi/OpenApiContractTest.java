@@ -19,6 +19,7 @@ import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.validator.BoundedValidationErrors;
 
 import java.util.*;
 import java.util.function.Function;
@@ -62,7 +63,8 @@ public class OpenApiContractTest {
      * @param baseUrl          base URL of the service under test (e.g. "http://localhost:8080")
      * @param operationIdFilter optional filter to test only a specific operation
      * @param httpSender       function that sends an HttpRequest and returns an HttpResponse
-     * @return list of per-operation results
+     * @return list of per-operation results; every operation passes or fails as validated, but once the errors kept
+     * for the whole run reach {@code maxJsonSchemaErrorCharacters} each later error is only counted
      */
     public List<ContractTestResult> runContractTests(
         String specUrlOrPayload,
@@ -74,6 +76,7 @@ public class OpenApiContractTest {
         OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
         // every result keeps its example request, so all the examples of one run share one total
         GenerationOptions generationOptions = GenerationOptions.forImport(null, null, configuration);
+        BoundedValidationErrors.Budget budget = new BoundedValidationErrors.Budget();
 
         // A valid OpenAPI document may have no paths (e.g. a webhooks-only or components-only spec)
         if (openAPI.getPaths() == null) {
@@ -109,14 +112,14 @@ public class OpenApiContractTest {
 
                     results.add(new ContractTestResult(
                         operationId, method, pathTemplate, exampleRequest,
-                        statusCode, passed, responseErrors
+                        statusCode, passed, BoundedValidationErrors.within(budget, responseErrors)
                     ));
                 } catch (Exception e) {
                     results.add(new ContractTestResult(
                         operationId, method, pathTemplate, null,
                         0, false,
-                        Collections.singletonList(OpenAPIValidationErrors.unexpectedError(
-                            "contract test for operation " + operationId + " (" + method.toUpperCase() + " " + pathTemplate + ")", e, mockServerLogger))
+                        BoundedValidationErrors.within(budget, Collections.singletonList(OpenAPIValidationErrors.unexpectedError(
+                            "contract test for operation " + operationId + " (" + method.toUpperCase() + " " + pathTemplate + ")", e, mockServerLogger)))
                     ));
                 }
             }

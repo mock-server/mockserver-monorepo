@@ -14,6 +14,7 @@ import org.mockserver.model.Cookie;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
+import org.mockserver.validator.BoundedValidationErrors;
 
 import java.util.*;
 
@@ -44,7 +45,7 @@ public class OpenAPIRequestValidator {
      * @param configuration whose forwardProxyBlockPrivateNetworks applies to fetching the spec; null for the global properties
      */
     public static List<String> validate(String specUrlOrPayload, HttpRequest request, MockServerLogger logger, String matchedPathTemplate, Configuration configuration) {
-        List<String> errors = new ArrayList<>();
+        List<String> errors = new BoundedValidationErrors();
         try {
             OpenAPIParser.LoadedSpec loadedSpec = OpenAPIParser.loadOpenAPI(specUrlOrPayload, logger, configuration);
             OpenAPI openAPI = loadedSpec.openAPI();

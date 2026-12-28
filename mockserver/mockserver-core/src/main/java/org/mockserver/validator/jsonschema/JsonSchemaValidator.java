@@ -7,6 +7,8 @@ import com.google.common.base.Joiner;
 import com.google.common.hash.Hashing;
 import com.networknt.schema.AbsoluteIri;
 import com.networknt.schema.Error;
+import com.networknt.schema.ExecutionConfig;
+import com.networknt.schema.ExecutionContext;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
@@ -15,6 +17,7 @@ import com.networknt.schema.SpecificationVersion;
 import com.networknt.schema.path.PathType;
 import org.apache.commons.lang3.StringUtils;
 import org.mockserver.cache.LRUCache;
+import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.file.FileReader;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -38,6 +41,10 @@ import static org.mockserver.character.Character.NEW_LINE;
  */
 public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToString implements Validator<String> {
 
+    /**
+     * What {@link #isValidWithoutReport} gives for invalid JSON.
+     */
+    public static final String ERRORS_NOT_REPORTED = "validation errors not reported";
     public static final String OPEN_API_SPECIFICATION_URL = "OpenAPI Specification: https://app.swaggerhub.com/apis/jamesdbloom/mock-server-openapi/" + Version.getMajorMinorVersion() + ".x" + NEW_LINE +
         "Documentation: https://mock-server.com/mock_server/creating_expectations.html";
 
@@ -54,6 +61,10 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
      * {@code $ref} resolution for the rare case where it is genuinely required.
      */
     public static final String JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY = "mockserver.jsonSchemaAllowRemoteRefs";
+    /**
+     * Default for {@code maxJsonSchemaErrorCharacters}: the most characters of error text one validation formats.
+     */
+    public static final long DEFAULT_MAX_ERROR_CHARACTERS = 1_000_000L;
     private static final Map<String, String> schemaCache = new ConcurrentHashMap<>();
     // using draft 07 as default due to TLS issues downloading draft 2019-09 which causes errors
     private static final SpecificationVersion DEFAULT_JSON_SCHEMA_VERSION = SpecificationVersion.DRAFT_7;
@@ -354,7 +365,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
     }
 
     public String isValid(String json, boolean addOpenAPISpecificationMessage) {
-        return validate(json, addOpenAPISpecificationMessage, true, false);
+        return validate(json, addOpenAPISpecificationMessage, true, false, true);
     }
 
     /**
@@ -365,7 +376,23 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
      * @return an empty string when {@code json} is valid, otherwise why it is invalid
      */
     public String validate(String json, boolean addOpenAPISpecificationMessage) {
-        return validate(json, addOpenAPISpecificationMessage, true, true);
+        return validate(json, addOpenAPISpecificationMessage, true, true, true);
+    }
+
+    /**
+     * As {@link #isValid(String, boolean)} with no OpenAPI message, except that an invalid {@code json} gives
+     * {@link #ERRORS_NOT_REPORTED} rather than a report, so it is empty exactly when that report would be.
+     */
+    public String isValidWithoutReport(String json) {
+        return validate(json, false, true, false, false);
+    }
+
+    /**
+     * As {@link #validate(String, boolean)} with no OpenAPI message, except that an invalid {@code json} gives
+     * {@link #ERRORS_NOT_REPORTED} rather than a report; a validation that fails without deciding still throws.
+     */
+    public String validateWithoutReport(String json) {
+        return validate(json, false, true, true, false);
     }
 
     /**
@@ -374,19 +401,21 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
      *                             once (with this flag false), so a retry that also fails propagates
      *                             instead of recursing unboundedly.
      * @param throwUndecided       rethrow a failure that is not a JSON parse error, rather than returning it as invalid
+     * @param report               false when only whether {@code json} is valid is needed, so no report is built
      */
-    private String validate(String json, boolean addOpenAPISpecificationMessage, boolean allowMetaSchemaRetry, boolean throwUndecided) {
+    private String validate(String json, boolean addOpenAPISpecificationMessage, boolean allowMetaSchemaRetry, boolean throwUndecided, boolean report) {
         String validationResult = "";
         if (isNotBlank(json)) {
             try {
                 // parse with MockServer's lenient ObjectMapper (unquoted fields, comments, etc.)
                 // then serialize back to strict JSON for the json-schema-validator 3.x parser
                 String strictJson = OBJECT_MAPPER.writeValueAsString(OBJECT_MAPPER.readTree(json));
-                validationResult = formatProcessingReport(validator.validate(strictJson, InputFormat.JSON), addOpenAPISpecificationMessage);
+                List<Error> errors = validator.validate(executionContext(validator), strictJson, InputFormat.JSON);
+                validationResult = report ? formatProcessingReport(errors, addOpenAPISpecificationMessage) : errors.isEmpty() ? "" : ERRORS_NOT_REPORTED;
             } catch (Throwable throwable) {
                 if (allowMetaSchemaRetry && isNotBlank(throwable.getMessage()) && throwable.getMessage().contains("Unknown MetaSchema")) {
                     validator = getSchemaRegistry(throwable.getMessage()).getSchema(this.schema, InputFormat.JSON);
-                    return validate(json, addOpenAPISpecificationMessage, false, throwUndecided);
+                    return validate(json, addOpenAPISpecificationMessage, false, throwUndecided, report);
                 }
                 mockServerLogger.logEvent(
                     new LogEntry()
@@ -405,6 +434,23 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
             }
         }
         return validationResult;
+    }
+
+    /**
+     * The context {@link Schema#createExecutionContext()} would build, except that its error lists keep a bounded
+     * number of errors (see {@link CappedErrorsExecutionContext}).
+     */
+    static ExecutionContext executionContext(Schema schema) {
+        SchemaRegistryConfig config = schema.getSchemaContext().getSchemaRegistryConfig();
+        ExecutionContext executionContext = new CappedErrorsExecutionContext(ExecutionConfig.builder()
+            .locale(config.getLocale())
+            .formatAssertionsEnabled(config.getFormatAssertionsEnabled())
+            .failFast(config.isFailFast())
+            .build());
+        if (config.getExecutionContextCustomizer() != null) {
+            config.getExecutionContextCustomizer().customize(executionContext, schema.getSchemaContext());
+        }
+        return executionContext;
     }
 
     // json-schema-validator 1.5.x reworded several validation messages; translate them back
@@ -428,170 +474,197 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
             return "";
         } else {
             Set<String> extraMessages = new HashSet<>();
-            Set<String> formattedMessages = validationMessages
-                .stream()
-                .map(validationMessage -> {
-                    String validationMessageText = normalizeValidationMessageFormat(String.valueOf(validationMessage));
-                    if (((validationMessageText.startsWith("$.httpRequest") && validationMessageText.contains(".body: ")) || validationMessageText.contains("$.body: "))
-                    && !validationMessageText.contains("is not defined in the schema and the schema does not allow additional properties")) {
-                        return StringUtils.substringBefore(validationMessageText, ":") + ": should match one of its valid types: " + FileReader.readFileFromClassPathOrPath("org/mockserver/model/schema/body.json")
-                            .replaceAll("#/definitions/draft-07", "http://json-schema.org/draft-07/schema")
-                            .replaceAll(NEW_LINE, NEW_LINE + "   ");
-                    }
-                    if (validationMessageText.startsWith("$.specKey: ") && "pattern".equals(validationMessage.getKeyword())) {
-                        return "$.specKey: invalid specKey, " + OpenApiSyncPlanner.CALLER_SPEC_KEY_RULE;
-                    }
-                    if (validationMessageText.contains(".specUrlOrPayload: is missing but it is required")) {
-                        return StringUtils.substringBefore(validationMessageText, ":") + ": is missing, but is required, if specifying OpenAPI request matcher";
-                    }
-                    if (validationMessageText.startsWith("$.httpResponse.body: ")) {
-                        return "$.httpResponse.body: should match one of its valid types: " + FileReader.readFileFromClassPathOrPath("org/mockserver/model/schema/bodyWithContentType.json")
-                            .replaceAll(NEW_LINE, NEW_LINE + "   ");
-                    }
-                    if (validationMessageText.contains(".httpRequest") || RequestDefinition.class.equals(type)) {
-                        if (validationMessageText.contains(".secure: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".keepAlive: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".method: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".path: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".pathParameters: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".queryStringParameters: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".body: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".headers: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".cookies: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".socketAddress: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".localAddress: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".remoteAddress: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".specUrlOrPayload: is not defined in the schema and the schema does not allow additional properties") ||
-                            validationMessageText.contains(".operationId: is not defined in the schema and the schema does not allow additional properties")) {
-                            return null;
-                        }
-                    }
-                    if (validationMessageText.endsWith("cookies: object found, array expected")) {
-                        return StringUtils.substringBefore(validationMessageText, ":") + ": invalid cookie format, the following are valid examples: " + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "     {" + NEW_LINE +
-                            "         \"exampleRegexCookie\": \"^some +regex$\", " + NEW_LINE +
-                            "         \"exampleNottedRegexCookie\": \"!notThisValue\", " + NEW_LINE +
-                            "         \"exampleSimpleStringCookie\": \"simpleStringMatch\"" + NEW_LINE +
-                            "     }" + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "  or:" + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "     {" + NEW_LINE +
-                            "         \"exampleNumberSchemaCookie\": {" + NEW_LINE +
-                            "             \"type\": \"number\"" + NEW_LINE +
-                            "         }, " + NEW_LINE +
-                            "         \"examplePatternSchemaCookie\": {" + NEW_LINE +
-                            "             \"type\": \"string\", " + NEW_LINE +
-                            "             \"pattern\": \"^some regex$\"" + NEW_LINE +
-                            "         }, " + NEW_LINE +
-                            "         \"exampleFormatSchemaCookie\": {" + NEW_LINE +
-                            "             \"type\": \"string\", " + NEW_LINE +
-                            "             \"format\": \"ipv4\"" + NEW_LINE +
-                            "         }" + NEW_LINE +
-                            "     }";
-                    }
-                    if (validationMessageText.endsWith("headers: object found, array expected")) {
-                        return StringUtils.substringBefore(validationMessageText, ":") + ": invalid header format, the following are valid examples: " + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "     {" + NEW_LINE +
-                            "         \"exampleRegexHeader\": [" + NEW_LINE +
-                            "             \"^some +regex$\"" + NEW_LINE +
-                            "         ], " + NEW_LINE +
-                            "         \"exampleNottedAndSimpleStringHeader\": [" + NEW_LINE +
-                            "             \"!notThisValue\", " + NEW_LINE +
-                            "             \"simpleStringMatch\"" + NEW_LINE +
-                            "         ]" + NEW_LINE +
-                            "     }" + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "  or:" + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "     {" + NEW_LINE +
-                            "         \"exampleSchemaHeader\": [" + NEW_LINE +
-                            "             {" + NEW_LINE +
-                            "                 \"type\": \"number\"" + NEW_LINE +
-                            "             }" + NEW_LINE +
-                            "         ], " + NEW_LINE +
-                            "         \"exampleMultiSchemaHeader\": [" + NEW_LINE +
-                            "             {" + NEW_LINE +
-                            "                 \"type\": \"string\", " + NEW_LINE +
-                            "                 \"pattern\": \"^some +regex$\"" + NEW_LINE +
-                            "             }, " + NEW_LINE +
-                            "             {" + NEW_LINE +
-                            "                 \"type\": \"string\", " + NEW_LINE +
-                            "                 \"format\": \"ipv4\"" + NEW_LINE +
-                            "             }" + NEW_LINE +
-                            "         ]" + NEW_LINE +
-                            "     }";
-                    }
-                    if (validationMessageText.endsWith("pathParameters: object found, array expected") || validationMessageText.endsWith("queryStringParameters: object found, array expected")) {
-                        return StringUtils.substringBefore(validationMessageText, ":") + ": invalid parameter format, the following are valid examples: " + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "     {" + NEW_LINE +
-                            "         \"exampleRegexParameter\": [" + NEW_LINE +
-                            "             \"^some +regex$\"" + NEW_LINE +
-                            "         ], " + NEW_LINE +
-                            "         \"exampleNottedAndSimpleStringParameter\": [" + NEW_LINE +
-                            "             \"!notThisValue\", " + NEW_LINE +
-                            "             \"simpleStringMatch\"" + NEW_LINE +
-                            "         ]" + NEW_LINE +
-                            "     }" + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "  or:" + NEW_LINE +
-                            "  " + NEW_LINE +
-                            "     {" + NEW_LINE +
-                            "         \"exampleSchemaParameter\": [" + NEW_LINE +
-                            "             {" + NEW_LINE +
-                            "                 \"type\": \"number\"" + NEW_LINE +
-                            "             }" + NEW_LINE +
-                            "         ], " + NEW_LINE +
-                            "         \"exampleMultiSchemaParameter\": [" + NEW_LINE +
-                            "             {" + NEW_LINE +
-                            "                 \"type\": \"string\", " + NEW_LINE +
-                            "                 \"pattern\": \"^some +regex$\"" + NEW_LINE +
-                            "             }, " + NEW_LINE +
-                            "             {" + NEW_LINE +
-                            "                 \"type\": \"string\", " + NEW_LINE +
-                            "                 \"format\": \"ipv4\"" + NEW_LINE +
-                            "             }" + NEW_LINE +
-                            "         ]" + NEW_LINE +
-                            "     }";
-                    }
-                    if (validationMessageText.startsWith("$.http") && validationMessageText.endsWith(": is missing but it is required")) {
-                        extraMessages.add("oneOf of the following must be specified [" +
-                            "httpError, " +
-                            "httpForward, " +
-                            "httpForwardClassCallback, " +
-                            "httpForwardObjectCallback, " +
-                            "httpForwardTemplate, " +
-                            "httpForwardValidateAction, " +
-                            "httpForwardWithFallback, " +
-                            "httpOverrideForwardedRequest, " +
-                            "httpResponse, " +
-                            "httpResponseClassCallback, " +
-                            "httpResponseObjectCallback, " +
-                            "httpResponseTemplate" +
-                            "]");
-                        return StringUtils.substringBefore(validationMessageText, ":") + ": is missing, but is required, if specifying action of type " + StringUtils.substringBefore(StringUtils.substringAfter(validationMessageText, "$.http"), ":");
-                    }
-                    if (validationMessageText.startsWith("$.grpc") && validationMessageText.endsWith(": is missing but it is required")) {
-                        String fieldName = StringUtils.substringBefore(StringUtils.substringAfter(validationMessageText, "$."), ":");
-                        String actionType = fieldName.substring(0, 1).toUpperCase() + fieldName.substring(1);
-                        return StringUtils.substringBefore(validationMessageText, ":") + ": is missing, but is required, if specifying action of type " + actionType;
-                    }
-                    return validationMessageText;
-                })
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+            // stop formatting once the text kept reaches the limit; errors past it, and errors not kept, are counted
+            long maxCharacters = ConfigurationProperties.maxJsonSchemaErrorCharacters();
+            long characters = 0;
+            int formatted = 0;
+            Set<String> formattedMessages = new HashSet<>();
+            for (Error validationMessage : validationMessages) {
+                if (characters >= maxCharacters) {
+                    break;
+                }
+                if (validationMessage == CappedErrorsExecutionContext.NOT_KEPT) {
+                    continue;
+                }
+                formatted++;
+                String formattedMessage = formatValidationMessage(validationMessage, extraMessages);
+                if (formattedMessage != null && formattedMessages.add(formattedMessage)) {
+                    characters += formattedMessage.length();
+                }
+            }
+            int omitted = validationMessages.size() - formatted;
             formattedMessages.addAll(extraMessages);
             List<String> validationMessageTexts = formattedMessages
                 .stream()
                 .filter(formattedMessage -> !formattedMessage.endsWith("object expected") || !formattedMessages.contains(formattedMessage.replace("object expected", "string expected")))
-                .sorted().collect(Collectors.toList());
-            return validationMessageTexts.size() + " error" + (validationMessageTexts.size() > 1 ? "s" : "") + ":" + NEW_LINE
+                .sorted().collect(Collectors.toCollection(ArrayList::new));
+            int errorCount = validationMessageTexts.size() + omitted;
+            if (omitted > 0) {
+                validationMessageTexts.add(omitted + (validationMessageTexts.isEmpty() ? " error" : " more error") + (omitted > 1 ? "s" : "") + " not shown, " + raiseLimitToShowMore(maxCharacters));
+            }
+            return errorCount + " error" + (errorCount > 1 ? "s" : "") + ":" + NEW_LINE
                 + " - " + Joiner.on(NEW_LINE + " - ").join(validationMessageTexts) +
                 (addOpenAPISpecificationMessage ? NEW_LINE + NEW_LINE + OPEN_API_SPECIFICATION_URL : "");
         }
+    }
+
+    /**
+     * How to see the errors a report left out, for a report limited to {@code maxCharacters}.
+     */
+    public static String raiseLimitToShowMore(long maxCharacters) {
+        return "raise maxJsonSchemaErrorCharacters (mockserver.maxJsonSchemaErrorCharacters or MOCKSERVER_MAX_JSON_SCHEMA_ERROR_CHARACTERS) above " + maxCharacters + " to show more";
+    }
+
+    private String formatValidationMessage(Error validationMessage, Set<String> extraMessages) {
+        String validationMessageText = normalizeValidationMessageFormat(String.valueOf(validationMessage));
+        if (((validationMessageText.startsWith("$.httpRequest") && validationMessageText.contains(".body: ")) || validationMessageText.contains("$.body: "))
+        && !validationMessageText.contains("is not defined in the schema and the schema does not allow additional properties")) {
+            return StringUtils.substringBefore(validationMessageText, ":") + ": should match one of its valid types: " + FileReader.readFileFromClassPathOrPath("org/mockserver/model/schema/body.json")
+                .replaceAll("#/definitions/draft-07", "http://json-schema.org/draft-07/schema")
+                .replaceAll(NEW_LINE, NEW_LINE + "   ");
+        }
+        if (validationMessageText.startsWith("$.specKey: ") && "pattern".equals(validationMessage.getKeyword())) {
+            return "$.specKey: invalid specKey, " + OpenApiSyncPlanner.CALLER_SPEC_KEY_RULE;
+        }
+        if (validationMessageText.contains(".specUrlOrPayload: is missing but it is required")) {
+            return StringUtils.substringBefore(validationMessageText, ":") + ": is missing, but is required, if specifying OpenAPI request matcher";
+        }
+        if (validationMessageText.startsWith("$.httpResponse.body: ")) {
+            return "$.httpResponse.body: should match one of its valid types: " + FileReader.readFileFromClassPathOrPath("org/mockserver/model/schema/bodyWithContentType.json")
+                .replaceAll(NEW_LINE, NEW_LINE + "   ");
+        }
+        if (validationMessageText.contains(".httpRequest") || RequestDefinition.class.equals(type)) {
+            if (validationMessageText.contains(".secure: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".keepAlive: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".method: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".path: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".pathParameters: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".queryStringParameters: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".body: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".headers: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".cookies: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".socketAddress: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".localAddress: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".remoteAddress: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".specUrlOrPayload: is not defined in the schema and the schema does not allow additional properties") ||
+                validationMessageText.contains(".operationId: is not defined in the schema and the schema does not allow additional properties")) {
+                return null;
+            }
+        }
+        if (validationMessageText.endsWith("cookies: object found, array expected")) {
+            return StringUtils.substringBefore(validationMessageText, ":") + ": invalid cookie format, the following are valid examples: " + NEW_LINE +
+                "  " + NEW_LINE +
+                "     {" + NEW_LINE +
+                "         \"exampleRegexCookie\": \"^some +regex$\", " + NEW_LINE +
+                "         \"exampleNottedRegexCookie\": \"!notThisValue\", " + NEW_LINE +
+                "         \"exampleSimpleStringCookie\": \"simpleStringMatch\"" + NEW_LINE +
+                "     }" + NEW_LINE +
+                "  " + NEW_LINE +
+                "  or:" + NEW_LINE +
+                "  " + NEW_LINE +
+                "     {" + NEW_LINE +
+                "         \"exampleNumberSchemaCookie\": {" + NEW_LINE +
+                "             \"type\": \"number\"" + NEW_LINE +
+                "         }, " + NEW_LINE +
+                "         \"examplePatternSchemaCookie\": {" + NEW_LINE +
+                "             \"type\": \"string\", " + NEW_LINE +
+                "             \"pattern\": \"^some regex$\"" + NEW_LINE +
+                "         }, " + NEW_LINE +
+                "         \"exampleFormatSchemaCookie\": {" + NEW_LINE +
+                "             \"type\": \"string\", " + NEW_LINE +
+                "             \"format\": \"ipv4\"" + NEW_LINE +
+                "         }" + NEW_LINE +
+                "     }";
+        }
+        if (validationMessageText.endsWith("headers: object found, array expected")) {
+            return StringUtils.substringBefore(validationMessageText, ":") + ": invalid header format, the following are valid examples: " + NEW_LINE +
+                "  " + NEW_LINE +
+                "     {" + NEW_LINE +
+                "         \"exampleRegexHeader\": [" + NEW_LINE +
+                "             \"^some +regex$\"" + NEW_LINE +
+                "         ], " + NEW_LINE +
+                "         \"exampleNottedAndSimpleStringHeader\": [" + NEW_LINE +
+                "             \"!notThisValue\", " + NEW_LINE +
+                "             \"simpleStringMatch\"" + NEW_LINE +
+                "         ]" + NEW_LINE +
+                "     }" + NEW_LINE +
+                "  " + NEW_LINE +
+                "  or:" + NEW_LINE +
+                "  " + NEW_LINE +
+                "     {" + NEW_LINE +
+                "         \"exampleSchemaHeader\": [" + NEW_LINE +
+                "             {" + NEW_LINE +
+                "                 \"type\": \"number\"" + NEW_LINE +
+                "             }" + NEW_LINE +
+                "         ], " + NEW_LINE +
+                "         \"exampleMultiSchemaHeader\": [" + NEW_LINE +
+                "             {" + NEW_LINE +
+                "                 \"type\": \"string\", " + NEW_LINE +
+                "                 \"pattern\": \"^some +regex$\"" + NEW_LINE +
+                "             }, " + NEW_LINE +
+                "             {" + NEW_LINE +
+                "                 \"type\": \"string\", " + NEW_LINE +
+                "                 \"format\": \"ipv4\"" + NEW_LINE +
+                "             }" + NEW_LINE +
+                "         ]" + NEW_LINE +
+                "     }";
+        }
+        if (validationMessageText.endsWith("pathParameters: object found, array expected") || validationMessageText.endsWith("queryStringParameters: object found, array expected")) {
+            return StringUtils.substringBefore(validationMessageText, ":") + ": invalid parameter format, the following are valid examples: " + NEW_LINE +
+                "  " + NEW_LINE +
+                "     {" + NEW_LINE +
+                "         \"exampleRegexParameter\": [" + NEW_LINE +
+                "             \"^some +regex$\"" + NEW_LINE +
+                "         ], " + NEW_LINE +
+                "         \"exampleNottedAndSimpleStringParameter\": [" + NEW_LINE +
+                "             \"!notThisValue\", " + NEW_LINE +
+                "             \"simpleStringMatch\"" + NEW_LINE +
+                "         ]" + NEW_LINE +
+                "     }" + NEW_LINE +
+                "  " + NEW_LINE +
+                "  or:" + NEW_LINE +
+                "  " + NEW_LINE +
+                "     {" + NEW_LINE +
+                "         \"exampleSchemaParameter\": [" + NEW_LINE +
+                "             {" + NEW_LINE +
+                "                 \"type\": \"number\"" + NEW_LINE +
+                "             }" + NEW_LINE +
+                "         ], " + NEW_LINE +
+                "         \"exampleMultiSchemaParameter\": [" + NEW_LINE +
+                "             {" + NEW_LINE +
+                "                 \"type\": \"string\", " + NEW_LINE +
+                "                 \"pattern\": \"^some +regex$\"" + NEW_LINE +
+                "             }, " + NEW_LINE +
+                "             {" + NEW_LINE +
+                "                 \"type\": \"string\", " + NEW_LINE +
+                "                 \"format\": \"ipv4\"" + NEW_LINE +
+                "             }" + NEW_LINE +
+                "         ]" + NEW_LINE +
+                "     }";
+        }
+        if (validationMessageText.startsWith("$.http") && validationMessageText.endsWith(": is missing but it is required")) {
+            extraMessages.add("oneOf of the following must be specified [" +
+                "httpError, " +
+                "httpForward, " +
+                "httpForwardClassCallback, " +
+                "httpForwardObjectCallback, " +
+                "httpForwardTemplate, " +
+                "httpForwardValidateAction, " +
+                "httpForwardWithFallback, " +
+                "httpOverrideForwardedRequest, " +
+                "httpResponse, " +
+                "httpResponseClassCallback, " +
+                "httpResponseObjectCallback, " +
+                "httpResponseTemplate" +
+                "]");
+            return StringUtils.substringBefore(validationMessageText, ":") + ": is missing, but is required, if specifying action of type " + StringUtils.substringBefore(StringUtils.substringAfter(validationMessageText, "$.http"), ":");
+        }
+        if (validationMessageText.startsWith("$.grpc") && validationMessageText.endsWith(": is missing but it is required")) {
+            String fieldName = StringUtils.substringBefore(StringUtils.substringAfter(validationMessageText, "$."), ":");
+            String actionType = fieldName.substring(0, 1).toUpperCase() + fieldName.substring(1);
+            return StringUtils.substringBefore(validationMessageText, ":") + ": is missing, but is required, if specifying action of type " + actionType;
+        }
+        return validationMessageText;
     }
 
 }

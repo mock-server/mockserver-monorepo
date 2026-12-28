@@ -10,8 +10,10 @@ import org.mockserver.matchers.HttpRequestMatcher;
 import org.mockserver.matchers.LlmConversationMatcher;
 import org.mockserver.matchers.MatchDifference;
 import org.mockserver.matchers.MismatchRemediation;
+import org.mockserver.matchers.ValidationReportLimitedMatchDifference;
 import org.mockserver.model.HttpLlmResponse;
 import org.mockserver.model.HttpRequest;
+import org.mockserver.validator.BoundedValidationErrors;
 
 import java.util.List;
 import java.util.Map;
@@ -33,10 +35,17 @@ final class RequestMatchExplainer {
      * {@code explainUnmatched} returns. Differences and hints quoting the request are scrubbed by {@code sensitiveValues}.
      */
     static ObjectNode compareFields(ObjectMapper objectMapper, HttpRequestMatcher matcher, Expectation expectation, HttpRequest request, SensitiveValueMatcher sensitiveValues) {
+        return compareFields(objectMapper, matcher, expectation, request, sensitiveValues, new BoundedValidationErrors.Budget());
+    }
+
+    /**
+     * @param validationReports the budget for validator reports that every comparison of one diagnostic shares
+     */
+    static ObjectNode compareFields(ObjectMapper objectMapper, HttpRequestMatcher matcher, Expectation expectation, HttpRequest request, SensitiveValueMatcher sensitiveValues, BoundedValidationErrors.Budget validationReports) {
         HttpRequest clonedRequest = request.clone();
         // collectAllDifferences: callers rank by differingFieldCount, which is only meaningful if every
         // differing field is counted; fail-fast would leave every mismatched expectation on a count of 1
-        MatchDifference matchDifference = new MatchDifference(true, clonedRequest)
+        MatchDifference matchDifference = new ValidationReportLimitedMatchDifference(true, clonedRequest, validationReports)
             .suppressMatchResultLogging()
             .collectAllDifferences();
         boolean matches = matcher.matches(matchDifference, clonedRequest);
@@ -70,7 +79,7 @@ final class RequestMatchExplainer {
             }
         }
         if (!matches) {
-            addAnyOfBranches(objectMapper, result, matcher, clonedRequest);
+            addAnyOfBranches(objectMapper, result, matcher, clonedRequest, validationReports);
         }
         return result;
     }
@@ -78,13 +87,14 @@ final class RequestMatchExplainer {
     /**
      * For an anyOf request matcher that did not match, adds which branch came closest and how many fields each
      * branch differed on, so a user can see which alternative to fix. The top-level differences are the closest
-     * branch's.
+     * branch's. The branches are compared within {@code validationReports}, the caller's limit on validation text.
      */
-    static void addAnyOfBranches(ObjectMapper objectMapper, ObjectNode result, HttpRequestMatcher matcher, HttpRequest request) {
+    static void addAnyOfBranches(ObjectMapper objectMapper, ObjectNode result, HttpRequestMatcher matcher, HttpRequest request, BoundedValidationErrors.Budget validationReports) {
         if (!(matcher instanceof AnyOfRequestMatcher anyOfMatcher)) {
             return;
         }
-        List<AnyOfRequestMatcher.BranchComparison> comparisons = anyOfMatcher.compareBranches(request.clone(), true);
+        HttpRequest branchRequest = request.clone();
+        List<AnyOfRequestMatcher.BranchComparison> comparisons = anyOfMatcher.compareBranches(new ValidationReportLimitedMatchDifference(true, branchRequest, validationReports), branchRequest, true);
         if (comparisons.isEmpty()) {
             return;
         }
@@ -135,6 +145,7 @@ final class RequestMatchExplainer {
         int evaluated = 0;
         boolean truncated = false;
         int position = 0;
+        BoundedValidationErrors.Budget validationReports = new BoundedValidationErrors.Budget();
 
         for (HttpRequestMatcher matcher : matchers) {
             Expectation expectation = matcher.getExpectation();
@@ -161,7 +172,7 @@ final class RequestMatchExplainer {
                 reason = "INACTIVE";
                 explanation = "it is no longer active: its Times are used up or its time to live has expired";
             } else {
-                node = compareFields(objectMapper, matcher, expectation, request, sensitiveValues);
+                node = compareFields(objectMapper, matcher, expectation, request, sensitiveValues, validationReports);
                 if (!node.path("matches").asBoolean()) {
                     List<String> differingFields = fieldNames(node);
                     if (differingFields.isEmpty() && expectation.getHttpRequest() != null && expectation.getHttpRequest().isNot()) {

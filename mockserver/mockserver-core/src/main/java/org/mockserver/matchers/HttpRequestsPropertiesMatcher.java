@@ -602,11 +602,11 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
             for (HttpRequestPropertiesMatcher httpRequestPropertiesMatcher : httpRequestPropertiesMatchers) {
                 if (context == null) {
                     if (mockServerLogger.isEnabledForInstance(Level.TRACE) && requestDefinition instanceof HttpRequest) {
-                        context = new MatchDifference(configuration.detailedMatchFailures(), requestDefinition);
+                        context = new MatchDifference(configuration.detailedMatchFailures(), requestDefinition).withNotMatchedLogBudget(NotMatchedLogBudget.forScan(-1));
                     }
                     result = httpRequestPropertiesMatcher.matches(context, requestDefinition);
                 } else {
-                    MatchDifference singleMatchDifference = new MatchDifference(configuration.detailedMatchFailures(), context.getHttpRequest());
+                    MatchDifference singleMatchDifference = context.nestedContext(configuration.detailedMatchFailures(), context.getHttpRequest());
                     // Carry the diagnostic log-suppression flag through to the delegate matcher so an
                     // OpenAPI-backed expectation does not emit match-result events during explainUnmatched
                     // / debugMismatch (the inner matcher would otherwise log against the fresh context).
