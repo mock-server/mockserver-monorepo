@@ -261,9 +261,21 @@ public class StringFormatter {
         String str = String.valueOf(argument);
         str = str.replaceAll("\\s*\\n\\s*", " ").trim();
         if (str.length() > 120) {
-            str = str.substring(0, 117) + "...";
+            str = prefixWithoutSplittingSurrogatePair(str, 117) + "...";
         }
         return str;
+    }
+
+    /**
+     * The first {@code maxCharacters} characters of {@code text}, one fewer if the last would be the first half
+     * of a surrogate pair: a lone half is not valid text, and escaped into a JSON log line it is rejected.
+     */
+    public static String prefixWithoutSplittingSurrogatePair(String text, int maxCharacters) {
+        if (text.length() <= maxCharacters) {
+            return text;
+        }
+        int end = maxCharacters > 0 && Character.isHighSurrogate(text.charAt(maxCharacters - 1)) ? maxCharacters - 1 : maxCharacters;
+        return text.substring(0, end);
     }
 
     public static String formatBytes(byte[] bytes) {

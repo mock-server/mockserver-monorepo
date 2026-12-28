@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.mockserver.character.Character.NEW_LINE;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 import static org.mockserver.model.HttpRequest.request;
 
 /**
@@ -385,7 +386,7 @@ final class VerificationFailureSummary {
 
     private static String bounded(String description) {
         String singleLine = description.replace("\n", " ").replace("\r", "");
-        return singleLine.length() > MAX_DESCRIPTION_LENGTH ? singleLine.substring(0, MAX_DESCRIPTION_LENGTH) + "...[truncated]" : singleLine;
+        return singleLine.length() > MAX_DESCRIPTION_LENGTH ? prefixWithoutSplittingSurrogatePair(singleLine, MAX_DESCRIPTION_LENGTH) + "...[truncated]" : singleLine;
     }
 
     private static String valueOf(NottableString nottableString) {

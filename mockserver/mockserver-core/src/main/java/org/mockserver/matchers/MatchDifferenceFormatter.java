@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.mockserver.character.Character.NEW_LINE;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 
 public class MatchDifferenceFormatter {
 
@@ -34,7 +35,7 @@ public class MatchDifferenceFormatter {
         }
         String singleLine = diff.replace("\n", " ").replace("\r", "");
         if (singleLine.length() > MAX_DIFF_LINE_LENGTH) {
-            return singleLine.substring(0, MAX_DIFF_LINE_LENGTH) + "...[truncated]";
+            return prefixWithoutSplittingSurrogatePair(singleLine, MAX_DIFF_LINE_LENGTH) + "...[truncated]";
         }
         return singleLine;
     }

@@ -15,6 +15,8 @@ import static org.mockserver.formatting.StringFormatter.escapeControlCharactersF
 import static org.mockserver.formatting.StringFormatter.formatBytes;
 import static org.mockserver.formatting.StringFormatter.formatCompactLogMessage;
 import static org.mockserver.formatting.StringFormatter.hexDumpForLog;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+import static org.mockserver.formatting.StringFormatter.toCompactString;
 import static org.mockserver.formatting.StringFormatter.utf8ForLog;
 import static org.mockserver.model.HttpForward.forward;
 import static org.mockserver.model.HttpRequest.request;
@@ -193,6 +195,48 @@ public class StringFormatterTest {
 
         // then
         assertThat(logMessage, is("matched expectation: test-id"));
+    }
+
+    private static final String EMOJI = "\uD83D\uDE00";
+
+    @Test
+    public void shouldNotSplitAnEmojiThatStraddlesTheCompactCut() {
+        String value = "a".repeat(116) + EMOJI + "b".repeat(10);
+
+        String compact = toCompactString(value);
+
+        assertThat(compact, is("a".repeat(116) + "..."));
+        assertThat(Character.isHighSurrogate(compact.charAt(115)), is(false));
+    }
+
+    @Test
+    public void shouldKeepAnEmojiThatEndsJustBeforeTheCompactCut() {
+        String value = "a".repeat(115) + EMOJI + "b".repeat(10);
+
+        assertThat(toCompactString(value), is("a".repeat(115) + EMOJI + "..."));
+    }
+
+    @Test
+    public void shouldDropAnEmojiThatStartsJustAfterTheCompactCut() {
+        String value = "a".repeat(117) + EMOJI + "b".repeat(10);
+
+        assertThat(toCompactString(value), is("a".repeat(117) + "..."));
+    }
+
+    @Test
+    public void shouldCutLongAsciiCompactValueAsBefore() {
+        assertThat(toCompactString("a".repeat(125)), is("a".repeat(117) + "..."));
+        assertThat(toCompactString("a".repeat(120)), is("a".repeat(120)));
+    }
+
+    @Test
+    public void shouldTakePrefixWithoutSplittingSurrogatePair() {
+        assertThat(prefixWithoutSplittingSurrogatePair("ab" + EMOJI + "c", 3), is("ab"));
+        assertThat(prefixWithoutSplittingSurrogatePair("ab" + EMOJI + "c", 4), is("ab" + EMOJI));
+        assertThat(prefixWithoutSplittingSurrogatePair("abcdef", 3), is("abc"));
+        assertThat(prefixWithoutSplittingSurrogatePair("abc", 3), is("abc"));
+        assertThat(prefixWithoutSplittingSurrogatePair(EMOJI, 1), is(""));
+        assertThat(prefixWithoutSplittingSurrogatePair("abc", 0), is(""));
     }
 
     @Test

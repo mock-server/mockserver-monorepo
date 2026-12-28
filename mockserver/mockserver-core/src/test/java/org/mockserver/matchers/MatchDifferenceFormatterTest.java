@@ -69,6 +69,13 @@ public class MatchDifferenceFormatterTest {
     }
 
     @Test
+    public void shouldNotSplitAnEmojiAtTheTruncationPoint() {
+        String result = MatchDifferenceFormatter.truncateDiffLine("x".repeat(499) + "\uD83D\uDE00" + "y".repeat(10));
+
+        assertThat(result, is("x".repeat(499) + "...[truncated]"));
+    }
+
+    @Test
     public void shouldNotTruncateShortDiffLines() {
         String shortLine = "expected GET but was POST";
         assertThat(MatchDifferenceFormatter.truncateDiffLine(shortLine), is(shortLine));
