@@ -1,8 +1,11 @@
 package org.mockserver.matchers;
 
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.commons.lang3.StringUtils;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.validator.xmlschema.XmlSchemaValidator;
+import org.slf4j.event.Level;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
@@ -14,18 +17,24 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 public class XmlSchemaMatcher extends BodyMatcher<String> {
     private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "xmlSchemaValidator"};
     private static final String UNDECIDED = "xml schema validation exceeded the regex matching timeout";
+    private static final String VALIDATION_FAILED = "xml schema validation failed without deciding, so it does not match even when negated";
     private final MockServerLogger mockServerLogger;
     private String matcher;
     private XmlSchemaValidator xmlSchemaValidator;
 
     XmlSchemaMatcher(MockServerLogger mockServerLogger, String matcher) {
-        this(mockServerLogger, matcher, null);
+        this(mockServerLogger, matcher, (String) null);
     }
 
     XmlSchemaMatcher(MockServerLogger mockServerLogger, String matcher, String sourceUri) {
+        this(mockServerLogger, matcher, new XmlSchemaValidator(mockServerLogger, matcher, sourceUri));
+    }
+
+    @VisibleForTesting
+    XmlSchemaMatcher(MockServerLogger mockServerLogger, String matcher, XmlSchemaValidator xmlSchemaValidator) {
         this.mockServerLogger = mockServerLogger;
         this.matcher = matcher;
-        xmlSchemaValidator = new XmlSchemaValidator(mockServerLogger, matcher, sourceUri);
+        this.xmlSchemaValidator = xmlSchemaValidator;
     }
 
     protected String[] fieldsExcludedFromEqualsAndHashCode() {
@@ -46,8 +55,18 @@ public class XmlSchemaMatcher extends BodyMatcher<String> {
                     context.addDifference(mockServerLogger, "xml schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation);
                 }
             } catch (Throwable throwable) {
+                // a validation that fails decides nothing, so it is undecided, not invalid
+                MatchIndeterminacy.record();
+                if (mockServerLogger != null) {
+                    mockServerLogger.logEvent(
+                        new LogEntry()
+                            .setLogLevel(Level.ERROR)
+                            .setMessageFormat(VALIDATION_FAILED)
+                            .setThrowable(throwable)
+                    );
+                }
                 if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "xml schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, throwable.getMessage());
+                    context.addDifference(mockServerLogger, throwable, "xml schema match undecided expected:{}found:{}because:{}", this.matcher, matched, VALIDATION_FAILED + ": " + throwable);
                 }
             }
         } else {
@@ -70,9 +89,9 @@ public class XmlSchemaMatcher extends BodyMatcher<String> {
     private String isValidWithinRegexTimeout(String matched) throws Exception {
         long timeoutMillis = MatchingTimeoutExecutor.regexMatchingTimeoutMillis(mockServerLogger != null ? mockServerLogger.getConfiguration() : null);
         if (timeoutMillis <= 0) {
-            return xmlSchemaValidator.isValid(matched);
+            return xmlSchemaValidator.validate(matched);
         }
-        return MatchingTimeoutExecutor.callWithTimeout(() -> xmlSchemaValidator.isValid(matched), timeoutMillis, UNDECIDED, fired -> {
+        return MatchingTimeoutExecutor.callWithTimeout(() -> xmlSchemaValidator.validate(matched), timeoutMillis, UNDECIDED, fired -> {
             String abbreviated = MatchingTimeoutExecutor.abbreviatePattern(this.matcher);
             MatchingTimeoutExecutor.logRegexTimeout(mockServerLogger, "xml schema validation", fired, abbreviated, abbreviated);
         });

@@ -14,6 +14,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
 public class JsonRpcMatcher extends BodyMatcher<String> {
     private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "objectMapper", "paramsValidator", "compiledMethodPattern"};
+    private static final String VALIDATION_FAILED = "schema validation failed without deciding, so it does not match even when negated";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final MockServerLogger mockServerLogger;
     private final String method;
@@ -46,6 +47,8 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
     public boolean matches(final MatchDifference context, final String matched) {
         boolean result = false;
         boolean alreadyLoggedMatchFailure = false;
+        // the mark is only read when a negation could turn an undecided match into a match
+        long undecidedMark = not ? MatchIndeterminacy.mark() : 0L;
 
         if (StringUtils.isBlank(method)) {
             if (context != null) {
@@ -91,6 +94,9 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
             context.addDifference(mockServerLogger, "json-rpc match failed expected method:{}found:{}", method, matched);
         }
 
+        if (not && MatchIndeterminacy.since(undecidedMark)) {
+            return false;
+        }
         return not != result;
     }
 
@@ -110,7 +116,17 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
             if (paramsNode == null) {
                 return false;
             }
-            String validation = paramsValidator.isValid(paramsNode.toString(), false);
+            String validation;
+            try {
+                validation = paramsValidator.validate(paramsNode.toString(), false);
+            } catch (Throwable throwable) {
+                // a validation that fails decides nothing, so it is a non-match even when negated
+                MatchIndeterminacy.record();
+                if (context != null) {
+                    context.addDifference(mockServerLogger, throwable, "json-rpc params schema validation undecided expected:{}found:{}because:{}", paramsSchema, paramsNode.toString(), VALIDATION_FAILED + ": " + throwable);
+                }
+                return false;
+            }
             if (!validation.isEmpty()) {
                 if (context != null) {
                     context.addDifference(mockServerLogger, "json-rpc params schema validation failed expected:{}found:{}failed because:{}", paramsSchema, paramsNode.toString(), validation);

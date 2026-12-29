@@ -347,7 +347,18 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
     }
 
     public String isValid(String json, boolean addOpenAPISpecificationMessage) {
-        return isValid(json, addOpenAPISpecificationMessage, true);
+        return validate(json, addOpenAPISpecificationMessage, true, false);
+    }
+
+    /**
+     * As {@link #isValid(String, boolean)}, but a validation that fails without deciding, such as a
+     * {@code $ref} that cannot be resolved, throws rather than reporting the document invalid. A
+     * document that is not JSON is still reported invalid.
+     *
+     * @return an empty string when {@code json} is valid, otherwise why it is invalid
+     */
+    public String validate(String json, boolean addOpenAPISpecificationMessage) {
+        return validate(json, addOpenAPISpecificationMessage, true, true);
     }
 
     /**
@@ -355,8 +366,9 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
      *                             validator against the dialect named in the error and retries exactly
      *                             once (with this flag false), so a retry that also fails propagates
      *                             instead of recursing unboundedly.
+     * @param throwUndecided       rethrow a failure that is not a JSON parse error, rather than returning it as invalid
      */
-    private String isValid(String json, boolean addOpenAPISpecificationMessage, boolean allowMetaSchemaRetry) {
+    private String validate(String json, boolean addOpenAPISpecificationMessage, boolean allowMetaSchemaRetry, boolean throwUndecided) {
         String validationResult = "";
         if (isNotBlank(json)) {
             try {
@@ -367,7 +379,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
             } catch (Throwable throwable) {
                 if (allowMetaSchemaRetry && isNotBlank(throwable.getMessage()) && throwable.getMessage().contains("Unknown MetaSchema")) {
                     validator = getSchemaRegistry(throwable.getMessage()).getSchema(this.schema, InputFormat.JSON);
-                    return isValid(json, addOpenAPISpecificationMessage, false);
+                    return validate(json, addOpenAPISpecificationMessage, false, throwUndecided);
                 }
                 mockServerLogger.logEvent(
                     new LogEntry()
@@ -375,6 +387,13 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
                         .setMessageFormat("exception validating JSON")
                         .setThrowable(throwable)
                 );
+                // the only checked exception is Jackson's, for a document that is not JSON
+                if (throwUndecided && throwable instanceof RuntimeException) {
+                    throw (RuntimeException) throwable;
+                }
+                if (throwUndecided && throwable instanceof java.lang.Error) {
+                    throw (java.lang.Error) throwable;
+                }
                 return throwable.getClass().getSimpleName() + " - " + throwable.getMessage();
             }
         }

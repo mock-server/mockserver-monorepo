@@ -8,6 +8,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.MatchDifference;
+import org.mockserver.matchers.MatchIndeterminacy;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.slf4j.event.Level;
@@ -42,6 +43,7 @@ public class NottableSchemaString extends NottableMatcherString {
         .appendOffset("+HH:mm", "Z").toFormatter();
     private static final String TRUE = "true";
     private static final String TYPE = "type";
+    private static final String VALIDATION_FAILED = "schema validation failed without deciding, so it does not match even when negated";
     private final ObjectNode schemaJsonNode;
     private final String type;
     private final String json;
@@ -191,17 +193,13 @@ public class NottableSchemaString extends NottableMatcherString {
                 }
                 return result;
             } catch (Throwable throwable) {
-                MOCK_SERVER_LOGGER.logEvent(
-                    new LogEntry()
-                        .setLogLevel(Level.ERROR)
-                        .setMessageFormat("exception validating JSON")
-                        .setThrowable(throwable)
-                );
-                if (!isNot() && context != null) {
-                    context.addDifference(mockServerLogger, "schema match failed expect:{}found error:{}for:{}", this.json, throwable.getMessage(), json);
+                // a validation that fails decides nothing, so it is a non-match even when negated
+                MatchIndeterminacy.record();
+                if (context != null) {
+                    context.addDifference(mockServerLogger, "schema match undecided expect:{}found error:{}for:{}", this.json, VALIDATION_FAILED + ": " + throwable, json);
                 }
             }
-            return isNot();
+            return false;
         } else {
             return !isNot();
         }
@@ -213,7 +211,7 @@ public class NottableSchemaString extends NottableMatcherString {
         } else if (StringUtils.isBlank(json)) {
             return "found blank value and value was not nullable";
         } else {
-            return jsonSchemaValidator.isValid(json, false);
+            return jsonSchemaValidator.validate(json, false);
         }
     }
 

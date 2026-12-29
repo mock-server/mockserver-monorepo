@@ -16,6 +16,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
 public class GraphQLMatcher extends BodyMatcher<String> {
     private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "objectMapper", "paramsValidator", "compiledOperationNamePattern", "astMatcher"};
+    private static final String VALIDATION_FAILED = "schema validation failed without deciding, so it does not match even when negated";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final MockServerLogger mockServerLogger;
     private final String query;
@@ -66,6 +67,8 @@ public class GraphQLMatcher extends BodyMatcher<String> {
     public boolean matches(final MatchDifference context, final String matched) {
         boolean result = false;
         boolean alreadyLoggedMatchFailure = false;
+        // the mark is only read when a negation could turn an undecided match into a match
+        long undecidedMark = not ? MatchIndeterminacy.mark() : 0L;
 
         if (StringUtils.isBlank(query)) {
             if (context != null) {
@@ -112,6 +115,9 @@ public class GraphQLMatcher extends BodyMatcher<String> {
             context.addDifference(mockServerLogger, "graphql match failed expected query:{}found:{}", query, matched);
         }
 
+        if (not && MatchIndeterminacy.since(undecidedMark)) {
+            return false;
+        }
         return not != result;
     }
 
@@ -141,7 +147,17 @@ public class GraphQLMatcher extends BodyMatcher<String> {
             if (variablesNode == null) {
                 return false;
             }
-            String validation = paramsValidator.isValid(variablesNode.toString(), false);
+            String validation;
+            try {
+                validation = paramsValidator.validate(variablesNode.toString(), false);
+            } catch (Throwable throwable) {
+                // a validation that fails decides nothing, so it is a non-match even when negated
+                MatchIndeterminacy.record();
+                if (context != null) {
+                    context.addDifference(mockServerLogger, throwable, "graphql variables schema validation undecided expected:{}found:{}because:{}", variablesSchema, variablesNode.toString(), VALIDATION_FAILED + ": " + throwable);
+                }
+                return false;
+            }
             if (!validation.isEmpty()) {
                 if (context != null) {
                     context.addDifference(mockServerLogger, "graphql variables schema validation failed expected:{}found:{}failed because:{}", variablesSchema, variablesNode.toString(), validation);

@@ -3,6 +3,7 @@ package org.mockserver.matchers;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.xmlschema.XmlSchemaValidator;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -23,10 +24,9 @@ public class BodyRegexTimeoutTest {
     // a plain linear scan over this many characters takes well over a millisecond
     private static final String LONG_VALUE = "a".repeat(1 << 24) + "z";
     private static final String JSON = "{\"items\": [{\"name\": \"" + LONG_VALUE + "\"}]}";
-    // validating a value this long against a pattern facet takes well over a millisecond
+    // the timed XML schema tests hold validation on a latch, so these sizes are no longer needed for timing
     private static final String XML_VALUE = "a".repeat(8_000) + "z";
     private static final String XML = "<value>" + XML_VALUE + "</value>";
-    // reading a document this long takes well over a millisecond
     private static final String LONG_XML = "<value>" + LONG_VALUE + "</value>";
 
     private static final String JSON_PATH_WITH_REGEX = "$.items[?(@.name =~ /a*z/)]";
@@ -83,9 +83,14 @@ public class BodyRegexTimeoutTest {
     public void xmlSchemaPatternFacetThatPassesTheTimeoutIsUndecided() {
         assertThat("control: with no timeout the document is valid", new XmlSchemaMatcher(logger(0L), SCHEMA_WITH_PATTERN).matches(null, XML), is(true));
 
-        long mark = MatchIndeterminacy.mark();
-        assertThat("a pattern facet that passes the timeout does not match", new XmlSchemaMatcher(logger(1L), SCHEMA_WITH_PATTERN).matches(null, XML), is(false));
-        assertThat("and is undecided", MatchIndeterminacy.since(mark), is(true));
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            long mark = MatchIndeterminacy.mark();
+            assertThat("a pattern facet that passes the timeout does not match", validationHeldPastTheTimeout(SCHEMA_WITH_PATTERN, release).matches(null, XML), is(false));
+            assertThat("and is undecided", MatchIndeterminacy.since(mark), is(true));
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test
@@ -93,17 +98,42 @@ public class BodyRegexTimeoutTest {
         String invalidXml = "<value>" + XML_VALUE + "y</value>";
         assertThat("control: with no timeout the negated schema matches an invalid document",
             notMatcher(new XmlSchemaMatcher(logger(0L), SCHEMA_WITH_PATTERN)).matches(null, invalidXml), is(true));
-        assertThat("a negated schema whose pattern facet passes the timeout does not match",
-            notMatcher(new XmlSchemaMatcher(logger(1L), SCHEMA_WITH_PATTERN)).matches(null, invalidXml), is(false));
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            assertThat("a negated schema whose pattern facet passes the timeout does not match",
+                notMatcher(validationHeldPastTheTimeout(SCHEMA_WITH_PATTERN, release)).matches(null, invalidXml), is(false));
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test
     public void xmlSchemaWithoutAPatternFacetIsAlsoTimed() {
         assertThat("control: with no timeout the document is valid", new XmlSchemaMatcher(logger(0L), SCHEMA_WITHOUT_PATTERN).matches(null, LONG_XML), is(true));
 
-        long mark = MatchIndeterminacy.mark();
-        assertThat("a validation that passes the timeout does not match", new XmlSchemaMatcher(logger(1L), SCHEMA_WITHOUT_PATTERN).matches(null, LONG_XML), is(false));
-        assertThat("and is undecided", MatchIndeterminacy.since(mark), is(true));
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            long mark = MatchIndeterminacy.mark();
+            assertThat("a validation that passes the timeout does not match", validationHeldPastTheTimeout(SCHEMA_WITHOUT_PATTERN, release).matches(null, LONG_XML), is(false));
+            assertThat("and is undecided", MatchIndeterminacy.since(mark), is(true));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    /**
+     * A 1ms matcher whose validation cannot finish until {@code release}, so the timeout always fires
+     * first, however the calling thread is scheduled.
+     */
+    private static XmlSchemaMatcher validationHeldPastTheTimeout(String schema, CountDownLatch release) {
+        MockServerLogger logger = logger(1L);
+        return new XmlSchemaMatcher(logger, schema, new XmlSchemaValidator(logger, schema) {
+            @Override
+            public String validate(String xml) throws Exception {
+                awaitQuietly(release);
+                return super.validate(xml);
+            }
+        });
     }
 
     @Test
@@ -135,7 +165,7 @@ public class BodyRegexTimeoutTest {
 
     private static void awaitQuietly(CountDownLatch latch) {
         try {
-            latch.await(30, TimeUnit.SECONDS);
+            latch.await(5, TimeUnit.SECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }

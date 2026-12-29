@@ -16,6 +16,7 @@ import java.util.Map;
 @SuppressWarnings("FieldMayBeFinal")
 public class JsonSchemaMatcher extends BodyMatcher<String> {
     private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "jsonSchemaValidator"};
+    private static final String VALIDATION_FAILED = "json schema validation failed without deciding, so it does not match even when negated";
     private final MockServerLogger mockServerLogger;
     private String matcher;
     private JsonSchemaValidator jsonSchemaValidator;
@@ -43,7 +44,7 @@ public class JsonSchemaMatcher extends BodyMatcher<String> {
             result = true;
         } else if (!StringUtils.isBlank(matched)) {
             try {
-                String validation = jsonSchemaValidator.isValid(matched, false);
+                String validation = jsonSchemaValidator.validate(matched, false);
 
                 result = validation.isEmpty();
 
@@ -51,9 +52,12 @@ public class JsonSchemaMatcher extends BodyMatcher<String> {
                     context.addDifference(mockServerLogger, "json schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation);
                 }
             } catch (Throwable throwable) {
+                // a validation that fails decides nothing, so it is a non-match even when negated
+                MatchIndeterminacy.record();
                 if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "json schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, throwable.getMessage());
+                    context.addDifference(mockServerLogger, throwable, "json schema match undecided expected:{}found:{}because:{}", this.matcher, matched, VALIDATION_FAILED + ": " + throwable);
                 }
+                return false;
             }
         }
 
