@@ -176,18 +176,15 @@ public class ExampleBuilder {
         try {
             GenerationBudget budget = run.getBudget();
             GenerationBudget importTotal = run.getImportTotal();
-            // the object, one value per property and, at most, every name's characters, checked before any name is
-            // built; a required name such as additionalProp2 can push the generated names one further each
+            // the object and one value per property, and every name's characters, checked before any name is built
             long nodes = size + 1L;
-            long generated = size - names.size() + names.stream().filter(name -> name.startsWith(ADDITIONAL_PROP)).count();
-            long maxCharacters = names.stream().mapToLong(String::length).sum() + ADDITIONAL_PROP.length() * generated + digitsOfOneTo(generated);
-            if (!fits(budget, nodes, maxCharacters) || (importTotal != null && !fits(importTotal, nodes, maxCharacters))) {
+            long characters = nameCharacters(names, size);
+            if (!fits(budget, nodes, characters) || (importTotal != null && !fits(importTotal, nodes, characters))) {
                 return null;
             }
             for (int i = 1; names.size() < size; i++) {
                 names.add(ADDITIONAL_PROP + i);
             }
-            long characters = names.stream().mapToLong(String::length).sum();
             budget.countNodes(nodes);
             budget.countCharacters(characters);
             ObjectExample object = new ObjectExample();
@@ -203,6 +200,55 @@ public class ExampleBuilder {
     }
 
     private static final String ADDITIONAL_PROP = "additionalProp";
+
+    /**
+     * @return the characters of the names {@link #minimalObject} gives, without building them: the {@code required}
+     * names, then {@code additionalProp1}, {@code additionalProp2} and so on, skipping each one already required,
+     * until there are {@code size} names; the work grows with the number of required names, not with {@code size}
+     */
+    private static long nameCharacters(Set<String> required, int size) {
+        long characters = 0;
+        List<Long> taken = new ArrayList<>();
+        for (String name : required) {
+            characters += name.length();
+            long index = additionalPropIndex(name);
+            if (index > 0) {
+                taken.add(index);
+            }
+        }
+        Collections.sort(taken);
+        long generated = size - required.size();
+        long last = generated;
+        long takenDigits = 0;
+        for (long index : taken) {
+            if (index > last) {
+                break;
+            }
+            last++;
+            takenDigits += Long.toString(index).length();
+        }
+        return characters + ADDITIONAL_PROP.length() * generated + digitsOfOneTo(last) - takenDigits;
+    }
+
+    /**
+     * @return {@code n} when {@code name} is exactly the generated name {@code additionalProp<n>}, else 0; an index of
+     * more than 18 digits is never reached, because {@code size} and the required names are each fewer than 2^31
+     */
+    private static long additionalPropIndex(String name) {
+        int digits = name.length() - ADDITIONAL_PROP.length();
+        if (!name.startsWith(ADDITIONAL_PROP) || digits < 1 || digits > 18 || name.charAt(ADDITIONAL_PROP.length()) == '0') {
+            return 0;
+        }
+        long index = 0;
+        for (int i = ADDITIONAL_PROP.length(); i < name.length(); i++) {
+            char digit = name.charAt(i);
+            if (digit < '0' || digit > '9') {
+                return 0;
+            }
+            index = index * 10 + (digit - '0');
+        }
+        return index;
+    }
 
     /** @return how many digits the numbers 1 to {@code n} have together */
     private static long digitsOfOneTo(long n) {

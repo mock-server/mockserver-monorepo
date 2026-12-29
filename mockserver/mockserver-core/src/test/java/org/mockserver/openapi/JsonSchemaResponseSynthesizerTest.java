@@ -189,6 +189,25 @@ public class JsonSchemaResponseSynthesizerTest {
     }
 
     @Test
+    public void shouldGenerateTheSmallestObjectForAPlainObjectThatRequiresGeneratedNames() {
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"required\":[\"additionalProp1\"]}", "{\"additionalProp1\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"required\":[\"additionalProp1\",\"additionalProp2\"]}", "{\"additionalProp1\":{},\"additionalProp2\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"required\":[\"additionalProp2\"],\"minProperties\":3}", "{\"additionalProp2\":{},\"additionalProp1\":{},\"additionalProp3\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"required\":[\"id\",\"additionalProp1\"],\"minProperties\":3,\"maxProperties\":3}", "{\"additionalProp1\":{},\"id\":{},\"additionalProp2\":{}}");
+    }
+
+    @Test
+    public void shouldGenerateAPlainObjectThatRequiresGeneratedNamesWhenItsNamesExactlyFillTheBudget() {
+        String schema = "{\"type\":\"object\",\"required\":[\"additionalProp1\",\"additionalProp2\"],\"minProperties\":3}";
+        String expected = "{\"additionalProp1\":{},\"additionalProp2\":{},\"additionalProp3\":{}}";
+        // three names of 15 characters, and the object with its three values
+        String body = synthesizer.synthesizeResponse(schema, new GenerationOptions(null, null, Boolean.FALSE, 4, 45));
+        assertThat(body, is(expected));
+        assertThat(new JsonSchemaValidator(new MockServerLogger(JsonSchemaResponseSynthesizerTest.class), schema).isValid(body, false), is(""));
+        assertThat(synthesizer.synthesizeResponse(schema, new GenerationOptions(null, null, Boolean.FALSE, 4, 44)), is(nullValue()));
+    }
+
+    @Test
     public void shouldGenerateNoBodyForAPlainObjectWhoseConstraintsCannotBeMet() {
         assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"minProperties\":2,\"maxProperties\":1}"), is(nullValue()));
     }

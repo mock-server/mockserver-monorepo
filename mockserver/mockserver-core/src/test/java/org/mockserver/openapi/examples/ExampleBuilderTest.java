@@ -28,6 +28,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -403,6 +404,71 @@ public class ExampleBuilderTest {
     public void shouldGiveNoBodyForAnObjectWithAConstraintTheMinimalObjectCouldBreak() {
         assertThat(fromBodySchema(new ObjectSchema().not(new ObjectSchema()), NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));
         assertThat(fromBodySchema(new ObjectSchema().minProperties(2).maxProperties(1), NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));
+    }
+
+    @Test
+    public void shouldFitAPlainObjectWhoseRequiredNamesLookGeneratedIntoExactlyItsNamesCharacters() throws Exception {
+        Object[][] cases = {
+            {List.of("additionalProp1"), null, "{\"additionalProp1\":{}}"},
+            {List.of("additionalProp1", "additionalProp2"), null, "{\"additionalProp1\":{},\"additionalProp2\":{}}"},
+            {List.of("additionalProp2"), 3, "{\"additionalProp2\":{},\"additionalProp1\":{},\"additionalProp3\":{}}"},
+            {List.of("id", "additionalProp1"), 4, "{\"additionalProp1\":{},\"id\":{},\"additionalProp2\":{},\"additionalProp3\":{}}"},
+            {List.of("additionalProp9"), 11, "{\"additionalProp9\":{},\"additionalProp1\":{},\"additionalProp2\":{},\"additionalProp3\":{},\"additionalProp4\":{},"
+                + "\"additionalProp5\":{},\"additionalProp6\":{},\"additionalProp7\":{},\"additionalProp8\":{},\"additionalProp10\":{},\"additionalProp11\":{}}"},
+            {List.of("additionalProp3", "additionalProp99"), 3, "{\"additionalProp3\":{},\"additionalProp99\":{},\"additionalProp1\":{}}"},
+            // the generated names reach two digits: a required additionalProp9 is skipped, other names are not
+            {List.of("additionalProp9"), 10, "{\"additionalProp9\":{},\"additionalProp1\":{},\"additionalProp2\":{},\"additionalProp3\":{},\"additionalProp4\":{},\"additionalProp5\":{},\"additionalProp6\":{},\"additionalProp7\":{},\"additionalProp8\":{},\"additionalProp10\":{}}"},
+            {List.of("id"), 10, "{\"id\":{},\"additionalProp1\":{},\"additionalProp2\":{},\"additionalProp3\":{},\"additionalProp4\":{},\"additionalProp5\":{},\"additionalProp6\":{},\"additionalProp7\":{},\"additionalProp8\":{},\"additionalProp9\":{}}"},
+            // the taken indices are walked in order, though swagger sorts additionalProp10 before additionalProp9
+            {List.of("additionalProp10", "additionalProp9"), 11, "{\"additionalProp10\":{},\"additionalProp9\":{},\"additionalProp1\":{},\"additionalProp2\":{},\"additionalProp3\":{},\"additionalProp4\":{},\"additionalProp5\":{},\"additionalProp6\":{},\"additionalProp7\":{},\"additionalProp8\":{},\"additionalProp11\":{}}"},
+            // a leading zero or a non-digit is not a generated name, so additionalProp9 is still generated
+            {List.of("additionalProp09"), 10, "{\"additionalProp09\":{},\"additionalProp1\":{},\"additionalProp2\":{},\"additionalProp3\":{},\"additionalProp4\":{},\"additionalProp5\":{},\"additionalProp6\":{},\"additionalProp7\":{},\"additionalProp8\":{},\"additionalProp9\":{}}"},
+            {List.of("additionalProp1/"), 10, "{\"additionalProp1/\":{},\"additionalProp1\":{},\"additionalProp2\":{},\"additionalProp3\":{},\"additionalProp4\":{},\"additionalProp5\":{},\"additionalProp6\":{},\"additionalProp7\":{},\"additionalProp8\":{},\"additionalProp9\":{}}"},
+            // a sign, a leading zero or no digits: kept as required names, in swagger's sorted order
+            {List.of("additionalProp01", "additionalProp+2", "additionalProp"), 5, "{\"additionalProp\":{},\"additionalProp+2\":{},\"additionalProp01\":{},\"additionalProp1\":{},\"additionalProp2\":{}}"},
+        };
+        for (Object[] testCase : cases) {
+            @SuppressWarnings("unchecked")
+            Schema<?> schema = new ObjectSchema().required((List<String>) testCase[0]).minProperties((Integer) testCase[1]);
+            ObjectExample unbounded = minimalObject(schema, NO_DEFINITIONS, staticValues());
+            assertThat(json(unbounded), is(testCase[2]));
+            long nodes = unbounded.keySet().size() + 1L;
+            long characters = unbounded.keySet().stream().mapToLong(String::length).sum();
+
+            GenerationOptions exact = GenerationOptions.forImport(staticValues(), nodes, characters);
+            assertThat(testCase[0] + " in " + characters + " characters", json(minimalObject(schema, NO_DEFINITIONS, exact)), is(testCase[2]));
+            assertThat(exact.getImportTotal().getNodes(), is(nodes));
+            assertThat(exact.getImportTotal().getCharacters(), is(characters));
+
+            GenerationOptions oneShort = GenerationOptions.forImport(staticValues(), nodes, characters - 1);
+            assertThat(testCase[0] + " in " + (characters - 1) + " characters", minimalObject(schema, NO_DEFINITIONS, oneShort), is(nullValue()));
+            assertThat(oneShort.getImportTotal().getNodes(), is(0L));
+            assertThat(oneShort.getImportTotal().getCharacters(), is(0L));
+        }
+    }
+
+    @Test
+    public void shouldBoundAPlainObjectWithManyRequiredGeneratedNamesExactly() throws Exception {
+        List<String> required = new ArrayList<>();
+        for (int i = 20_000; i > 0; i--) {
+            required.add("additionalProp" + i);
+        }
+        Schema<?> schema = new ObjectSchema().required(required).minProperties(30_000);
+        ObjectExample unbounded = minimalObject(schema, NO_DEFINITIONS, staticValues());
+        assertThat(unbounded.keySet().size(), is(30_000));
+        assertThat(unbounded.keySet().contains("additionalProp30000"), is(true));
+        long characters = unbounded.keySet().stream().mapToLong(String::length).sum();
+
+        GenerationOptions exact = GenerationOptions.forImport(staticValues(), 30_001, characters);
+        assertThat(minimalObject(schema, NO_DEFINITIONS, exact), is(notNullValue()));
+        assertThat(exact.getImportTotal().getCharacters(), is(characters));
+        assertThat(minimalObject(schema, NO_DEFINITIONS, GenerationOptions.forImport(staticValues(), 30_001, characters - 1)), is(nullValue()));
+
+        // far more values than the run allows: refused, charging nothing, without building a name
+        GenerationOptions options = GenerationOptions.forImport(staticValues(), 2_000_000, 20_000_000);
+        assertThat(minimalObject(new ObjectSchema().required(required).minProperties(Integer.MAX_VALUE), NO_DEFINITIONS, options), is(nullValue()));
+        assertThat(options.getImportTotal().getNodes(), is(0L));
+        assertThat(options.getImportTotal().getCharacters(), is(0L));
     }
 
     // --- composition ---

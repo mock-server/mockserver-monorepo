@@ -6,6 +6,7 @@ import org.mockserver.file.FileReader;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.Optional;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.hamcrest.core.Is.is;
+import static org.mockserver.configuration.Configuration.configuration;
 
 /**
  * Correctness tests for OpenAPI -> expectation example resolution and operationId synthesis,
@@ -283,6 +285,55 @@ public class OpenAPIConverterCorrectnessTest {
         HttpResponse required = expectationFor(expectations, "required").getHttpResponse();
         assertThat(required.getBodyAsString(), is("{\n  \"name\" : { }\n}"));
         assertThat(OpenAPIResponseValidator.validate(PLAIN_OBJECT_RESPONSES, "required", required, mockServerLogger), is(empty()));
+    }
+
+    /** each plain object response schema that requires a name the generator also makes, and the JSON Schema it is */
+    private static final String[][] GENERATED_NAME_RESPONSES = {
+        {"{type: object, required: [additionalProp1]}", "{\"type\": \"object\", \"required\": [\"additionalProp1\"]}"},
+        {"{type: object, required: [additionalProp1, additionalProp2]}", "{\"type\": \"object\", \"required\": [\"additionalProp1\", \"additionalProp2\"]}"},
+        {"{type: object, required: [additionalProp2], minProperties: 3}", "{\"type\": \"object\", \"required\": [\"additionalProp2\"], \"minProperties\": 3}"},
+    };
+
+    @Test
+    public void shouldGiveAPlainObjectThatRequiresGeneratedNamesABodyValidAgainstItsSchema() {
+        StringBuilder spec = new StringBuilder("openapi: 3.0.0\ninfo: {title: generated names, version: '1'}\npaths:\n");
+        for (int i = 0; i < GENERATED_NAME_RESPONSES.length; i++) {
+            spec.append("  /p").append(i).append(":\n    get:\n      operationId: op").append(i)
+                .append("\n      responses:\n        '200': {description: ok, content: {application/json: {schema: ").append(GENERATED_NAME_RESPONSES[i][0]).append("}}}\n");
+        }
+
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec.toString(), null);
+
+        String[] bodies = {
+            "{\n  \"additionalProp1\" : { }\n}",
+            "{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { }\n}",
+            "{\n  \"additionalProp2\" : { },\n  \"additionalProp1\" : { },\n  \"additionalProp3\" : { }\n}"
+        };
+        for (int i = 0; i < GENERATED_NAME_RESPONSES.length; i++) {
+            HttpResponse response = expectationFor(expectations, "op" + i).getHttpResponse();
+            assertThat(GENERATED_NAME_RESPONSES[i][0], response.getBodyAsString(), is(bodies[i]));
+            assertThat(new JsonSchemaValidator(mockServerLogger, GENERATED_NAME_RESPONSES[i][1]).isValid(response.getBodyAsString(), false), is(""));
+            assertThat(OpenAPIResponseValidator.validate(spec.toString(), "op" + i, response, mockServerLogger), is(empty()));
+        }
+    }
+
+    @Test
+    public void shouldGiveAPlainObjectThatRequiresGeneratedNamesABodyWhenItsNamesExactlyFillTheImportTotal() {
+        String spec = "openapi: 3.0.0\n"
+            + "info: {title: generated names, version: '1'}\n"
+            + "paths:\n"
+            + "  /named:\n"
+            + "    get:\n"
+            + "      operationId: named\n"
+            + "      responses:\n"
+            + "        '200': {description: ok, content: {application/json: {schema: {type: object, required: [additionalProp1, additionalProp2]}}}}\n";
+
+        // the two names are 30 characters
+        List<Expectation> exact = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null, null, GenerationBudget.newImportTotal(configuration().maxOpenAPIImportExampleCharacters(30L)));
+        assertThat(expectationFor(exact, "named").getHttpResponse().getBodyAsString(), is("{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { }\n}"));
+
+        List<Expectation> oneShort = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null, null, GenerationBudget.newImportTotal(configuration().maxOpenAPIImportExampleCharacters(29L)));
+        assertThat(expectationFor(oneShort, "named").getHttpResponse().getBodyAsString(), is(nullValue()));
     }
 
     @Test
