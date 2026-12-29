@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 
 /**
  * Verifies that MockServer's currently-active expectations satisfy each interaction
@@ -379,7 +380,7 @@ public class PactVerifier {
         if (s == null) {
             return "null";
         }
-        return s.length() > 100 ? s.substring(0, 100) + "..." : s;
+        return s.length() > 100 ? prefixWithoutSplittingSurrogatePair(s, 100) + "..." : s;
     }
 
     /**

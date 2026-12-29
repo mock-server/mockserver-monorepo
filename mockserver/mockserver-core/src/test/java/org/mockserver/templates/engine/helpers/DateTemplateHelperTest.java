@@ -378,4 +378,10 @@ public class DateTemplateHelperTest {
         assertThat(assertThrows(IllegalArgumentException.class, () -> helper.parse("2026-10-21T24:00:00")).getMessage(), containsString("cannot read"));
         assertThat(assertThrows(IllegalArgumentException.class, () -> helper.parse("99999999999999999999")).getMessage(), containsString("cannot read"));
     }
+
+    @Test
+    public void shouldQuoteALongValueWithoutSplittingAnEmojiAtTheCut() {
+        assertThat(TemplateDate.quote("q".repeat(99) + "\uD83D\uDE00" + "z"), is("\"" + "q".repeat(99) + "...(102 characters)\""));
+        assertThat(TemplateDate.quote("q".repeat(150)), is("\"" + "q".repeat(100) + "...(150 characters)\""));
+    }
 }

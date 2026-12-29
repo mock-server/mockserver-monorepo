@@ -14,6 +14,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Optional LLM-powered extension to {@link DriftAnalyzer}. When a configured
  * LLM backend is available, classifies each structural drift record as
@@ -104,7 +106,7 @@ public class SemanticDriftExtension {
         if (s == null) {
             return "null";
         }
-        return s.length() > MAX_BODY_LENGTH ? s.substring(0, MAX_BODY_LENGTH) + "..." : s;
+        return s.length() > MAX_BODY_LENGTH ? prefixWithoutSplittingSurrogatePair(s, MAX_BODY_LENGTH) + "..." : s;
     }
 
     // visible for testing

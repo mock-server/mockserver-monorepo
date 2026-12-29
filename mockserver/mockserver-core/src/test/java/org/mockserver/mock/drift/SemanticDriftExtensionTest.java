@@ -325,4 +325,14 @@ public class SemanticDriftExtensionTest {
             throw new RuntimeException("LLM connection failed");
         }
     }
+
+    @Test
+    public void truncatesALongBodyWithoutSplittingAnEmojiAtTheCut() {
+        SemanticDriftExtension ext = new SemanticDriftExtension(new StubLlmCompletionService(""), LlmBackend.of(Provider.OPENAI, "test-key"));
+        HttpResponse stub = response().withStatusCode(200).withBody("x".repeat(199) + "\uD83D\uDE00" + "y".repeat(10));
+
+        String prompt = ext.buildPrompt(List.of(), stub, response().withStatusCode(200));
+
+        assertThat(prompt, containsString("body=" + "x".repeat(199) + "...\n"));
+    }
 }

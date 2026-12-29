@@ -13,6 +13,8 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * A parsed date offset: one or more amounts with a unit, such as {@code "1 days"}, {@code "-2 hours"} or
  * {@code "+1 months 3 days"} (seconds, minutes, hours, days, weeks, months or years, singular or plural),
@@ -153,6 +155,6 @@ public final class DateOffset {
         if (value == null) {
             return "";
         }
-        return value.length() > MAX_QUOTED_LENGTH ? value.substring(0, MAX_QUOTED_LENGTH) + "...(" + value.length() + " characters)" : value;
+        return value.length() > MAX_QUOTED_LENGTH ? prefixWithoutSplittingSurrogatePair(value, MAX_QUOTED_LENGTH) + "...(" + value.length() + " characters)" : value;
     }
 }

@@ -108,4 +108,11 @@ public class TemplateFakerTest {
     public void shouldFindDatafakersLocaleMapSoTheBoundIsChecked() {
         assumeTrue("datafaker internals are as expected", datafakerSingletonLocales() != null);
     }
+
+    @Test
+    public void shouldShowALongUnsupportedTagWithoutSplittingAnEmojiAtTheCut() {
+        assertThat(TemplateFaker.shownTag("t".repeat(34) + "\uD83D\uDE00" + "u"), is("t".repeat(34) + "..."));
+        assertThat(TemplateFaker.shownTag("t".repeat(40)), is("t".repeat(35) + "..."));
+        assertThat(TemplateFaker.shownTag(null), is("null"));
+    }
 }

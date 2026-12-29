@@ -373,4 +373,20 @@ public class HttpActionHandlerClosestMatchHintTest {
         assertThat(writtenResponse.getStatusCode(), is(404));
         assertThat(writtenResponse.getFirstHeader(HINT_HEADER), is(emptyOrNullString()));
     }
+
+    @Test
+    public void whenEnabled_longReason_headerIsCutWithoutSplittingAnEmoji() {
+        configuration.closestMatchHintEnabled(true);
+        HttpRequest request = request("some_path");
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
+        String prefix = "expectation E1: body did not match (";
+        int ascii = 256 - 3 - 1 - prefix.length();
+        Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
+        diff.put(MatchDifference.Field.BODY, List.of("x".repeat(ascii) + "\uD83D\uDE00" + "y".repeat(100)));
+        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("E1", diff));
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        assertThat(capturedNotFound(request).getFirstHeader(HINT_HEADER), is(prefix + "x".repeat(ascii) + "..."));
+    }
 }

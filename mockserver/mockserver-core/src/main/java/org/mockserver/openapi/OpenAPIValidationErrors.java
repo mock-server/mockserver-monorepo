@@ -4,6 +4,7 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 import static org.slf4j.event.Level.WARN;
 
 /**
@@ -95,7 +96,7 @@ final class OpenAPIValidationErrors {
         }
         String collapsed = text.replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
         if (collapsed.length() > MAX_CAUSE_LENGTH) {
-            return collapsed.substring(0, MAX_CAUSE_LENGTH) + "...";
+            return prefixWithoutSplittingSurrogatePair(collapsed, MAX_CAUSE_LENGTH) + "...";
         }
         return collapsed;
     }

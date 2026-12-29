@@ -84,4 +84,14 @@ public class TemplateFailureExceptionTest {
         fail("the template rendered without failing");
         return null;
     }
+
+    @Test
+    public void shouldKeepDetailWithinMaximumLengthWithoutSplittingAnEmojiAtTheCut() {
+        String prefix = "JAVASCRIPT response template failed: ";
+        int ascii = TemplateFailureException.MAX_DETAIL_LENGTH - 4 - prefix.length();
+
+        String detail = new TemplateFailureException(HttpTemplate.TemplateType.JAVASCRIPT, "response", new IllegalStateException("x".repeat(ascii) + "\uD83D\uDE00" + "y".repeat(100))).getDetail();
+
+        assertThat(detail, is(prefix + "x".repeat(ascii) + "..."));
+    }
 }

@@ -29,6 +29,7 @@ import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.formatting.StringFormatter.formatCompactLogMessage;
 import static org.mockserver.formatting.StringFormatter.formatLogMessage;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 import static org.mockserver.model.HttpRequest.request;
 
 /**
@@ -1296,8 +1297,8 @@ public class LogEntry implements EventTranslator<LogEntry> {
     }
 
     private static String cutText(String text, int maxCharacters) {
-        int end = maxCharacters > 0 && Character.isHighSurrogate(text.charAt(maxCharacters - 1)) ? maxCharacters - 1 : maxCharacters;
-        return text.substring(0, end) + "... (" + (text.length() - end) + " more characters not logged)";
+        String kept = prefixWithoutSplittingSurrogatePair(text, maxCharacters);
+        return kept + "... (" + (text.length() - kept.length()) + " more characters not logged)";
     }
 
     /**

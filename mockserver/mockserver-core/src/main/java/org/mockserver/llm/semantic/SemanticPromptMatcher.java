@@ -9,6 +9,8 @@ import org.mockserver.model.Completion;
 import java.util.Collections;
 import java.util.Optional;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Fuzzy, <em>exploratory</em> semantic match of a prompt against an expected
  * intent, using a runtime LLM as a yes/no judge (via the Phase-2
@@ -68,6 +70,6 @@ public class SemanticPromptMatcher {
     }
 
     private static String cap(String value) {
-        return value.length() <= MAX_INPUT_CHARS ? value : value.substring(0, MAX_INPUT_CHARS);
+        return prefixWithoutSplittingSurrogatePair(value, MAX_INPUT_CHARS);
     }
 }

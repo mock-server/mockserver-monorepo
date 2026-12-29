@@ -2,6 +2,8 @@ package org.mockserver.llm;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.Test;
 import org.mockserver.llm.client.LlmBackend;
 import org.mockserver.llm.client.LlmCompletionService;
@@ -12,13 +14,17 @@ import org.mockserver.model.Provider;
 import org.mockserver.serialization.ObjectMapperFactory;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.core.Is.is;
@@ -135,7 +141,7 @@ public class ExplanationNarratorTest {
         String jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzdHJhZGRsZSIsInJvbGUiOiJhZG1pbiJ9.c2lnbmF0dXJlLXN0cmFkZGxl";
         // the JWT starts 10 characters before the cut, so a cut made before redaction keeps "eyJhbGciOi" unmasked
         String prefix = "x".repeat(ExplanationNarrator.MAX_FACT_TEXT_CHARS - ExplanationNarrator.TRUNCATED.length() - 10 - " found:".length());
-        com.fasterxml.jackson.databind.node.ObjectNode facts = objectMapper.createObjectNode();
+        ObjectNode facts = objectMapper.createObjectNode();
         facts.putArray("skippedExpectations").addObject().put("explanation", prefix + " found:" + jwt);
         facts.putObject("matchedExpectation").put("explanation", "found:" + jwt);
 
@@ -148,7 +154,7 @@ public class ExplanationNarratorTest {
     @Test
     public void shouldMaskCredentialNamedFieldsAnywhereInTheFacts() {
         ExplanationNarrator narrator = new ExplanationNarrator(configuration().llmExplainNarrationEnabled(true));
-        com.fasterxml.jackson.databind.node.ObjectNode facts = objectMapper.createObjectNode();
+        ObjectNode facts = objectMapper.createObjectNode();
         facts.putObject("matchedExpectation").put("client_secret", "facts-field-secret-value");
 
         String prompt = narrator.buildPrompt(facts, Collections.emptyList());
@@ -182,7 +188,7 @@ public class ExplanationNarratorTest {
         }
         many.append("]}");
 
-        String prompt = narrator.buildPrompt((com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(many.toString()), Collections.emptyList());
+        String prompt = narrator.buildPrompt((ObjectNode) objectMapper.readTree(many.toString()), Collections.emptyList());
 
         assertThat(prompt.length(), lessThan(ExplanationNarrator.INSTRUCTIONS.length() + ExplanationNarrator.MAX_FACTS_CHARS + ExplanationNarrator.FACTS_TRUNCATED.length() + 1));
         assertThat(prompt, containsString(ExplanationNarrator.FACTS_TRUNCATED));
@@ -192,5 +198,52 @@ public class ExplanationNarratorTest {
         HttpResponse response = narrated.get(10, TimeUnit.SECONDS);
         assertThat(response.getStatusCode(), is(200));
         return objectMapper.readTree(response.getBodyAsString());
+    }
+
+    @Test
+    public void shouldCapTheNarrationTextWithoutSplittingAnEmojiAtTheCut() throws Exception {
+        ExplanationNarrator narrator = new ExplanationNarrator(configuration().llmExplainNarrationEnabled(true));
+        int kept = ExplanationNarrator.MAX_NARRATION_CHARS - ExplanationNarrator.TRUNCATED.length();
+        String narration = "y".repeat(kept - 1) + "\uD83D\uDE00" + "z".repeat(100);
+
+        JsonNode result = body(narrator.narrate(facts(), Collections.emptyList(), new StubService(new CountDownLatch(0), narration), backendWithTimeout(5_000)));
+
+        assertThat(result.path("narration").path("text").asText(), is("y".repeat(kept - 1) + ExplanationNarrator.TRUNCATED));
+    }
+
+    @Test
+    public void shouldCapAFactStringWithoutSplittingAnEmojiAtTheCut() {
+        ExplanationNarrator narrator = new ExplanationNarrator(configuration().llmExplainNarrationEnabled(true));
+        int kept = ExplanationNarrator.MAX_FACT_TEXT_CHARS - ExplanationNarrator.TRUNCATED.length();
+        ObjectNode facts = objectMapper.createObjectNode();
+        facts.putObject("matchedExpectation").put("explanation", "x".repeat(kept - 1) + "\uD83D\uDE00" + "t".repeat(50));
+
+        String prompt = narrator.buildPrompt(facts, Collections.emptyList());
+
+        assertThat(prompt, containsString("\"" + "x".repeat(kept - 1) + ExplanationNarrator.TRUNCATED + "\""));
+    }
+
+    @Test
+    public void shouldCapTheFactsWithoutSplittingAnEmojiAtTheCut() throws Exception {
+        ExplanationNarrator narrator = new ExplanationNarrator(configuration().llmExplainNarrationEnabled(true));
+        String emojis = "\uD83D\uDE00".repeat(200);
+        Set<Integer> keptLengths = new HashSet<>();
+        // one more ASCII character shifts every emoji by one, so one of the two cuts falls inside an emoji
+        for (String pad : new String[]{"", "p"}) {
+            ObjectNode facts = objectMapper.createObjectNode();
+            ArrayNode skipped = facts.putArray("skippedExpectations");
+            skipped.addObject().put("explanation", pad);
+            for (int i = 0; i < 60; i++) {
+                skipped.addObject().put("explanation", emojis);
+            }
+
+            String prompt = narrator.buildPrompt(facts, Collections.emptyList());
+
+            assertThat(prompt, endsWith(ExplanationNarrator.FACTS_TRUNCATED));
+            int keptLength = prompt.length() - ExplanationNarrator.INSTRUCTIONS.length() - ExplanationNarrator.FACTS_TRUNCATED.length();
+            assertThat(Character.isHighSurrogate(prompt.charAt(ExplanationNarrator.INSTRUCTIONS.length() + keptLength - 1)), is(false));
+            keptLengths.add(keptLength);
+        }
+        assertThat(keptLengths, containsInAnyOrder(ExplanationNarrator.MAX_FACTS_CHARS, ExplanationNarrator.MAX_FACTS_CHARS - 1));
     }
 }

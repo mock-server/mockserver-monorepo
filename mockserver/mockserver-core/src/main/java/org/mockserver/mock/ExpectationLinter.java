@@ -45,6 +45,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Advisory checks for expectations that can never match, or will not match the way they read. Lint never rejects or
  * changes an expectation. The per-expectation checks are cheap and run on every {@code PUT /mockserver/expectation};
@@ -147,7 +149,7 @@ public final class ExpectationLinter {
         Issue(Rule rule, String field, String message, Subject subject, Subject related) {
             this.rule = rule;
             this.field = field;
-            this.message = message.length() > MAX_MESSAGE_LENGTH ? message.substring(0, MAX_MESSAGE_LENGTH) + "..." : message;
+            this.message = message.length() > MAX_MESSAGE_LENGTH ? prefixWithoutSplittingSurrogatePair(message, MAX_MESSAGE_LENGTH) + "..." : message;
             this.subject = subject;
             this.related = related;
         }

@@ -28,6 +28,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 
 /**
  * Adds an optional plain-language summary, written by the configured LLM backend, to the JSON of an explain endpoint
@@ -165,7 +166,7 @@ public class ExplanationNarrator {
             redacted = LlmPromptRedactor.BODY_OMITTED_UNPARSEABLE;
         }
         if (redacted.length() > MAX_FACTS_CHARS) {
-            redacted = redacted.substring(0, MAX_FACTS_CHARS) + FACTS_TRUNCATED;
+            redacted = prefixWithoutSplittingSurrogatePair(redacted, MAX_FACTS_CHARS) + FACTS_TRUNCATED;
         }
         return INSTRUCTIONS + redacted;
     }
@@ -199,7 +200,7 @@ public class ExplanationNarrator {
 
     // the result, marker included, is at most maxChars long
     private static String cap(String text, int maxChars) {
-        return text.length() > maxChars ? text.substring(0, maxChars - TRUNCATED.length()) + TRUNCATED : text;
+        return text.length() > maxChars ? prefixWithoutSplittingSurrogatePair(text, maxChars - TRUNCATED.length()) + TRUNCATED : text;
     }
 
     private ObjectNode parseFacts(HttpResponse deterministic) {

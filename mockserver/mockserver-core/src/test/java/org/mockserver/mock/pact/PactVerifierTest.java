@@ -580,4 +580,24 @@ public class PactVerifierTest {
         PactVerifier.PactVerificationResult result = verifier.verify(pactJson, requestMatchers);
         assertTrue("stateless interaction should still verify", result.isVerified());
     }
+
+    @Test
+    public void quotesALongStringBodyWithoutSplittingAnEmojiAtTheCut() {
+        addExpectation(new Expectation(
+            request().withMethod("GET").withPath("/text")
+        ).thenRespond(
+            response().withStatusCode(200).withBody("a".repeat(99) + "\uD83D\uDE00" + "bb")
+        ));
+
+        String pactJson = "{\n"
+            + "  \"interactions\": [{\n"
+            + "    \"description\": \"text response\",\n"
+            + "    \"request\": {\"method\": \"GET\", \"path\": \"/text\"},\n"
+            + "    \"response\": {\"status\": 200, \"body\": \"goodbye world\"}\n"
+            + "  }]\n"
+            + "}";
+
+        PactVerifier.PactVerificationResult result = verifier.verify(pactJson, requestMatchers);
+        assertThat(result.getInteractions().get(0).getReason(), containsString("but was '" + "a".repeat(99) + "...'"));
+    }
 }

@@ -15,6 +15,8 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * The {@code faker} helper: a Datafaker {@link Faker} that can also give a faker for another locale, with
  * {@code faker.locale('de-DE')} in Velocity and JavaScript or {@code {{faker.locale.de-DE.name.firstName}}}
@@ -137,7 +139,7 @@ public class TemplateFaker extends Faker {
      * taken from each request cannot log on every request.
      */
     private static void warnUnsupported(String tag) {
-        String shown = tag == null ? "null" : tag.length() > MAX_SHOWN_TAG_LENGTH ? tag.substring(0, MAX_SHOWN_TAG_LENGTH) + "..." : tag;
+        String shown = shownTag(tag);
         if (WARNED_TAGS.size() >= MAX_WARNED_TAGS || !WARNED_TAGS.add(shown)) {
             return;
         }
@@ -149,6 +151,10 @@ public class TemplateFaker extends Faker {
                     .setArguments(shown)
             );
         }
+    }
+
+    static String shownTag(String tag) {
+        return tag == null ? "null" : tag.length() > MAX_SHOWN_TAG_LENGTH ? prefixWithoutSplittingSurrogatePair(tag, MAX_SHOWN_TAG_LENGTH) + "..." : tag;
     }
 
     private static Set<String> supportedLocales() {

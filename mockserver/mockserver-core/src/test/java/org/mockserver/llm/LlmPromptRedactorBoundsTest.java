@@ -16,6 +16,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
+import static org.mockserver.model.HttpRequest.request;
 
 /**
  * Redaction input is bounded in cost: redacting a body takes time linear in its length, and what is
@@ -160,5 +161,21 @@ public class LlmPromptRedactorBoundsTest {
                     elapsedMillis, lessThan(budgetMillis));
             }
         }
+    }
+
+    @Test
+    public void shouldTruncateAPromptBodyWithoutSplittingAnEmojiAtTheCut() {
+        String body = "a".repeat(1999) + "\uD83D\uDE00" + "b".repeat(10);
+
+        String redacted = redactor.redactBodyForPrompt(request().withBody(body)).orElseThrow();
+
+        assertThat(redacted, is("a".repeat(1999) + "...[truncated]"));
+    }
+
+    @Test
+    public void shouldTruncateALongAsciiPromptBodyAsBefore() {
+        String redacted = redactor.redactBodyForPrompt(request().withBody("a".repeat(2010))).orElseThrow();
+
+        assertThat(redacted, is("a".repeat(2000) + "...[truncated]"));
     }
 }

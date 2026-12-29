@@ -526,4 +526,17 @@ public class LogEntryTest {
 
         assertThat(entry.estimatedHeapSize(), is(before + expectation.estimatedHeapSize()));
     }
+
+    @Test
+    public void shouldCutQuotedTextWithoutSplittingAnEmojiAtTheCut() {
+        LogEntry logEntry = new LogEntry()
+            .setBecause("aaaa\uD83D\uDE00bbb")
+            .setArguments("xxxx\uD83D\uDE00yy", "abcdefgh", "short")
+            .boundQuotedBodies(argument -> argument, 5);
+
+        assertThat(logEntry.getBecause(), is("aaaa... (5 more characters not logged)"));
+        assertThat(logEntry.getArguments()[0], is("xxxx... (4 more characters not logged)"));
+        assertThat(logEntry.getArguments()[1], is("abcde... (3 more characters not logged)"));
+        assertThat(logEntry.getArguments()[2], is("short"));
+    }
 }

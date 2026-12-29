@@ -41,6 +41,7 @@ import static io.netty.handler.codec.http.HttpResponseStatus.BAD_REQUEST;
 import static io.netty.handler.codec.http.HttpResponseStatus.OK;
 import static io.netty.handler.codec.http.HttpResponseStatus.TOO_MANY_REQUESTS;
 import static org.apache.commons.lang3.StringUtils.isBlank;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 import static org.mockserver.log.model.LogEntry.LogMessageType.TEMPLATE_GENERATED;
 import static org.mockserver.log.model.LogEntry.LogMessageType.TEMPLATE_GENERATION_FAILED;
 import static org.mockserver.model.HttpRequest.request;
@@ -242,7 +243,7 @@ public class TemplateDryRun {
         }
         if (renderedOutput != null) {
             if (renderedOutput.length() > MAX_REPORTED_OUTPUT_CHARS) {
-                report.put("renderedOutput", renderedOutput.substring(0, MAX_REPORTED_OUTPUT_CHARS));
+                report.put("renderedOutput", prefixWithoutSplittingSurrogatePair(renderedOutput, MAX_REPORTED_OUTPUT_CHARS));
                 report.put("renderedOutputTruncated", true);
             } else {
                 report.put("renderedOutput", renderedOutput);
@@ -320,7 +321,7 @@ public class TemplateDryRun {
      */
     private static ObjectNode putCapped(ObjectNode node, String field, String value, int maxChars) {
         if (value != null && value.length() > maxChars) {
-            node.put(field, value.substring(0, maxChars));
+            node.put(field, prefixWithoutSplittingSurrogatePair(value, maxChars));
             node.put(field + "Truncated", true);
         } else {
             node.put(field, value);

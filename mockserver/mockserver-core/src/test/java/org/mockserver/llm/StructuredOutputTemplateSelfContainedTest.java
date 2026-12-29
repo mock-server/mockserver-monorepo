@@ -398,4 +398,28 @@ public class StructuredOutputTemplateSelfContainedTest {
 
         assertThat(second, is(first));
     }
+
+    @Test(timeout = 10_000)
+    public void shouldQuoteALongPatternWithoutSplittingAnEmojiAtTheCut() {
+        String pattern = "^(" + repeat("a", 37) + "\uD83D\uDE00" + repeat("a", 10) + ")\\\\1$";
+
+        assertThat(rejection(withField("{\"type\":\"string\",\"pattern\":\"" + pattern + "\"}")),
+            containsString("pattern \"^(" + repeat("a", 37) + "...\" uses a backreference"));
+    }
+
+    @Test(timeout = 10_000)
+    public void shouldCapValidationErrorsWithoutSplittingAnEmojiAtTheCut() throws Exception {
+        Set<Integer> lengths = new HashSet<>();
+        // one more ASCII character shifts every emoji by one, so one of the two cuts falls inside an emoji
+        for (String pad : new String[]{"", "p"}) {
+            String schema = "{\"type\":\"string\",\"pattern\":\"^" + pad + repeat("\uD83D\uDE00", 400) + "$\"}";
+
+            String errors = StructuredOutputTemplate.validationErrors(StructuredOutputTemplate.compileValidator(MAPPER.readTree(schema)), "\"q\"");
+
+            assertThat(errors.endsWith("..."), is(true));
+            assertThat(Character.isHighSurrogate(errors.charAt(errors.length() - 4)), is(false));
+            lengths.add(errors.length());
+        }
+        assertThat(lengths, is(new HashSet<>(Arrays.asList(500, 499))));
+    }
 }

@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 import static org.mockserver.formatting.StringFormatter.escapeControlCharactersForLog;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 
 /**
  * Matches inbound HTTP requests against LLM conversation predicates.
@@ -228,7 +229,7 @@ public class LlmConversationMatcher {
                     if (request != null) {
                         String bodyStr = request.getBodyAsText();
                         if (bodyStr != null) {
-                            bodySample = bodyStr.substring(0, Math.min(bodyStr.length(), 256));
+                            bodySample = prefixWithoutSplittingSurrogatePair(bodyStr, 256);
                         }
                     }
                     LOGGER.debug("LLM conversation parse returned empty for provider {}, body sample: {}", provider, escapeControlCharactersForLog(bodySample));

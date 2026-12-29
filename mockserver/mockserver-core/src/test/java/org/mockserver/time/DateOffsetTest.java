@@ -47,4 +47,12 @@ public class DateOffsetTest {
         assertThat(assertThrows(IllegalArgumentException.class, () -> DateOffset.parse("3 fortnights")).getMessage(), containsString("unknown unit \"fortnights\""));
         assertThat(assertThrows(IllegalArgumentException.class, () -> DateOffset.parse("P1X")).getMessage(), containsString("invalid date offset \"P1X\":"));
     }
+
+    @Test
+    public void shouldQuoteALongOffsetWithoutSplittingAnEmojiAtTheCut() {
+        String offset = "x".repeat(99) + "\uD83D\uDE00" + "y";
+
+        assertThat(assertThrows(IllegalArgumentException.class, () -> DateOffset.parse(offset)).getMessage(),
+            containsString("invalid date offset \"" + "x".repeat(99) + "...(102 characters)\""));
+    }
 }

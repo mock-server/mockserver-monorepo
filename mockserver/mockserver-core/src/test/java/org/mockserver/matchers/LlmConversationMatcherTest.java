@@ -8,12 +8,17 @@ import org.mockserver.model.Provider;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.core.Is.is;
 import static org.junit.Assert.fail;
@@ -900,11 +905,11 @@ public class LlmConversationMatcherTest {
             .withProvider(Provider.ANTHROPIC)
             .withTurnIndex(0);
         HttpRequest request = request().withBody("{\"messages\": [],\r\n\"2026-01-01 INFO " + marker + "\": 1}");
-        java.util.logging.Logger julLogger = java.util.logging.Logger.getLogger(LlmConversationMatcher.class.getName());
+        Logger julLogger = Logger.getLogger(LlmConversationMatcher.class.getName());
         List<String> captured = new ArrayList<>();
-        java.util.logging.Handler handler = new java.util.logging.Handler() {
+        Handler handler = new Handler() {
             @Override
-            public void publish(java.util.logging.LogRecord record) {
+            public void publish(LogRecord record) {
                 String message = String.valueOf(record.getMessage());
                 if (message.contains(marker)) {
                     synchronized (captured) {
@@ -921,9 +926,9 @@ public class LlmConversationMatcherTest {
             public void close() {
             }
         };
-        java.util.logging.Level originalLevel = julLogger.getLevel();
+        Level originalLevel = julLogger.getLevel();
         julLogger.addHandler(handler);
-        julLogger.setLevel(java.util.logging.Level.ALL);
+        julLogger.setLevel(Level.ALL);
         try {
             assertThat(matcher.matches(request), is(false));
         } finally {
@@ -936,6 +941,51 @@ public class LlmConversationMatcherTest {
             assertThat(message, not(containsString("\r")));
             assertThat(message, not(containsString("\n")));
             assertThat(message, containsString("\\r\\n\"2026-01-01 INFO " + marker));
+        }
+    }
+
+    @Test
+    public void shouldCutTheLoggedBodySampleWithoutSplittingAnEmoji() {
+        String marker = "emoji-cut-sample";
+        LlmConversationMatcher matcher = new LlmConversationMatcher()
+            .withProvider(Provider.ANTHROPIC)
+            .withTurnIndex(0);
+        String prefix = "{\"messages\": [], \"" + marker;
+        String body = prefix + "x".repeat(255 - prefix.length()) + "\uD83D\uDE00" + "\": 1}";
+        Logger julLogger = Logger.getLogger(LlmConversationMatcher.class.getName());
+        List<String> captured = new ArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                String message = String.valueOf(record.getMessage());
+                if (message.contains(marker)) {
+                    synchronized (captured) {
+                        captured.add(message);
+                    }
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Level originalLevel = julLogger.getLevel();
+        julLogger.addHandler(handler);
+        julLogger.setLevel(Level.ALL);
+        try {
+            assertThat(matcher.matches(request().withBody(body)), is(false));
+        } finally {
+            julLogger.removeHandler(handler);
+            julLogger.setLevel(originalLevel);
+        }
+
+        assertThat(captured, not(empty()));
+        for (String message : captured) {
+            assertThat(message, endsWith(prefix + "x".repeat(255 - prefix.length())));
         }
     }
 }

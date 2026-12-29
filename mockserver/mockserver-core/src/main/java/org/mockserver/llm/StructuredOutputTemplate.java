@@ -48,6 +48,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Generated text for a completion that declares both {@code generate} and an
  * {@code outputSchema}: a schema-valid JSON document whose size is set by padding
@@ -943,7 +945,7 @@ public final class StructuredOutputTemplate {
         }
 
         private static String abbreviate(String pattern) {
-            return pattern.length() > 40 ? pattern.substring(0, 40) + "..." : pattern;
+            return pattern.length() > 40 ? prefixWithoutSplittingSurrogatePair(pattern, 40) + "..." : pattern;
         }
     }
 

@@ -12,6 +12,7 @@ import org.mockserver.model.HttpResponse;
 import java.util.List;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 
 /**
  * Reads back the failed forwards the event log holds: for each, the request and the reason its {@code 502} gave,
@@ -67,7 +68,7 @@ public final class ForwardFailureExplainer {
         String reason = arguments != null && arguments.length > REASON_ARGUMENT && arguments[REASON_ARGUMENT] != null ? String.valueOf(arguments[REASON_ARGUMENT]) : "unknown error";
         node.put("forwardLoopSuspected", reason.contains(UpstreamConnectFailure.FORWARD_LOOP));
         if (reason.length() > MAX_REASON_CHARS) {
-            node.put("reason", reason.substring(0, MAX_REASON_CHARS));
+            node.put("reason", prefixWithoutSplittingSurrogatePair(reason, MAX_REASON_CHARS));
             node.put("reasonTruncated", true);
         } else {
             node.put("reason", reason);

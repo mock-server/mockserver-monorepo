@@ -25,6 +25,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * An immutable date-time in a time zone, returned by the {@code dates} template helper so a template can
  * offset, truncate, convert and format it. {@link #toString()} is ISO-8601, so a template that just prints
@@ -304,7 +306,7 @@ public final class TemplateDate {
         if (value == null) {
             return "";
         }
-        return value.length() > MAX_QUOTED_LENGTH ? value.substring(0, MAX_QUOTED_LENGTH) + "...(" + value.length() + " characters)" : value;
+        return value.length() > MAX_QUOTED_LENGTH ? prefixWithoutSplittingSurrogatePair(value, MAX_QUOTED_LENGTH) + "...(" + value.length() + " characters)" : value;
     }
 
     // ----- offsets -----

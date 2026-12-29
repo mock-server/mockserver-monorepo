@@ -7,6 +7,8 @@ import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Pure-function helper for incremental OpenAPI sync: given the set of existing
  * expectation ids, the set of newly-generated ids, and the namespace prefixes
@@ -175,7 +177,7 @@ public final class OpenApiSyncPlanner {
      * The message for a caller-supplied spec key that breaks the rules of {@link #validateCallerSpecKey(String)}.
      */
     public static String invalidCallerSpecKeyMessage(String specKey) {
-        String shown = specKey.length() > MAX_CALLER_SPEC_KEY_LENGTH + 16 ? specKey.substring(0, MAX_CALLER_SPEC_KEY_LENGTH + 16) + "..." : specKey;
+        String shown = specKey.length() > MAX_CALLER_SPEC_KEY_LENGTH + 16 ? prefixWithoutSplittingSurrogatePair(specKey, MAX_CALLER_SPEC_KEY_LENGTH + 16) + "..." : specKey;
         shown = shown.replaceAll("\\p{Cntrl}", "?");
         return "invalid specKey \"" + shown + "\", " + CALLER_SPEC_KEY_RULE;
     }

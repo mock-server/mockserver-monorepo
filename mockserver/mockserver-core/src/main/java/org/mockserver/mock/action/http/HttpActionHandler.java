@@ -76,6 +76,7 @@ import static org.apache.commons.lang3.StringUtils.isEmpty;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.exception.ExceptionHandling.*;
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 import static org.mockserver.log.model.LogEntry.LogMessageType.*;
 import static org.mockserver.log.model.LogEntryMessages.*;
 import static org.mockserver.model.HttpResponse.badGatewayResponse;
@@ -4309,7 +4310,7 @@ public class HttpActionHandler {
             String truncationNote = hint.isTruncated() ? "; only the first " + hint.getExpectationsChecked() + " expectations were checked" : "";
             int maxLength = CLOSEST_MATCH_HINT_MAX_LENGTH - truncationNote.length();
             if (headerValue.length() > maxLength) {
-                headerValue = headerValue.substring(0, maxLength - 3) + "...";
+                headerValue = prefixWithoutSplittingSurrogatePair(headerValue, maxLength - 3) + "...";
             }
             headerValue = headerValue + truncationNote;
             if (isNotBlank(headerValue)) {

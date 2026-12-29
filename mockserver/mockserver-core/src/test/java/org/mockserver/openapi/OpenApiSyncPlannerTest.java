@@ -371,4 +371,11 @@ public class OpenApiSyncPlannerTest {
 
         assertThat(pruned, is(Set.of(callerNamespacePrefix("petstore") + "listPets")));
     }
+
+    @Test
+    public void shouldShortenALongInvalidKeyWithoutSplittingAnEmojiAtTheCut() {
+        String message = invalidCallerSpecKeyMessage("x".repeat(MAX_CALLER_SPEC_KEY_LENGTH + 15) + "\uD83D\uDE00" + "y".repeat(100));
+
+        assertThat(message, startsWith("invalid specKey \"" + "x".repeat(MAX_CALLER_SPEC_KEY_LENGTH + 15) + "...\""));
+    }
 }

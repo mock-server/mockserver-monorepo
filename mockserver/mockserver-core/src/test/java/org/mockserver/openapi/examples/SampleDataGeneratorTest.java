@@ -240,4 +240,13 @@ public class SampleDataGeneratorTest {
         int value = gen.integer(BigDecimal.valueOf(42), BigDecimal.valueOf(42));
         assertThat(value, is(42));
     }
+
+    @Test
+    public void shouldDescribeATooLargePatternWithoutSplittingAnEmojiAtTheCut() {
+        String pattern = "a".repeat(96) + "\uD83D\uDE00" + "b".repeat(10) + "+";
+
+        GeneratedExampleTooLargeException exception = assertThrows(GeneratedExampleTooLargeException.class, () -> new SampleDataGenerator(1L).regexify(pattern, 10));
+
+        assertThat(exception.getMessage(), containsString("the pattern \"" + "a".repeat(96) + "...\" can generate"));
+    }
 }

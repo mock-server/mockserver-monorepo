@@ -384,4 +384,32 @@ public class TemplateDryRunTest {
     private static void requireGraalJs() {
         assertThat("GraalJS is on mockserver-core's test classpath", JavaScriptTemplateEngine.isPolyglotAvailable(), is(true));
     }
+
+    @Test
+    public void capsLongRenderedOutputWithoutSplittingAnEmojiAtTheCut() throws Exception {
+        String template = "a".repeat(TemplateDryRun.MAX_REPORTED_OUTPUT_CHARS - 1) + "\uD83D\uDE00" + "b".repeat(10);
+
+        JsonNode report = body(dryRun(new TemplateDryRun(configuration()), input("VELOCITY", template)));
+
+        assertThat(report.path("renderedOutputTruncated").asBoolean(), is(true));
+        assertThat(report.path("renderedOutput").asText(), is("a".repeat(TemplateDryRun.MAX_REPORTED_OUTPUT_CHARS - 1)));
+    }
+
+    @Test
+    public void capsALongWarningWithoutSplittingAnEmojiAtTheCut() throws Exception {
+        String messagePrefix = "scenario.set(\"s\", \"";
+        String state = "y".repeat(TemplateDryRun.MAX_REPORTED_WARNING_CHARS - 1 - messagePrefix.length()) + "😀" + "z".repeat(10);
+        ScenarioStateTemplateTestLock.LOCK.lock();
+        try {
+            JsonNode warnings = body(dryRun(new TemplateDryRun(configuration()),
+                input("VELOCITY", "$scenario.set('s', '" + state + "'){ \"statusCode\": 200 }"))).path("warnings");
+
+            String message = warnings.get(0).path("message").asText();
+            assertThat(warnings.get(0).path("messageTruncated").asBoolean(), is(true));
+            assertThat(Character.isHighSurrogate(message.charAt(message.length() - 1)), is(false));
+            assertThat(message, is(messagePrefix + "y".repeat(TemplateDryRun.MAX_REPORTED_WARNING_CHARS - 1 - messagePrefix.length())));
+        } finally {
+            ScenarioStateTemplateTestLock.LOCK.unlock();
+        }
+    }
 }

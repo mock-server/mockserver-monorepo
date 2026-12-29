@@ -29,6 +29,8 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Redacts credentials out of the text of a prompt before it is sent to an external
  * LLM backend (the {@code /generateExpectation} stub-generation path, the
@@ -447,7 +449,7 @@ public class LlmPromptRedactor {
 
     private static String truncate(String body) {
         if (body.length() > MAX_BODY_LENGTH) {
-            return body.substring(0, MAX_BODY_LENGTH) + "...[truncated]";
+            return prefixWithoutSplittingSurrogatePair(body, MAX_BODY_LENGTH) + "...[truncated]";
         }
         return body;
     }
