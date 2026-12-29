@@ -75,9 +75,9 @@ const REFERENCE_FILES = [
   "recoverAfter",
   // NOTE: "draft-07" is deliberately NOT bundled. The source schemas reference
   // it via `#/definitions/draft-07` to mean "any valid JSON schema" (for JSON
-  // body matchers). Embedding the meta-schema breaks validators two ways: its
-  // `$id` collides with the validator's built-in draft-07, and its internal
-  // `"$ref": "#"` self-references would re-root to the bundle. We also must NOT
+  // body matchers). Its internal `"$ref": "#"` self-references reach the
+  // meta-schema only through the copy's own `$id`, which editor engines are not
+  // relied on to honour; otherwise they re-root to the bundle. We also must NOT
   // rewrite those refs to the remote `http://json-schema.org/draft-07/schema#`
   // URI: IntelliJ fetches a remote subschema `$ref` over the network, which
   // fails offline / behind a TLS proxy and makes it discard the whole schema.
