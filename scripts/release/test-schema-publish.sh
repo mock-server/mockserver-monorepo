@@ -108,7 +108,7 @@ scratch_schema_sh() { # scratch-name -> runs that copy's schema.sh --dry-run; re
   env RELEASE_VERSION="$VERSION" OLD_VERSION=99.98.0 RELEASE_TYPE=full \
     "$WORK/$1/scripts/release/components/schema.sh" --dry-run > "$WORK/$1.log" 2>&1
 }
-for scratch in broken absent official-id; do
+for scratch in broken subschema absent official-id; do
   mkdir -p "$WORK/$scratch/scripts/release/components" "$WORK/$scratch/scripts/release/images" \
     "$WORK/$scratch/jekyll-www.mock-server.com/schema"
   cp "$SCRIPT_DIR/_lib.sh" "$WORK/$scratch/scripts/release/"
@@ -122,6 +122,13 @@ jq 'del(.definitions.httpChaosProfile)' "$EXPECTATION_SCHEMA_DIR/expectations.js
 if scratch_schema_sh broken; then fail "a dangling \$ref in a committed copy was published"; else pass "a dangling \$ref fails schema.sh"; fi
 expect_eq "it names the dangling \$ref" "3" "$(grep -c 'dangling \$ref: #/definitions/httpChaosProfile' "$WORK/broken.log" || true)"
 expect_eq "it uploads nothing" "0" "$(grep -c 'skip: aws s3 sync' "$WORK/broken.log" || true)"
+# The root keeps its own nonNegativeInteger, so only $id scoping can catch this.
+jq 'del(.definitions["draft-07"].definitions.nonNegativeInteger)' "$EXPECTATION_SCHEMA_DIR/expectations.json" \
+  > "$WORK/subschema/jekyll-www.mock-server.com/schema/expectations.json"
+if scratch_schema_sh subschema; then fail "a \$ref dangling inside the draft-07 subschema was published"; else pass "a \$ref dangling inside the draft-07 subschema fails schema.sh"; fi
+expect_eq "it names the \$ref and its scope at every location" "3" \
+  "$(grep -c 'dangling \$ref: #/definitions/nonNegativeInteger (in urn:mockserver:schema:draft-07)' "$WORK/subschema.log" || true)"
+expect_eq "it uploads nothing here either" "0" "$(grep -c 'skip: aws s3 sync' "$WORK/subschema.log" || true)"
 jq '.definitions["draft-07"]["$id"] = "http://json-schema.org/draft-07/schema#"' "$EXPECTATION_SCHEMA_DIR/expectation.json" \
   > "$WORK/official-id/jekyll-www.mock-server.com/schema/expectation.json"
 if scratch_schema_sh official-id; then fail "a committed copy with the official draft-07 \$id was published"; else pass "the official draft-07 \$id fails schema.sh"; fi
@@ -138,6 +145,22 @@ problems="$(schema_problems "$COMMITTED" "$WORK/missing.json")"
 expect_line "a removed definition is missing" "missing definition: httpChaosProfile" "$problems"
 expect_line "its \$ref dangles" "dangling \$ref: #/definitions/httpChaosProfile" "$problems"
 expect_eq "nothing else is reported" "2" "$(wc -l <<<"$problems" | tr -d ' ')"
+jq 'del(.definitions["draft-07"].definitions.nonNegativeInteger)' "$OUT/expectation.json" > "$WORK/subschema.json"
+expect_eq "inside the draft-07 subschema a \$ref resolves against the subschema, not the root" \
+  "dangling \$ref: #/definitions/nonNegativeInteger (in urn:mockserver:schema:draft-07)" \
+  "$(schema_problems "$COMMITTED" "$WORK/subschema.json")"
+jq '.properties.extra = {"oneOf": [{"$ref": "#/definitions/nope"}]}' "$OUT/expectation.json" > "$WORK/in-array.json"
+expect_eq "a \$ref inside an array is checked" "dangling \$ref: #/definitions/nope" \
+  "$(schema_problems "$COMMITTED" "$WORK/in-array.json")"
+jq '.["$ref"] = "#/definitions/nope"' "$COMMITTED" > "$WORK/root-ref.json"
+expect_eq "a \$ref on the root is checked" "dangling \$ref: #/definitions/nope" \
+  "$(schema_problems "$COMMITTED" "$WORK/root-ref.json")"
+jq '.properties.extra = {"$id": "#foo", "type": "string"}' "$OUT/expectation.json" > "$WORK/fragment-id.json"
+expect_eq "a fragment-only \$id is reported" "fragment-only \$id: #foo" \
+  "$(schema_problems "$COMMITTED" "$WORK/fragment-id.json")"
+jq '.properties.extra = {"$id": "urn:x", "$ref": "#/definitions/httpChaosProfile"}' "$OUT/expectation.json" > "$WORK/id-and-ref.json"
+expect_eq "an \$id beside a \$ref is reported" "\$id beside a \$ref, which draft-07 ignores: urn:x" \
+  "$(schema_problems "$COMMITTED" "$WORK/id-and-ref.json")"
 jq '.properties.extra = {"$ref": "#/properties/nope/0"}' "$OUT/expectation.json" > "$WORK/pointer.json"
 expect_eq "a pointer into nothing dangles" "dangling \$ref: #/properties/nope/0" \
   "$(schema_problems "$COMMITTED" "$WORK/pointer.json")"
@@ -167,6 +190,22 @@ expect_line "file:// broken schema" "missing definition: httpChaosProfile" \
   "$(published_schema_problems "file://$WORK/missing.json" "$COMMITTED" "$ID")"
 expect_eq "file:// absent" "could not fetch file://$WORK/absent.json" \
   "$(published_schema_problems "file://$WORK/absent.json" "$COMMITTED" "$ID")"
+
+echo "--- verify.sh's check_schema fails the release on a bad schema (the real function, over file://)"
+check_schema_def="$(sed -n '/^check_schema() {$/,/^}$/p' "$VERIFY")"
+defines="$(grep -c '^check_schema() {$' <<<"$check_schema_def" || true)"
+expect_eq "verify.sh defines check_schema" "1" "$defines"
+run_check_schema() { # url -> "<number of HARD_FAILS> <their labels>"
+  (
+    HARD_FAILS=()
+    [[ "$defines" == "1" ]] && eval "$check_schema_def"
+    check_schema "the label" "$1" "$COMMITTED" "$ID" >/dev/null 2>&1
+    echo "${#HARD_FAILS[@]} ${HARD_FAILS[*]:-}"
+  )
+}
+expect_eq "a broken schema adds its label to HARD_FAILS" "1 the label" "$(run_check_schema "file://$WORK/missing.json")"
+expect_eq "an absent schema adds it too" "1 the label" "$(run_check_schema "file://$WORK/absent.json")"
+expect_eq "the published schema adds nothing" "0 " "$(run_check_schema "file://$OUT/expectation.json")"
 
 if ! command -v python3 >/dev/null 2>&1; then
   if [[ -n "${BUILDKITE:-}" ]]; then

@@ -1222,7 +1222,9 @@ schema_at_location() {
 # schema_problems <committed-file> <published-file> [expected-id]: one line per problem,
 # nothing when the published file has every committed definition, every $ref in it
 # resolves inside it, no $id in it is a JSON Schema meta-schema's (Ajv 8 rejects a file
-# that embeds one), and (if given) its $id is expected-id.
+# that embeds one), and (if given) its $id is expected-id. A "#..." $ref resolves against
+# its nearest enclosing schema with an $id, as validators do, not always the root. A
+# fragment-only $id, or an $id beside a $ref, is reported rather than guessed at.
 schema_problems() {
   local committed="$1" published="$2" expected_id="${3:-}" out
   # shellcheck disable=SC2016  # jq program: $want/$got/$id are jq variables
@@ -1237,6 +1239,17 @@ schema_problems() {
         elif startswith("#/") then
           (.[2:] | split("/") | map(gsub("~1"; "/") | gsub("~0"; "~")) | pointer_get($doc)) != null
         else false end;
+      def has_string($k): (.[$k] | type) == "string";
+      # {ref, base, scope} for every $ref below the root; base is the nearest schema with an $id.
+      def ref_here($base; $scope):
+        if has_string("$ref") then {ref: .["$ref"], base: $base, scope: $scope} else empty end;
+      def scoped_refs($base; $scope):
+        if type == "object" then
+          (if has_string("$id") and (has_string("$ref") | not) and (.["$id"] | startswith("#") | not)
+           then [., " (in \(.["$id"]))"] else [$base, $scope] end) as [$b, $s]
+          | ref_here($b; $s), (.[] | scoped_refs($b; $s))
+        elif type == "array" then .[] | scoped_refs($base; $scope)
+        else empty end;
       ($want[0].definitions // {}) as $wanted
       | ($got[0] // {}) as $doc
       | (if ($wanted | length) == 0 then "committed schema has no definitions" else empty end),
@@ -1244,8 +1257,13 @@ schema_problems() {
         (($wanted | keys) - (($doc.definitions // {}) | keys) | .[] | "missing definition: \(.)"),
         ([$doc | .. | objects | .["$id"]? | strings | select(startswith("http://json-schema.org/"))]
           | unique | .[] | "$id taken from a JSON Schema meta-schema: \(.)"),
-        ([$doc | .. | objects | .["$ref"]? | strings] | unique | .[]
-          | select(resolves($doc) | not) | "dangling $ref: \(.)")
+        ([$doc | .. | objects | select(has_string("$id")) | .["$id"] | select(startswith("#"))]
+          | unique | .[] | "fragment-only $id: \(.)"),
+        ([$doc | .. | objects | select(has_string("$id") and has_string("$ref")) | .["$id"]]
+          | unique | .[] | "$id beside a $ref, which draft-07 ignores: \(.)"),
+        ([$doc | objects | ref_here($doc; ""), (.[] | scoped_refs($doc; ""))
+          | . as $r | select($r.ref | resolves($r.base) | not)
+          | "dangling $ref: \($r.ref)\($r.scope)"] | unique | .[])
     ' 2>&1); then
     echo "not valid JSON: $published"
     return
