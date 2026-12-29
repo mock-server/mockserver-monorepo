@@ -989,6 +989,23 @@ public class HttpRequestHandlerTest {
         assertThat(httpResponse.getBodyAsString(), containsString("\"logLevel\" : \"WARN\""));
     }
 
+    @Test
+    public void shouldUpdateConfigurationWithLowerCaseOrJavaLoggerLogLevel() {
+        // given
+        org.mockserver.configuration.Configuration configuration = rebuildWithSharedConfiguration();
+
+        // when - a Java Logger level name in lower case, as the mockserver.logLevel property accepts
+        embeddedChannel.writeInbound(request("/mockserver/configuration")
+            .withMethod("PUT")
+            .withBody("{\"logLevel\":\"fine\"}"));
+
+        // then
+        HttpResponse httpResponse = embeddedChannel.readOutbound();
+        assertThat(httpResponse.getStatusCode(), is(200));
+        assertThat(configuration.logLevel(), is(Level.DEBUG));
+        assertThat(httpResponse.getBodyAsString(), containsString("\"logLevel\" : \"DEBUG\""));
+    }
+
     /**
      * Rebuilds the fixture so the {@link HttpState} and the {@link HttpRequestHandler} share ONE
      * {@link org.mockserver.configuration.Configuration} instance, as production wiring does

@@ -5,6 +5,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.llm.OpenAiResponsesStore;
 import org.mockserver.llm.ParsedConversation;
 import org.mockserver.log.model.LogEntry;
@@ -274,6 +275,52 @@ public class HttpStateConfigurationUpdateTest {
             .setAsyncKafkaSslKeyPassword(null)
             .setAsyncMqttSslKeystorePassword(null)
             .setAsyncMqttSslTruststorePassword(null);
+    }
+
+    @Test
+    public void shouldAcceptEveryLogLevelThePropertyAcceptsInAnyCase() {
+        Map<String, Level> expected = new java.util.LinkedHashMap<>();
+        expected.put("trace", Level.TRACE);
+        expected.put("Debug", Level.DEBUG);
+        expected.put(" info ", Level.INFO);
+        expected.put("WARN", Level.WARN);
+        expected.put("error", Level.ERROR);
+        expected.put("OFF", Level.ERROR);
+        expected.put("off", Level.ERROR);
+        expected.put("FINEST", Level.TRACE);
+        expected.put("fine", Level.DEBUG);
+        expected.put("WARNING", Level.WARN);
+        expected.put("severe", Level.ERROR);
+        for (Map.Entry<String, Level> entry : expected.entrySet()) {
+            // given - a level different from the one being set, so the assertion proves the PUT applied it
+            configuration.logLevel(entry.getValue() == Level.INFO ? Level.WARN : Level.INFO);
+
+            // when
+            put(new ConfigurationDTO().setLogLevel(entry.getKey()));
+
+            // then - the same level the mockserver.logLevel property gives for that name
+            assertThat("logLevel \"" + entry.getKey() + "\"", configuration.logLevel(), is(entry.getValue()));
+            assertThat(ConfigurationProperties.slf4jLevel(entry.getKey()), is(entry.getValue()));
+        }
+    }
+
+    @Test
+    public void shouldRejectUnknownOrBlankLogLevelWithThePropertyMessageAndKeepTheLevelInForce() {
+        for (String invalid : new String[]{"VERBOSE", "INFOO", "", "   "}) {
+            // given
+            configuration.logLevel(Level.WARN);
+
+            try {
+                // when
+                put(new ConfigurationDTO().setLogLevel(invalid).setMaxLogEntries(7));
+                fail("expected logLevel \"" + invalid + "\" to be rejected");
+            } catch (IllegalArgumentException expected) {
+                // then - the wording every other log-level check uses, and nothing in the PUT applied
+                assertThat(expected.getMessage(), is("Invalid logLevel: " + ConfigurationProperties.invalidLogLevelMessage(invalid)));
+                assertThat(configuration.logLevel(), is(Level.WARN));
+                assertThat(configuration.maxLogEntries(), is(not(7)));
+            }
+        }
     }
 
     @Test

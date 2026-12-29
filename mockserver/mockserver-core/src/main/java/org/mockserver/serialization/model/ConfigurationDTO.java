@@ -855,9 +855,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private void validateFields() {
         if (logLevel != null) {
             try {
-                Level.valueOf(logLevel);
+                ConfigurationProperties.slf4jLevel(logLevel);
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("Invalid logLevel: \"" + logLevel + "\", valid values are TRACE, DEBUG, INFO, WARN, ERROR");
+                throw new IllegalArgumentException("Invalid logLevel: " + e.getMessage());
             }
         }
         if (maxExpectations != null && (maxExpectations < 0 || maxExpectations > 100000)) {
@@ -981,7 +981,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
         validateFields();
         Configuration configuration = Configuration.configuration();
         if (logLevel != null) {
-            configuration.logLevel(Level.valueOf(logLevel));
+            configuration.logLevel(ConfigurationProperties.slf4jLevel(logLevel));
         }
         configuration.disableSystemOut(disableSystemOut);
         configuration.disableLogging(disableLogging);
@@ -1557,7 +1557,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private void applyFieldsTo(Configuration target) {
         validateFields();
         if (logLevel != null) {
-            target.logLevel(Level.valueOf(logLevel));
+            target.logLevel(ConfigurationProperties.slf4jLevel(logLevel));
         }
         if (disableSystemOut != null) {
             target.disableSystemOut(disableSystemOut);

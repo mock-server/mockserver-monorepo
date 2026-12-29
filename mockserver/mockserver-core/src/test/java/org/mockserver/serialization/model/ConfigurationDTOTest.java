@@ -25,6 +25,14 @@ import static org.mockserver.configuration.Configuration.configuration;
 public class ConfigurationDTOTest {
 
     @Test
+    public void shouldDeserialiseLogLevelsThePropertyAcceptsIntoTheSameLevel() {
+        org.mockserver.serialization.ConfigurationSerializer serializer = new org.mockserver.serialization.ConfigurationSerializer(new org.mockserver.logging.MockServerLogger());
+
+        assertThat(serializer.deserialize("{\"logLevel\":\"off\"}").logLevel(), is(Level.ERROR));
+        assertThat(serializer.deserialize("{\"logLevel\":\"fine\"}").logLevel(), is(Level.DEBUG));
+    }
+
+    @Test
     public void shouldBuildObjectFromDTO() {
         ConfigurationDTO dto = new ConfigurationDTO(configuration()
             .logLevel(Level.DEBUG)

@@ -847,9 +847,10 @@ public class ConfigurationProperties {
 
     /**
      * The SLF4J level for a log level name as {@code mockserver.logLevel} accepts it: an SLF4J or Java Logger level,
-     * in any case; {@code OFF} maps to {@code ERROR}, as it does for the property.
+     * in any case; {@code OFF} maps to {@code ERROR}, as it does for the property. A blank or unknown name is
+     * rejected with {@link #invalidLogLevelMessage(String)}.
      */
-    static Level slf4jLevel(String level) {
+    public static Level slf4jLevel(String level) {
         String slf4jLevel = level == null ? null : getSLF4JOrJavaLoggerToSLF4JLevelMapping().get(level.trim().toUpperCase(Locale.ROOT));
         if (slf4jLevel == null) {
             throw new IllegalArgumentException(invalidLogLevelMessage(level));
