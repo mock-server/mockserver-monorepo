@@ -19,6 +19,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.*;
 import org.mockserver.openapi.OpenAPIParser;
+import org.mockserver.openapi.OpenApiSchemaTypes;
 import org.mockserver.openapi.OpenAPISerialiser;
 import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.serialization.ObjectMapperFactory;
@@ -183,8 +184,10 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                 if (schema != null) {
                     try {
                         NottableString name = (parameter.getRequired() != null && parameter.getRequired() ? string(parameter.getName()) : optional(parameter.getName())).withStyle(parameterStyle(parameter.getExplode(), parameter.getStyle()));
-                        if (schema.getType() != null) {
-                            name = name.withSchemaType(schema.getType());
+                        // a 3.1 path parameter needs its schema type, from types, for its items to be percent-decoded
+                        String schemaType = "path".equals(parameter.getIn()) ? OpenApiSchemaTypes.primaryType(schema) : schema.getType();
+                        if (schemaType != null) {
+                            name = name.withSchemaType(schemaType);
                         }
                         if (parameter.getAllowEmptyValue() != null && parameter.getAllowEmptyValue()) {
                             schema.nullable(true);

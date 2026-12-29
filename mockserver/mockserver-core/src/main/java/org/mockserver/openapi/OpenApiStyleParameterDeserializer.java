@@ -6,6 +6,7 @@ import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.Parameter.StyleEnum;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.url.PercentDecoding;
 
 import java.util.*;
 import java.util.regex.Matcher;
@@ -28,6 +29,9 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
  * <p>
  * Defaults follow the OpenAPI specification: query/cookie default to {@code form}; path/header default to
  * {@code simple}; {@code explode} defaults to {@code true} for {@code form} and {@code false} otherwise.
+ * <p>
+ * A path, header or cookie item, key or value is percent-decoded after it is split off, so an escaped separator such
+ * as {@code %2C} stays inside it; a query value arrives decoded already.
  */
 @SuppressWarnings("rawtypes")
 class OpenApiStyleParameterDeserializer {
@@ -141,20 +145,20 @@ class OpenApiStyleParameterDeserializer {
                 if (raw == null) {
                     return null;
                 }
-                return splitPathArray(raw, name, style, explode);
+                return percentDecode(splitPathArray(raw, name, style, explode));
             }
             case "header": {
                 if (!hasHeader(request, name)) {
                     return null;
                 }
-                return splitByDelimiter(firstHeader(request, name), ",");
+                return percentDecode(splitByDelimiter(firstHeader(request, name), ","));
             }
             case "cookie": {
                 String raw = cookieValue(request, name);
                 if (raw == null) {
                     return null;
                 }
-                return splitByDelimiter(raw, ",");
+                return percentDecode(splitByDelimiter(raw, ","));
             }
             default:
                 return null;
@@ -249,31 +253,55 @@ class OpenApiStyleParameterDeserializer {
                 if (raw == null) {
                     return null;
                 }
-                switch (style) {
-                    case LABEL: {
-                        String content = raw.startsWith(".") ? raw.substring(1) : raw;
-                        return explode ? explodedPairs(splitByDelimiter(content, "\\.")) : alternating(splitByDelimiter(content, ","));
-                    }
-                    case MATRIX: {
-                        String prefix = ";" + name + "=";
-                        String content = raw.startsWith(prefix) ? raw.substring(prefix.length()) : (raw.startsWith(";") ? raw.substring(1) : raw);
-                        return explode ? null : alternating(splitByDelimiter(content, ","));
-                    }
-                    case SIMPLE:
-                    default:
-                        return explode ? explodedPairs(splitByDelimiter(raw, ",")) : alternating(splitByDelimiter(raw, ","));
-                }
+                return percentDecode(pathObjectPairs(raw, name, style, explode));
             }
             case "header": {
                 if (!hasHeader(request, name)) {
                     return null;
                 }
                 String raw = firstHeader(request, name);
-                return explode ? explodedPairs(splitByDelimiter(raw, ",")) : alternating(splitByDelimiter(raw, ","));
+                return percentDecode(explode ? explodedPairs(splitByDelimiter(raw, ",")) : alternating(splitByDelimiter(raw, ",")));
             }
             default:
                 return null; // cookie objects are rare — fail open
         }
+    }
+
+    private static LinkedHashMap<String, String> pathObjectPairs(String raw, String name, StyleEnum style, boolean explode) {
+        switch (style) {
+            case LABEL: {
+                String content = raw.startsWith(".") ? raw.substring(1) : raw;
+                return explode ? explodedPairs(splitByDelimiter(content, "\\.")) : alternating(splitByDelimiter(content, ","));
+            }
+            case MATRIX: {
+                String prefix = ";" + name + "=";
+                String content = raw.startsWith(prefix) ? raw.substring(prefix.length()) : (raw.startsWith(";") ? raw.substring(1) : raw);
+                return explode ? null : alternating(splitByDelimiter(content, ","));
+            }
+            case SIMPLE:
+            default:
+                return explode ? explodedPairs(splitByDelimiter(raw, ",")) : alternating(splitByDelimiter(raw, ","));
+        }
+    }
+
+    private static List<String> percentDecode(List<String> tokens) {
+        if (tokens == null || tokens.stream().noneMatch(token -> token.indexOf('%') >= 0)) {
+            return tokens;
+        }
+        List<String> decoded = new ArrayList<>(tokens.size());
+        for (String token : tokens) {
+            decoded.add(PercentDecoding.decode(token));
+        }
+        return decoded;
+    }
+
+    private static LinkedHashMap<String, String> percentDecode(LinkedHashMap<String, String> pairs) {
+        if (pairs == null || pairs.entrySet().stream().noneMatch(pair -> pair.getKey().indexOf('%') >= 0 || pair.getValue().indexOf('%') >= 0)) {
+            return pairs;
+        }
+        LinkedHashMap<String, String> decoded = new LinkedHashMap<>();
+        pairs.forEach((key, value) -> decoded.put(PercentDecoding.decode(key), PercentDecoding.decode(value)));
+        return decoded;
     }
 
     private static LinkedHashMap<String, String> deepObjectPairs(HttpRequest request, String name) {
@@ -367,21 +395,7 @@ class OpenApiStyleParameterDeserializer {
     }
 
     static String primaryType(Schema schema) {
-        if (schema == null) {
-            return null;
-        }
-        if (schema.getType() != null) {
-            return schema.getType();
-        }
-        Set<String> types = schema.getTypes();
-        if (types != null) {
-            for (String type : types) {
-                if (!"null".equals(type)) {
-                    return type;
-                }
-            }
-        }
-        return null;
+        return OpenApiSchemaTypes.primaryType(schema);
     }
 
     private static List<String> splitByDelimiter(String value, String regex) {

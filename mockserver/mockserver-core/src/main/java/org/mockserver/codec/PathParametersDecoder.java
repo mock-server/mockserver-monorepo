@@ -6,6 +6,7 @@ import org.apache.commons.lang3.Strings;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.NottableString;
 import org.mockserver.model.Parameters;
+import org.mockserver.url.PercentDecoding;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -84,20 +85,57 @@ public class PathParametersDecoder {
                     while (pathParameterValue.find()) {
                         parameterValues.add(pathParameterValue.group(1));
                     }
+                    if (isPercentDecodedAfterSplitting(matcher, parameterName) && !PATH_VARIABLE_NAME_PATTERN.matcher(matchedPathParts[i]).matches()) {
+                        // values a previous match wrote back are already split and decoded, so take them from the path again
+                        parsedParameters.remove(parameterName);
+                        if (!parameterValues.isEmpty()) {
+                            parsedParameters.withEntry(parameterName, parameterValues);
+                        }
+                        continue;
+                    }
                     List<String> existingValues = parsedParameters.getValues(parameterName);
+                    List<String> decodedByAnEarlierMatch = null;
                     List<String> newValues = new ArrayList<>();
                     for (String value : parameterValues) {
                         if (!existingValues.contains(value)) {
                             newValues.add(value);
+                            String decoded = !existingValues.isEmpty() && value.indexOf('%') >= 0 ? PercentDecoding.decode(value) : value;
+                            if (!decoded.equals(value) && existingValues.contains(decoded)) {
+                                if (decodedByAnEarlierMatch == null) {
+                                    decodedByAnEarlierMatch = new ArrayList<>();
+                                }
+                                decodedByAnEarlierMatch.add(decoded);
+                            }
                         }
                     }
-                    if (!newValues.isEmpty()) {
+                    if (decodedByAnEarlierMatch != null) {
+                        // an OpenAPI match wrote these back decoded; this expectation matches the values as sent
+                        List<String> retained = new ArrayList<>(existingValues);
+                        retained.removeAll(decodedByAnEarlierMatch);
+                        retained.removeAll(parameterValues);
+                        retained.addAll(parameterValues);
+                        parsedParameters.remove(parameterName);
+                        parsedParameters.withEntry(parameterName, retained);
+                    } else if (!newValues.isEmpty()) {
                         parsedParameters.withEntry(parameterName, newValues);
                     }
                 }
             }
         }
         return parsedParameters;
+    }
+
+    /**
+     * @return whether {@link ExpandedParameterDecoder#splitPathParameters} percent-decodes this parameter: one whose
+     * matcher name has the {@code array} or {@code object} schema type an OpenAPI expectation gives it
+     */
+    static boolean isPercentDecodedAfterSplitting(HttpRequest matcher, String parameterName) {
+        NottableString name = matcher.getPathParameters().firstKey(parameterName);
+        return name != null && isPercentDecodedAfterSplitting(name);
+    }
+
+    static boolean isPercentDecodedAfterSplitting(NottableString name) {
+        return "array".equals(name.getSchemaType()) || "object".equals(name.getSchemaType());
     }
 
     private String[] getPathParts(NottableString path) {

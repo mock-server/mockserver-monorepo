@@ -442,7 +442,10 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                     boolean pathParametersMatches = true;
                     if (!httpRequest.getPath().isBlank()) {
                         if (!controlPlaneMatcher) {
-                            expandedParameterDecoder.splitParameters(httpRequest.getPathParameters(), pathParameters);
+                            expandedParameterDecoder.splitPathParameters(httpRequest.getPathParameters(), pathParameters);
+                        } else if (expectationHasPathParameters && request.getPath().getValue() != null && request.getPath().getValue().indexOf('{') < 0) {
+                            // a request or expectation with a literal path, read as a data-plane match reads it
+                            expandedParameterDecoder.splitPercentDecodedPathParameters(httpRequest.getPathParameters(), pathParameters);
                         }
                         MultiValueMapMatcher pathParameterMatcher = compiled.pathParameterMatcher;
                         if (controlPlaneMatcher) {

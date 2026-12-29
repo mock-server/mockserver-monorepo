@@ -226,4 +226,34 @@ public class OpenApiStyleParameterDeserializerTest {
         assertJson(param("query", StyleEnum.FORM, false, arrayOf("boolean")),
             request().withQueryStringParameter("p", "true,false,maybe"), null, "[true,false,\"maybe\"]");
     }
+
+    // ---- percent-encoded items, keys and values ----
+
+    @Test
+    public void pathHeaderAndCookieItemsArePercentDecodedAfterSplitting() {
+        assertJson(param("path", StyleEnum.SIMPLE, false, arrayOf("string")),
+            request(), path("a%2Cb,c%2Fd,%C3%A9"), "[\"a,b\",\"c/d\",\"\u00e9\"]");
+        assertJson(param("path", StyleEnum.LABEL, true, arrayOf("number")),
+            request(), path(".1%2E5.2"), "[1.5,2]");
+        assertJson(param("path", StyleEnum.MATRIX, true, arrayOf("string")),
+            request(), path(";p=a%3Bb;p=c%3Dd"), "[\"a;b\",\"c=d\"]");
+        assertJson(param("header", StyleEnum.SIMPLE, false, arrayOf("string")),
+            request().withHeader("p", "a%2Cb,c"), null, "[\"a,b\",\"c\"]");
+        assertJson(param("cookie", StyleEnum.FORM, false, arrayOf("string")),
+            request().withCookie("p", "a%3Bb,c"), null, "[\"a;b\",\"c\"]");
+    }
+
+    @Test
+    public void pathAndHeaderObjectKeysAndValuesArePercentDecodedAfterSplitting() {
+        assertJson(param("path", StyleEnum.SIMPLE, true, objectWith("a=b", "string")),
+            request(), path("a%3Db=c%2Cd"), "{\"a=b\":\"c,d\"}");
+        assertJson(param("header", StyleEnum.SIMPLE, false, objectWith("a,b", "string")),
+            request().withHeader("p", "a%2Cb,c%3Dd"), null, "{\"a,b\":\"c=d\"}");
+    }
+
+    @Test
+    public void queryValuesAreNotDecodedAgain() {
+        assertJson(param("query", StyleEnum.FORM, false, arrayOf("string")),
+            request().withQueryStringParameter("p", "a%2Cb,c"), null, "[\"a%2Cb\",\"c\"]");
+    }
 }

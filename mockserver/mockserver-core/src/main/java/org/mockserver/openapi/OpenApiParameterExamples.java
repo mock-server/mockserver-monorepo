@@ -24,11 +24,14 @@ import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.url.PercentDecoding;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 import static org.slf4j.event.Level.WARN;
 
@@ -49,7 +52,9 @@ import static org.slf4j.event.Level.WARN;
  * An {@code array} or {@code object} value is written into the request with the parameter's
  * {@code style} and {@code explode}, as {@link OpenApiStyleParameterDeserializer} reads it back: for
  * example {@code ids=1&ids=2} for an exploded {@code form} array and {@code filter[min]=1} for a
- * {@code deepObject}. {@link #getParameterExampleValue} still gives such a value as JSON.
+ * {@code deepObject}. In a path, header or cookie each item, key and value is percent-encoded first, as
+ * {@link #percentEncode} describes, so a separator inside one cannot split it. {@link #getParameterExampleValue}
+ * still gives such a value as JSON.
  * <p>
  * Used by {@link OpenApiContractTest}, {@link OpenApiResiliencyTest} (indirectly via the contract
  * test), and {@link OpenAPIConverter} so the logic lives in exactly one place.
@@ -66,6 +71,7 @@ public final class OpenApiParameterExamples {
         .nodeFactory(JsonNodeFactory.withExactBigDecimals(true))
         .build();
     private static final MockServerLogger MOCK_SERVER_LOGGER = new MockServerLogger(OpenApiParameterExamples.class);
+    private static final char[] HEX_DIGITS = "0123456789ABCDEF".toCharArray();
 
     /**
      * An example value as text, and as a JSON tree when it is an array or object.
@@ -256,7 +262,7 @@ public final class OpenApiParameterExamples {
         }
         StyleEnum style = OpenApiStyleParameterDeserializer.effectiveStyle(param, "path");
         boolean explode = OpenApiStyleParameterDeserializer.effectiveExplode(param, style);
-        List<String> tokens = tokens(value, explode);
+        List<String> tokens = tokens(value, explode, encoder("path", style == StyleEnum.LABEL && explode ? "." : "", Boolean.TRUE.equals(param.getAllowReserved())));
         if (tokens.isEmpty()) {
             // the specification's empty forms: ";name", "." and, for simple, nothing
             return style == StyleEnum.MATRIX ? ";" + param.getName() : style == StyleEnum.LABEL ? "." : "";
@@ -288,7 +294,8 @@ public final class OpenApiParameterExamples {
             return example.text();
         }
         StyleEnum style = OpenApiStyleParameterDeserializer.effectiveStyle(param, param.getIn());
-        return String.join(",", tokens(value, OpenApiStyleParameterDeserializer.effectiveExplode(param, style)));
+        boolean explode = OpenApiStyleParameterDeserializer.effectiveExplode(param, style);
+        return String.join(",", tokens(value, explode, encoder(param.getIn(), value.isObject() && explode ? "=" : "", false)));
     }
 
     /**
@@ -311,10 +318,10 @@ public final class OpenApiParameterExamples {
         } else if (value.isObject() && style == StyleEnum.FORM && explode) {
             value.properties().forEach(field -> request.withQueryStringParameter(field.getKey(), token(field.getValue())));
         } else if (value.isArray() && (explode || style == StyleEnum.DEEPOBJECT)) {
-            request.withQueryStringParameter(name, tokens(value, true).toArray(new String[0]));
+            request.withQueryStringParameter(name, tokens(value, true, UnaryOperator.identity()).toArray(new String[0]));
         } else {
             String delimiter = style == StyleEnum.SPACEDELIMITED ? " " : style == StyleEnum.PIPEDELIMITED ? "|" : ",";
-            request.withQueryStringParameter(name, String.join(delimiter, tokens(value, false)));
+            request.withQueryStringParameter(name, String.join(delimiter, tokens(value, false, UnaryOperator.identity())));
         }
     }
 
@@ -343,23 +350,78 @@ public final class OpenApiParameterExamples {
 
     /**
      * @return the items of an array; for an object, its {@code name=value} pairs when exploded, else its names and values
-     * in turn
+     * in turn; each item, name and value passed through {@code encode} first
      */
-    private static List<String> tokens(JsonNode value, boolean explode) {
+    private static List<String> tokens(JsonNode value, boolean explode, UnaryOperator<String> encode) {
         List<String> tokens = new ArrayList<>();
         if (value.isArray()) {
-            value.forEach(item -> tokens.add(token(item)));
+            value.forEach(item -> tokens.add(encode.apply(token(item))));
         } else {
             for (Map.Entry<String, JsonNode> field : value.properties()) {
                 if (explode) {
-                    tokens.add(field.getKey() + "=" + token(field.getValue()));
+                    tokens.add(encode.apply(field.getKey()) + "=" + encode.apply(token(field.getValue())));
                 } else {
-                    tokens.add(field.getKey());
-                    tokens.add(token(field.getValue()));
+                    tokens.add(encode.apply(field.getKey()));
+                    tokens.add(encode.apply(token(field.getValue())));
                 }
             }
         }
         return tokens;
+    }
+
+    private static UnaryOperator<String> encoder(String in, String separators, boolean allowReserved) {
+        return token -> percentEncode(token, in, separators, allowReserved);
+    }
+
+    /**
+     * Percent-encodes, as UTF-8, each character of an item, key or value that is not ASCII unreserved and that the
+     * location cannot carry as it is, plus the style's own {@code separators}. That goes beyond RFC 6570, which leaves
+     * an unreserved separator such as {@code .} as it is, so the joined value splits back unambiguously. A path keeps
+     * {@code : @ ! $ & ' ( ) * +}, which a segment allows and no style uses. A header keeps space and every other
+     * visible ASCII character except {@code %} and {@code ,}; a cookie also encodes space and {@code ; " \}. A path
+     * parameter with {@code allowReserved} also keeps {@code , ; =} and existing {@code %XX} escapes, as OpenAPI 3.2
+     * defines it.
+     */
+    static String percentEncode(String token, String in, String separators, boolean allowReserved) {
+        StringBuilder encoded = null;
+        for (int i = 0; i < token.length(); ) {
+            int codePoint = token.codePointAt(i);
+            int length = Character.charCount(codePoint);
+            boolean keep = separators.indexOf(codePoint) < 0 && keeps(codePoint, in)
+                || allowReserved && (",;=".indexOf(codePoint) >= 0 || codePoint == '%' && isEscape(token, i));
+            if (!keep && encoded == null) {
+                encoded = new StringBuilder(token.length() + 16).append(token, 0, i);
+            }
+            if (encoded != null) {
+                if (keep) {
+                    encoded.appendCodePoint(codePoint);
+                } else {
+                    for (byte octet : token.substring(i, i + length).getBytes(StandardCharsets.UTF_8)) {
+                        encoded.append('%').append(HEX_DIGITS[(octet >> 4) & 0xF]).append(HEX_DIGITS[octet & 0xF]);
+                    }
+                }
+            }
+            i += length;
+        }
+        return encoded != null ? encoded.toString() : token;
+    }
+
+    private static boolean keeps(int codePoint, String in) {
+        if (codePoint >= 'a' && codePoint <= 'z' || codePoint >= 'A' && codePoint <= 'Z' || codePoint >= '0' && codePoint <= '9'
+            || codePoint == '-' || codePoint == '.' || codePoint == '_' || codePoint == '~') {
+            return true;
+        }
+        if ("path".equals(in)) {
+            return ":@!$&'()*+".indexOf(codePoint) >= 0;
+        }
+        if ("cookie".equals(in)) {
+            return codePoint > ' ' && codePoint < 0x7F && "%,;\"\\".indexOf(codePoint) < 0;
+        }
+        return codePoint >= ' ' && codePoint < 0x7F && "%,".indexOf(codePoint) < 0;
+    }
+
+    private static boolean isEscape(String token, int index) {
+        return index + 2 < token.length() && PercentDecoding.hexDigit(token.charAt(index + 1)) >= 0 && PercentDecoding.hexDigit(token.charAt(index + 2)) >= 0;
     }
 
     /**

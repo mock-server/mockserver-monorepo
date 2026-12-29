@@ -7,6 +7,7 @@ import com.google.common.collect.Multimaps;
 import org.apache.commons.lang3.ArrayUtils;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 import static org.mockserver.model.NottableString.*;
 
@@ -388,6 +389,32 @@ public abstract class KeysToMultiValues<T extends KeyToMultiValue, K extends Key
             }
         }
         return headers;
+    }
+
+    /**
+     * @return the first key whose value is exactly {@code name}, found without allocating; {@code null} when there is none
+     */
+    public NottableString firstKey(final String name) {
+        for (int i = 0; i < size; i++) {
+            NottableString key = keys[i];
+            if (key != null && name.equals(key.getValue())) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return whether any key satisfies {@code predicate}, found without allocating
+     */
+    public boolean anyKey(final Predicate<NottableString> predicate) {
+        for (int i = 0; i < size; i++) {
+            NottableString key = keys[i];
+            if (key != null && predicate.test(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Set<NottableString> keySet() {

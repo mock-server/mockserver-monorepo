@@ -173,6 +173,75 @@ public class OpenApiParameterStyleExamplesTest {
         assertThat(exampleRequest("header", true, null, null, emptyArray, null, false).getFirstHeader("p"), is(""));
     }
 
+    // ---- reserved characters in items, keys and values ----
+
+    private static final String RESERVED_ARRAY = "{type: array, items: {type: string, enum: ['a,b', 'c/d', 'e f', '50%', 'x?y#z', 'k;v=w', 'é']}}";
+    private static final String RESERVED_ARRAY_EXAMPLE = "['a,b', 'c/d', 'e f', '50%', 'x?y#z', 'k;v=w', 'é']";
+    private static final String RESERVED_OBJECT = "{type: object, properties: {'a=b': {type: string, enum: ['c,d']}, e: {type: string, enum: ['f/g']}}}";
+    private static final String RESERVED_OBJECT_EXAMPLE = "{'a=b': 'c,d', e: 'f/g'}";
+
+    @Test
+    public void shouldPercentEncodeReservedCharactersInPathItemsSoTheyRoundTrip() {
+        assertThat(path("simple", false, RESERVED_ARRAY, RESERVED_ARRAY_EXAMPLE), is("/items/a%2Cb,c%2Fd,e%20f,50%25,x%3Fy%23z,k%3Bv%3Dw,%C3%A9"));
+        assertThat(path("label", false, RESERVED_ARRAY, RESERVED_ARRAY_EXAMPLE), is("/items/.a%2Cb,c%2Fd,e%20f,50%25,x%3Fy%23z,k%3Bv%3Dw,%C3%A9"));
+        assertThat(path("label", true, RESERVED_ARRAY, RESERVED_ARRAY_EXAMPLE), is("/items/.a%2Cb.c%2Fd.e%20f.50%25.x%3Fy%23z.k%3Bv%3Dw.%C3%A9"));
+        assertThat(path("matrix", false, RESERVED_ARRAY, RESERVED_ARRAY_EXAMPLE), is("/items/;p=a%2Cb,c%2Fd,e%20f,50%25,x%3Fy%23z,k%3Bv%3Dw,%C3%A9"));
+        assertThat(path("matrix", true, RESERVED_ARRAY, RESERVED_ARRAY_EXAMPLE), is("/items/;p=a%2Cb;p=c%2Fd;p=e%20f;p=50%25;p=x%3Fy%23z;p=k%3Bv%3Dw;p=%C3%A9"));
+    }
+
+    @Test
+    public void shouldPercentEncodeReservedCharactersInPathObjectKeysAndValuesSoTheyRoundTrip() {
+        assertThat(path("simple", false, RESERVED_OBJECT, RESERVED_OBJECT_EXAMPLE), is("/items/a%3Db,c%2Cd,e,f%2Fg"));
+        assertThat(path("simple", true, RESERVED_OBJECT, RESERVED_OBJECT_EXAMPLE), is("/items/a%3Db=c%2Cd,e=f%2Fg"));
+        assertThat(path("label", true, RESERVED_OBJECT, RESERVED_OBJECT_EXAMPLE), is("/items/.a%3Db=c%2Cd.e=f%2Fg"));
+        assertThat(path("matrix", false, RESERVED_OBJECT, RESERVED_OBJECT_EXAMPLE), is("/items/;p=a%3Db,c%2Cd,e,f%2Fg"));
+    }
+
+    @Test
+    public void shouldEncodeADotInAnItemOnlyWhereItSeparatesItems() {
+        String dotted = "{type: array, items: {type: string, enum: ['1.5', 'a.b']}}";
+        assertThat(path("label", true, dotted, "['1.5', 'a.b']"), is("/items/.1%2E5.a%2Eb"));
+        assertThat(path("label", false, dotted, "['1.5', 'a.b']"), is("/items/.1.5,a.b"));
+        assertThat(path("simple", false, dotted, "['1.5', 'a.b']"), is("/items/1.5,a.b"));
+    }
+
+    @Test
+    public void shouldPercentEncodeSeparatorsInHeaderAndCookieItemsSoTheyRoundTrip() {
+        assertThat(exampleRequest("header", null, null, RESERVED_ARRAY, RESERVED_ARRAY_EXAMPLE).getFirstHeader("p"), is("a%2Cb,c/d,e f,50%25,x?y#z,k;v=w,%C3%A9"));
+        assertThat(exampleRequest("header", null, null, RESERVED_OBJECT, RESERVED_OBJECT_EXAMPLE).getFirstHeader("p"), is("a=b,c%2Cd,e,f/g"));
+        assertThat(exampleRequest("header", "simple", true, RESERVED_OBJECT, RESERVED_OBJECT_EXAMPLE).getFirstHeader("p"), is("a%3Db=c%2Cd,e=f/g"));
+        assertThat(cookie(exampleRequest("cookie", "form", false, RESERVED_ARRAY, RESERVED_ARRAY_EXAMPLE)), is("a%2Cb,c/d,e%20f,50%25,x?y#z,k%3Bv=w,%C3%A9"));
+    }
+
+    @Test
+    public void shouldLeaveItemsWithoutReservedCharactersAsTheyWere() {
+        String safe = "{type: array, items: {type: string, enum: ['2019-08-24T14:15:22Z', 'user@example.com', \"it's(1)*+!$&\", 'A-z_0.9~']}}";
+        String example = "['2019-08-24T14:15:22Z', 'user@example.com', \"it's(1)*+!$&\", 'A-z_0.9~']";
+        assertThat(path("simple", false, safe, example), is("/items/2019-08-24T14:15:22Z,user@example.com,it's(1)*+!$&,A-z_0.9~"));
+        assertThat(exampleRequest("header", null, null, safe, example).getFirstHeader("p"), is("2019-08-24T14:15:22Z,user@example.com,it's(1)*+!$&,A-z_0.9~"));
+    }
+
+    @Test
+    public void shouldPercentEncodeACharacterOutsideTheBasicPlaneAsItsUtf8Bytes() {
+        assertThat(OpenApiParameterExamples.percentEncode("\uD83D\uDE00", "path", "", false), is("%F0%9F%98%80"));
+        assertThat(OpenApiParameterExamples.percentEncode("\uD83D\uDE00", "header", "", false), is("%F0%9F%98%80"));
+    }
+
+    @Test
+    public void shouldNotRoundTripAReservedCharacterLeftUnencoded() {
+        String spec = spec("path", true, "simple", false, RESERVED_ARRAY, null, "");
+        HttpRequest unencoded = HttpRequest.request().withMethod("GET").withPath("/items/a,b");
+        assertThat(OpenAPIRequestValidator.validate(spec, unencoded, LOGGER, "/items/{p}"), is(not(empty())));
+        HttpRequest encoded = HttpRequest.request().withMethod("GET").withPath("/items/a%2Cb");
+        assertThat(OpenAPIRequestValidator.validate(spec, encoded, LOGGER, "/items/{p}"), is(empty()));
+    }
+
+    @Test
+    public void shouldKeepTheReservedCharactersAPathSegmentAllowsWhenAllowReservedIsSet() {
+        HttpRequest request = exampleRequest("path", true, "simple", false, "{type: array, items: {type: string}}", "['a,b', 'c/d', '%41', 'e f']", false, "          allowReserved: true\n");
+        assertThat(request.getPath().getValue(), is("/items/a,b,c%2Fd,%41,e%20f"));
+    }
+
     // ---- webhooks ----
 
     @Test
@@ -222,8 +291,23 @@ public class OpenApiParameterStyleExamplesTest {
     }
 
     private static HttpRequest exampleRequest(String in, boolean required, String style, Boolean explode, String schema, String example, boolean validate) {
+        return exampleRequest(in, required, style, explode, schema, example, validate, "");
+    }
+
+    private static HttpRequest exampleRequest(String in, boolean required, String style, Boolean explode, String schema, String example, boolean validate, String extraParameterYaml) {
         String pathTemplate = "path".equals(in) ? "/items/{p}" : "/items";
-        String spec = "openapi: 3.0.3\n"
+        String spec = spec(in, required, style, explode, schema, example, extraParameterYaml);
+        HttpRequest request = new OpenAPIConverter(LOGGER).buildExampleRequests(spec).get("op");
+        assertThat("example request of " + in + " " + style + " explode=" + explode + " " + schema, request, is(notNullValue()));
+        if (validate) {
+            assertThat("validation of " + request, OpenAPIRequestValidator.validate(spec, request, LOGGER, pathTemplate), is(empty()));
+        }
+        return request;
+    }
+
+    private static String spec(String in, boolean required, String style, Boolean explode, String schema, String example, String extraParameterYaml) {
+        String pathTemplate = "path".equals(in) ? "/items/{p}" : "/items";
+        return "openapi: 3.0.3\n"
             + "info: {title: t, version: '1'}\n"
             + "paths:\n"
             + "  " + pathTemplate + ":\n"
@@ -237,13 +321,8 @@ public class OpenApiParameterStyleExamplesTest {
             + (explode != null ? "          explode: " + explode + "\n" : "")
             + "          schema: " + schema + "\n"
             + (example != null ? "          example: " + example + "\n" : "")
+            + extraParameterYaml
             + "      responses:\n"
             + "        '204': {description: ok}\n";
-        HttpRequest request = new OpenAPIConverter(LOGGER).buildExampleRequests(spec).get("op");
-        assertThat("example request of " + in + " " + style + " explode=" + explode + " " + schema, request, is(notNullValue()));
-        if (validate) {
-            assertThat("validation of " + request, OpenAPIRequestValidator.validate(spec, request, LOGGER, pathTemplate), is(empty()));
-        }
-        return request;
     }
 }

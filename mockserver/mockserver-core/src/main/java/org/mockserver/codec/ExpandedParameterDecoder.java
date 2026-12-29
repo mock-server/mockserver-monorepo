@@ -11,6 +11,7 @@ import org.mockserver.model.NottableString;
 import org.mockserver.model.Parameter;
 import org.mockserver.model.ParameterStyle;
 import org.mockserver.model.Parameters;
+import org.mockserver.url.PercentDecoding;
 import org.slf4j.event.Level;
 
 import java.util.*;
@@ -128,10 +129,41 @@ public class ExpandedParameterDecoder {
     }
 
     public void splitParameters(Parameters matcher, Parameters matched) {
+        splitParameters(matcher, matched, false);
+    }
+
+    /**
+     * As {@link #splitParameters(Parameters, Parameters)} for path parameters: each item, key and value of a parameter
+     * whose matcher name has the {@code array} or {@code object} schema type an OpenAPI expectation gives it is also
+     * percent-decoded once it is split off, so an escaped separator such as {@code %2C} stays inside it.
+     */
+    public void splitPathParameters(Parameters matcher, Parameters matched) {
+        splitParameters(matcher, matched, true, false);
+    }
+
+    /**
+     * As {@link #splitPathParameters} but only for the parameters it percent-decodes, so a control-plane match, such as a
+     * verification with an OpenAPI definition, reads a recorded request's path the way the data-plane match did.
+     */
+    public void splitPercentDecodedPathParameters(Parameters matcher, Parameters matched) {
+        if (matcher != null && matcher.anyKey(PathParametersDecoder::isPercentDecodedAfterSplitting)) {
+            splitParameters(matcher, matched, true, true);
+        }
+    }
+
+    private void splitParameters(Parameters matcher, Parameters matched, boolean percentDecodePath) {
+        splitParameters(matcher, matched, percentDecodePath, false);
+    }
+
+    private void splitParameters(Parameters matcher, Parameters matched, boolean percentDecodePath, boolean onlyPercentDecoded) {
         if (matcher != null && matched != null) {
             for (Parameter matcherEntry : matcher.getEntries()) {
                 ParameterStyle style = matcherEntry.getName().getParameterStyle();
                 String schemaType = matcherEntry.getName().getSchemaType();
+                boolean decode = percentDecodePath && PathParametersDecoder.isPercentDecodedAfterSplitting(matcherEntry.getName());
+                if (onlyPercentDecoded && !decode) {
+                    continue;
+                }
                 if (style != null && style == ParameterStyle.DEEP_OBJECT && "object".equals(schemaType)) {
                     reconstructDeepObjectParameter(matcherEntry, matched);
                 } else if (style != null && style.isExploded()) {
@@ -141,24 +173,58 @@ public class ExpandedParameterDecoder {
                             if ("object".equals(schemaType)) {
                                 String json;
                                 if (style.isExplodedObjectStyle()) {
-                                    json = reconstructExplodedObject(splitValues);
+                                    json = reconstructExplodedObject(splitValues, decode);
                                 } else {
-                                    json = reconstructObjectFromAlternatingValues(splitValues);
+                                    json = reconstructObjectFromAlternatingValues(decode ? percentDecode(splitValues) : splitValues);
                                 }
                                 if (json != null) {
                                     matchedEntry.replaceValues(Collections.singletonList(string(json)));
                                 } else {
-                                    matchedEntry.replaceValues(splitValues);
+                                    matchedEntry.replaceValues(decode ? percentDecode(splitValues) : splitValues);
                                 }
                             } else {
-                                matchedEntry.replaceValues(splitValues);
+                                matchedEntry.replaceValues(decode ? percentDecode(splitValues) : splitValues);
                             }
                             matched.replaceEntry(matchedEntry);
+                        }
+                    }
+                } else if (decode) {
+                    // no style to split by: the values are already the comma-separated items
+                    for (Parameter matchedEntry : matched.getEntries()) {
+                        if (matcherEntry.getName().getValue().equals(matchedEntry.getName().getValue()) || parameterNameMatches(matcherEntry.getName().getValue(), matchedEntry.getName().getValue())) {
+                            List<NottableString> decoded = percentDecode(matchedEntry.getValues());
+                            if (decoded != matchedEntry.getValues()) {
+                                matchedEntry.replaceValues(decoded);
+                                matched.replaceEntry(matchedEntry);
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * @return {@code values} with each value percent-decoded, keeping its optional and not flags; {@code values} itself
+     * when none holds a {@code %}
+     */
+    static List<NottableString> percentDecode(List<NottableString> values) {
+        boolean escaped = false;
+        for (NottableString value : values) {
+            if (value.getValue() != null && value.getValue().indexOf('%') >= 0) {
+                escaped = true;
+                break;
+            }
+        }
+        if (!escaped) {
+            return values;
+        }
+        List<NottableString> decoded = new ArrayList<>(values.size());
+        for (NottableString value : values) {
+            String decodedValue = PercentDecoding.decode(value.getValue());
+            decoded.add(value.isOptional() ? optional(decodedValue, value.isNot()) : string(decodedValue, value.isNot()));
+        }
+        return decoded;
     }
 
     private void reconstructDeepObjectParameter(Parameter matcherEntry, Parameters matched) {
@@ -187,12 +253,18 @@ public class ExpandedParameterDecoder {
     }
 
     String reconstructExplodedObject(List<NottableString> values) {
+        return reconstructExplodedObject(values, false);
+    }
+
+    private String reconstructExplodedObject(List<NottableString> values, boolean decode) {
         LinkedHashMap<String, String> properties = new LinkedHashMap<>();
         for (NottableString value : values) {
             String val = value.getValue();
             int equalsIndex = val.indexOf('=');
             if (equalsIndex > 0) {
-                properties.put(val.substring(0, equalsIndex), val.substring(equalsIndex + 1));
+                String key = val.substring(0, equalsIndex);
+                String propertyValue = val.substring(equalsIndex + 1);
+                properties.put(decode ? PercentDecoding.decode(key) : key, decode ? PercentDecoding.decode(propertyValue) : propertyValue);
             } else {
                 return null;
             }
