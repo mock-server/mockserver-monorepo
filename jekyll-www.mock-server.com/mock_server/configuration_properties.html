@@ -767,6 +767,22 @@ mockserver.enableCORSForAllResponses=true</code></pre>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxExpectationsSizeInBytes="33554432"</code></pre>
 </div>
 
+<button id="button_configuration_max_expectations_per_namespace" class="accordion title"><strong>Maximum Expectations Per Namespace</strong></button>
+<div class="panel title">
+    <p>The most active expectations one <a href="/mock_server/creating_expectations.html#namespace">namespace</a> may hold. Without it, when teams share one MockServer, a team that adds many expectations fills the shared queue and pushes other teams' oldest expectations out once <span class="inline_code">maxExpectations</span> is reached. With it, an expectation that would take a namespace past the limit is refused with <code>400</code> and a message naming this property, and nothing is evicted. A batch that would pass the limit is refused whole. Replacing an expectation by its <code>id</code> does not count again, used-up expectations do not count, and expectations without a namespace are not limited. Keep the limit times the number of namespaces below <span class="inline_code">maxExpectations</span>, or the shared queue can still fill first. Expectations loaded at startup from an initialization file or class are not limited, but count towards the limit. In a cluster each node checks the limit on its own.</p>
+    <p>Type: <span class="keyword">int</span> Default: <span class="this_value">0</span> (no limit)</p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.maxExpectationsPerNamespace(int count)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxExpectationsPerNamespace=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_MAX_EXPECTATIONS_PER_NAMESPACE=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.maxExpectationsPerNamespace=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.maxExpectationsPerNamespace="500"</code></pre>
+</div>
+
 <button id="button_configuration_request_log_size" class="accordion title"><strong>Maximum Log Entries To Hold In Memory</strong></button>
 <div class="panel title">
     <p>Maximum number of log entries to hold in memory, this includes recorded requests, expectation match failures and other log entries. Log entries are stored in a circular queue so once this limit is reached the oldest entries are overwritten. The lower the log level the more log entries will be captured, particularly at TRACE level logging.</p>
@@ -3149,6 +3165,18 @@ mockserver.llmRequestTimeoutMillis=15000</code></pre>
     <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_CONTROL_PLANE_SCOPE_MAPPING=...</code></pre>
     <p>Example:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.controlPlaneScopeMapping="platform-admins=admin,qa-team=mutate,viewers=read"</code></pre>
+    <p><strong>Namespace mapping</strong> &mdash; ties each authenticated caller to the expectation namespaces it may use, so teams sharing one MockServer cannot create, change, clear or list each other's mocks. Expectations that would read server files, run server classes, use callbacks or named counters, or reach other teams' templates are refused to such a caller, and while a mapping is set templates cannot read files or URLs for any caller. Entries are <code>match=namespace,namespace</code>, separated by <code>;</code> or new lines; each match starts with its type: <code>scope:</code> for a verified scope or group, <code>sub:</code> for an OIDC or JWT subject, <code>dn:</code> for a client certificate subject or <code>user:</code> for a Basic user name, and <code>*</code> allows every namespace. Each entry is split at its last <code>=</code>, so a certificate subject can be a match. In a JSON properties file the value can be a JSON object such as <code>{"scope:search-team": ["search", "search-ci"]}</code>. Empty (the default) leaves every caller unrestricted. Once set, a caller bound to namespaces can create, update, clear, reset and retrieve only its own namespaces' expectations and is refused every other control plane operation with <code>403</code>; a caller with exactly one namespace that names none is given it; a caller no entry matches is refused everything. It isolates the control plane only: any client can still send mocked traffic with any <span class="inline_code">X-MockServer-Namespace</span> header. Like the other authorization settings it is startup-only: <span class="inline_code">PUT /mockserver/configuration</span> cannot change it. Works with any control plane authentication and does not need authorization to be enabled. See <a href="/mock_server/control_plane_authorisation.html#namespace_isolation">Team Isolation On A Shared MockServer</a>.</p>
+    <p>Type: <span class="keyword">string</span> Default: <span class="this_value">""</span></p>
+    <p>Java Code:</p>
+    <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.controlPlaneNamespaceMapping(Map&lt;String, Set&lt;String&gt;&gt; namespaceMapping)</code></pre>
+    <p>System Property:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.controlPlaneNamespaceMapping=...</code></pre>
+    <p>Environment Variable:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">MOCKSERVER_CONTROL_PLANE_NAMESPACE_MAPPING=...</code></pre>
+    <p>Property File:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">mockserver.controlPlaneNamespaceMapping=...</code></pre>
+    <p>Example:</p>
+    <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.controlPlaneNamespaceMapping="dn:CN=payments-ci,O=Acme=payments;scope:search-team=search,search-ci;scope:platform-admins=*"</code></pre>
 </div>
 
 <button id="button_configuration_breakpoints" class="accordion title"><strong>Interactive Breakpoints</strong></button>
@@ -3214,6 +3242,7 @@ mockserver.llmRequestTimeoutMillis=15000</code></pre>
 <div class="panel title">
     <p>An expectation can carry a <code>rateLimit</code> clause that returns a deterministic <code>429 Too Many Requests</code> (with <code>Retry-After</code> and <code>X-RateLimit-*</code> headers) once the matched requests exceed a limit, instead of the normal response. Each named limit (or, when no <code>name</code> is given, each expectation) keeps its own counter. This property caps how many such counters MockServer holds in memory at once.</p>
     <p>Once the cap is reached, a request for a brand-new counter is <strong>allowed</strong> (fails open) rather than starting to reject traffic &mdash; so a large or unbounded set of rate-limit names can never exhaust memory or surprise you with unexpected throttling. The default of <code>10000</code> is comfortably high for normal use; raise it only if you genuinely use more than 10,000 distinct rate-limit names at once.</p>
+    <p>While <a href="/mock_server/control_plane_authorisation.html#namespace_isolation"><code>controlPlaneNamespaceMapping</code></a> is set, each namespace gets a cap of this size of its own, so one team cannot fill the cap and stop other teams' limits being enforced. MockServer can then hold up to this many counters per namespace, plus this many for expectations with no namespace.</p>
     <p>Type: <span class="keyword">int</span> Default: <span class="this_value">10000</span></p>
     <p>Java Code:</p>
     <pre class="prettyprint lang-java code"><code class="code">ConfigurationProperties.rateLimitMaxNamedQuotas(int maxNamedQuotas)</code></pre>

@@ -31,6 +31,7 @@ import org.mockserver.slo.Scope;
 import org.mockserver.slo.SloSampleStore;
 import org.mockserver.telemetry.W3CTraceContext;
 import org.mockserver.templates.engine.TemplateEngine;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.mustache.MustacheTemplateEngine;
 import org.mockserver.templates.engine.velocity.VelocityTemplateEngine;
 import org.mockserver.time.TimeService;
@@ -1859,15 +1860,21 @@ public class LoadScenarioOrchestrator {
             }
             TemplateEngine engine = engineFor(scenario.getTemplateType());
             HttpRequest clone = request.clone();
-            String path = request.getPath() != null ? request.getPath().getValue() : null;
-            if (path != null && containsTemplate(path)) {
-                clone.withPath(engine.renderTemplate(path, request, iteration));
+            // only a caller no namespace mapping binds can define a load scenario, so it renders as an administrator's
+            Object scope = TemplateRenderScope.enterGlobal(configuration);
+            try {
+                String path = request.getPath() != null ? request.getPath().getValue() : null;
+                if (path != null && containsTemplate(path)) {
+                    clone.withPath(engine.renderTemplate(path, request, iteration));
+                }
+                String body = request.getBodyAsString();
+                if (body != null && containsTemplate(body)) {
+                    clone.withBody(engine.renderTemplate(body, request, iteration));
+                }
+                renderHeaders(request, clone, engine, iteration);
+            } finally {
+                TemplateRenderScope.exit(scope);
             }
-            String body = request.getBodyAsString();
-            if (body != null && containsTemplate(body)) {
-                clone.withBody(engine.renderTemplate(body, request, iteration));
-            }
-            renderHeaders(request, clone, engine, iteration);
             return clone;
         }
 

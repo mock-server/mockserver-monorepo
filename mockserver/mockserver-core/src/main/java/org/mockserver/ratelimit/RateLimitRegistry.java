@@ -5,6 +5,7 @@ import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.model.RateLimit;
 
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
@@ -30,7 +31,9 @@ import java.util.function.LongSupplier;
  *
  * <p>To bound memory, the total number of distinct named counters is capped at
  * {@link ConfigurationProperties#rateLimitMaxNamedQuotas()}; once the cap is
- * reached a request for a <em>new</em> key fails open (is allowed).
+ * reached a request for a <em>new</em> key fails open (is allowed). While {@code controlPlaneNamespaceMapping} is set,
+ * the counters of an expectation in a namespace count against that namespace's own cap of the same size, so one team
+ * cannot use up the cap and make another team's limits fail open.
  *
  * <p>The time source is injectable so window/bucket behaviour is unit-testable
  * without sleeping; production uses {@link System#currentTimeMillis()}. State is
@@ -42,6 +45,9 @@ public class RateLimitRegistry {
 
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Bucket> buckets = new ConcurrentHashMap<>();
+    // empty unless counters were created for namespaced expectations while a namespace mapping is set
+    private final ConcurrentHashMap<String, AtomicLong> namespaceCounterCounts = new ConcurrentHashMap<>();
+    private final AtomicLong namespacedCounterTotal = new AtomicLong();
     private final LongSupplier clock;
 
     public RateLimitRegistry(LongSupplier clock) {
@@ -95,6 +101,16 @@ public class RateLimitRegistry {
      * @param configuration the effective server configuration (may be {@code null})
      */
     public Decision tryAcquire(RateLimit rl, String fallbackKey, Configuration configuration) {
+        return tryAcquire(rl, fallbackKey, configuration, null);
+    }
+
+    /**
+     * As {@link #tryAcquire(RateLimit, String, Configuration)}, counting a new counter against {@code capNamespace}'s
+     * own cap rather than the shared one.
+     *
+     * @param capNamespace the namespace whose cap a new counter counts against, or {@code null} for the shared cap
+     */
+    public Decision tryAcquire(RateLimit rl, String fallbackKey, Configuration configuration, String capNamespace) {
         if (rl == null) {
             return Decision.allow();
         }
@@ -105,12 +121,12 @@ public class RateLimitRegistry {
         long now = clock.getAsLong();
         RateLimit.Algorithm algorithm = rl.effectiveAlgorithm();
         if (algorithm == RateLimit.Algorithm.TOKEN_BUCKET) {
-            return tryAcquireTokenBucket(key, rl, now, configuration);
+            return tryAcquireTokenBucket(key, rl, now, configuration, capNamespace);
         }
-        return tryAcquireFixedWindow(key, rl, now, configuration);
+        return tryAcquireFixedWindow(key, rl, now, configuration, capNamespace);
     }
 
-    private Decision tryAcquireFixedWindow(String key, RateLimit rl, long now, Configuration configuration) {
+    private Decision tryAcquireFixedWindow(String key, RateLimit rl, long now, Configuration configuration, String capNamespace) {
         Integer limitBox = rl.getLimit();
         Long windowBox = rl.getWindowMillis();
         if (limitBox == null || windowBox == null || limitBox < 1 || windowBox < 1) {
@@ -126,7 +142,7 @@ public class RateLimitRegistry {
                 // the global map sizes, so concurrent inserts of DISTINCT keys may still overshoot this
                 // fail-open soft memory bound by a small bounded amount — acceptable. Refuse the insert
                 // (return null) when the cap is reached so the request fails open below.
-                if (isOverCap(configuration)) {
+                if (isOverCap(configuration, capNamespace)) {
                     return null;
                 }
                 return new Window(now, 1);
@@ -146,7 +162,7 @@ public class RateLimitRegistry {
         return new Decision(allowed, limit, remaining, resetEpochSecond);
     }
 
-    private Decision tryAcquireTokenBucket(String key, RateLimit rl, long now, Configuration configuration) {
+    private Decision tryAcquireTokenBucket(String key, RateLimit rl, long now, Configuration configuration, String capNamespace) {
         Long burstBox = rl.getBurst();
         Double refillBox = rl.getRefillPerSecond();
         if (burstBox == null || refillBox == null || burstBox < 1 || refillBox <= 0.0 || Double.isNaN(refillBox)) {
@@ -165,7 +181,7 @@ public class RateLimitRegistry {
                 // the global map sizes, so concurrent inserts of DISTINCT keys may still overshoot this
                 // fail-open soft memory bound by a small bounded amount — acceptable. Refuse the insert
                 // (return null) when the cap is reached so the request fails open below.
-                if (isOverCap(configuration)) {
+                if (isOverCap(configuration, capNamespace)) {
                     return null;
                 }
                 tokensMilli = capacityMilli;
@@ -208,12 +224,22 @@ public class RateLimitRegistry {
      * inserted is, by construction, not yet present in either map, so {@code windows.size() +
      * buckets.size()} is the current distinct-counter count.
      */
-    private boolean isOverCap(Configuration configuration) {
-        long total = (long) windows.size() + (long) buckets.size();
+    private boolean isOverCap(Configuration configuration, String capNamespace) {
         long cap = configuration != null
             ? configuration.rateLimitMaxNamedQuotas()
             : ConfigurationProperties.rateLimitMaxNamedQuotas();
-        return total >= cap;
+        if (capNamespace == null) {
+            // namespaces' own counters do not use up the shared cap
+            long total = (long) windows.size() + (long) buckets.size() - namespacedCounterTotal.get();
+            return total >= cap;
+        }
+        AtomicLong namespaceCount = namespaceCounterCounts.computeIfAbsent(capNamespace, namespace -> new AtomicLong());
+        if (namespaceCount.get() >= cap) {
+            return true;
+        }
+        namespaceCount.incrementAndGet();
+        namespacedCounterTotal.incrementAndGet();
+        return false;
     }
 
     /**
@@ -222,6 +248,8 @@ public class RateLimitRegistry {
     public void reset() {
         windows.clear();
         buckets.clear();
+        namespaceCounterCounts.clear();
+        namespacedCounterTotal.set(0);
     }
 
     private static final class Window {

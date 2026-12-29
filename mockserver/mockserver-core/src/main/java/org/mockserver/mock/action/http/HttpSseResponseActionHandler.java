@@ -11,6 +11,7 @@ import org.mockserver.llm.StreamingFormat;
 import org.mockserver.llm.codec.BedrockEventStreamEncoder;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.mappers.Http2StreamIds;
 import org.mockserver.mock.breakpoint.BreakpointMatcher;
 import org.mockserver.mock.breakpoint.BreakpointMatcherRegistry;
@@ -79,6 +80,16 @@ public class HttpSseResponseActionHandler {
      * written, unless the connection has closed first.
      */
     public void handle(HttpSseResponse httpSseResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, StreamingFormat format, Runnable responseEnded) {
+        handle(httpSseResponse, ctx, request, format, responseEnded, null);
+    }
+
+    /**
+     * As {@link #handle(HttpSseResponse, ChannelHandlerContext, org.mockserver.model.HttpRequest, StreamingFormat, Runnable)}.
+     *
+     * @param renderingExpectation the expectation the response belongs to, or null when it is not known, which renders
+     *                             templated events as a namespaced expectation's template ({@link org.mockserver.templates.engine.TemplateRenderScope})
+     */
+    public void handle(HttpSseResponse httpSseResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, StreamingFormat format, Runnable responseEnded, Expectation renderingExpectation) {
         int statusCode = httpSseResponse.getStatusCode() != null ? httpSseResponse.getStatusCode() : 200;
         DefaultHttpResponse initialResponse = new DefaultHttpResponse(
             HttpVersion.HTTP_1_1,
@@ -138,7 +149,7 @@ public class HttpSseResponseActionHandler {
         AtomicBoolean elementWritten = format == StreamingFormat.JSON_ARRAY ? new AtomicBoolean() : null;
         List<SseEvent> events = httpSseResponse.getEvents();
         if (events != null && !events.isEmpty()) {
-            scheduleEvents(events, 0, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded);
+            scheduleEvents(events, 0, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
         } else {
             endCompletedStream(ctx, httpSseResponse, request, format, streamBreakpoint, responseEnded);
         }
@@ -168,7 +179,7 @@ public class HttpSseResponseActionHandler {
         return new StreamBreakpoint(matcher, streamId, releaseOnClose);
     }
 
-    private void scheduleEvents(List<SseEvent> events, int index, ChannelHandlerContext ctx, HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, StreamingFormat format, AtomicBoolean elementWritten, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
+    private void scheduleEvents(List<SseEvent> events, int index, ChannelHandlerContext ctx, HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, Expectation renderingExpectation, StreamingFormat format, AtomicBoolean elementWritten, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
         if (index >= events.size() && ctx.channel().isActive()) {
             endCompletedStream(ctx, httpSseResponse, request, format, streamBreakpoint, responseEnded);
             return;
@@ -190,10 +201,10 @@ public class HttpSseResponseActionHandler {
                     // only SSE has comments; elsewhere the event keeps its delay but writes nothing. The next event is
                     // queued, not called, so a long run of undelayed comment-only events cannot grow the stack.
                     ctx.channel().eventLoop().execute(() ->
-                        scheduleEvents(events, index + 1, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded));
+                        scheduleEvents(events, index + 1, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded));
                     return;
                 }
-                byte[] chunkBytes = formatChunkBytes(renderEvent(event, httpSseResponse, request), format);
+                byte[] chunkBytes = formatChunkBytes(renderEvent(event, httpSseResponse, request, renderingExpectation), format);
                 CompletableFuture<StreamFrameDecision> decisionFuture = streamBreakpoint != null
                     ? StreamFrameCallbackDispatcher.getInstance().tryWsDispatch(
                         streamBreakpoint.matcher, streamBreakpoint.streamId,
@@ -204,12 +215,12 @@ public class HttpSseResponseActionHandler {
                         request.getReceivedTimestamp(), configuration, mockServerLogger, webSocketClientRegistry)
                     : null;
                 if (decisionFuture == null) {
-                    writeChunk(chunkBytes, null, events, index, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded);
+                    writeChunk(chunkBytes, null, events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 } else {
                     // the next event is scheduled only once this one is decided and written, so the
                     // end of the stream waits for every held event
                     decisionFuture.thenAccept(decision -> ctx.channel().eventLoop().execute(() ->
-                        applyDecision(decision, chunkBytes, events, index, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded)));
+                        applyDecision(decision, chunkBytes, events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded)));
                 }
             } catch (Exception e) {
                 if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
@@ -235,27 +246,27 @@ public class HttpSseResponseActionHandler {
     }
 
     private void applyDecision(StreamFrameDecision decision, byte[] chunkBytes, List<SseEvent> events, int index, ChannelHandlerContext ctx,
-                               HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, StreamingFormat format, AtomicBoolean elementWritten, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
+                               HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, Expectation renderingExpectation, StreamingFormat format, AtomicBoolean elementWritten, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
         if (!ctx.channel().isActive()) {
             finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
             return;
         }
         switch (decision.getAction()) {
             case MODIFY:
-                writeChunk(decision.getReplacementBody(), null, events, index, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded);
+                writeChunk(decision.getReplacementBody(), null, events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
             case DROP:
-                scheduleEvents(events, index + 1, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded);
+                scheduleEvents(events, index + 1, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
             case INJECT:
-                writeChunk(chunkBytes, decision.getInjectedBody(), events, index, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded);
+                writeChunk(chunkBytes, decision.getInjectedBody(), events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
             case CLOSE:
                 finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
                 break;
             case CONTINUE:
             default:
-                writeChunk(chunkBytes, null, events, index, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded);
+                writeChunk(chunkBytes, null, events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
         }
     }
@@ -273,7 +284,7 @@ public class HttpSseResponseActionHandler {
     }
 
     private void writeChunk(byte[] chunkBytes, byte[] injectedBytes, List<SseEvent> events, int index, ChannelHandlerContext ctx,
-                            HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, StreamingFormat format, AtomicBoolean elementWritten, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
+                            HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, Expectation renderingExpectation, StreamingFormat format, AtomicBoolean elementWritten, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
         try {
             if (format == StreamingFormat.JSON_ARRAY) {
                 chunkBytes = separatedJsonArrayElement(chunkBytes, elementWritten);
@@ -296,7 +307,7 @@ public class HttpSseResponseActionHandler {
                                 .setArguments(index + 1, events.size(), request)
                         );
                     }
-                    scheduleEvents(events, index + 1, ctx, httpSseResponse, request, format, elementWritten, streamBreakpoint, responseEnded);
+                    scheduleEvents(events, index + 1, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 } else if (clientGoneException(future.cause())) {
                     // a client that has gone is an ordinary end of the response
                     if (mockServerLogger.isEnabledForInstance(Level.DEBUG)) {
@@ -348,16 +359,16 @@ public class HttpSseResponseActionHandler {
      * When there is no {@code templateType} (or no data), the original event is returned unchanged so
      * static responses are byte-for-byte identical.
      */
-    private SseEvent renderEvent(SseEvent event, HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request) {
+    private SseEvent renderEvent(SseEvent event, HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, Expectation renderingExpectation) {
         if (httpSseResponse.getTemplateType() == null || (event.getData() == null && event.getComment() == null)) {
             return event;
         }
         return SseEvent.sseEvent()
             .withEvent(event.getEvent())
-            .withData(event.getData() != null ? templateRenderer.render(httpSseResponse.getTemplateType(), event.getData(), request) : null)
+            .withData(event.getData() != null ? templateRenderer.render(httpSseResponse.getTemplateType(), event.getData(), request, renderingExpectation) : null)
             .withId(event.getId())
             .withRetry(event.getRetry())
-            .withComment(event.getComment() != null ? templateRenderer.render(httpSseResponse.getTemplateType(), event.getComment(), request) : null);
+            .withComment(event.getComment() != null ? templateRenderer.render(httpSseResponse.getTemplateType(), event.getComment(), request, renderingExpectation) : null);
     }
 
     private static boolean isCommentOnly(SseEvent event) {

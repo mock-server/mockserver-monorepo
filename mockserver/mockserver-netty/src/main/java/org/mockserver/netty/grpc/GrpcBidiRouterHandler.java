@@ -208,7 +208,7 @@ public class GrpcBidiRouterHandler extends ChannelInboundHandlerAdapter {
                     configuration, inboundStreamId,
                     httpState != null ? httpState.getWebSocketClientRegistry() : null,
                     inboundBreakpointClientId, inboundBreakpointId
-                ).withMockServerLogger(mockServerLogger);
+                ).withMockServerLogger(mockServerLogger).withRenderingExpectation(matchResult.expectation);
 
                 pipeline.replace(this, "grpcBidiStream", bidiHandler);
 

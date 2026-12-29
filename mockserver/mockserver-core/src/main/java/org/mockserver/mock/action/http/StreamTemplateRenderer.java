@@ -2,9 +2,11 @@ package org.mockserver.mock.action.http;
 
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpTemplate;
 import org.mockserver.templates.engine.TemplateEngine;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.javascript.JavaScriptTemplateEngine;
 import org.mockserver.templates.engine.mustache.MustacheTemplateEngine;
 import org.mockserver.templates.engine.velocity.VelocityTemplateEngine;
@@ -46,10 +48,26 @@ public class StreamTemplateRenderer {
      * returned unchanged (static — no engine is created).
      */
     public String render(HttpTemplate.TemplateType templateType, String payload, HttpRequest request) {
+        return render(templateType, payload, request, null);
+    }
+
+    /**
+     * As {@link #render(HttpTemplate.TemplateType, String, HttpRequest)}.
+     *
+     * @param renderingExpectation the expectation the payload belongs to, or null when it is not known, which renders
+     *                             it as a namespaced expectation's template ({@link TemplateRenderScope})
+     */
+    public String render(HttpTemplate.TemplateType templateType, String payload, HttpRequest request, Expectation renderingExpectation) {
         if (templateType == null || payload == null) {
             return payload;
         }
-        return engineFor(templateType).renderTemplateText(payload, request);
+        TemplateEngine engine = engineFor(templateType);
+        Object scope = TemplateRenderScope.enter(configuration, renderingExpectation);
+        try {
+            return engine.renderTemplateText(payload, request);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
     }
 
     private TemplateEngine engineFor(HttpTemplate.TemplateType templateType) {

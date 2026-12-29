@@ -2,6 +2,7 @@ package org.mockserver.templates.engine.javascript;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Splitter;
+import org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -11,6 +12,7 @@ import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.model.DTO;
 import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.SystemValueTemplateHelper;
 import org.mockserver.templates.engine.serializer.HttpTemplateOutputDeserializer;
@@ -273,6 +275,14 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
         return value.regionMatches(true, 0, prefix, 0, prefix.length());
     }
 
+    /**
+     * Whether this render has no scenario binding: while controlPlaneNamespaceMapping is set, every template but that
+     * of an expectation with no namespace (TemplateRenderScope), as scenario state is shared by every namespace.
+     */
+    private boolean withoutSharedState() {
+        return ControlPlaneNamespaceBinding.configured(configuration) && !TemplateRenderScope.sharedStateAllowed(mockServerLogger);
+    }
+
     @Override
     public <T> T executeTemplate(String template, HttpRequest request, Class<? extends DTO<T>> dtoClass) {
         return executeTemplateInternal(template, null, request, null, null, dtoClass, false);
@@ -334,7 +344,8 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
                 null,
                 cacheParsedSources,
                 extensionHelpers,
-                configuration
+                configuration,
+                withoutSharedState()
             );
         } catch (JavaScriptTemplateTimeoutException e) {
             throw explainDryRunTimeout(e);
@@ -392,7 +403,8 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
                 parameters,
                 cacheParsedSources,
                 extensionHelpers,
-                configuration
+                configuration,
+                withoutSharedState()
             );
         } catch (JavaScriptTemplateTimeoutException e) {
             // Surface the timeout as-is (with its clear, already-logged message) rather than wrapping

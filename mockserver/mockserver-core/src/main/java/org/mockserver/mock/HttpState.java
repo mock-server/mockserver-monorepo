@@ -5,6 +5,7 @@ import org.mockserver.authentication.AuthenticationException;
 import org.mockserver.authentication.AuthenticationHandler;
 import org.mockserver.authentication.ControlPlaneAuthenticationHandlerFactory;
 import org.mockserver.authentication.ProxyAuthenticationValidator;
+import org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding;
 import org.mockserver.closurecallback.websocketregistry.LocalCallbackRegistry;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.configuration.AsyncMqttSsl;
@@ -940,12 +941,20 @@ public class HttpState {
     }
 
     public void clear(HttpRequest request) {
+        clear(request, null);
+    }
+
+    /**
+     * @param boundNamespace the namespace a caller bound to namespaces is clearing: only its expectations that the
+     *                       request's matcher, id and filters select are cleared, and never the log; null otherwise
+     */
+    private void clear(HttpRequest request, String boundNamespace) {
         final String logCorrelationId = UUIDService.getNonSecureUUID();
         // Namespace-scoped clear: ?namespace=T (or the configured namespace header)
         // removes only that tenant's expectations, leaving other namespaces and
         // global expectations intact. Takes precedence over request-matcher / id
         // clearing for expectations; logs are not namespaced so are left untouched.
-        String namespaceFilter = resolveNamespaceFilter(request);
+        String namespaceFilter = boundNamespace != null ? boundNamespace : resolveNamespaceFilter(request);
         // decided from the raw query: a request naming any filter, or one that cannot be decoded, is never an unfiltered clear
         ExpectationFilter expectationFilter = ExpectationFilter.fromControlPlaneRequest(request).requireComplete(true);
         RequestDefinition requestDefinition = null;
@@ -953,6 +962,9 @@ public class HttpState {
         if (isNotBlank(request.getBodyAsString())) {
             String body = request.getBodyAsJsonOrXmlString();
             expectationId = parseExpectationId(body);
+            if (expectationId != null && boundNamespace != null) {
+                requireInBoundNamespace(expectationId, boundNamespace);
+            }
             requestDefinition = expectationId != null
                 ? resolveExpectationId(expectationId)
                 : getRequestDefinitionSerializer().deserialize(body);
@@ -960,7 +972,7 @@ public class HttpState {
         if (requestDefinition != null) {
             requestDefinition.withLogCorrelationId(logCorrelationId);
         }
-        if (expectationFilter.isFiltered()) {
+        if (expectationFilter.isFiltered() || boundNamespace != null) {
             if (isNotBlank(request.getBodyAsString()) && expectationId == null && requestDefinition == null) {
                 throw new IllegalArgumentException("the request body is neither a request matcher nor an expectation id");
             }
@@ -1249,11 +1261,15 @@ public class HttpState {
         );
     }
 
+    // the namespace quota reservation of the PUT /expectation batch this thread is adding, if it holds anything
+    private final ThreadLocal<RequestMatchers.NamespaceQuotaReservation> addingUnderReservation = new ThreadLocal<>();
+
     public List<Expectation> add(Expectation... expectations) {
+        RequestMatchers.NamespaceQuotaReservation reservation = addingUnderReservation.get();
         List<Expectation> upsertedExpectations = new ArrayList<>();
         for (Expectation expectation : expectations) {
             // validated, prepared and its Host added as a certificate SAN by RequestMatchers, as on every other route
-            upsertedExpectations.add(requestMatchers.add(expectation, Cause.API));
+            upsertedExpectations.add(reservation != null ? reservation.add(expectation, Cause.API) : requestMatchers.add(expectation, Cause.API));
         }
         return upsertedExpectations;
     }
@@ -2005,6 +2021,14 @@ public class HttpState {
     }
 
     public HttpResponse retrieve(HttpRequest request) {
+        return retrieve(request, null);
+    }
+
+    /**
+     * @param boundNamespace the namespace whose active expectations a caller bound to namespaces is retrieving, used in
+     *                       place of any the request names and without global expectations; null otherwise
+     */
+    private HttpResponse retrieve(HttpRequest request, String boundNamespace) {
         final String logCorrelationId = UUIDService.getNonSecureUUID();
         CompletableFuture<HttpResponse> httpResponseFuture = new CompletableFuture<>();
         HttpResponse response = response().withStatusCode(OK.code());
@@ -2020,6 +2044,9 @@ public class HttpState {
                 final ExpectationId expectationId = body != null ? parseExpectationId(body) : null;
                 final RequestDefinition requestDefinition;
                 if (expectationId != null) {
+                    if (boundNamespace != null) {
+                        requireInBoundNamespace(expectationId, boundNamespace);
+                    }
                     requestDefinition = resolveExpectationId(expectationId);
                     if (requestDefinition == null) {
                         // fail closed - a filter that resolved to nothing must not degrade into "match everything"
@@ -2037,7 +2064,7 @@ public class HttpState {
                 // Optional namespace (tenant) filter for ACTIVE_EXPECTATIONS retrieval:
                 // ?namespace=T (or the configured namespace header) returns only that
                 // tenant's expectations plus global (no-namespace) expectations.
-                final String namespaceFilter = resolveNamespaceFilter(request);
+                final String namespaceFilter = boundNamespace != null ? boundNamespace : resolveNamespaceFilter(request);
                 final ExpectationFilter expectationFilter = ExpectationFilter.fromControlPlaneRequest(request).requireComplete(false);
                 if (expectationFilter.hasSelection() && type != RetrieveType.ACTIVE_EXPECTATIONS) {
                     throw new IllegalArgumentException("metadata and unmatched filters only apply to active_expectations retrieval");
@@ -2560,7 +2587,12 @@ public class HttpState {
                         } else {
                             expectations = requestMatchers.retrieveActiveExpectations(requestDefinition);
                         }
-                        if (isNotBlank(namespaceFilter)) {
+                        if (boundNamespace != null) {
+                            // a caller bound to namespaces sees only the one it acts on, not global expectations
+                            expectations = expectations.stream()
+                                .filter(expectation -> boundNamespace.equals(expectation.getNamespace()))
+                                .collect(Collectors.toList());
+                        } else if (isNotBlank(namespaceFilter)) {
                             // Tenant view: keep this namespace's expectations plus global
                             // (no-namespace) expectations; hide other tenants' expectations.
                             expectations = expectations.stream()
@@ -3036,7 +3068,12 @@ public class HttpState {
     }
 
     private boolean dispatch(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {
-        return withControlPlaneRequestBudgets(() -> dispatchWithinBuildBudget(request, responseWriter, warDeployment));
+        try {
+            return withControlPlaneRequestBudgets(() -> dispatchWithinBuildBudget(request, responseWriter, warDeployment));
+        } finally {
+            // a namespace-bound request that was not refused is recorded as AUTHORIZED, however it ended
+            recordPendingNamespaceAudit();
+        }
     }
 
     /**
@@ -3055,23 +3092,52 @@ public class HttpState {
 
             if (request.matches("PUT", PATH_PREFIX + "/expectation", "/expectation")) {
 
-                if (controlPlaneRequestAuthenticated(request, responseWriter)) {
+                ControlPlaneNamespaceBinding namespaceBinding = namespacedControlPlaneRequestAuthenticated(request, responseWriter);
+                // a bound caller's body is checked before it is parsed into expectations, which can read a spec or schema
+                ExpectationSerializer.DeserializedExpectations deserialized = namespaceBinding != null
+                    && !(namespaceBinding.isRestricted() && refusedServerResourceUse(request, responseWriter, request.getBodyAsJsonOrXmlString()))
+                    ? getExpectationSerializer().deserializeArrayWithCallerNamespaces(request.getBodyAsJsonOrXmlString(), false)
+                    : null;
+                if (deserialized != null && (!namespaceBinding.isRestricted() || keepToBoundNamespaces(request, responseWriter, namespaceBinding, deserialized))) {
                     List<Expectation> upsertedExpectations = new ArrayList<>();
-                    ExpectationSerializer.DeserializedExpectations deserialized = getExpectationSerializer().deserializeArrayWithCallerNamespaces(request.getBodyAsJsonOrXmlString(), false);
                     Set<String> skippedIds = new HashSet<>();
-                    for (Expectation expectation : deserialized.expectations()) {
-                        if (!warDeployment || validateSupportedFeatures(expectation, request, responseWriter)) {
-                            upsertedExpectations.addAll(add(expectation));
-                        } else {
-                            skippedIds.add(expectation.getId());
+                    // held before any is added, so a batch that would fill a namespace adds none of its expectations;
+                    // for a bound caller each add also re-checks, under the monitor, that its id is not another namespace's
+                    boolean idTaken = false;
+                    try (RequestMatchers.NamespaceQuotaReservation reservation = namespaceBinding.isRestricted()
+                        ? requestMatchers.reserveNamespaceQuota(Arrays.asList(deserialized.expectations()), namespaceBinding::allows)
+                        : requestMatchers.reserveNamespaceQuota(Arrays.asList(deserialized.expectations()))) {
+                        // each add still goes through add(Expectation...), which takes the reservation from this thread
+                        boolean underReservation = !reservation.holdsNothing();
+                        try {
+                            if (underReservation) {
+                                addingUnderReservation.set(reservation);
+                            }
+                            for (Expectation expectation : deserialized.expectations()) {
+                                if (!warDeployment || validateSupportedFeatures(expectation, request, responseWriter)) {
+                                    upsertedExpectations.addAll(add(expectation));
+                                } else {
+                                    skippedIds.add(expectation.getId());
+                                }
+                            }
+                        } finally {
+                            if (underReservation) {
+                                addingUnderReservation.remove();
+                            }
                         }
+                    } catch (RequestMatchers.ExpectationIdTakenException taken) {
+                        // another namespace stored the id after keepToBoundNamespaces checked it
+                        idTaken = true;
+                        writeNamespaceBoundRefusal(request, responseWriter, "an expectation in a namespace this caller may not use");
                     }
-                    // pruned only after the adds, so an add() that throws leaves the key's previous version answering
-                    pruneCallerNamespaces(deserialized, skippedIds);
+                    if (!idTaken) {
+                        // pruned only after the adds, so an add() that throws leaves the key's previous version answering
+                        pruneCallerNamespaces(deserialized, skippedIds);
 
-                    responseWriter.writeResponse(request, ExpectationLinter.adviseOnUpsert(mockServerLogger, upsertedExpectations, response()
-                        .withStatusCode(CREATED.code())
-                        .withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8)), true);
+                        responseWriter.writeResponse(request, ExpectationLinter.adviseOnUpsert(mockServerLogger, upsertedExpectations, response()
+                            .withStatusCode(CREATED.code())
+                            .withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8)), true);
+                    }
                 }
                 canHandle.complete(true);
 
@@ -3525,15 +3591,29 @@ public class HttpState {
 
             } else if (request.matches("PUT", PATH_PREFIX + "/clear", "/clear")) {
 
-                if (controlPlaneRequestAuthenticated(request, responseWriter)) {
-                    clear(request);
-                    responseWriter.writeResponse(request, OK);
+                ControlPlaneNamespaceBinding namespaceBinding = namespacedControlPlaneRequestAuthenticated(request, responseWriter);
+                if (namespaceBinding != null) {
+                    if (!namespaceBinding.isRestricted()) {
+                        clear(request);
+                        responseWriter.writeResponse(request, OK);
+                    } else if ("log".equalsIgnoreCase(request.getFirstQueryStringParameter("type"))) {
+                        writeNamespaceBoundRefusal(request, responseWriter, "clearing the request log");
+                    } else if (!refusedServerResourceUse(request, responseWriter, request.getBodyAsJsonOrXmlString())) {
+                        clear(request, boundNamespace(request, namespaceBinding));
+                        responseWriter.writeResponse(request, OK);
+                    }
                 }
                 canHandle.complete(true);
 
             } else if (request.matches("PUT", PATH_PREFIX + "/reset", "/reset")) {
 
-                if (controlPlaneRequestAuthenticated(request, responseWriter)) {
+                ControlPlaneNamespaceBinding namespaceBinding = namespacedControlPlaneRequestAuthenticated(request, responseWriter);
+                if (namespaceBinding != null && namespaceBinding.isRestricted()) {
+                    // a namespace-bound caller resets only its namespace's expectations, never the shared log and state
+                    AUTHORIZED_RESET_AUDIT_ENTRY.remove();
+                    requestMatchers.clearByNamespace(boundNamespace(request, namespaceBinding), UUIDService.getNonSecureUUID());
+                    responseWriter.writeResponse(request, OK);
+                } else if (namespaceBinding != null) {
                     org.mockserver.mock.audit.AuditEntry resetAuditEntry = AUTHORIZED_RESET_AUDIT_ENTRY.get();
                     AUTHORIZED_RESET_AUDIT_ENTRY.remove();
                     reset();
@@ -3721,8 +3801,17 @@ public class HttpState {
 
             } else if (request.matches("PUT", PATH_PREFIX + "/retrieve", "/retrieve")) {
 
-                if (controlPlaneRequestAuthenticated(request, responseWriter)) {
-                    responseWriter.writeResponse(request, retrieve(request), true);
+                ControlPlaneNamespaceBinding namespaceBinding = namespacedControlPlaneRequestAuthenticated(request, responseWriter);
+                if (namespaceBinding != null) {
+                    if (!namespaceBinding.isRestricted()) {
+                        responseWriter.writeResponse(request, retrieve(request), true);
+                    } else if (!"active_expectations".equalsIgnoreCase(request.getFirstQueryStringParameter("type"))) {
+                        writeNamespaceBoundRefusal(request, responseWriter, "retrieving anything but active expectations");
+                    } else if (isNotBlank(request.getFirstQueryStringParameter(FORWARD_UNMATCHED_TO_PARAMETER))) {
+                        writeNamespaceBoundRefusal(request, responseWriter, "forwardUnmatchedTo");
+                    } else if (!refusedServerResourceUse(request, responseWriter, request.getBodyAsJsonOrXmlString())) {
+                        responseWriter.writeResponse(request, retrieve(request, boundNamespace(request, namespaceBinding)), true);
+                    }
                 }
                 canHandle.complete(true);
 
@@ -7116,7 +7205,7 @@ public class HttpState {
      * dispatched through {@link #handle} already call this internally.
      */
     public boolean controlPlaneRequestAuthenticated(HttpRequest request, ResponseWriter responseWriter) {
-        return controlPlaneRequestAuthenticated(request, responseWriter, evaluateControlPlaneAuthentication(request));
+        return controlPlaneRequestAuthenticated(request, responseWriter, evaluateControlPlaneAuthentication(request, null, false));
     }
 
     private boolean controlPlaneRequestAuthenticated(HttpRequest request, ResponseWriter responseWriter, ControlPlaneAuthDecision decision) {
@@ -7128,7 +7217,9 @@ public class HttpState {
                 // satisfies the operation's required role: deny with a generic 403. The
                 // detail (granted vs required role) is logged server-side only so the
                 // authorization policy is not disclosed to the client.
-                responseWriter.writeResponse(request, FORBIDDEN, "Forbidden for control plane", MediaType.create("text", "plain").toString());
+                responseWriter.writeResponse(request, FORBIDDEN, decision.clientSafeMessage() != null
+                    ? "Forbidden for control plane - " + decision.clientSafeMessage()
+                    : "Forbidden for control plane", MediaType.create("text", "plain").toString());
                 return false;
             case UNAUTHENTICATED:
             default:
@@ -7173,6 +7264,7 @@ public class HttpState {
         private final String clientSafeMessage;
         private final java.util.function.Supplier<String> principalIdentity;
         private final boolean basicChallenge;
+        private final ControlPlaneNamespaceBinding namespaceBinding;
 
         private ControlPlaneAuthDecision(ControlPlaneAuthOutcome outcome, String clientSafeMessage) {
             this(outcome, clientSafeMessage, null, false);
@@ -7183,10 +7275,23 @@ public class HttpState {
         }
 
         private ControlPlaneAuthDecision(ControlPlaneAuthOutcome outcome, String clientSafeMessage, java.util.function.Supplier<String> principalIdentity, boolean basicChallenge) {
+            this(outcome, clientSafeMessage, principalIdentity, basicChallenge, ControlPlaneNamespaceBinding.UNRESTRICTED);
+        }
+
+        private ControlPlaneAuthDecision(ControlPlaneAuthOutcome outcome, String clientSafeMessage, java.util.function.Supplier<String> principalIdentity, boolean basicChallenge, ControlPlaneNamespaceBinding namespaceBinding) {
             this.outcome = outcome;
             this.clientSafeMessage = clientSafeMessage;
             this.principalIdentity = principalIdentity;
             this.basicChallenge = basicChallenge;
+            this.namespaceBinding = namespaceBinding;
+        }
+
+        /**
+         * @return the namespaces an allowed caller may use, {@link ControlPlaneNamespaceBinding#UNRESTRICTED} unless
+         * {@code controlPlaneNamespaceMapping} binds it
+         */
+        public ControlPlaneNamespaceBinding namespaceBinding() {
+            return namespaceBinding;
         }
 
         /**
@@ -7239,7 +7344,26 @@ public class HttpState {
      * and logs the OIDC failure reason server-side only.
      */
     public ControlPlaneAuthDecision evaluateControlPlaneAuthentication(HttpRequest request) {
-        return evaluateControlPlaneAuthentication(request, null);
+        return evaluateControlPlaneAuthentication(request, null, false);
+    }
+
+    /**
+     * @return true when {@code controlPlaneNamespaceMapping} binds control plane callers to namespaces, or is malformed
+     */
+    public boolean controlPlaneNamespaceBindingConfigured() {
+        return ControlPlaneNamespaceBinding.configured(controlPlaneAuthenticationSettings());
+    }
+
+    /**
+     * The gate of a control plane operation that keeps to the caller's namespaces: as
+     * {@link #controlPlaneRequestAuthenticated(HttpRequest, ResponseWriter)}, except that a caller bound to namespaces
+     * is allowed when the namespace the request names, if any, is one of them.
+     *
+     * @return the caller's namespaces when it may proceed; null once the rejection has been written
+     */
+    private ControlPlaneNamespaceBinding namespacedControlPlaneRequestAuthenticated(HttpRequest request, ResponseWriter responseWriter) {
+        ControlPlaneAuthDecision decision = evaluateControlPlaneAuthentication(request, null, true);
+        return controlPlaneRequestAuthenticated(request, responseWriter, decision) ? decision.namespaceBinding() : null;
     }
 
     /**
@@ -7248,14 +7372,16 @@ public class HttpState {
      * classification comes from the extension rather than from the method.
      */
     private boolean extensionAdminRouteAllowed(HttpRequest request, ResponseWriter responseWriter, java.util.function.BooleanSupplier readOnly) {
-        return controlPlaneRequestAuthenticated(request, responseWriter, evaluateControlPlaneAuthentication(request, readOnly));
+        return controlPlaneRequestAuthenticated(request, responseWriter, evaluateControlPlaneAuthentication(request, readOnly, false));
     }
 
     /**
-     * @param readOverride whether the operation only reads state, asked only once the caller is authenticated, or
-     *                     {@code null} to classify it from its method and path
+     * @param readOverride        whether the operation only reads state, asked only once the caller is authenticated, or
+     *                            {@code null} to classify it from its method and path
+     * @param allowNamespaceBound whether the operation keeps to the namespaces {@code controlPlaneNamespaceMapping}
+     *                            binds the caller to, so a bound caller may use it
      */
-    private ControlPlaneAuthDecision evaluateControlPlaneAuthentication(HttpRequest request, java.util.function.BooleanSupplier readOverride) {
+    private ControlPlaneAuthDecision evaluateControlPlaneAuthentication(HttpRequest request, java.util.function.BooleanSupplier readOverride, boolean allowNamespaceBound) {
         if (request != null) {
             // every later log entry for this control-plane request carries it without credentials
             request.markControlPlaneRequest();
@@ -7278,11 +7404,26 @@ public class HttpState {
                     recordAudit(request, authenticationResult, "FORBIDDEN", readOverride);
                     return ControlPlaneAuthDecision.FORBIDDEN;
                 }
-                recordAudit(request, authenticationResult, "AUTHORIZED", readOverride);
-                if (resolvedControlPlaneAuthenticationHandler == null) {
+                ControlPlaneNamespaceBinding namespaceBinding = controlPlaneNamespaceBinding(settings, authenticationResult);
+                String namespaceRefusal = namespaceBinding == null
+                    ? "controlPlaneNamespaceMapping is malformed"
+                    : namespaceBinding.isRestricted() ? namespaceRefusal(request, namespaceBinding, allowNamespaceBound) : null;
+                if (namespaceRefusal != null) {
+                    recordAudit(request, authenticationResult, "FORBIDDEN", readOverride);
+                    logNamespaceRefusal(request, authenticationResult, namespaceRefusal);
+                    return new ControlPlaneAuthDecision(ControlPlaneAuthOutcome.FORBIDDEN, namespaceRefusal);
+                }
+                if (namespaceBinding.isRestricted()) {
+                    PENDING_NAMESPACE_AUDIT.set(new PendingNamespaceAudit(request, authenticationResult, readOverride));
+                } else {
+                    recordAudit(request, authenticationResult, "AUTHORIZED", readOverride);
+                }
+                if (resolvedControlPlaneAuthenticationHandler == null && !namespaceBinding.isRestricted()) {
                     return ControlPlaneAuthDecision.ALLOWED;
                 }
-                return new ControlPlaneAuthDecision(ControlPlaneAuthOutcome.ALLOWED, null, () -> resolvedControlPlaneAuthenticationHandler.principalIdentity(request, authenticationResult));
+                return new ControlPlaneAuthDecision(ControlPlaneAuthOutcome.ALLOWED, null,
+                    resolvedControlPlaneAuthenticationHandler == null ? null : () -> resolvedControlPlaneAuthenticationHandler.principalIdentity(request, authenticationResult),
+                    false, namespaceBinding);
             }
         } catch (AuthenticationException authenticationException) {
             if (authenticationException.isClientSafeMessage()) {
@@ -7303,6 +7444,194 @@ public class HttpState {
             return new ControlPlaneAuthDecision(ControlPlaneAuthOutcome.UNAUTHENTICATED, null, null, basicChallenge);
         }
         return new ControlPlaneAuthDecision(ControlPlaneAuthOutcome.UNAUTHENTICATED, null, null, basicChallenge);
+    }
+
+    /**
+     * @return the namespaces the caller may use, {@link ControlPlaneNamespaceBinding#UNRESTRICTED} when no mapping is
+     * configured (a read and an emptiness check, nothing allocated), or null when the mapping is malformed
+     */
+    private volatile ControlPlaneAuthenticationSettings reportedMalformedNamespaceMapping;
+
+    private ControlPlaneNamespaceBinding controlPlaneNamespaceBinding(ControlPlaneAuthenticationSettings settings, org.mockserver.authentication.AuthenticationResult authenticationResult) {
+        Map<String, java.util.Set<String>> mapping;
+        try {
+            mapping = settings.controlPlaneNamespaceMapping();
+        } catch (IllegalArgumentException malformed) {
+            // logged once per configuration snapshot, not on every request it refuses
+            if (reportedMalformedNamespaceMapping != settings && mockServerLogger.isEnabledForInstance(Level.ERROR)) {
+                reportedMalformedNamespaceMapping = settings;
+                mockServerLogger.logEvent(
+                    new LogEntry()
+                        .setType(LogEntry.LogMessageType.SERVER_CONFIGURATION)
+                        .setLogLevel(Level.ERROR)
+                        .setMessageFormat("refusing every control plane request because{}")
+                        .setArguments(malformed.getMessage())
+                );
+            }
+            return null;
+        }
+        if (mapping == null || mapping.isEmpty()) {
+            return ControlPlaneNamespaceBinding.UNRESTRICTED;
+        }
+        return ControlPlaneNamespaceBinding.bind(mapping, authenticationResult);
+    }
+
+    /**
+     * Why a caller bound to {@code binding} may not make {@code request}, or null when it may.
+     */
+    private String namespaceRefusal(HttpRequest request, ControlPlaneNamespaceBinding binding, boolean allowNamespaceBound) {
+        if (!allowNamespaceBound) {
+            return "this operation is not available to a caller that controlPlaneNamespaceMapping binds to namespaces";
+        }
+        if (binding.namespaces().isEmpty()) {
+            return "controlPlaneNamespaceMapping binds this caller to no namespace";
+        }
+        String requested = resolveNamespaceFilter(request);
+        if (requested != null && !binding.allows(requested)) {
+            return "controlPlaneNamespaceMapping does not allow this caller the namespace the request names";
+        }
+        return null;
+    }
+
+    private void logNamespaceRefusal(HttpRequest request, org.mockserver.authentication.AuthenticationResult authenticationResult, String refusal) {
+        if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
+            String method = request.getMethod() != null ? request.getMethod().getValue() : "";
+            String operation = auditOperation(request.getPath() != null ? request.getPath().getValue() : "");
+            String principal = authenticationResult != null && authenticationResult.getPrincipal() != null ? authenticationResult.getPrincipal() : "an anonymous caller";
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.INFO)
+                    .setHttpRequest(org.mockserver.authentication.CredentialRedaction.withoutCredentials(request))
+                    .setMessageFormat("control plane request forbidden:{}method:{}operation:{}by:{}")
+                    .setArguments(refusal, method, operation, principal)
+            );
+        }
+    }
+
+    /**
+     * Refuses, writing a 403 that names what was found but none of the body, JSON that reaches a server file, class,
+     * callback client, named counter or another template ({@link ServerResourceUse}). A blank body is not refused.
+     *
+     * @return true when the refusal has been written
+     */
+    private boolean refusedServerResourceUse(HttpRequest request, ResponseWriter responseWriter, String json) {
+        if (isBlank(json)) {
+            return false;
+        }
+        String serverResourceUse = ServerResourceUse.of(json, !Boolean.TRUE.equals(configuration.velocityDisallowClassLoading()));
+        if (serverResourceUse == null) {
+            return false;
+        }
+        writeNamespaceBoundRefusal(request, responseWriter, "an expectation reaching server files, classes, callbacks, named counters or templates, which namespaces do not isolate (found "
+            + serverResourceUse + "),");
+        return true;
+    }
+
+    private void writeNamespaceBoundRefusal(HttpRequest request, ResponseWriter responseWriter, String what) {
+        String message = "Forbidden for control plane - " + what + " is not available to a caller that controlPlaneNamespaceMapping binds to namespaces";
+        PendingNamespaceAudit pending = PENDING_NAMESPACE_AUDIT.get();
+        PENDING_NAMESPACE_AUDIT.remove();
+        if (pending != null) {
+            recordAudit(pending.request(), pending.authenticationResult(), "FORBIDDEN", pending.readOverride());
+            logNamespaceRefusal(pending.request(), pending.authenticationResult(), what + " is not available to a caller that controlPlaneNamespaceMapping binds to namespaces");
+        }
+        responseWriter.writeResponse(request, FORBIDDEN, message, MediaType.create("text", "plain").toString());
+    }
+
+    /**
+     * A namespace-bound caller passed the gate, but the operation may still refuse it once it has read the body, so its
+     * AUTHORIZED audit entry waits until the request is done: a refusal records FORBIDDEN instead.
+     */
+    private record PendingNamespaceAudit(HttpRequest request, org.mockserver.authentication.AuthenticationResult authenticationResult, java.util.function.BooleanSupplier readOverride) {
+    }
+
+    private static final ThreadLocal<PendingNamespaceAudit> PENDING_NAMESPACE_AUDIT = new ThreadLocal<>();
+
+    private void recordPendingNamespaceAudit() {
+        PendingNamespaceAudit pending = PENDING_NAMESPACE_AUDIT.get();
+        if (pending != null) {
+            PENDING_NAMESPACE_AUDIT.remove();
+            recordAudit(pending.request(), pending.authenticationResult(), "AUTHORIZED", pending.readOverride());
+        }
+    }
+
+    /**
+     * Gives each expectation without a namespace the one the request acts on, and refuses, writing a 403, a batch that
+     * names a namespace the caller may not use, replaces an expectation outside its namespaces, uses scenario state
+     * (shared by every namespace), reaches a server file, class, callback client or another template
+     * ({@link ServerResourceUse}), or prunes by {@code specKey}, whose expectations no namespace scopes.
+     *
+     * @return true when the batch may be added
+     * @throws IllegalArgumentException when an expectation names no namespace and the caller may use several
+     */
+    private boolean keepToBoundNamespaces(HttpRequest request, ResponseWriter responseWriter, ControlPlaneNamespaceBinding binding, ExpectationSerializer.DeserializedExpectations deserialized) {
+        if (!deserialized.callerNamespacePrefixes().isEmpty()) {
+            writeNamespaceBoundRefusal(request, responseWriter, "an OpenAPI entry with a specKey");
+            return false;
+        }
+        String requested = resolveNamespaceFilter(request);
+        String defaultNamespace = requested != null ? requested : binding.soleNamespace();
+        for (Expectation expectation : deserialized.expectations()) {
+            String namespace = expectation.getNamespace() != null ? expectation.getNamespace() : defaultNamespace;
+            if (namespace == null) {
+                throw new IllegalArgumentException("give each expectation a namespace, or name one with the " + configuration.matchNamespaceHeader() + " header or the namespace query parameter, as this caller may use several");
+            }
+            Expectation stored = requestMatchers.storedExpectation(expectation.getId());
+            if (!binding.allows(namespace) || (stored != null && !binding.allows(stored.getNamespace()))) {
+                writeNamespaceBoundRefusal(request, responseWriter, "an expectation in a namespace this caller may not use");
+                return false;
+            }
+            String serialized;
+            try {
+                serialized = getExpectationSerializer().serialize(expectation);
+            } catch (RuntimeException unserializable) {
+                // such as a JSON schema given as a file path; what cannot be inspected is refused
+                writeNamespaceBoundRefusal(request, responseWriter, "an expectation that could not be inspected");
+                return false;
+            }
+            String scenarioStateUse = SharedScenarioStateUse.of(expectation);
+            if (scenarioStateUse != null) {
+                writeNamespaceBoundRefusal(request, responseWriter, "an expectation using scenario state, which namespaces do not isolate (found "
+                    + scenarioStateUse + "),");
+                return false;
+            }
+            if (refusedServerResourceUse(request, responseWriter, serialized)) {
+                return false;
+            }
+        }
+        for (Expectation expectation : deserialized.expectations()) {
+            if (expectation.getNamespace() == null) {
+                expectation.withNamespace(defaultNamespace);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Answers an expectation id outside {@code boundNamespace} exactly as an id that does not exist, so a caller bound to
+     * namespaces cannot learn which ids other namespaces hold or match against their request matchers.
+     *
+     * @throws IllegalArgumentException when no active expectation in {@code boundNamespace} has the id
+     */
+    private void requireInBoundNamespace(ExpectationId expectationId, String boundNamespace) {
+        Expectation stored = isBlank(expectationId.getId()) ? null : requestMatchers.storedExpectation(expectationId.getId());
+        if (stored == null || !boundNamespace.equals(stored.getNamespace())) {
+            throw new IllegalArgumentException("No expectation found with id " + expectationId.getId());
+        }
+    }
+
+    /**
+     * The namespace a namespace-bound caller's request acts on: the one it names, else its only namespace.
+     *
+     * @throws IllegalArgumentException when it names none and may use several
+     */
+    private String boundNamespace(HttpRequest request, ControlPlaneNamespaceBinding binding) {
+        String requested = resolveNamespaceFilter(request);
+        String namespace = requested != null ? requested : binding.soleNamespace();
+        if (namespace == null) {
+            throw new IllegalArgumentException("name the namespace to use with the " + configuration.matchNamespaceHeader() + " header or the namespace query parameter, as this caller may use several");
+        }
+        return namespace;
     }
 
     /**
@@ -7333,6 +7662,56 @@ public class HttpState {
      * @return true to allow the operation; false to deny it with a 403-equivalent
      */
     public boolean controlPlaneToolAuthorized(ControlPlaneAuthenticationSettings settings, java.util.Set<String> verifiedScopes, boolean isRead, String operation) {
+        return controlPlaneToolAuthorized(settings,
+            ControlPlaneNamespaceBinding.configured(settings) ? org.mockserver.authentication.AuthenticationResult.authenticated(null, "none", Map.of(), verifiedScopes != null ? verifiedScopes : java.util.Set.of()) : null,
+            verifiedScopes, isRead, operation);
+    }
+
+    /**
+     * As {@link #controlPlaneToolAuthorized(ControlPlaneAuthenticationSettings, java.util.Set, boolean, String)}, and a
+     * caller that {@code controlPlaneNamespaceMapping} binds to namespaces is refused every tool, because a tool is not
+     * scoped by namespace.
+     *
+     * @param authentication the caller's authentication and the settings snapshot it was authenticated under
+     */
+    public boolean controlPlaneToolAuthorized(org.mockserver.authentication.ControlPlaneAuthentication authentication, boolean isRead, String operation) {
+        return controlPlaneToolAuthorized(authentication.settings(), authentication.result(), authentication.scopes(), isRead, operation);
+    }
+
+    /**
+     * Whether an MCP read of server state (a resource such as the recorded requests) is refused, because
+     * {@code controlPlaneNamespaceMapping} binds the caller to namespaces and the state is not scoped by namespace.
+     *
+     * @param authentication the caller's authentication and the settings snapshot it was authenticated under
+     * @param what names the read in the server-side log, e.g. "resource mockserver://requests"
+     */
+    public boolean controlPlaneNamespaceBound(org.mockserver.authentication.ControlPlaneAuthentication authentication, String what) {
+        return namespaceBoundCaller(authentication.settings(), authentication.result(), what);
+    }
+
+    private boolean namespaceBoundCaller(ControlPlaneAuthenticationSettings settings, org.mockserver.authentication.AuthenticationResult authenticationResult, String what) {
+        if (!ControlPlaneNamespaceBinding.configured(settings)) {
+            return false;
+        }
+        ControlPlaneNamespaceBinding namespaceBinding = controlPlaneNamespaceBinding(settings, authenticationResult);
+        if (namespaceBinding != null && !namespaceBinding.isRestricted()) {
+            return false;
+        }
+        if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.INFO)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.INFO)
+                    .setMessageFormat("control plane MCP request forbidden, not available to a caller that controlPlaneNamespaceMapping binds to namespaces:{}")
+                    .setArguments(what)
+            );
+        }
+        return true;
+    }
+
+    private boolean controlPlaneToolAuthorized(ControlPlaneAuthenticationSettings settings, org.mockserver.authentication.AuthenticationResult authenticationResult, java.util.Set<String> verifiedScopes, boolean isRead, String operation) {
+        if (namespaceBoundCaller(settings, authenticationResult, "tool " + operation)) {
+            return false;
+        }
         if (!Boolean.TRUE.equals(settings.controlPlaneAuthorizationEnabled())) {
             return true;
         }
@@ -8176,6 +8555,18 @@ public class HttpState {
         Map<String, org.mockserver.authentication.authorization.ControlPlaneRole> suppliedScopeMapping = supplied.getControlPlaneScopeMapping();
         if (suppliedScopeMapping != null && !suppliedScopeMapping.equals(scopeMappingInForce == null ? java.util.Collections.emptyMap() : scopeMappingInForce)) {
             warnInitOnlyProperty("controlPlaneScopeMapping", String.valueOf(suppliedScopeMapping), String.valueOf(scopeMappingInForce), whatEachMayDo);
+        }
+        Map<String, java.util.Set<String>> suppliedNamespaceMapping = supplied.getControlPlaneNamespaceMapping();
+        if (suppliedNamespaceMapping != null) {
+            Object namespaceMappingInForce;
+            try {
+                namespaceMappingInForce = inForce.controlPlaneNamespaceMapping();
+            } catch (IllegalArgumentException malformed) {
+                namespaceMappingInForce = "(malformed)";
+            }
+            if (!suppliedNamespaceMapping.equals(namespaceMappingInForce)) {
+                warnInitOnlyProperty("controlPlaneNamespaceMapping", String.valueOf(suppliedNamespaceMapping), String.valueOf(namespaceMappingInForce), whatEachMayDo);
+            }
         }
     }
 

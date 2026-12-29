@@ -7,6 +7,7 @@ import com.samskivert.mustache.Mustache;
 import com.samskivert.mustache.MustacheException;
 import com.samskivert.mustache.MustacheParseException;
 import com.samskivert.mustache.Template;
+import org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -17,6 +18,7 @@ import org.mockserver.serialization.model.DTO;
 import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
 import org.mockserver.templates.engine.TemplateFunctions;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.TemplateWarning;
 import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.RequestBodyExtractionHelper;
@@ -101,12 +103,26 @@ public class MustacheTemplateEngine implements TemplateEngine {
     // concurrent renders read and insert safely (the same concurrency approach Velocity uses for its
     // parsed-template cache).
     static final int PARSED_TEMPLATE_CACHE_MAX = 1000;
-    private final Map<String, Template> compiledTemplates = Collections.synchronizedMap(new LinkedHashMap<String, Template>(256, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Template> eldest) {
-            return size() > PARSED_TEMPLATE_CACHE_MAX;
-        }
-    });
+    private final Map<String, Template> compiledTemplates = parsedTemplateCache();
+
+    // While controlPlaneNamespaceMapping is set every render uses these instead: a compiler whose collector keeps a
+    // template to a closed set of types (NamespaceIsolationCollector), and its own cache, as a compiled template keeps
+    // the compiler it was compiled with. A namespaced expectation's template also gets the bindings without the
+    // scenario helper, as scenario state is shared by every namespace (TemplateRenderScope). Built on first use, so
+    // with no mapping none is allocated.
+    private volatile IsolatedRendering isolatedRendering;
+
+    private record IsolatedRendering(Mustache.Compiler compiler, Map<String, Template> compiledTemplates, Map<String, Object> bindingsWithoutSharedState) {
+    }
+
+    private static Map<String, Template> parsedTemplateCache() {
+        return Collections.synchronizedMap(new LinkedHashMap<String, Template>(256, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Template> eldest) {
+                return size() > PARSED_TEMPLATE_CACHE_MAX;
+            }
+        });
+    }
 
     public MustacheTemplateEngine(MockServerLogger mockServerLogger, Configuration configuration) {
         this(mockServerLogger, configuration, configuration.extensionTemplateHelperStub());
@@ -177,16 +193,38 @@ public class MustacheTemplateEngine implements TemplateEngine {
      * cached — it propagates to the caller exactly as {@code compiler.compile(template)} would, so error
      * handling is unchanged.
      */
-    private Template compiledTemplate(String template) {
-        Template cached = compiledTemplates.get(template);
+    private Template compiledTemplate(String template, IsolatedRendering isolated) {
+        Map<String, Template> cache = isolated != null ? isolated.compiledTemplates() : compiledTemplates;
+        Template cached = cache.get(template);
         if (cached == null) {
             // compile outside the map mutation so a malformed template throws (and is never cached);
             // a benign race where two threads compile the same string concurrently just discards one
             // identical compiled Template, which is harmless.
-            cached = compiler.compile(template);
-            compiledTemplates.put(template, cached);
+            cached = (isolated != null ? isolated.compiler() : compiler).compile(template);
+            cache.put(template, cached);
         }
         return cached;
+    }
+
+    /**
+     * @return how to render while controlPlaneNamespaceMapping is set, or null when it is not
+     */
+    private IsolatedRendering isolatedRendering() {
+        if (!ControlPlaneNamespaceBinding.configured(configuration)) {
+            return null;
+        }
+        IsolatedRendering isolated = isolatedRendering;
+        if (isolated == null) {
+            Map<String, Object> bindings = new HashMap<>(baseBindings);
+            bindings.remove("scenario");
+            // a benign race builds an identical one twice
+            isolated = isolatedRendering = new IsolatedRendering(
+                compiler.withCollector(new NamespaceIsolationCollector()),
+                parsedTemplateCache(),
+                Collections.unmodifiableMap(bindings)
+            );
+        }
+        return isolated;
     }
 
     @Override
@@ -226,10 +264,11 @@ public class MustacheTemplateEngine implements TemplateEngine {
     private void reportUnresolvedVariables(String template, HttpRequest request, Consumer<TemplateWarning> unresolvedVariables) {
         Map<String, Integer> unresolved = new LinkedHashMap<>();
         try {
-            Template strictTemplate = unresolvedVariableCompiler.compile(template);
+            IsolatedRendering isolated = isolatedRendering();
+            Template strictTemplate = (isolated != null ? isolated.compiler().nullValue("") : unresolvedVariableCompiler).compile(template);
             Set<String> boundToEmpty = new HashSet<>();
             for (int pass = 0; pass < MAX_UNRESOLVED_VARIABLE_PASSES; pass++) {
-                Map<String, Object> data = renderData(request, null, null, null);
+                Map<String, Object> data = renderData(isolated, request, null, null, null);
                 boundToEmpty.forEach(name -> data.put(name, ""));
                 try {
                     strictTemplate.execute(data, Writer.nullWriter());
@@ -262,8 +301,9 @@ public class MustacheTemplateEngine implements TemplateEngine {
         try {
             validateTemplate(template);
             Writer writer = new StringWriter();
-            Template compiledTemplate = compiledTemplate(template);
-            Map<String, Object> data = renderData(request, null, iteration, null);
+            IsolatedRendering isolated = isolatedRendering();
+            Template compiledTemplate = compiledTemplate(template, isolated);
+            Map<String, Object> data = renderData(isolated, request, null, iteration, null);
             compiledTemplate.execute(data, writer);
             return writer.toString();
         } catch (Exception e) {
@@ -276,8 +316,9 @@ public class MustacheTemplateEngine implements TemplateEngine {
         try {
             validateTemplate(template);
             Writer writer = new StringWriter();
-            Template compiledTemplate = compiledTemplate(template);
-            Map<String, Object> data = renderData(request, response, null, parameters);
+            IsolatedRendering isolated = isolatedRendering();
+            Template compiledTemplate = compiledTemplate(template, isolated);
+            Map<String, Object> data = renderData(isolated, request, response, null, parameters);
             compiledTemplate.execute(data, writer);
             JsonNode generatedObject = null;
             try {
@@ -358,8 +399,8 @@ public class MustacheTemplateEngine implements TemplateEngine {
         out.write(new RequestBodyExtractionHelper(request, mockServerLogger, configuration).xPath(xPath));
     }
 
-    private Map<String, Object> renderData(HttpRequest request, HttpResponse response, org.mockserver.load.IterationContext iteration, Map<String, Object> parameters) {
-        Map<String, Object> data = new RenderContextMap(baseBindings);
+    private Map<String, Object> renderData(IsolatedRendering isolated, HttpRequest request, HttpResponse response, org.mockserver.load.IterationContext iteration, Map<String, Object> parameters) {
+        Map<String, Object> data = new RenderContextMap(isolated != null && !TemplateRenderScope.sharedStateAllowed(mockServerLogger) ? isolated.bindingsWithoutSharedState() : baseBindings);
         data.put("request", new HttpRequestTemplateObject(request, mockServerLogger));
         if (response != null) {
             data.put("response", new HttpResponseTemplateObject(response));

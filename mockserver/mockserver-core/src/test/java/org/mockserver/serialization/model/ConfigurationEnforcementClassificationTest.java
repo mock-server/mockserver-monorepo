@@ -108,6 +108,8 @@ public class ConfigurationEnforcementClassificationTest {
             "org.mockserver.configuration.ConfigurationInstanceEnforcementTest#shouldEnforceLlmCostBudgetFromConfigurationInstance");
         ENFORCEMENT_VERIFIED.put("maxLlmConversationBodySize",
             "org.mockserver.configuration.ConfigurationInstanceEnforcementTest#shouldEnforceMaxLlmConversationBodySizeFromConfigurationInstance");
+        ENFORCEMENT_VERIFIED.put("maxExpectationsPerNamespace",
+            "org.mockserver.mock.RequestMatchersNamespaceQuotaTest#aFullNamespaceRefusesAnotherExpectationNamingTheProperty");
         ENFORCEMENT_VERIFIED.put("rateLimitMaxNamedQuotas",
             "org.mockserver.configuration.ConfigurationInstanceEnforcementTest#shouldEnforceRateLimitMaxNamedQuotasFromConfigurationInstance");
         ENFORCEMENT_VERIFIED.put("maxEventLogSizeInBytes",

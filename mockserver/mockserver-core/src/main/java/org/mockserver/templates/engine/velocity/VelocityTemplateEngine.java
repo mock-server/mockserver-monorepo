@@ -31,6 +31,7 @@ import org.mockserver.serialization.model.DTO;
 import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
 import org.mockserver.templates.engine.TemplateFunctions;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.TemplateWarning;
 import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.RequestBodyExtractionHelper;
@@ -110,6 +111,9 @@ public class VelocityTemplateEngine implements TemplateEngine {
     //   flat context, and the per-render-varying functions ($uuid, $now, $rand, $faker, $iteration.*)
     //   still recompute on each get() because the same supplier/helper objects are invoked either way.
     private final Map<String, Object> sharedFunctionsAndHelpers;
+    // sharedFunctionsAndHelpers without $scenario, for a namespaced expectation's template while a namespace mapping is
+    // set: scenario state is shared by every namespace. Built on first use, so with no mapping it is never allocated.
+    private volatile Map<String, Object> functionsAndHelpersWithoutSharedState;
 
     // ----- parsed-template cache (parse once, render many) -----
     // Templates are mostly static for the lifetime of a mock — the same template string is rendered
@@ -136,6 +140,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
     // behaviour identical.
     static final int PARSED_TEMPLATE_CACHE_MAX = 1000;
     private static final AtomicLong ENGINE_INSTANCE_COUNTER = new AtomicLong();
+    private static final java.security.SecureRandom TEMPLATE_NAME_RANDOM = new java.security.SecureRandom();
 
     /**
      * Immutable snapshot of a built {@link VelocityEngine} and everything derived from it, so nothing
@@ -158,20 +163,24 @@ public class VelocityTemplateEngine implements TemplateEngine {
         // access-ordered LRU bounded at PARSED_TEMPLATE_CACHE_MAX, wrapped in Collections.synchronizedMap
         // so concurrent renders read and insert safely.
         private final Map<String, String> templateNames;
-        // allocates the synthetic names ("t0", "t1", ...); a counter, never a hash, so two distinct
-        // template bodies can never collide onto one name.
+        // numbers the synthetic names; a counter, never a hash, so two distinct template bodies can never
+        // collide onto one name. While a namespace mapping is set each name also carries random bits, so a
+        // template cannot #parse or #include another expectation's template by guessing its name.
         private final AtomicLong templateNameCounter = new AtomicLong();
         // the velocityDisallowClassLoading value this engine was actually built with, compared against
         // the live configuration on every render to decide whether a rebuild is required
         private final boolean disallowClassLoading;
+        // whether controlPlaneNamespaceMapping was set when this engine was built, compared in the same way
+        private final boolean namespaceIsolation;
 
-        private EngineHolder(VelocityEngine velocityEngine, ToolManager toolManager, StringResourceRepository templateRepository, String templateRepositoryName, Map<String, String> templateNames, boolean disallowClassLoading) {
+        private EngineHolder(VelocityEngine velocityEngine, ToolManager toolManager, StringResourceRepository templateRepository, String templateRepositoryName, Map<String, String> templateNames, boolean disallowClassLoading, boolean namespaceIsolation) {
             this.velocityEngine = velocityEngine;
             this.toolManager = toolManager;
             this.templateRepository = templateRepository;
             this.templateRepositoryName = templateRepositoryName;
             this.templateNames = templateNames;
             this.disallowClassLoading = disallowClassLoading;
+            this.namespaceIsolation = namespaceIsolation;
         }
     }
 
@@ -192,7 +201,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
         this.configuration = configuration;
         this.timeoutWhenDisabledMillis = timeoutWhenDisabledMillis;
         this.httpTemplateOutputDeserializer = new HttpTemplateOutputDeserializer(mockServerLogger);
-        this.engineHolder = buildEngineHolder(disallowClassLoadingConfigured());
+        this.engineHolder = buildEngineHolder(disallowClassLoadingConfigured(), namespaceIsolationConfigured());
         // Build the shared, request-independent function/helper map once. It is referenced (not copied)
         // by every render via context chaining and is never mutated after construction, so it is safe for
         // concurrent reads. unmodifiableMap makes that read-only contract explicit and fail-fast.
@@ -231,6 +240,13 @@ public class VelocityTemplateEngine implements TemplateEngine {
         return configured != null && configured > 0 ? configured : timeoutWhenDisabledMillis;
     }
 
+    /**
+     * Whether controlPlaneNamespaceMapping is set; a mapping that cannot be parsed counts as set.
+     */
+    private boolean namespaceIsolationConfigured() {
+        return org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding.configured(configuration);
+    }
+
     private boolean disallowClassLoadingConfigured() {
         return Boolean.TRUE.equals(configuration.velocityDisallowClassLoading());
     }
@@ -240,10 +256,10 @@ public class VelocityTemplateEngine implements TemplateEngine {
      * from it. The repository name is freshly allocated on every call — it keys a STATIC registry, so
      * names are never reused, and concurrently-constructed or rebuilt engines never share a repository.
      */
-    private EngineHolder buildEngineHolder(boolean disallowClassLoading) {
+    private EngineHolder buildEngineHolder(boolean disallowClassLoading, boolean namespaceIsolation) {
         String repositoryName = "mockserver-velocity-templates-" + ENGINE_INSTANCE_COUNTER.incrementAndGet();
-        VelocityEngine newVelocityEngine = buildVelocityEngine(repositoryName, disallowClassLoading);
-        ToolManager newToolManager = buildToolManager(newVelocityEngine);
+        VelocityEngine newVelocityEngine = buildVelocityEngine(repositoryName, disallowClassLoading, namespaceIsolation);
+        ToolManager newToolManager = buildToolManager(newVelocityEngine, namespaceIsolation);
         final StringResourceRepository newTemplateRepository = StringResourceLoader.getRepository(repositoryName);
         Map<String, String> newTemplateNames = Collections.synchronizedMap(new LinkedHashMap<String, String>(256, 0.75f, true) {
             @Override
@@ -261,13 +277,14 @@ public class VelocityTemplateEngine implements TemplateEngine {
                 return false;
             }
         });
-        return new EngineHolder(newVelocityEngine, newToolManager, newTemplateRepository, repositoryName, newTemplateNames, disallowClassLoading);
+        return new EngineHolder(newVelocityEngine, newToolManager, newTemplateRepository, repositoryName, newTemplateNames, disallowClassLoading, namespaceIsolation);
     }
 
     /**
      * Return the holder to use for a render, rebuilding the engine first when
-     * {@code velocityDisallowClassLoading} has changed since the current engine was built — this is
-     * what makes the sandbox setting take effect at runtime rather than only at construction.
+     * {@code velocityDisallowClassLoading}, or whether {@code controlPlaneNamespaceMapping} is set, has changed
+     * since the current engine was built — this is what makes the sandbox settings take effect at runtime
+     * rather than only at construction.
      * <p>
      * The steady-state path (the flag has not changed, which is overwhelmingly the common case) is a
      * single volatile read plus a boolean compare; rebuilding is expensive, so it happens only on an
@@ -276,17 +293,18 @@ public class VelocityTemplateEngine implements TemplateEngine {
      */
     private EngineHolder currentEngineHolder() {
         boolean disallowClassLoading = disallowClassLoadingConfigured();
+        boolean namespaceIsolation = namespaceIsolationConfigured();
         EngineHolder currentHolder = engineHolder;
-        if (currentHolder.disallowClassLoading == disallowClassLoading) {
+        if (currentHolder.disallowClassLoading == disallowClassLoading && currentHolder.namespaceIsolation == namespaceIsolation) {
             return currentHolder;
         }
         synchronized (engineRebuildLock) {
             // re-check under the lock so concurrent renders observing the same change rebuild once
             currentHolder = engineHolder;
-            if (currentHolder.disallowClassLoading == disallowClassLoading) {
+            if (currentHolder.disallowClassLoading == disallowClassLoading && currentHolder.namespaceIsolation == namespaceIsolation) {
                 return currentHolder;
             }
-            EngineHolder rebuiltHolder = buildEngineHolder(disallowClassLoading);
+            EngineHolder rebuiltHolder = buildEngineHolder(disallowClassLoading, namespaceIsolation);
             engineHolder = rebuiltHolder;
             // release the superseded repository from StringResourceLoader's STATIC registry so
             // repeated toggles cannot grow it without bound. A render already in flight on the old
@@ -326,7 +344,8 @@ public class VelocityTemplateEngine implements TemplateEngine {
         // stores the body before publishing the name, so a concurrent render either does not see the name
         // yet (and computes it) or sees a name whose body is already in the repository.
         String templateName = holder.templateNames.computeIfAbsent(template, body -> {
-            String name = "t" + holder.templateNameCounter.getAndIncrement();
+            long sequence = holder.templateNameCounter.getAndIncrement();
+            String name = holder.namespaceIsolation ? unguessableTemplateName(sequence) : "t" + sequence;
             templateRepository.putStringResource(name, body, StandardCharsets.UTF_8.name());
             return name;
         });
@@ -339,6 +358,16 @@ public class VelocityTemplateEngine implements TemplateEngine {
             templateRepository.removeStringResource(templateName);
             return null;
         }
+    }
+
+    private static String unguessableTemplateName(long sequence) {
+        byte[] random = new byte[16];
+        TEMPLATE_NAME_RANDOM.nextBytes(random);
+        StringBuilder name = new StringBuilder(48).append('t').append(sequence).append('-');
+        for (byte b : random) {
+            name.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return name.toString();
     }
 
     /**
@@ -405,7 +434,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
         return exception;
     }
 
-    private VelocityEngine buildVelocityEngine(String templateRepositoryName, boolean disallowClassLoading) {
+    private VelocityEngine buildVelocityEngine(String templateRepositoryName, boolean disallowClassLoading, boolean namespaceIsolation) {
         VelocityEngine velocityEngine;
 
         // See: https://velocity.apache.org/engine/2.0/configuration.html
@@ -452,8 +481,15 @@ public class VelocityTemplateEngine implements TemplateEngine {
         velocityProperties.put("resource.loader.string.repository.encoding", "UTF-8");
         velocityProperties.put("resource.loader.string.cache", "true");
         velocityProperties.put("resource.loader.string.modification_check_interval", "0");
+        if (namespaceIsolation) {
+            // inline macros are otherwise global to the engine, so one namespace's template could call, or take the
+            // name of, a macro another namespace's template defines
+            velocityProperties.put(RuntimeConstants.VM_PERM_INLINE_LOCAL, "true");
+        }
         // the regex methods a template calls on a String run under the regex matching timeout
-        String baseUberspector = disallowClassLoading ? SecureUberspector.class.getName() : UberspectImpl.class.getName();
+        String baseUberspector = disallowClassLoading
+            ? (namespaceIsolation ? NamespaceIsolationUberspector.class.getName() : SecureUberspector.class.getName())
+            : UberspectImpl.class.getName();
         velocityProperties.put(RuntimeConstants.UBERSPECT_CLASSNAME, baseUberspector + "," + RegexTimeoutUberspector.class.getName());
         if (!disallowClassLoading && mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
             mockServerLogger.logEvent(
@@ -469,7 +505,7 @@ public class VelocityTemplateEngine implements TemplateEngine {
         return velocityEngine;
     }
 
-    private ToolManager buildToolManager(VelocityEngine velocityEngine) {
+    private ToolManager buildToolManager(VelocityEngine velocityEngine, boolean namespaceIsolation) {
         ToolManager manager = new ToolManager();
         // ToolboxConfiguration for "application" scope
         ToolboxConfiguration applicationToolboxConfiguration = new ToolboxConfiguration();
@@ -497,10 +533,18 @@ public class VelocityTemplateEngine implements TemplateEngine {
         ToolboxConfiguration requestToolboxConfiguration = new ToolboxConfiguration();
         requestToolboxConfiguration.setScope("request");
         ToolConfiguration jsonTool = new ToolConfiguration();
-        jsonTool.setClass(org.apache.velocity.tools.generic.JsonTool.class.getName());
-        requestToolboxConfiguration.addTool(jsonTool);
         ToolConfiguration xmlTool = new ToolConfiguration();
-        xmlTool.setClass(org.apache.velocity.tools.generic.XmlTool.class.getName());
+        if (namespaceIsolation) {
+            // while a mapping is set no template may read a file, classpath resource or URL through these tools
+            jsonTool.setClass(IsolatedJsonTool.class.getName());
+            jsonTool.setKey("json");
+            xmlTool.setClass(IsolatedXmlTool.class.getName());
+            xmlTool.setKey("xml");
+        } else {
+            jsonTool.setClass(org.apache.velocity.tools.generic.JsonTool.class.getName());
+            xmlTool.setClass(org.apache.velocity.tools.generic.XmlTool.class.getName());
+        }
+        requestToolboxConfiguration.addTool(jsonTool);
         requestToolboxConfiguration.addTool(xmlTool);
         // SECURITY: ImportTool ($import.read(...)) is deliberately NOT registered — it lets a template
         // fetch an arbitrary URL or read a local file, which is an SSRF / local-file-read vector. Omit it
@@ -634,10 +678,27 @@ public class VelocityTemplateEngine implements TemplateEngine {
      */
     private VelocityContext newRenderContext(EngineHolder holder, HttpRequest request) {
         // fresh per render: $json/$xml are request-scoped and hold per-request parse state
-        VelocityContext functionsLayer = new VelocityContext(sharedFunctionsAndHelpers, holder.toolManager.createContext());
+        // while a mapping is set only an expectation with no namespace keeps $scenario (TemplateRenderScope)
+        boolean namespaced = holder.namespaceIsolation && !TemplateRenderScope.sharedStateAllowed(mockServerLogger);
+        if (namespaced && !holder.disallowClassLoading) {
+            // without NamespaceIsolationUberspector, reflection reaches past every isolated tool, so the render is refused
+            throw new IllegalStateException("a Velocity template of an expectation with a namespace is not rendered while controlPlaneNamespaceMapping is set and velocityDisallowClassLoading is false, because it could load any class; set velocityDisallowClassLoading to true");
+        }
+        VelocityContext functionsLayer = new VelocityContext(namespaced ? functionsAndHelpersWithoutSharedState() : sharedFunctionsAndHelpers, holder.toolManager.createContext());
         VelocityContext context = new MacroCallCheckingContext(functionsLayer);
         context.put("request", new HttpRequestTemplateObject(request, mockServerLogger));
         return context;
+    }
+
+    private Map<String, Object> functionsAndHelpersWithoutSharedState() {
+        Map<String, Object> withoutSharedState = functionsAndHelpersWithoutSharedState;
+        if (withoutSharedState == null) {
+            Map<String, Object> copy = new LinkedHashMap<>(sharedFunctionsAndHelpers);
+            copy.remove("scenario");
+            // a benign race builds an identical map twice
+            withoutSharedState = functionsAndHelpersWithoutSharedState = Collections.unmodifiableMap(copy);
+        }
+        return withoutSharedState;
     }
 
     /**

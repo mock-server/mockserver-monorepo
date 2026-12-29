@@ -2,9 +2,11 @@ package org.mockserver.grpc;
 
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.GrpcStreamMessage;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.templates.engine.TemplateEngine;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.mustache.MustacheTemplateEngine;
 import org.mockserver.templates.engine.velocity.VelocityTemplateEngine;
 
@@ -55,6 +57,16 @@ public class GrpcStreamMessageTemplateRenderer {
      * @return the JSON string to encode and write to the stream
      */
     public String render(GrpcStreamMessage message, String inboundJson) {
+        return render(message, inboundJson, null);
+    }
+
+    /**
+     * As {@link #render(GrpcStreamMessage, String)}.
+     *
+     * @param renderingExpectation the expectation the message belongs to, or null when it is not known, which renders
+     *                             it as a namespaced expectation's template ({@link TemplateRenderScope})
+     */
+    public String render(GrpcStreamMessage message, String inboundJson, Expectation renderingExpectation) {
         if (message.getTemplateType() == null) {
             return message.getJson();
         }
@@ -75,7 +87,12 @@ public class GrpcStreamMessageTemplateRenderer {
         if (inboundJson != null) {
             inboundRequest.withBody(inboundJson);
         }
-        return templateEngine.renderTemplate(message.getJson(), inboundRequest);
+        Object scope = TemplateRenderScope.enter(configuration, renderingExpectation);
+        try {
+            return templateEngine.renderTemplate(message.getJson(), inboundRequest);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
     }
 
     private VelocityTemplateEngine getVelocityTemplateEngine() {

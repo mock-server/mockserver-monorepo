@@ -111,6 +111,7 @@ public class ConfigurationProperties {
     // memory usage
     private static final String MOCKSERVER_MAX_EXPECTATIONS = "mockserver.maxExpectations";
     private static final String MOCKSERVER_MAX_EXPECTATIONS_SIZE_IN_BYTES = "mockserver.maxExpectationsSizeInBytes";
+    private static final String MOCKSERVER_MAX_EXPECTATIONS_PER_NAMESPACE = "mockserver.maxExpectationsPerNamespace";
     private static final String MOCKSERVER_MAX_LOG_ENTRIES = "mockserver.maxLogEntries";
     // LLM-capture disk-offload + OOM guard (config plumbing only — eviction/persistence behaviour added later)
     private static final String MOCKSERVER_MAX_EVENT_LOG_SIZE_IN_BYTES = "mockserver.maxEventLogSizeInBytes";
@@ -476,6 +477,7 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_CONTROL_PLANE_OIDC_SCOPE_CLAIM = "mockserver.controlPlaneOidcScopeClaim";
     private static final String MOCKSERVER_CONTROL_PLANE_AUTHORIZATION_ENABLED = "mockserver.controlPlaneAuthorizationEnabled";
     private static final String MOCKSERVER_CONTROL_PLANE_SCOPE_MAPPING = "mockserver.controlPlaneScopeMapping";
+    private static final String MOCKSERVER_CONTROL_PLANE_NAMESPACE_MAPPING = "mockserver.controlPlaneNamespaceMapping";
     private static final String MOCKSERVER_CONTROL_PLANE_BASIC_AUTHENTICATION_REQUIRED = "mockserver.controlPlaneBasicAuthenticationRequired";
     private static final String MOCKSERVER_CONTROL_PLANE_BASIC_AUTHENTICATION_CREDENTIALS = "mockserver.controlPlaneBasicAuthenticationCredentials";
     private static final String MOCKSERVER_CONTROL_PLANE_BASIC_AUTHENTICATION_USERS_FILE = "mockserver.controlPlaneBasicAuthenticationUsersFile";
@@ -698,7 +700,7 @@ public class ConfigurationProperties {
     // How a JSON property file's array or object value becomes a property string, keyed by the
     // lower-cased JSON key and taken from each property's parser. Declared above PROPERTIES for the
     // same <clinit> ordering reason as the sets above. Any other property's items are joined with ",".
-    private static final Set<String> JSON_TEXT_PROPERTIES = Set.of("proxypass", "logleveloverrides", "connectiondelay");
+    private static final Set<String> JSON_TEXT_PROPERTIES = Set.of("proxypass", "logleveloverrides", "connectiondelay", "controlplanenamespacemapping");
     private static final Map<String, String> JSON_ARRAY_SEPARATORS = Map.of(
         "defaultresponseheaders", "|",
         "controlplanebasicauthenticationcredentials", ";"
@@ -2479,6 +2481,26 @@ public class ConfigurationProperties {
      */
     public static void maxExpectations(int count) {
         setProperty(MOCKSERVER_MAX_EXPECTATIONS, "" + count);
+    }
+
+    public static int maxExpectationsPerNamespace() {
+        return readIntegerProperty(MOCKSERVER_MAX_EXPECTATIONS_PER_NAMESPACE, "MOCKSERVER_MAX_EXPECTATIONS_PER_NAMESPACE", 0);
+    }
+
+    /**
+     * <p>
+     * Maximum number of active expectations each namespace may hold. Adding an expectation to a namespace that is
+     * already at the limit is refused with a 400 naming this property, instead of evicting another namespace's
+     * expectations from the shared maxExpectations queue. Expectations without a namespace are not counted.
+     * </p>
+     * <p>
+     * The default is 0 (no limit)
+     * </p>
+     *
+     * @param count maximum number of active expectations per namespace, or 0 for no limit
+     */
+    public static void maxExpectationsPerNamespace(int count) {
+        setProperty(MOCKSERVER_MAX_EXPECTATIONS_PER_NAMESPACE, "" + count);
     }
 
     public static int maxLogEntries() {
@@ -7317,6 +7339,161 @@ public class ConfigurationProperties {
             }
         }
         setProperty(MOCKSERVER_CONTROL_PLANE_SCOPE_MAPPING, serialized.toString());
+    }
+
+    /**
+     * Matches every namespace in a {@code controlPlaneNamespaceMapping} entry: the caller is not bound to namespaces.
+     */
+    public static final String ANY_NAMESPACE = "*";
+
+    // the last value parsed, as engines read the mapping on every render; replaced whenever the value read differs
+    private static volatile ParsedNamespaceMapping parsedNamespaceMapping;
+
+    private record ParsedNamespaceMapping(String value, Map<String, Set<String>> mapping, String failure) {
+    }
+
+    /**
+     * @throws IllegalArgumentException on every read while the value is malformed, as {@link #parseNamespaceMapping} does
+     */
+    public static Map<String, Set<String>> controlPlaneNamespaceMapping() {
+        String value = readPropertyHierarchically(PROPERTIES, MOCKSERVER_CONTROL_PLANE_NAMESPACE_MAPPING, "MOCKSERVER_CONTROL_PLANE_NAMESPACE_MAPPING", "");
+        if (isBlank(value)) {
+            return Collections.emptyMap();
+        }
+        ParsedNamespaceMapping parsed = parsedNamespaceMapping;
+        if (parsed == null || (parsed.value() != value && !parsed.value().equals(value))) {
+            try {
+                parsed = new ParsedNamespaceMapping(value, Collections.unmodifiableMap(parseNamespaceMapping(value)), null);
+            } catch (IllegalArgumentException malformed) {
+                parsed = new ParsedNamespaceMapping(value, null, malformed.getMessage());
+            }
+            parsedNamespaceMapping = parsed;
+        }
+        if (parsed.failure() != null) {
+            throw new IllegalArgumentException(parsed.failure());
+        }
+        return parsed.mapping();
+    }
+
+    /**
+     * Parses a namespace mapping: either entries separated by {@code ;} or new lines, each {@code match=namespace[,namespace...]}
+     * split at its LAST {@code =} so the match may be a certificate subject such as {@code dn:CN=ci,O=Acme}, or a JSON
+     * object whose values are a namespace or an array of namespaces. Returns an empty (never null) map for a blank value.
+     *
+     * @throws IllegalArgumentException for an entry that names no namespace or no typed match (scope:, sub:, dn: or
+     *                                  user:), or JSON that is not such an object: a mapping that was meant to bind
+     *                                  callers must never be read as none
+     */
+    static Map<String, Set<String>> parseNamespaceMapping(String mapping) {
+        if (isBlank(mapping)) {
+            // read on every Velocity render, so an unset mapping allocates nothing
+            return Collections.emptyMap();
+        }
+        Map<String, Set<String>> result = new LinkedHashMap<>();
+        String trimmed = mapping.trim();
+        if (trimmed.startsWith("{")) {
+            Map<?, ?> json;
+            try {
+                json = org.mockserver.serialization.ObjectMapperFactory.createObjectMapper().readValue(trimmed, Map.class);
+            } catch (IOException | RuntimeException invalid) {
+                throw new IllegalArgumentException("controlPlaneNamespaceMapping is not a valid JSON object: " + invalid.getMessage());
+            }
+            for (Map.Entry<?, ?> entry : json.entrySet()) {
+                Object value = entry.getValue();
+                List<String> namespaces = new ArrayList<>();
+                if (value instanceof String) {
+                    namespaces.add((String) value);
+                } else if (value instanceof Collection<?> collection) {
+                    collection.forEach(namespace -> namespaces.add(namespace instanceof String ? (String) namespace : null));
+                } else if (value instanceof Object[] array) {
+                    for (Object namespace : array) {
+                        namespaces.add(namespace instanceof String ? (String) namespace : null);
+                    }
+                } else {
+                    namespaces.add(null);
+                }
+                addNamespaceMappingEntry(result, String.valueOf(entry.getKey()), namespaces);
+            }
+        } else {
+            for (String entry : trimmed.split("[;\\n]")) {
+                if (isBlank(entry)) {
+                    continue;
+                }
+                int equals = entry.lastIndexOf('=');
+                if (equals < 0) {
+                    throw new IllegalArgumentException("controlPlaneNamespaceMapping entry \"" + entry.trim() + "\" has no \"=\", use match=namespace[,namespace...]");
+                }
+                addNamespaceMappingEntry(result, entry.substring(0, equals), Arrays.asList(entry.substring(equals + 1).split(",")));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @return {@code mapping} checked as {@link #parseNamespaceMapping} checks each entry, and unmodifiable
+     * @throws IllegalArgumentException when an entry has no typed match or no namespace
+     */
+    static Map<String, Set<String>> checkedNamespaceMapping(Map<String, Set<String>> mapping) {
+        Map<String, Set<String>> result = new LinkedHashMap<>();
+        mapping.forEach((match, namespaces) -> addNamespaceMappingEntry(result, match, namespaces != null ? new ArrayList<>(namespaces) : List.of()));
+        return Collections.unmodifiableMap(result);
+    }
+
+    private static void addNamespaceMappingEntry(Map<String, Set<String>> result, String match, List<String> namespaces) {
+        String key = match == null ? "" : match.trim();
+        Set<String> values = new LinkedHashSet<>();
+        for (String namespace : namespaces) {
+            if (namespace != null && isNotBlank(namespace)) {
+                values.add(namespace.trim());
+            }
+        }
+        if (key.isEmpty() || values.isEmpty()) {
+            throw new IllegalArgumentException("controlPlaneNamespaceMapping entry \"" + key + "\" needs a match and at least one namespace, use match=namespace[,namespace...]");
+        }
+        String matchType = org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding.MATCH_TYPES.stream()
+            .filter(key::startsWith)
+            .findFirst()
+            .orElse(null);
+        if (matchType == null || key.length() == matchType.length()) {
+            throw new IllegalArgumentException("controlPlaneNamespaceMapping entry \"" + key + "\" needs a typed match, one of "
+                + String.join(", ", org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding.MATCH_TYPES) + " followed by the value, for example scope:team-a=payments");
+        }
+        result.merge(key, Collections.unmodifiableSet(values), (existing, added) -> {
+            Set<String> merged = new LinkedHashSet<>(existing);
+            merged.addAll(added);
+            return Collections.unmodifiableSet(merged);
+        });
+    }
+
+    /**
+     * <p>
+     * Binds control plane callers to the namespaces they may use. Each entry maps a typed match, scope:&lt;scope or group&gt;,
+     * sub:&lt;OIDC or JWT subject&gt;, dn:&lt;client certificate subject&gt; or user:&lt;Basic user name&gt;, to one or more namespaces;
+     * {@value #ANY_NAMESPACE} leaves the caller unbound. A bound caller can create, update, clear and retrieve only its own
+     * namespaces' expectations, a request naming another namespace is refused with 403, and a caller with a single namespace
+     * that names none is given it. Every other control plane operation, including verification and reading the request log,
+     * is refused for a bound caller, because the log is not yet scoped by namespace. Fixed at startup. Requires control plane
+     * authentication; with no mapping (the default) namespaces are not bound to callers.
+     * </p>
+     * <p>
+     * Value is entries separated by ";" or new lines, each match=namespace[,namespace...], for example:
+     * scope:team-a=payments;user:search-ci=search,search-ci;scope:platform-admins=*
+     * </p>
+     *
+     * @param controlPlaneNamespaceMapping mapping from a typed match (scope:, sub:, dn: or user:) to namespaces
+     */
+    public static void controlPlaneNamespaceMapping(Map<String, Set<String>> controlPlaneNamespaceMapping) {
+        StringBuilder serialized = new StringBuilder();
+        if (controlPlaneNamespaceMapping != null) {
+            // refuses an entry with no namespace, as the Configuration setter does, rather than dropping it
+            for (Map.Entry<String, Set<String>> entry : checkedNamespaceMapping(controlPlaneNamespaceMapping).entrySet()) {
+                if (serialized.length() > 0) {
+                    serialized.append(";");
+                }
+                serialized.append(entry.getKey()).append("=").append(String.join(",", entry.getValue()));
+            }
+        }
+        setProperty(MOCKSERVER_CONTROL_PLANE_NAMESPACE_MAPPING, serialized.toString());
     }
 
     public static boolean controlPlaneBasicAuthenticationRequired() {

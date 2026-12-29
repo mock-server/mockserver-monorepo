@@ -52,6 +52,8 @@ public final class ControlPlaneWebSocketUpgradeGate {
         if (!originAllowed(ctx, httpRequest, httpState, mockServerLogger, description)) {
             return null;
         }
+        // neither socket is scoped by namespace (the dashboard shows all state, a callback client id can be claimed
+        // whatever namespace its expectations are in), so evaluateControlPlaneAuthentication refuses a namespace-bound caller
         return authenticated(ctx, httpRequest, httpState, mockServerLogger, sslEnabledUpstream, description);
     }
 
@@ -97,7 +99,7 @@ public final class ControlPlaneWebSocketUpgradeGate {
     }
 
     private static Admission authenticated(ChannelHandlerContext ctx, FullHttpRequest httpRequest, HttpState httpState, MockServerLogger mockServerLogger, boolean sslEnabledUpstream, String description) {
-        if (httpState.getControlPlaneAuthenticationHandler() == null) {
+        if (httpState.getControlPlaneAuthenticationHandler() == null && !httpState.controlPlaneNamespaceBindingConfigured()) {
             return Admission.UNAUTHENTICATED;
         }
         HttpRequest mockServerRequest = new FullHttpRequestToMockServerHttpRequest(

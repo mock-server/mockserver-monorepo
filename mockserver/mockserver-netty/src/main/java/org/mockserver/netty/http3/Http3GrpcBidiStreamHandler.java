@@ -20,6 +20,7 @@ import org.mockserver.grpc.GrpcStreamMessageTemplateRenderer;
 import org.mockserver.grpc.IncrementalGrpcFrameDecoder;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.mock.breakpoint.BreakpointPhase;
 import org.mockserver.mock.breakpoint.PausedStreamFrame;
 import org.mockserver.mock.breakpoint.StreamFrameBreakpointRegistry;
@@ -108,6 +109,7 @@ public class Http3GrpcBidiStreamHandler {
     // Renders bidi response messages, applying optional per-message response templating against
     // the matched inbound message. Static (no templateType) messages pass through unchanged.
     private final GrpcStreamMessageTemplateRenderer templateRenderer;
+    private Expectation renderingExpectation;
 
     /**
      * Terminal guard. An {@link java.util.concurrent.atomic.AtomicBoolean} rather than a plain
@@ -209,6 +211,15 @@ public class Http3GrpcBidiStreamHandler {
         this.webSocketClientRegistry = webSocketClientRegistry;
         this.inboundBreakpointsActive =
             inboundStreamId != null && inboundBreakpointClientId != null && webSocketClientRegistry != null;
+    }
+
+    /**
+     * The matched expectation, so templated messages render as its template ({@link org.mockserver.templates.engine.TemplateRenderScope});
+     * without it they render as a namespaced expectation's template. Set before {@link #start}.
+     */
+    public Http3GrpcBidiStreamHandler withRenderingExpectation(Expectation renderingExpectation) {
+        this.renderingExpectation = renderingExpectation;
+        return this;
     }
 
     /**
@@ -513,7 +524,7 @@ public class Http3GrpcBidiStreamHandler {
         GrpcStreamMessage message = messages.get(index);
         long delayMillis = (message.getDelay() != null) ? message.getDelay().sampleValueMillis() : 0;
         Runnable writeNext = () -> {
-            writeResponseMessage(templateRenderer.render(message, inboundJson));
+            writeResponseMessage(templateRenderer.render(message, inboundJson, renderingExpectation));
             emitSequential(messages, index + 1, inboundJson, onDone);
         };
         if (delayMillis > 0) {

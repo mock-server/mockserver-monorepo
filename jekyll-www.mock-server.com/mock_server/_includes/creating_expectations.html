@@ -257,6 +257,8 @@ $client-&gt;when(
 
 <p>A request only matches a namespaced expectation if it carries the configured namespace header (<span class="inline_code">matchNamespaceHeader</span>, default <span class="inline_code">X-MockServer-Namespace</span>) with that exact value. An expectation with no namespace (the default) is <strong>global</strong> and matches regardless of any request namespace; a request with no namespace header matches only global expectations. A blank or whitespace-only namespace is normalised to <span class="inline_code">null</span> (global). See <a href="/mock_server/clearing_and_resetting.html#clear_by_namespace">Clearing by namespace</a> for tearing down one tenant's expectations with <span class="inline_code">clearByNamespace(...)</span>.</p>
 
+<p>Namespaces keep teams from colliding by accident. To stop one team changing another's expectations on a shared server, bind each caller to its namespaces with <span class="inline_code">controlPlaneNamespaceMapping</span>, and cap each namespace with <span class="inline_code">maxExpectationsPerNamespace</span>; see <a href="/mock_server/control_plane_authorisation.html#namespace_isolation">Team Isolation On A Shared MockServer</a>.</p>
+
 <a id="metadata" class="anchor" href="#metadata">&nbsp;</a>
 
 <h4>Metadata</h4>

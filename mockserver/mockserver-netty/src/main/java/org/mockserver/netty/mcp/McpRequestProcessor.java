@@ -536,7 +536,7 @@ public class McpRequestProcessor {
                 case "resources/list":
                     return handleResourcesList(rpcRequest);
                 case "resources/read":
-                    return handleResourcesRead(rpcRequest);
+                    return handleResourcesRead(rpcRequest, authentication);
                 case "prompts/list":
                     return handlePromptsList(rpcRequest);
                 case "prompts/get":
@@ -668,7 +668,7 @@ public class McpRequestProcessor {
         // (the default), so default behaviour is unchanged. The per-tool read/mutate split is
         // required because all tool calls arrive as a single tools/call POST.
         boolean isRead = !McpToolRegistry.isMutatingTool(toolName);
-        if (!httpState.controlPlaneToolAuthorized(authentication.settings(), authentication.scopes(), isRead, toolName)) {
+        if (!httpState.controlPlaneToolAuthorized(authentication, isRead, toolName)) {
             return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
                 "Forbidden for control plane");
         }
@@ -747,7 +747,7 @@ public class McpRequestProcessor {
         return JsonRpcMessage.JsonRpcResponse.success(rpcRequest.getId(), result);
     }
 
-    private JsonRpcMessage.JsonRpcResponse handleResourcesRead(JsonRpcMessage.JsonRpcRequest rpcRequest) {
+    private JsonRpcMessage.JsonRpcResponse handleResourcesRead(JsonRpcMessage.JsonRpcRequest rpcRequest, ControlPlaneAuthentication authentication) {
         JsonNode params = rpcRequest.getParams();
         if (params == null) {
             return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params");
@@ -765,6 +765,11 @@ public class McpRequestProcessor {
         }
 
         McpResourceRegistry.ResourceDefinition resourceDef = resourceRegistry.getResources().get(uri);
+        // the JSON resources are server state shared by every namespace; the text ones are fixed documentation
+        if (!resourceDef.isText() && httpState.controlPlaneNamespaceBound(authentication, "resource " + uri)) {
+            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
+                "Forbidden for control plane");
+        }
         String contentSource = McpResourceRegistry.untrustedContentSource(uri);
 
         ObjectNode result = objectMapper.createObjectNode();

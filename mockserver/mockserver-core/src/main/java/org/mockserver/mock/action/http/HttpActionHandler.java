@@ -2,6 +2,7 @@ package org.mockserver.mock.action.http;
 
 import org.mockserver.authentication.AbsoluteFormProxyAuthentication;
 import org.mockserver.authentication.ProxyAuthenticationValidator;
+import org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.EventLoopGroup;
 import io.netty.handler.codec.http2.Http2CodecUtil;
@@ -49,6 +50,7 @@ import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.curl.HttpRequestToCurlSerializer;
 import org.mockserver.serialization.model.HttpRequestDTO;
 import org.mockserver.templates.engine.TemplateEngine;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.socket.tls.NettySslContextFactory;
 import org.mockserver.telemetry.GenAiSpans;
 import org.mockserver.telemetry.RequestSpans;
@@ -352,7 +354,7 @@ public class HttpActionHandler {
                 // recovery: apply the same fail-then-succeed selection as the main RESPONSE path (RecoverAfter)
                 final HttpResponse selectedResponse = selectRecoveryResponse((HttpResponse) action, expectation, request, capturedMatchCount);
                 final Runnable dispatch = () -> handleAnyException(request, earlyResponseWriter, synchronous, action, () -> {
-                    final HttpResponse response = getHttpResponseActionHandler().handle(selectedResponse, request, expectation.getHttpRequest());
+                    final HttpResponse response = respondFor(expectation, selectedResponse, request, expectation.getHttpRequest());
                     // chaos: inject HTTP chaos faults on early mocked responses
                     writeResponseActionResponse(response, earlyResponseWriter, request, action, synchronous, expectation.getHttpRequest(), expectationPostProcessor, effectiveChaos, capturedMatchCount, ctx, rateLimit);
                 }, expectationPostProcessor);
@@ -365,7 +367,7 @@ public class HttpActionHandler {
             case ERROR -> scheduler.schedule(rejectable(() -> handleAnyException(request, earlyResponseWriter, synchronous, action, () -> {
                 dispatchErrorAction((HttpError) action, request, earlyResponseWriter, ctx);
                 expectationPostProcessor.run();
-            }, expectationPostProcessor), overloadResponse(request, earlyResponseWriter, expectationPostProcessor)), synchronous, combineWithGlobalDelay(getDelayTemplateResolver().resolve(action.getDelay(), request)));
+            }, expectationPostProcessor), overloadResponse(request, earlyResponseWriter, expectationPostProcessor)), synchronous, combineWithGlobalDelay(getDelayTemplateResolver().resolve(action.getDelay(), request, expectation)));
             default ->
                 // Other action types are rejected at expectation-add time; nothing to dispatch here.
                 expectationPostProcessor.run();
@@ -438,7 +440,7 @@ public class HttpActionHandler {
                 httpStateHandler.postProcess(expectation);
                 if (expectation != null && expectation.getAfterActions() != null) {
                     for (AfterAction afterAction : expectation.getAfterActions()) {
-                        dispatchAfterAction(afterAction, request);
+                        dispatchAfterAction(afterAction, request, expectation);
                     }
                 }
             }
@@ -461,7 +463,7 @@ public class HttpActionHandler {
                                 dispatchPostResponderSteps(matchedExpectation, request);
                                 if (matchedExpectation.getAfterActions() != null) {
                                     for (AfterAction afterAction : matchedExpectation.getAfterActions()) {
-                                        dispatchAfterAction(afterAction, request);
+                                        dispatchAfterAction(afterAction, request, matchedExpectation);
                                     }
                                 }
                             }
@@ -754,7 +756,7 @@ public class HttpActionHandler {
         // scheduled delay below. Non-template (static/distribution) delays resolve to themselves, so
         // existing behaviour is byte-for-byte preserved. For the static RESPONSE action the response's own
         // delay (which may differ from the action delay) is additionally resolved in writeResponseActionResponse.
-        final Delay actionDelay = getDelayTemplateResolver().resolve(action.getDelay(), request);
+        final Delay actionDelay = getDelayTemplateResolver().resolve(action.getDelay(), request, expectation);
         switch (action.getType()) {
             // breakpoint: REQUEST-phase pause gates each mock-response dispatch; chaos faults and the
             // RESPONSE-phase breakpoint are applied inside writeResponseActionResponse. MODIFY feeds the
@@ -766,7 +768,7 @@ public class HttpActionHandler {
                 final HttpResponse selectedResponse = selectRecoveryResponse((HttpResponse) action, expectation, request, capturedMatchCount);
                 final Runnable dispatch = () -> handleAnyException(request, responseWriter, synchronous, action, () ->
                     dispatchMockResponseWithBreakpoint(request, action, synchronous, responseWriter, expectation.getHttpRequest(), expectationPostProcessor, effectiveChaos, capturedMatchCount, ctx, rateLimit,
-                        req -> getHttpResponseActionHandler().handle(selectedResponse, req, expectation.getHttpRequest())), expectationPostProcessor);
+                        req -> respondFor(expectation, selectedResponse, req, expectation.getHttpRequest())), expectationPostProcessor);
                 if (hasFileBody(selectedResponse)) {
                     submitFileBodyResponse(dispatch, request, responseWriter, ctx, synchronous, expectationPostProcessor);
                 } else {
@@ -780,7 +782,7 @@ public class HttpActionHandler {
             // breakpoint/chaos/rate-limit wrapping and the action delay are unchanged.
             case RESPONSE_TEMPLATE -> scheduler.scheduleTemplateAction(rejectable(() -> handleAnyException(request, responseWriter, synchronous, action, () ->
                 dispatchMockResponseWithBreakpoint(request, action, synchronous, responseWriter, expectation.getHttpRequest(), expectationPostProcessor, effectiveChaos, capturedMatchCount, ctx, rateLimit,
-                    req -> getPrimaryResponseTemplateActionHandler().handle((HttpTemplate) action, req)), expectationPostProcessor), overloadResponse(request, responseWriter, expectationPostProcessor)), synchronous, actionDelay);
+                    req -> respondWithTemplateFor(expectation, getPrimaryResponseTemplateActionHandler(), (HttpTemplate) action, req)), expectationPostProcessor), overloadResponse(request, responseWriter, expectationPostProcessor)), synchronous, actionDelay);
             // RESPONSE_CLASS_CALLBACK is always a LOCAL (in-JVM, reflection-invoked) callback whose user
             // code may make a BLOCKING loopback call back to this server. Dispatch via scheduleLocalCallback
             // so it runs off the server worker event loop (on the dedicated unbounded local-callback pool)
@@ -814,7 +816,7 @@ public class HttpActionHandler {
                     return;
                 }
                 dispatchForwardWithBreakpoint(request, action, synchronous, responseWriter, expectationPostProcessor, forwardChaos, capturedMatchCount, ctx, rateLimit,
-                    req -> getPrimaryForwardTemplateActionHandler().handle((HttpTemplate) action, req));
+                    req -> forwardWithTemplateFor(expectation, getPrimaryForwardTemplateActionHandler(), (HttpTemplate) action, req));
             }, expectationPostProcessor), overloadResponse(request, responseWriter, expectationPostProcessor)), synchronous, combineWithGlobalDelay(actionDelay));
             // FORWARD_CLASS_CALLBACK is always a LOCAL (in-JVM, reflection-invoked) callback whose user code
             // may make a BLOCKING loopback call back to this server. Dispatch via scheduleLocalCallback so it
@@ -837,7 +839,7 @@ public class HttpActionHandler {
                     return;
                 }
                 dispatchForwardWithBreakpoint(request, action, synchronous, responseWriter, expectationPostProcessor, forwardChaos, capturedMatchCount, ctx, rateLimit,
-                    req -> getHttpOverrideForwardedRequestCallbackActionHandler().handle((HttpOverrideForwardedRequest) action, req));
+                    req -> overrideForwardFor(expectation, (HttpOverrideForwardedRequest) action, req));
             }, expectationPostProcessor), actionDelay, request, responseWriter, expectationPostProcessor), synchronous, combineWithGlobalDelay(actionDelay));
             // submitted first: an undelayed schedule runs inline, and validating loads the spec, which may mean a fetch
             case FORWARD_VALIDATE -> scheduler.submit(() -> scheduler.schedule(rejectableIfDelayed(() -> handleAnyException(request, responseWriter, synchronous, action, () -> {
@@ -880,7 +882,7 @@ public class HttpActionHandler {
                                     .setMessageFormat("returning SSE response for request:{}for action:{}from expectation:{}")
                                     .setArguments(request, action, action.getExpectationId())
                             );
-                            getHttpSseResponseActionHandler().handle((HttpSseResponse) action, ctx, request, org.mockserver.llm.StreamingFormat.SSE, responseWriter.respondingDirectly());
+                            getHttpSseResponseActionHandler().handle((HttpSseResponse) action, ctx, request, org.mockserver.llm.StreamingFormat.SSE, responseWriter.respondingDirectly(), expectation);
                         } catch (Throwable throwable) {
                             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                                 mockServerLogger.logEvent(
@@ -968,7 +970,7 @@ public class HttpActionHandler {
                                     .withHeader("content-type", contentType)
                                     .withHeader("cache-control", "no-cache")
                                     .withEvents(sseEvents);
-                                getHttpSseResponseActionHandler().handle(sseResponse, ctx, request, streamingFormat, responseWriter.respondingDirectly());
+                                getHttpSseResponseActionHandler().handle(sseResponse, ctx, request, streamingFormat, responseWriter.respondingDirectly(), expectation);
                             } catch (Throwable throwable) {
                                 if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                                     mockServerLogger.logEvent(
@@ -1070,7 +1072,7 @@ public class HttpActionHandler {
                                     .setMessageFormat("returning WebSocket response for request:{}for action:{}from expectation:{}")
                                     .setArguments(request, action, action.getExpectationId())
                             );
-                            getHttpWebSocketResponseActionHandler().handle((HttpWebSocketResponse) action, ctx, request, responseWriter.respondingDirectly());
+                            getHttpWebSocketResponseActionHandler().handle((HttpWebSocketResponse) action, ctx, request, responseWriter.respondingDirectly(), expectation);
                         } catch (Throwable throwable) {
                             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                                 mockServerLogger.logEvent(
@@ -1149,7 +1151,7 @@ public class HttpActionHandler {
                                     .setMessageFormat("returning gRPC stream response for request:{}for action:{}from expectation:{}")
                                     .setArguments(request, action, action.getExpectationId())
                             );
-                            getGrpcStreamResponseActionHandler().handle((GrpcStreamResponse) action, ctx, request, responseWriter.respondingDirectly());
+                            getGrpcStreamResponseActionHandler().handle((GrpcStreamResponse) action, ctx, request, responseWriter.respondingDirectly(), expectation);
                         } catch (Throwable throwable) {
                             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                                 mockServerLogger.logEvent(
@@ -1217,7 +1219,7 @@ public class HttpActionHandler {
         final List<Action> secondaryActions = expectation.getSecondaryActions();
         if (!secondaryActions.isEmpty()) {
             for (final Action secondaryAction : secondaryActions) {
-                dispatchSecondaryAction(secondaryAction, request, synchronous);
+                dispatchSecondaryAction(secondaryAction, request, synchronous, expectation);
             }
         }
     }
@@ -2005,8 +2007,9 @@ public class HttpActionHandler {
             .withBody(templateFailure.getDetail());
     }
 
-    private void dispatchSecondaryAction(final Action secondaryAction, final HttpRequest request, final boolean synchronous) {
+    private void dispatchSecondaryAction(final Action secondaryAction, final HttpRequest request, final boolean synchronous, final Expectation expectation) {
         scheduler.submitAsync(sheddable(() -> {
+            Object renderScope = TemplateRenderScope.enter(configuration, expectation);
             try {
                 switch (secondaryAction.getType()) {
                     case RESPONSE -> getHttpResponseActionHandler().handle((HttpResponse) secondaryAction, request);
@@ -2067,6 +2070,8 @@ public class HttpActionHandler {
                             .setThrowable(e)
                     );
                 }
+            } finally {
+                TemplateRenderScope.exit(renderScope);
             }
         }), secondaryAction.getDelay());
     }
@@ -2119,6 +2124,53 @@ public class HttpActionHandler {
         }
     }
 
+    // each handler renders on the calling thread, so the scope names the expectation for its render (TemplateRenderScope)
+    private HttpResponse respondFor(Expectation expectation, HttpResponse response, HttpRequest request, RequestDefinition matchedRequest) {
+        Object scope = TemplateRenderScope.enter(configuration, expectation);
+        try {
+            return getHttpResponseActionHandler().handle(response, request, matchedRequest);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
+    }
+
+    private HttpResponse respondWithTemplateFor(Expectation expectation, HttpResponseTemplateActionHandler handler, HttpTemplate template, HttpRequest request) {
+        Object scope = TemplateRenderScope.enter(configuration, expectation);
+        try {
+            return handler.handle(template, request);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
+    }
+
+    private HttpForwardActionResult forwardWithTemplateFor(Expectation expectation, HttpForwardTemplateActionHandler handler, HttpTemplate template, HttpRequest request) {
+        Object scope = TemplateRenderScope.enter(configuration, expectation);
+        try {
+            return handler.handle(template, request);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
+    }
+
+    // the handler carries the scope to the thread its response template renders on
+    private HttpForwardActionResult overrideForwardFor(Expectation expectation, HttpOverrideForwardedRequest override, HttpRequest request) {
+        Object scope = TemplateRenderScope.enter(configuration, expectation);
+        try {
+            return getHttpOverrideForwardedRequestCallbackActionHandler().handle(override, request);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
+    }
+
+    private HttpRequest renderWebhookTemplate(HttpTemplate template, HttpRequest request, Expectation expectation) {
+        Object scope = TemplateRenderScope.enter(configuration, expectation);
+        try {
+            return renderWebhookTemplate(template, request);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
+    }
+
     /**
      * Renders a webhook's request template against the triggering request with the same engines, and so the same
      * class-access restrictions, as forward templates. Call it only inside the scheduler task that sends the webhook,
@@ -2132,7 +2184,11 @@ public class HttpActionHandler {
                 throw new IllegalArgumentException("templateType is required");
             }
             TemplateEngine engine = getHttpForwardTemplateActionHandler().resolveTemplateEngine(template);
-            return engine.executeTemplate(template.getTemplateContent(), template.getParameters(), request, null, HttpRequestDTO.class);
+            HttpRequest rendered = engine.executeTemplate(template.getTemplateContent(), template.getParameters(), request, null, HttpRequestDTO.class);
+            if (rendered != null) {
+                TemplatedFileBodyRefusal.refuseIfFileBody(configuration, rendered.getBody());
+            }
+            return rendered;
         });
     }
 
@@ -2155,8 +2211,8 @@ public class HttpActionHandler {
         }
     }
 
-    private void dispatchAfterAction(final AfterAction afterAction, final HttpRequest request) {
-        dispatchSideAction(afterAction, request, "after-action");
+    private void dispatchAfterAction(final AfterAction afterAction, final HttpRequest request, final Expectation expectation) {
+        dispatchSideAction(afterAction, request, "after-action", expectation);
     }
 
     /**
@@ -2164,13 +2220,13 @@ public class HttpActionHandler {
      * non-blocking before-actions). The side-effect's response, if any, is discarded; failures are
      * logged but never propagated to the client. {@code label} only flavours the log messages.
      */
-    private void dispatchSideAction(final AfterAction action, final HttpRequest request, final String label) {
+    private void dispatchSideAction(final AfterAction action, final HttpRequest request, final String label, final Expectation expectation) {
         scheduler.submitAsync(sheddable(() -> {
             try {
                 if (action.getHttpRequest() != null || action.getHttpRequestTemplate() != null) {
                     // a template renders the whole request; otherwise resolve OpenAPI runtime expressions (no-op when none present)
                     HttpRequest callbackRequest = action.getHttpRequestTemplate() != null
-                        ? renderWebhookTemplate(action.getHttpRequestTemplate(), request)
+                        ? renderWebhookTemplate(action.getHttpRequestTemplate(), request, expectation)
                         : OpenApiRuntimeExpressionResolver.resolve(action.getHttpRequest(), request);
                     if (refusedWebhook(callbackRequest, request, label) != null) {
                         return;
@@ -2252,7 +2308,7 @@ public class HttpActionHandler {
                             .setMessageFormat("ignoring blocking=true on a callback before-action - only httpRequest (webhook) before-actions can block the response; dispatching fire-and-forget")
                     );
                 }
-                dispatchSideAction(beforeAction, request, "before-action");
+                dispatchSideAction(beforeAction, request, "before-action", expectation);
                 continue;
             }
 
@@ -2260,7 +2316,7 @@ public class HttpActionHandler {
             final HttpRequest callbackRequest;
             if (beforeAction.getHttpRequestTemplate() != null) {
                 try {
-                    callbackRequest = renderWebhookTemplate(beforeAction.getHttpRequestTemplate(), request);
+                    callbackRequest = renderWebhookTemplate(beforeAction.getHttpRequestTemplate(), request, expectation);
                 } catch (TemplateFailureException e) {
                     logWebhookTemplateFailure(e, request, "blocking before-action");
                     if (failurePolicy == FailurePolicy.FAIL_FAST) {
@@ -2336,7 +2392,7 @@ public class HttpActionHandler {
                             .setMessageFormat("ignoring blocking=true on a non-webhook step - only httpRequest (webhook) steps can block the response; dispatching fire-and-forget")
                     );
                 }
-                dispatchStepSideEffect(step, request);
+                dispatchStepSideEffect(step, request, expectation);
                 continue;
             }
 
@@ -2384,7 +2440,7 @@ public class HttpActionHandler {
     private void dispatchPostResponderSteps(final Expectation expectation, final HttpRequest request) {
         List<ExpectationStep> postSteps = expectation.getPostResponderSteps();
         for (ExpectationStep step : postSteps) {
-            dispatchStepSideEffect(step, request);
+            dispatchStepSideEffect(step, request, expectation);
         }
     }
 
@@ -2392,7 +2448,7 @@ public class HttpActionHandler {
      * Dispatches a single step as a fire-and-forget side-effect. Supports webhook
      * (httpRequest), class callback, object callback, forward, and forward-replace targets.
      */
-    private void dispatchStepSideEffect(final ExpectationStep step, final HttpRequest request) {
+    private void dispatchStepSideEffect(final ExpectationStep step, final HttpRequest request, final Expectation expectation) {
         scheduler.submitAsync(sheddable(() -> {
             try {
                 if (step.getHttpRequest() != null) {
@@ -2429,7 +2485,7 @@ public class HttpActionHandler {
                 } else if (step.getHttpForward() != null) {
                     getHttpForwardActionHandler().handle(step.getHttpForward(), request);
                 } else if (step.getHttpOverrideForwardedRequest() != null) {
-                    getHttpOverrideForwardedRequestCallbackActionHandler().handle(step.getHttpOverrideForwardedRequest(), request);
+                    overrideForwardFor(expectation, step.getHttpOverrideForwardedRequest(), request);
                 }
             } catch (Exception e) {
                 if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
@@ -2611,6 +2667,18 @@ public class HttpActionHandler {
     }
 
     /**
+     * While a namespace mapping is set, the namespace of the expectation whose new rate-limit counter counts against
+     * that namespace's own cap; otherwise null, the shared cap.
+     */
+    private String rateLimitCapNamespace(String expectationId) {
+        if (expectationId == null || httpStateHandler == null || !ControlPlaneNamespaceBinding.configured(configuration)) {
+            return null;
+        }
+        Expectation expectation = httpStateHandler.getRequestMatchers().storedExpectation(expectationId);
+        return expectation != null && isNotBlank(expectation.getNamespace()) ? expectation.getNamespace() : null;
+    }
+
+    /**
      * Builds the synthetic rate-limit-exceeded response when the matched expectation's
      * {@link RateLimit} clause is over-limit for the current window, or returns
      * {@code null} when there is no rate limit, the limit is misconfigured, or the
@@ -2632,7 +2700,7 @@ public class HttpActionHandler {
             return null;
         }
         org.mockserver.ratelimit.RateLimitRegistry.Decision decision =
-            org.mockserver.ratelimit.RateLimitRegistry.getInstance().tryAcquire(rateLimit, expectationId, configuration);
+            org.mockserver.ratelimit.RateLimitRegistry.getInstance().tryAcquire(rateLimit, expectationId, configuration, rateLimitCapNamespace(expectationId));
         if (decision.allowed) {
             return null;
         }
@@ -2848,7 +2916,7 @@ public class HttpActionHandler {
         // wire. No-op unless the body is a FileBody — for the static RESPONSE path HttpResponseActionHandler
         // has already materialised it, so this covers the object/class-callback, response-template and (via
         // writeForwardActionResponse) forward-override funnels. A missing file becomes a clean logged 500.
-        final HttpResponse materialisedResponse = materialiseFileBodyResponse(response, request);
+        final HttpResponse materialisedResponse = materialiseFileBodyResponse(response, request, action);
 
         // Rate limit (declarative, protocol-agnostic) takes precedence over the chaos quota and the
         // probabilistic chaos error. tryAcquire mutates registry state, so it is invoked exactly once
@@ -2881,7 +2949,7 @@ public class HttpActionHandler {
         // WS2.3: resolve an opt-in template delay (duration computed from the request) into a concrete
         // millisecond delay while the request is in scope. Non-template (static/distribution) delays are
         // returned unchanged, so existing behaviour is byte-for-byte preserved.
-        Delay resolvedActionDelay = getDelayTemplateResolver().resolve(effectiveResponse.getDelay(), request);
+        Delay resolvedActionDelay = getDelayTemplateResolver().resolve(effectiveResponse.getDelay(), request, renderingExpectationOf(action, effectiveResponse.getDelay() != null && effectiveResponse.getDelay().hasTemplate()));
         Delay[] delays = combineWithChaosAndGlobalDelay(resolvedActionDelay, chaosLatency);
         // Injected-vs-real latency waterfall: capture what MockServer is about to inject so the dashboard
         // can distinguish it from real processing time. Sampled once here (exact for static delays; an
@@ -3243,7 +3311,7 @@ public class HttpActionHandler {
                 // CONTENTS (not the filePath string) reach the wire (issue #2450). No-op unless the
                 // overridden response body is a FileBody; a missing file becomes a clean logged 500. A
                 // body-affecting override already disables streaming, so the response here is fully buffered.
-                HttpResponse materialisedResponse = materialiseFileBodyResponse(response, request);
+                HttpResponse materialisedResponse = materialiseFileBodyResponse(response, request, action);
                 // materialising returns the same response unless the file could not be read
                 boolean fileBodyFailed = materialisedResponse != response;
                 // a forward callback or fallback response with no statusCode is answered, recorded and measured as 200
@@ -3587,6 +3655,13 @@ public class HttpActionHandler {
 
     void handleExceptionDuringForwardingRequest(Action action, HttpRequest request, ResponseWriter responseWriter, Throwable exception) {
         if (returnedTemplateFailure(request, responseWriter, exception)) {
+            return;
+        }
+        FileBodyException fileBodyFailure = fileBodyFailureIn(exception);
+        if (fileBodyFailure != null) {
+            // such as a forward response template that rendered a FILE body while a namespace mapping is set
+            logFileBodyError(request, fileBodyFailure);
+            writeGenerated(responseWriter, request, fileBodyErrorResponse());
             return;
         }
         Throwable failure = exception;
@@ -4484,17 +4559,43 @@ public class HttpActionHandler {
      * (which may be {@code null}). A missing/unreadable file yields a clean, logged 500 whose body does NOT
      * leak the path, rather than a broken connection or a leaked path string.
      */
-    private HttpResponse materialiseFileBodyResponse(final HttpResponse response, final HttpRequest request) {
+    private HttpResponse materialiseFileBodyResponse(final HttpResponse response, final HttpRequest request, final Action action) {
         if (response == null || !(response.getBody() instanceof FileBody)) {
             return response;
         }
         FileBody fileBody = (FileBody) response.getBody();
+        Object scope = TemplateRenderScope.enter(configuration, renderingExpectationOf(action, fileBody.getTemplateType() != null));
         try {
             return response.withBody(getFileBodyMaterialiser().materialise(fileBody, request));
         } catch (FileBodyException fileBodyException) {
             logFileBodyError(request, fileBodyException);
             return fileBodyErrorResponse();
+        } finally {
+            TemplateRenderScope.exit(scope);
         }
+    }
+
+    /**
+     * The stored expectation {@code action} belongs to, for a render on a write path that is not given it, looked up
+     * only while a namespace mapping is set and the value renders a template; null otherwise, or when it is gone, which
+     * renders as a namespaced expectation's template.
+     */
+    private Expectation renderingExpectationOf(final Action action, final boolean rendersTemplate) {
+        if (!rendersTemplate || action == null || httpStateHandler == null || !ControlPlaneNamespaceBinding.configured(configuration)) {
+            return null;
+        }
+        org.mockserver.mock.RequestMatchers requestMatchers = httpStateHandler.getRequestMatchers();
+        return requestMatchers != null ? requestMatchers.storedExpectation(action.getExpectationId()) : null;
+    }
+
+    private static FileBodyException fileBodyFailureIn(Throwable failure) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 10; depth++, cause = cause.getCause()) {
+            if (cause instanceof FileBodyException fileBodyException) {
+                return fileBodyException;
+            }
+        }
+        return null;
     }
 
     private void logFileBodyError(final HttpRequest request, final FileBodyException fileBodyException) {

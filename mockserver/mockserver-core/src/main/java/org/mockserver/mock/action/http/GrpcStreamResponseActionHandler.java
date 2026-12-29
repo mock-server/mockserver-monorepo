@@ -13,6 +13,7 @@ import org.mockserver.grpc.GrpcStreamMessageEncoder;
 import org.mockserver.grpc.GrpcWebTranslator;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.mappers.Http2StreamIds;
 import org.mockserver.mock.breakpoint.PausedStreamFrame;
 import org.mockserver.mock.breakpoint.StreamFrameBreakpointRegistry;
@@ -64,6 +65,17 @@ public class GrpcStreamResponseActionHandler {
      * written, unless the connection has closed first.
      */
     public void handle(GrpcStreamResponse grpcStreamResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, Runnable responseEnded) {
+        handle(grpcStreamResponse, ctx, request, responseEnded, null);
+    }
+
+    /**
+     * As {@link #handle(GrpcStreamResponse, ChannelHandlerContext, org.mockserver.model.HttpRequest, Runnable)}.
+     *
+     * @param renderingExpectation the expectation the response belongs to, or null when it is not known, which renders
+     *                             templated messages as a namespaced expectation's template
+     *                             ({@link org.mockserver.templates.engine.TemplateRenderScope})
+     */
+    public void handle(GrpcStreamResponse grpcStreamResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, Runnable responseEnded, Expectation renderingExpectation) {
         String serviceName = request.getFirstHeader("x-grpc-service");
         String methodName = request.getFirstHeader("x-grpc-method");
 
@@ -146,7 +158,7 @@ public class GrpcStreamResponseActionHandler {
 
         List<GrpcStreamMessage> messages = grpcStreamResponse.getMessages();
         if (messages != null && !messages.isEmpty()) {
-            scheduleMessages(deadline, responseEnded, messages, 0, ctx, grpcStreamResponse, request, methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId,
+            scheduleMessages(deadline, responseEnded, messages, 0, ctx, grpcStreamResponse, renderingExpectation, request, methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId,
                 streamBreakpointMatcher != null ? streamBreakpointMatcher.getId() : null);
         } else {
             finishStream(deadline, responseEnded, ctx, grpcStreamResponse, request, streamBreakpointsActive, streamId);
@@ -154,7 +166,7 @@ public class GrpcStreamResponseActionHandler {
     }
 
     private void scheduleMessages(GrpcStreamDeadline deadline, Runnable responseEnded, List<GrpcStreamMessage> messages, int index, ChannelHandlerContext ctx,
-                                   GrpcStreamResponse grpcStreamResponse, org.mockserver.model.HttpRequest request,
+                                   GrpcStreamResponse grpcStreamResponse, Expectation renderingExpectation, org.mockserver.model.HttpRequest request,
                                    com.google.protobuf.Descriptors.MethodDescriptor methodDescriptor,
                                    boolean streamBreakpointsActive, String streamId, String reqMethod, String reqPath,
                                    boolean useWsDispatch, String breakpointClientId, String streamBreakpointId) {
@@ -176,11 +188,11 @@ public class GrpcStreamResponseActionHandler {
                 if (!ctx.channel().isActive()) {
                     return;
                 }
-                byte[] frameBytes = encodeMessage(message, methodDescriptor, request);
+                byte[] frameBytes = encodeMessage(message, methodDescriptor, request, renderingExpectation);
 
                 if (!streamBreakpointsActive) {
                     // Default-off fast path: write immediately
-                    writeGrpcFrame(deadline, responseEnded, frameBytes, ctx, request, messages, index, grpcStreamResponse, methodDescriptor,
+                    writeGrpcFrame(deadline, responseEnded, frameBytes, ctx, request, messages, index, grpcStreamResponse, renderingExpectation, methodDescriptor,
                         streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                     return;
                 }
@@ -202,7 +214,7 @@ public class GrpcStreamResponseActionHandler {
                     );
                 if (wsFuture == null) {
                     // Cap reached or client not connected -- write immediately
-                    writeGrpcFrame(deadline, responseEnded, frameBytes, ctx, request, messages, index, grpcStreamResponse, methodDescriptor,
+                    writeGrpcFrame(deadline, responseEnded, frameBytes, ctx, request, messages, index, grpcStreamResponse, renderingExpectation, methodDescriptor,
                         streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                     return;
                 }
@@ -213,18 +225,18 @@ public class GrpcStreamResponseActionHandler {
                 decisionFuture.thenAccept(decision ->
                     ctx.channel().eventLoop().execute(() -> {
                         if (!ctx.channel().isActive()) {
-                            scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, request, methodDescriptor,
+                            scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, renderingExpectation, request, methodDescriptor,
                                 streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             return;
                         }
                         switch (decision.getAction()) {
                             case CONTINUE -> writeGrpcFrame(deadline, responseEnded, capturedFrameBytes, ctx, request, messages, index,
-                                grpcStreamResponse, methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
+                                grpcStreamResponse, renderingExpectation, methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             case MODIFY -> writeGrpcFrame(deadline, responseEnded, decision.getReplacementBody(), ctx, request, messages, index,
-                                grpcStreamResponse, methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
+                                grpcStreamResponse, renderingExpectation, methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             case DROP ->
                                 // Skip this frame -- proceed to next message
-                                scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, request, methodDescriptor,
+                                scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, renderingExpectation, request, methodDescriptor,
                                     streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             case INJECT -> {
                                 // Write original frame, then inject an extra frame, then proceed
@@ -235,10 +247,10 @@ public class GrpcStreamResponseActionHandler {
                                         DefaultHttpContent injectedContent = new DefaultHttpContent(
                                             Unpooled.wrappedBuffer(forClient(decision.getInjectedBody(), request)));
                                         ctx.writeAndFlush(injectedContent).addListener(f2 ->
-                                            scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, request,
+                                            scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, renderingExpectation, request,
                                                 methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId));
                                     } else {
-                                        scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, request,
+                                        scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, renderingExpectation, request,
                                             methodDescriptor, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                                     }
                                 });
@@ -291,7 +303,7 @@ public class GrpcStreamResponseActionHandler {
      * Shared between the default-off fast path and the breakpoint resume path.
      */
     private void writeGrpcFrame(GrpcStreamDeadline deadline, Runnable responseEnded, byte[] frameBytes, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request,
-                                List<GrpcStreamMessage> messages, int index, GrpcStreamResponse grpcStreamResponse,
+                                List<GrpcStreamMessage> messages, int index, GrpcStreamResponse grpcStreamResponse, Expectation renderingExpectation,
                                 com.google.protobuf.Descriptors.MethodDescriptor methodDescriptor,
                                 boolean streamBreakpointsActive, String streamId, String reqMethod, String reqPath,
                                 boolean useWsDispatch, String breakpointClientId, String streamBreakpointId) {
@@ -313,7 +325,7 @@ public class GrpcStreamResponseActionHandler {
                             .setArguments(index + 1, messages.size(), request)
                     );
                 }
-                scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, request, methodDescriptor,
+                scheduleMessages(deadline, responseEnded, messages, index + 1, ctx, grpcStreamResponse, renderingExpectation, request, methodDescriptor,
                     streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
             } else if (clientGoneException(future.cause())) {
                 // a client that has gone is an ordinary end of the response
@@ -372,12 +384,12 @@ public class GrpcStreamResponseActionHandler {
         ctx.writeAndFlush(trailers).addListener(future -> responseEnded.run());
     }
 
-    private byte[] encodeMessage(GrpcStreamMessage message, com.google.protobuf.Descriptors.MethodDescriptor methodDescriptor, org.mockserver.model.HttpRequest request) {
+    private byte[] encodeMessage(GrpcStreamMessage message, com.google.protobuf.Descriptors.MethodDescriptor methodDescriptor, org.mockserver.model.HttpRequest request, Expectation renderingExpectation) {
         // Opt-in per-message templating: when the message has a templateType, render its JSON against the
         // triggering request (full request/template context — request fields, scenario state, faker) before
         // encoding. When templateType is null the raw JSON is encoded unchanged (static, byte-for-byte).
         String json = message.getTemplateType() != null
-            ? templateRenderer.render(message.getTemplateType(), message.getJson(), request)
+            ? templateRenderer.render(message.getTemplateType(), message.getJson(), request, renderingExpectation)
             : message.getJson();
         // Delegate to the transport-neutral encoder so HTTP/2 and HTTP/3 server-streaming
         // produce byte-identical gRPC frames.

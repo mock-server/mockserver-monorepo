@@ -57,6 +57,8 @@ public class ConfigurationGetOutputReloadTest {
         proxyPass("/api/", "https://backend:8443/services/").withPreserveHost(true),
         proxyPass("/legacy/", "http://legacy.internal/")
     );
+    // a dn: match holds "," and "=", which the property form also uses to separate the match from its namespaces
+    private static final Map<String, Set<String>> NAMESPACE_MAPPING = namespaceMapping();
     private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
     private static final Pattern CONFIGURATION_LINE = Pattern.compile("^configuration=(.*)$", Pattern.MULTILINE);
 
@@ -109,6 +111,19 @@ public class ConfigurationGetOutputReloadTest {
         assertThat("each GET /mockserver/configuration field must load back from a JSON property file to the value it was saved with: "
             + notReloaded, notReloaded, is(empty()));
         assertThat(output, containsString("unrecognised=[]\n"));
+    }
+
+    @Test
+    public void shouldReloadControlPlaneNamespaceMappingFromGetOutputAsJsonPropertyFile() throws Exception {
+        String getOutput = serializer.serialize(configuration().logLevel("INFO").controlPlaneNamespaceMapping(NAMESPACE_MAPPING));
+
+        JsonNode reloaded = reloadedConfiguration(runProbe(getOutput, Map.of()));
+
+        assertThat(reloaded.get("controlPlaneNamespaceMapping"), is(OBJECT_MAPPER.readTree(getOutput).get("controlPlaneNamespaceMapping")));
+        Map<String, Set<String>> mapping = OBJECT_MAPPER.convertValue(reloaded.get("controlPlaneNamespaceMapping"),
+            OBJECT_MAPPER.getTypeFactory().constructMapType(LinkedHashMap.class, OBJECT_MAPPER.constructType(String.class),
+                OBJECT_MAPPER.getTypeFactory().constructCollectionType(LinkedHashSet.class, String.class)));
+        assertThat(mapping, is(NAMESPACE_MAPPING));
     }
 
     @Test
@@ -193,6 +208,14 @@ public class ConfigurationGetOutputReloadTest {
         assertThat(after.get("proxyPassMappings"), is(before.get("proxyPassMappings")));
     }
 
+    private static Map<String, Set<String>> namespaceMapping() {
+        Map<String, Set<String>> mapping = new LinkedHashMap<>();
+        mapping.put("scope:team-a", new LinkedHashSet<>(List.of("payments", "refunds")));
+        mapping.put("dn:CN=ci-bot,OU=QA,O=Acme", new LinkedHashSet<>(List.of("search")));
+        mapping.put("scope:platform-admins", new LinkedHashSet<>(List.of(ConfigurationProperties.ANY_NAMESPACE)));
+        return mapping;
+    }
+
     // every field GET /mockserver/configuration writes that a PUT body can also set
     private static List<BeanPropertyDefinition> serializedProperties() {
         JavaType type = OBJECT_MAPPER.constructType(ConfigurationDTO.class);
@@ -222,6 +245,8 @@ public class ConfigurationGetOutputReloadTest {
                 return PROXY_PASS_MAPPINGS;
             case "controlPlaneScopeMapping":
                 return new LinkedHashMap<>(Map.of("platform-admins", ControlPlaneRole.ADMIN, "viewers", ControlPlaneRole.READ));
+            case "controlPlaneNamespaceMapping":
+                return NAMESPACE_MAPPING;
             case "connectionDelay":
                 return new DelayDTO(Delay.uniform(TimeUnit.MILLISECONDS, 5, 25));
             case "prometheusRemoteWriteHeaders":

@@ -74,6 +74,7 @@ public class HttpResponseTemplateActionHandler {
             HttpResponse templatedResponse = TemplateFailureException.render(httpTemplate, "response", "response", Boolean.TRUE.equals(configuration.templateFailureAsServerError()),
                 () -> engine.executeTemplate(httpTemplate.getTemplateContent(), httpTemplate.getParameters(), httpRequest, null, HttpResponseDTO.class));
             if (templatedResponse != null) {
+                TemplatedFileBodyRefusal.refuseIfFileBody(configuration, templatedResponse.getBody());
                 return templatedResponse;
             }
         }

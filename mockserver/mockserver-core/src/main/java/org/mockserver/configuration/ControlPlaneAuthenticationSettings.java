@@ -27,7 +27,7 @@ public final class ControlPlaneAuthenticationSettings {
 
     static final long UNRESOLVED = Long.MIN_VALUE;
 
-    static final ControlPlaneAuthenticationSettings UNSET = new ControlPlaneAuthenticationSettings(Values.UNSET, Values.UNSET, null, UNRESOLVED);
+    static final ControlPlaneAuthenticationSettings UNSET = new ControlPlaneAuthenticationSettings(Values.UNSET, Values.UNSET, null, null, UNRESOLVED);
 
     /** the values as set on the {@link Configuration} instance, {@code null} where unset */
     final Values raw;
@@ -35,14 +35,17 @@ public final class ControlPlaneAuthenticationSettings {
     // resolving the JVM-wide matching-claims default parses it and can throw; the getter rethrows, so a
     // malformed property fails at the same point it did before the snapshot existed (only when used)
     private final RuntimeException matchingClaimsFailure;
+    // as matchingClaimsFailure: a malformed mapping must fail closed where it is used, never read as no mapping
+    private final RuntimeException namespaceMappingFailure;
     /** the {@link ConfigurationProperties#modificationCount()} the unset values were resolved at */
     final long generation;
     private String signature;
 
-    ControlPlaneAuthenticationSettings(Values raw, Values resolved, RuntimeException matchingClaimsFailure, long generation) {
+    ControlPlaneAuthenticationSettings(Values raw, Values resolved, RuntimeException matchingClaimsFailure, RuntimeException namespaceMappingFailure, long generation) {
         this.raw = raw;
         this.resolved = resolved;
         this.matchingClaimsFailure = matchingClaimsFailure;
+        this.namespaceMappingFailure = namespaceMappingFailure;
         this.generation = generation;
     }
 
@@ -184,6 +187,16 @@ public final class ControlPlaneAuthenticationSettings {
         return resolved.scopeMapping;
     }
 
+    /**
+     * @throws IllegalArgumentException when the {@code controlPlaneNamespaceMapping} property is malformed
+     */
+    public Map<String, Set<String>> controlPlaneNamespaceMapping() {
+        if (namespaceMappingFailure != null) {
+            throw namespaceMappingFailure;
+        }
+        return resolved.namespaceMapping;
+    }
+
     public Boolean controlPlaneBasicAuthenticationRequired() {
         return resolved.basicAuthenticationRequired;
     }
@@ -202,7 +215,7 @@ public final class ControlPlaneAuthenticationSettings {
 
     static final class Values {
 
-        static final Values UNSET = new Values(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        static final Values UNSET = new Values(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         final Boolean tlsMutualAuthenticationRequired;
         final String tlsMutualAuthenticationCAChain;
@@ -219,6 +232,7 @@ public final class ControlPlaneAuthenticationSettings {
         final String oidcScopeClaim;
         final Boolean authorizationEnabled;
         final Map<String, ControlPlaneRole> scopeMapping;
+        final Map<String, Set<String>> namespaceMapping;
         final Boolean basicAuthenticationRequired;
         final String basicAuthenticationCredentials;
         final String basicAuthenticationUsersFile;
@@ -230,7 +244,7 @@ public final class ControlPlaneAuthenticationSettings {
                Map<String, String> jwtAuthenticationMatchingClaims, Set<String> jwtAuthenticationRequiredClaims,
                Boolean oidcAuthenticationRequired, String oidcIssuer, String oidcJwksUri, String oidcAudience,
                Set<String> oidcRequiredScopes, String oidcScopeClaim,
-               Boolean authorizationEnabled, Map<String, ControlPlaneRole> scopeMapping,
+               Boolean authorizationEnabled, Map<String, ControlPlaneRole> scopeMapping, Map<String, Set<String>> namespaceMapping,
                Boolean basicAuthenticationRequired, String basicAuthenticationCredentials,
                String basicAuthenticationUsersFile, Boolean basicAuthenticationAllowInsecure) {
             this.tlsMutualAuthenticationRequired = tlsMutualAuthenticationRequired;
@@ -248,6 +262,7 @@ public final class ControlPlaneAuthenticationSettings {
             this.oidcScopeClaim = oidcScopeClaim;
             this.authorizationEnabled = authorizationEnabled;
             this.scopeMapping = scopeMapping;
+            this.namespaceMapping = namespaceMapping;
             this.basicAuthenticationRequired = basicAuthenticationRequired;
             this.basicAuthenticationCredentials = basicAuthenticationCredentials;
             this.basicAuthenticationUsersFile = basicAuthenticationUsersFile;

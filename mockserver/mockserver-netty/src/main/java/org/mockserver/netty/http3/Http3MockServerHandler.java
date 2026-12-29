@@ -478,7 +478,7 @@ public class Http3MockServerHandler extends Http3RequestStreamInboundHandler {
             (GrpcBidiResponse) consumed.getAction(), completionCallback, mockServerLogger,
             configuration, inboundStreamId, inboundBreakpointClientId, inboundBreakpointId,
             httpState.getWebSocketClientRegistry()
-        );
+        ).withRenderingExpectation(consumed);
         bidiHandler.start(request);
         return true;
     }

@@ -49,6 +49,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
  */
 public class OidcAuthenticationHandler implements AuthenticationHandler {
 
+    public static final String PRINCIPAL_SOURCE = "verified-oidc";
     private static final Set<String> REDACTION_SAFE_CLAIMS = Set.of("sub", "iss", "aud", "scope", "groups", "email");
 
     private final MockServerLogger mockServerLogger;
@@ -166,7 +167,7 @@ public class OidcAuthenticationHandler implements AuthenticationHandler {
         String principal = claims.getSubject();
         Set<String> scopes = OidcScopeParser.parseScopes(claims, scopeClaim);
         Map<String, Object> redactedClaims = redactedClaims(claims);
-        return AuthenticationResult.authenticated(principal, "verified-oidc", redactedClaims, scopes);
+        return AuthenticationResult.authenticated(principal, PRINCIPAL_SOURCE, redactedClaims, scopes);
     }
 
     @Override

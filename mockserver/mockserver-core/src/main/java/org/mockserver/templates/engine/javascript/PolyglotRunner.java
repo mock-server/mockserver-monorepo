@@ -313,7 +313,8 @@ final class PolyglotRunner {
         Map<String, Object> parameters,
         boolean cacheSource,
         Object extensionHelpers,
-        Configuration configuration
+        Configuration configuration,
+        boolean withoutSharedState
     ) {
         // rawText (streaming payload templating): coerce the handle(request) return value to text — a
         // returned string is emitted verbatim, any other value is JSON.stringify'd — instead of always
@@ -418,7 +419,7 @@ final class PolyglotRunner {
             try {
                 return evaluate(
                     script, fullScript, includeResponse, request, response, iteration,
-                    objectMapper, mockServerLogger, httpTemplateOutputDeserializer, dtoClass, context, rawText, fakerOverride, onDemandOverrides, parameters, cacheSource, extensionHelpers, configuration
+                    objectMapper, mockServerLogger, httpTemplateOutputDeserializer, dtoClass, context, rawText, fakerOverride, onDemandOverrides, parameters, cacheSource, extensionHelpers, configuration, withoutSharedState
                 );
             } catch (PolyglotException polyglotException) {
                 if (watchdogFired.get() && (polyglotException.isCancelled() || polyglotException.isInterrupted())) {
@@ -465,7 +466,8 @@ final class PolyglotRunner {
         Map<String, Object> parameters,
         boolean cacheSource,
         Object extensionHelpers,
-        Configuration configuration
+        Configuration configuration,
+        boolean withoutSharedState
     ) {
         {
             // In GraalVM Polyglot, context.getBindings("js") returns the JavaScript global scope
@@ -481,7 +483,8 @@ final class PolyglotRunner {
             // call the supplier explicitly via a host helper.
             TemplateFunctions.BUILT_IN_FUNCTIONS.forEach((key, supplier) ->
                 jsBindings.putMember(key, supplier.get()));
-            TemplateFunctions.BUILT_IN_HELPERS.forEach(jsBindings::putMember);
+            // no scenario binding for a namespaced template while a namespace mapping is set, as scenario state is shared by every namespace
+            (withoutSharedState ? TemplateFunctions.BUILT_IN_HELPERS_WITHOUT_SHARED_STATE : TemplateFunctions.BUILT_IN_HELPERS).forEach(jsBindings::putMember);
             // Override the shared unseeded faker with a per-engine seeded faker when a non-zero
             // templateFakerSeed is configured, so faker-driven JS templates generate reproducible fixtures.
             if (fakerOverride != null) {

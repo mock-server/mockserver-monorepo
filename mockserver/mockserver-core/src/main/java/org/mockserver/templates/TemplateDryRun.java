@@ -17,6 +17,7 @@ import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.model.HttpRequestDTO;
 import org.mockserver.serialization.model.HttpResponseDTO;
 import org.mockserver.templates.engine.TemplateEvaluationException;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.TemplateWarning;
 import org.mockserver.templates.engine.helpers.ScenarioTemplateHelper;
 import org.mockserver.templates.engine.javascript.JavaScriptTemplateEngine;
@@ -271,6 +272,16 @@ public class TemplateDryRun {
     }
 
     private Object render(DryRunInput input, java.util.function.Consumer<TemplateWarning> warnings) {
+        // a caller that a namespace mapping binds may not dry-run a template, so it renders as an administrator's
+        Object scope = TemplateRenderScope.enterGlobal(configuration);
+        try {
+            return renderInScope(input, warnings);
+        } finally {
+            TemplateRenderScope.exit(scope);
+        }
+    }
+
+    private Object renderInScope(DryRunInput input, java.util.function.Consumer<TemplateWarning> warnings) {
         switch (input.templateType()) {
             case VELOCITY:
                 return input.forward()

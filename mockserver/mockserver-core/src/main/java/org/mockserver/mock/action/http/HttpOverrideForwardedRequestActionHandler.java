@@ -11,6 +11,7 @@ import org.mockserver.model.HttpResponseModifier;
 import org.mockserver.model.HttpTemplate;
 import org.mockserver.serialization.model.HttpResponseDTO;
 import org.mockserver.templates.engine.TemplateEngine;
+import org.mockserver.templates.engine.TemplateRenderScope;
 import org.mockserver.templates.engine.javascript.JavaScriptTemplateEngine;
 import org.mockserver.templates.engine.mustache.MustacheTemplateEngine;
 import org.mockserver.templates.engine.velocity.VelocityTemplateEngine;
@@ -30,6 +31,8 @@ public class HttpOverrideForwardedRequestActionHandler extends HttpForwardAction
 
     public HttpForwardActionResult handle(final HttpOverrideForwardedRequest httpOverrideForwardedRequest, final HttpRequest request) {
         if (httpOverrideForwardedRequest != null) {
+            // the response template renders when the upstream answers, on another thread, for the caller's expectation
+            final Object renderScope = httpOverrideForwardedRequest.getResponseTemplate() != null ? TemplateRenderScope.capture(configuration) : null;
             HttpRequest requestToSend = request.clone().update(httpOverrideForwardedRequest.getRequestOverride(), httpOverrideForwardedRequest.getRequestModifier(),
                 MatchingTimeoutExecutor.regexMatchingTimeoutMillis(configuration));
             boolean hasExplicitHostOverride = httpOverrideForwardedRequest.getRequestOverride() != null
@@ -61,12 +64,19 @@ public class HttpOverrideForwardedRequestActionHandler extends HttpForwardAction
                     TemplateEngine templateEngine = resolveTemplateEngine(responseTemplate);
                     if (templateEngine != null) {
                         HttpResponse responseToTemplate = result;
-                        // only with templateFailureAsServerError (the default); when it is false a failure fails the forward
-                        HttpResponse templatedResponse = templateFailureAsServerError()
-                            ? TemplateFailureException.render(responseTemplate, "forward response", "response", true,
-                                () -> templateEngine.executeTemplate(responseTemplate.getTemplateContent(), responseTemplate.getParameters(), request, responseToTemplate, HttpResponseDTO.class))
-                            : templateEngine.executeTemplate(responseTemplate.getTemplateContent(), responseTemplate.getParameters(), request, result, HttpResponseDTO.class);
+                        HttpResponse templatedResponse;
+                        Object scope = TemplateRenderScope.reenter(renderScope);
+                        try {
+                            // only with templateFailureAsServerError (the default); when it is false a failure fails the forward
+                            templatedResponse = templateFailureAsServerError()
+                                ? TemplateFailureException.render(responseTemplate, "forward response", "response", true,
+                                    () -> templateEngine.executeTemplate(responseTemplate.getTemplateContent(), responseTemplate.getParameters(), request, responseToTemplate, HttpResponseDTO.class))
+                                : templateEngine.executeTemplate(responseTemplate.getTemplateContent(), responseTemplate.getParameters(), request, result, HttpResponseDTO.class);
+                        } finally {
+                            TemplateRenderScope.exit(scope);
+                        }
                         if (templatedResponse != null) {
+                            TemplatedFileBodyRefusal.refuseIfFileBody(configuration, templatedResponse.getBody());
                             result = templatedResponse;
                         }
                     }

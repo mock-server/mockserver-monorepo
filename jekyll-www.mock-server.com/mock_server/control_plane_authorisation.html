@@ -37,7 +37,7 @@ sitemap:
 <p>Authentication can be enabled for all control plane requests (i.e. <strong>create expectations</strong>, <strong>clear</strong>, <strong>reset</strong>, <strong>verify</strong>, <strong>retrieve</strong>, <strong>stop</strong>, etc) using <a href="#control_plane_mtls_authentication">mTLS</a>, <a href="#control_plane_jwt_authentication">JWT</a>, <a href="#control_plane_oidc_authentication">OIDC</a>, <a href="#control_plane_basic_authentication">HTTP Basic</a>, or a combination.</p>
 <p>If both <a href="#control_plane_mtls_authentication">mTLS</a> and <a href="#control_plane_jwt_authentication">JWT</a> are enabled <a href="#control_plane_mtls_authentication">mTLS</a> will be validated first.</p>
 
-<p><strong>Control plane authentication settings cannot be changed with <code>PUT /mockserver/configuration</code>.</strong> Every setting that decides who may use the control plane, or what each user may do &mdash; the mTLS, JWT, OIDC and Basic settings, <code>controlPlaneAuthorizationEnabled</code> and <code>controlPlaneScopeMapping</code> &mdash; is fixed at startup as far as the control plane is concerned. A <code>PUT</code> that supplies a different value is still answered, but the value is ignored and a warning is logged, so nobody who can change MockServer's configuration over the network can switch authentication off, trust their own keys or give themselves a role. In-process code can still change them: the settings are re-read from the current configuration on every request, so a system property or a <code>Configuration</code> setter on a <strong>running</strong> MockServer takes effect immediately.</p>
+<p><strong>Control plane authentication settings cannot be changed with <code>PUT /mockserver/configuration</code>.</strong> Every setting that decides who may use the control plane, or what each user may do &mdash; the mTLS, JWT, OIDC and Basic settings, <code>controlPlaneAuthorizationEnabled</code>, <code>controlPlaneScopeMapping</code> and <code>controlPlaneNamespaceMapping</code> &mdash; is fixed at startup as far as the control plane is concerned. A <code>PUT</code> that supplies a different value is still answered, but the value is ignored and a warning is logged, so nobody who can change MockServer's configuration over the network can switch authentication off, trust their own keys or give themselves a role. In-process code can still change them: the settings are re-read from the current configuration on every request, so a system property or a <code>Configuration</code> setter on a <strong>running</strong> MockServer takes effect immediately.</p>
 
 <p>So, if you run MockServer embedded, set the CA chain on the <code>Configuration</code> instance you start the server with rather than through the global static properties, so unrelated code in the same JVM (including other tests) cannot move it.</p>
 
@@ -179,6 +179,112 @@ ConfigurationProperties.controlPlaneScopeMapping(Map.of(
     <li><strong>Denials are recorded in the audit log</strong> with <code>outcome=FORBIDDEN</code>. Successful authorized requests are recorded with <code>outcome=AUTHORIZED</code>.</li>
     <li><strong>A principal may hold multiple scopes.</strong> The highest-ranked role from all matched scopes wins (e.g. a token with both <code>viewers</code> and <code>qa-team</code> scopes is granted <code>mutate</code> from the example mapping above).</li>
 </ul>
+
+<a id="namespace_isolation" class="anchor" href="#namespace_isolation">&nbsp;</a>
+
+<h2>Team Isolation On A Shared MockServer</h2>
+
+<p>When several teams share one MockServer, you can tie each authenticated caller to the <a href="/mock_server/creating_expectations.html#namespace">expectation namespaces</a> it owns, and cap how many expectations one namespace may hold. Both settings are off by default, and while they are off MockServer behaves exactly as before.</p>
+
+<p><strong>This isolates the control plane only.</strong> It decides who may create, change, clear and list expectations. It does not decide who may send mocked traffic: any client that can reach MockServer's port can send <code>X-MockServer-Namespace: search</code> and be answered by the <code>search</code> team's expectations. Use network controls if the mocked traffic itself must be kept apart.</p>
+
+<table>
+    <thead>
+        <tr><th>Property</th><th>Environment Variable</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><code>mockserver.controlPlaneNamespaceMapping</code></td>
+            <td><code>MOCKSERVER_CONTROL_PLANE_NAMESPACE_MAPPING</code></td>
+            <td><em>empty</em></td>
+            <td>Which namespaces each caller may use, as <code>match=namespace,namespace</code> entries separated by <code>;</code> or new lines, or as a JSON object. Each match starts with its type, shown in the table below. <code>*</code> lets a caller use every namespace. Like the other control plane settings, it cannot be changed with <code>PUT /mockserver/configuration</code>.</td>
+        </tr>
+        <tr>
+            <td><code>mockserver.maxExpectationsPerNamespace</code></td>
+            <td><code>MOCKSERVER_MAX_EXPECTATIONS_PER_NAMESPACE</code></td>
+            <td><code>0</code> (no limit)</td>
+            <td>The most active expectations one namespace may hold. Expectations with no namespace are not counted.</td>
+        </tr>
+    </tbody>
+</table>
+
+<table>
+    <thead>
+        <tr><th>Match</th><th>Compared with</th></tr>
+    </thead>
+    <tbody>
+        <tr><td><code>scope:</code><em>name</em></td><td>A verified scope or group: from an OIDC token, or the scopes configured for a Basic authentication user</td></tr>
+        <tr><td><code>sub:</code><em>subject</em></td><td>The subject (<code>sub</code>) of an OIDC token, or of a token the <a href="#control_plane_jwt_authentication">JWT</a> mechanism verified</td></tr>
+        <tr><td><code>dn:</code><em>subject</em></td><td>A <a href="#control_plane_mtls_authentication">mutual-TLS</a> client certificate subject, such as <code>dn:CN=payments-ci,O=Acme</code></td></tr>
+        <tr><td><code>user:</code><em>name</em></td><td>A <a href="#control_plane_basic_authentication">Basic authentication</a> user name</td></tr>
+    </tbody>
+</table>
+
+<p>A match without one of these types is refused as malformed, so a scope can never be mistaken for a user with the same name.</p>
+
+<p><strong><code>dn:</code> matches the certificate subject whoever issued it.</strong> If MockServer trusts several certificate authorities for control plane clients, any of them can issue a certificate with a team's subject and so act as that team. Trust only the authorities you would let issue every team's certificates, or match teams with <code>scope:</code> or <code>sub:</code> instead.</p>
+
+<p><strong>Example:</strong> the payments team's certificate may use <code>payments</code>, the search team's OIDC scope may use <code>search</code> and <code>search-ci</code>, and platform administrators may use everything:</p>
+
+<pre class="prettyprint code"><code class="code">-Dmockserver.controlPlaneNamespaceMapping="dn:CN=payments-ci,O=Acme=payments;scope:search-team=search,search-ci;scope:platform-admins=*"
+-Dmockserver.maxExpectationsPerNamespace=500</code></pre>
+
+<p>A match may itself contain <code>=</code>, as a certificate subject does: MockServer splits each entry at its last <code>=</code>. In a JSON properties file the value can be an object instead: <code>{"scope:search-team": ["search", "search-ci"], "scope:platform-admins": "*"}</code>.</p>
+
+<p><strong>When several mechanisms are combined</strong>, only one identity is matched. With mutual TLS and JWT both required, the certificate subject is matched (<code>dn:</code>) and the JWT subject is not. With OIDC and mutual TLS both required, the OIDC subject is matched (<code>sub:</code>) and the certificate subject is not. Scopes from every mechanism are always matched. When Basic authentication is offered as an alternative, the mechanism the caller actually used decides.</p>
+
+<p><strong>What a caller bound to namespaces may do:</strong></p>
+<ul>
+    <li><strong>Create and update expectations</strong> only in its own namespaces. It names one with the expectation's <code>namespace</code> field, the <code>X-MockServer-Namespace</code> header or the <code>namespace</code> query parameter. A caller with exactly one namespace that names none is given that namespace. A caller with several must name one, or the request is refused with 400.</li>
+    <li><strong>Clear and reset</strong> remove only that namespace's expectations.</li>
+    <li><strong>Retrieve</strong> only its namespace's active expectations. Expectations with no namespace are not shown.</li>
+    <li><strong>Everything else is refused with 403</strong>, including reading or clearing the request log, <code>verify</code>, the dashboard, the callback WebSocket that object callbacks and breakpoints use, MCP tools and the MCP resources that show server state, <code>configuration</code> and <code>mode</code>. The request log and callback connections are shared by every team, so these stay with administrators until they can be split by namespace.</li>
+</ul>
+
+<p><strong>Scenario state is not isolated.</strong> Scenario states and values captured with <code>capture</code> are shared by every namespace, so one team could read another team's captured values or change its scenarios. A bound caller is therefore refused, with 403, any expectation that uses <code>scenarioName</code>, <code>scenarioState</code>, <code>newScenarioState</code>, <code>capture</code> or <code>crossProtocolScenarios</code>. Administrators can still create such expectations in any namespace. While a mapping is set, only templates of expectations with no namespace can use the <code>scenario</code> helper (see below).</p>
+
+<p><strong>Server files, classes, callbacks, named counters and other teams' templates are not isolated.</strong> They belong to the whole server, so a bound caller could otherwise read MockServer's own files, such as its CA private key or persisted expectations, run another team's template, or use up another team's limits. A bound caller is therefore refused, with 403, any expectation that uses:</p>
+<ul>
+    <li>a <code>FILE</code> body, <code>templateFile</code>, or a <code>WASM</code> body</li>
+    <li>a JSON or XML schema that is not given inline (such as a file path), a schema <code>$ref</code> or <code>$schema</code> that points at another document, or an XML schema with <code>schemaLocation</code></li>
+    <li>an OpenAPI <code>specUrlOrPayload</code>, in a request matcher, in <code>httpForwardValidateAction</code> or as an OpenAPI expectation</li>
+    <li>a class callback, or an object callback (the callback client id could be another team's)</li>
+    <li>a named counter: a <code>rateLimit</code> with a <code>name</code>, or a chaos <code>quotaName</code>. Use a <code>rateLimit</code> without a name, which counts for that expectation only</li>
+    <li>Velocity's <code>#parse</code> or <code>#include</code>, or <code>#evaluate</code>, which could build one</li>
+    <li>a JavaScript template, because it can call any public method of the template helpers, including ones that load files</li>
+    <li>a Velocity template of any kind, when <code>velocityDisallowClassLoading</code> is <code>false</code>, because such a template can load any Java class</li>
+</ul>
+<p>The request body is checked before MockServer reads it, so a refused expectation never opens a file or URL, and the 403 names what was found but none of its content: a missing file, an existing file and a valid specification all get the same answer. Field names and <code>type</code> values are matched ignoring case, as MockServer reads them, and plain text that only looks like <code>#include</code> is refused too. Administrators can still create such expectations in any namespace.</p>
+
+<p><strong>While a mapping is set, templates are restricted for every caller</strong>, administrators included, because the text of a template cannot be fully checked before it runs:</p>
+<ul>
+    <li>the <code>$json</code> and <code>$xml</code> tools only parse text the template gives them. <code>read</code>, <code>fetch</code> and the other methods that load a file, classpath resource or URL fail with an error that names the method, and <code>$xml</code> no longer gives out DOM nodes</li>
+    <li><code>$faker</code> still generates values, but its methods that load data files or evaluate expressions (<code>expression</code>, <code>addPath</code>, <code>addUrl</code>, <code>fakeValuesService</code> and the like) fail</li>
+    <li>a response, forward or webhook template whose output is a <code>FILE</code> body is answered with a 500 (<code>Error reading file for response body</code>) and an error in the log, and no file is read or sent upstream. A <code>FILE</code> body written directly in an expectation is unaffected, so administrators who need one should write it there rather than in a template</li>
+    <li>a Velocity <code>#macro</code> can be used only in the template that defines it, so one team's template cannot call or replace another team's macros</li>
+    <li>a template of an expectation that has a namespace has no <code>scenario</code> helper, in any engine, so <code>$scenario.get(...)</code> and <code>{{#scenario.get}}...{{/scenario.get}}</code> do not read scenario state there. Templates of expectations with no namespace, which only administrators can create, keep the helper, and so do the template dry run and load scenarios, which only administrators can start. If MockServer cannot tell which expectation a template belongs to, it renders the template without the helper. To make a namespaced expectation's responses depend on a scenario, match on <code>scenarioName</code> and <code>scenarioState</code> instead</li>
+    <li>a Mustache template can use the request, the response, the parameters and the built-in helpers, and the maps, lists, strings, numbers and dates they give, as before. Anything else it reaches, such as MockServer's internal objects behind the request, fails the template with an error that says it is not available while <code>controlPlaneNamespaceMapping</code> is set</li>
+</ul>
+<p><code>$ext</code> holds only extensions an operator installed, so it is not restricted. Without a mapping, templates behave exactly as before.</p>
+<p>With <code>velocityDisallowClassLoading</code> set to <code>false</code>, only Velocity templates of expectations with no namespace render, and the restrictions above do not apply to them. A Velocity template of an expectation with a namespace, such as one stored before the setting changed or loaded from persisted expectations, or one MockServer cannot tie to an expectation, fails with an error that names both settings.</p>
+
+<p><strong>Still shared between namespaces:</strong> a few server-wide features are not split by namespace yet, so one team's traffic can affect another's:</p>
+<ul>
+    <li>the LLM cost budget (<code>llmCostBudgetUsd</code>) is one total for the whole server, so one team's forwarded LLM traffic can use it up and every team then gets 429 responses</li>
+    <li>stored OpenAI Responses API results are kept in one store, retrieved by response id. A client that knows another team's response id can read it, as it could read any mocked response, and one team's traffic can push older responses out of the store</li>
+    <li>the forward circuit breaker (<code>forwardProxyCircuitBreakerEnabled</code>) is kept per upstream host and port, so failures one team sees from an upstream also stop other teams' requests to that upstream</li>
+    <li>in the same OpenAI Responses store, a request whose <code>previous_response_id</code> names another team's stored response continues that team's conversation</li>
+    <li>in a <a href="/mock_server/configuration_properties.html#clustering_configuration">cluster</a>, each node checks who owns an expectation id on its own, so if two teams create the same id on two nodes at the same moment, the one that reaches the cluster last replaces the other</li>
+</ul>
+<p>The shared Velocity tools (<code>$number</code>, <code>$date</code>, <code>$display</code> and the others) are locked after start-up, so a template cannot change how they format values for other teams.</p>
+
+<p><strong>Unnamed rate limits:</strong> while a mapping is set, each namespace's rate-limit counters count towards a cap of <code>rateLimitMaxNamedQuotas</code> of its own, so one team cannot use up the shared cap and make other teams' limits stop being enforced. Counters of expectations with no namespace share the usual cap.</p>
+
+<p><strong>Expectation ids are first come, first served.</strong> An id belongs to the namespace whose expectation took it first, and another team that sends the same id is refused with 403, even when both send it at the same time. Start your ids with your namespace, for example <code>payments-get-balance</code>. Ids generated from an OpenAPI specification come from its title and source, so two teams that load the same specification get the same ids: load your own copy with a distinct title, or ask an administrator to load a shared one. For <code>retrieve</code> and <code>clear</code>, an id outside the caller's namespace is answered exactly like an id that does not exist.</p>
+
+<p><strong>Fail-closed:</strong> once a mapping is set, a caller that no entry matches can use no namespace, and is refused every control-plane request. So is any caller when no control-plane authentication is configured, because there is no identity to match. A mapping that cannot be parsed refuses every control-plane request and logs an error once, rather than letting callers through. A refusal names the setting that caused it.</p>
+
+<p><strong>Quota:</strong> with <code>maxExpectationsPerNamespace</code> set, an expectation that would take a namespace past the limit is refused with 400, and the message names the property. Without it, a team that adds many expectations can push other teams' expectations out of the shared queue once <code>maxExpectations</code> is reached. Replacing an expectation by its <code>id</code> does not count again, and used-up expectations do not count. A batch that would pass the limit is refused whole, so none of it is added, even when other requests add to the same namespace at the same time. The limit applies to expectations added through the REST API, the clients and MCP. Expectations loaded from an <a href="/mock_server/initializing_expectations.html">initialization file or class</a> are not limited, but they count towards the limit for anything added later. In a <a href="/mock_server/configuration_properties.html#clustering_configuration">cluster</a> each node checks the limit on its own, so expectations another node added are counted only once they reach this node.</p>
 
 <a id="configuration_hardening" class="anchor" href="#configuration_hardening">&nbsp;</a>
 

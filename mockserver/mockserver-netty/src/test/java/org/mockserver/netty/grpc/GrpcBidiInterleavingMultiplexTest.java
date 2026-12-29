@@ -841,6 +841,53 @@ public class GrpcBidiInterleavingMultiplexTest {
         channel.finishAndReleaseAll();
     }
 
+    /**
+     * The routing probe skips an expectation of another namespace, as the committed match does: a request without the
+     * namespace header is routed by the global times(1) expectation, which stays unconsumed for HttpActionHandler to
+     * serve, not by a higher-priority namespaced bidi expectation the committed match would skip.
+     */
+    @Test
+    public void shouldNotRouteByAnotherNamespacesBidiExpectation() {
+        GrpcProtoDescriptorStore store = loadDescriptorStore();
+        Configuration config = configuration();
+        MockServerLogger logger = new MockServerLogger();
+        HttpState httpState = new HttpState(config, logger, mock(Scheduler.class));
+        httpStates.add(httpState);
+        HttpRequest chat = HttpRequest.request()
+            .withMethod("POST")
+            .withPath("/com.example.grpc.GreetingService/Chat")
+            .withHeader("content-type", GrpcStatusMapper.GRPC_CONTENT_TYPE);
+        Expectation namespacedBidi = new Expectation(chat, Times.unlimited(), null, 10)
+            .withNamespace("payments")
+            .thenRespondWithGrpcBidi(GrpcBidiResponse.grpcBidiResponse().withStatusName("OK"));
+        Expectation globalUnary = new Expectation(chat, Times.once(), null, 0)
+            .thenRespond(HttpResponse.response().withStatusCode(200).withBody("global"));
+        httpState.add(namespacedBidi);
+        httpState.add(globalUnary);
+
+        GrpcBidiRouterHandler router = new GrpcBidiRouterHandler(
+            config, store, logger, false, null,
+            new CallbackWebSocketServerHandler(httpState), new DashboardWebSocketHandler(httpState, false, false), null, new TraceContextHandler(config), null,
+            new GrpcToHttpResponseHandler(logger, store), new GrpcToHttpRequestHandler(logger, store),
+            new HttpRequestHandler(config, mock(org.mockserver.lifecycle.LifeCycle.class), httpState, mock(org.mockserver.mock.action.http.HttpActionHandler.class)),
+            httpState
+        );
+        EmbeddedChannel channel = new EmbeddedChannel(router);
+
+        DefaultHttp2Headers h2Headers = new DefaultHttp2Headers();
+        h2Headers.method("POST");
+        h2Headers.path("/com.example.grpc.GreetingService/Chat");
+        h2Headers.set("content-type", GrpcStatusMapper.GRPC_CONTENT_TYPE);
+        channel.writeInbound(new DefaultHttp2HeadersFrame(h2Headers, false));
+
+        assertThat(channel.pipeline().get(Http2StreamFrameToHttpObjectCodec.class), is(notNullValue()));
+        assertThat(channel.pipeline().get(GrpcBidiStreamHandler.class), is(nullValue()));
+        assertThat("the global expectation is left for HttpActionHandler to serve", globalUnary.getTimes().getRemainingTimes(), is(1));
+        assertThat(globalUnary.isActive(), is(true));
+
+        channel.finishAndReleaseAll();
+    }
+
     // ---- FIX 2: No false-positive from contains step (removed) ----
 
     /**

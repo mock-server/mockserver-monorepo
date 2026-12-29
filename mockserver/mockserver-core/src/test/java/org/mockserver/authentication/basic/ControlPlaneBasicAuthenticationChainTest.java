@@ -57,7 +57,7 @@ public class ControlPlaneBasicAuthenticationChainTest {
         assertThat(viaBasic.getPrincipalSource(), equalTo(BasicAuthenticationHandler.PRINCIPAL_SOURCE));
         AuthenticationResult viaJwt = handler.authenticate(request().withSecure(true).withHeader(AUTHORIZATION.toString(), "Bearer " + jwt));
         assertThat(viaJwt.isAuthenticated(), equalTo(true));
-        assertThat(viaJwt.getPrincipalSource(), equalTo("none"));
+        assertThat(viaJwt.getPrincipalSource(), equalTo(org.mockserver.authentication.jwt.JWTAuthenticationHandler.PRINCIPAL_SOURCE));
     }
 
     @Test

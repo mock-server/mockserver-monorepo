@@ -40,6 +40,7 @@ public class MockServerPropertyCustomizerPassThroughTest {
         SAMPLE_OVERRIDES.put("forwardHttpsProxy", "proxy.example.com:3129");
         SAMPLE_OVERRIDES.put("forwardSocksProxy", "proxy.example.com:1085");
         SAMPLE_OVERRIDES.put("controlPlaneScopeMapping", "mockserver.admin=admin");
+        SAMPLE_OVERRIDES.put("controlPlaneNamespaceMapping", "scope:team-a=payments,refunds;dn:CN=ci,O=Acme=ci");
         SAMPLE_OVERRIDES.put("binaryMessageLengthPrefixBytes", "2");
         SAMPLE_OVERRIDES.put("forwardProxyAllowedHosts", "*.example.com");
         SAMPLE_OVERRIDES.put("forwardProxyDeniedHosts", "*.example.org");

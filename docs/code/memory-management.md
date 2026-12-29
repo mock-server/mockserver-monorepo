@@ -1460,6 +1460,20 @@ An LLM expectation with a `completion.generate` `outputSchema` also retains a st
 
 Unlike the event log's byte budget, this one is **off by default (`0`) and opt-in**. Expectations are user-configured state, not observational data: evicting a log entry loses history, but evicting an expectation removes a mock the user deliberately registered. So MockServer never evicts expectations by size unless an operator sets `maxExpectationsSizeInBytes`. When set, whichever of `maxExpectations` or the byte budget is reached first evicts the oldest, lowest-priority expectations, announced once per server in the log. A reasonable starting point is about an eighth of the JVM heap (leaving room for the event log, Netty buffers and the working set).
 
+### Per-Namespace Quota (`maxExpectationsPerNamespace`)
+
+**Outcome.** On a server shared by several teams, `maxExpectationsPerNamespace` (default `0`, off) stops one namespace from filling the shared `maxExpectations` queue and evicting other teams' expectations. An add that would take a namespace past the limit is refused with 400 naming the property; nothing is evicted. It bounds count, not bytes, so keep `limit × namespaces` below `maxExpectations` (and size `maxExpectationsSizeInBytes` for the bytes) or the shared bounds still evict first.
+
+| Aspect | Behaviour |
+|--------|-----------|
+| Counted | Active expectations with that namespace; global (no-namespace) expectations are not counted or limited; replacing an id in its own namespace, and used-up expectations, take no new place |
+| Where | `RequestMatchers.add` under the monitor; a `PUT /expectation` batch first reserves every place it needs (`NamespaceQuotaReservation`), so it is refused whole and parallel adds cannot over-admit |
+| Cost | Unset: one integer read per add, no allocation (`NamespaceIsolationUnconfiguredCostTest`). Set: a linear scan of the store per namespaced add, control plane only |
+| Not limited | The initializers' `update` path, and cluster reconcile inserts, so on a cluster the limit is per node |
+| Runtime update | Applied live by `PUT /mockserver/configuration`; lowering it refuses further adds to a namespace already over it, it never evicts |
+
+`controlPlaneNamespaceMapping`, its companion setting (which caller may manage which namespace), has no memory cost: it is parsed into the control-plane settings snapshot, and binding a caller allocates only when a mapping is configured. While a mapping is set, `RateLimitRegistry` gives each namespace its own `rateLimitMaxNamedQuotas` cap (so one team cannot fill the shared cap and make other teams' limits fail open), which raises its bound to the cap times (namespaces + 1) counters; without a mapping the bound is the cap, as before.
+
 ### Removed-Expectation Definitions (verify / retrieve / clear by id)
 
 An expectation id must stay resolvable after the expectation is gone: verifying a `Times.exactly(2)` expectation by id once it has served both responses is a documented, integration-tested feature (`AbstractControlPlaneIntegrationTest.shouldVerifyReceivedRequestsByExpectationId`), and `retrieve` / `clear` accept an id the same way. `RequestMatchers.retrieveRequestDefinitions` therefore resolves an id in this order: the live store (`httpRequestMatchers`), the backend (an expectation live on another cluster node), then `RetiredRequestDefinitions` — the request definitions of **removed** expectations only.

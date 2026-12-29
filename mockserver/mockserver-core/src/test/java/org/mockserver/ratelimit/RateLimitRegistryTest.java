@@ -211,6 +211,34 @@ public class RateLimitRegistryTest {
         }
     }
 
+    @Test
+    public void shouldGiveEachNamespaceItsOwnCapSoOneTeamCannotMakeAnothersLimitsFailOpen() {
+        org.mockserver.configuration.Configuration configuration = org.mockserver.configuration.Configuration.configuration().rateLimitMaxNamedQuotas(2);
+        RateLimitRegistry registry = new RateLimitRegistry(new FakeClock()::get);
+        RateLimit rl = rateLimit().withAlgorithm(RateLimit.Algorithm.FIXED_WINDOW).withLimit(1).withWindowMillis(60_000L);
+
+        // team A fills its own share, after which its new counters fail open
+        assertThat(registry.tryAcquire(rl, "a1", configuration, "payments").allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "a2", configuration, "payments").allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "a3", configuration, "payments").allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "a3", configuration, "payments").allowed, is(true));
+
+        // team B's and the shared counters are still tracked and still limit
+        assertThat(registry.tryAcquire(rl, "b1", configuration, "search").allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "b1", configuration, "search").allowed, is(false));
+        assertThat(registry.tryAcquire(rl, "s1", configuration, null).allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "s1", configuration, null).allowed, is(false));
+        assertThat(registry.tryAcquire(rl, "s2", configuration, null).allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "s2", configuration, null).allowed, is(false));
+        // the shared cap counts only shared counters
+        assertThat(registry.tryAcquire(rl, "s3", configuration, null).allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "s3", configuration, null).allowed, is(true));
+
+        registry.reset();
+        assertThat(registry.tryAcquire(rl, "a3", configuration, "payments").allowed, is(true));
+        assertThat(registry.tryAcquire(rl, "a3", configuration, "payments").allowed, is(false));
+    }
+
     // --- reset ---
 
     @Test

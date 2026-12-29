@@ -13,6 +13,7 @@ import org.mockserver.codec.MockServerHttpServerCodec;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.mock.breakpoint.PausedStreamFrame;
 import org.mockserver.mock.breakpoint.StreamFrameBreakpointRegistry;
 import org.mockserver.mock.breakpoint.StreamFrameDecision;
@@ -56,15 +57,26 @@ public class HttpWebSocketResponseActionHandler {
      * been written, after which the connection carries WebSocket frames rather than HTTP exchanges.
      */
     public void handle(HttpWebSocketResponse httpWebSocketResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, Runnable responseEnded) {
+        handle(httpWebSocketResponse, ctx, request, responseEnded, null);
+    }
+
+    /**
+     * As {@link #handle(HttpWebSocketResponse, ChannelHandlerContext, org.mockserver.model.HttpRequest, Runnable)}.
+     *
+     * @param renderingExpectation the expectation the response belongs to, or null when it is not known, which renders
+     *                             templated messages as a namespaced expectation's template
+     *                             ({@link org.mockserver.templates.engine.TemplateRenderScope})
+     */
+    public void handle(HttpWebSocketResponse httpWebSocketResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, Runnable responseEnded, Expectation renderingExpectation) {
         FullHttpRequest nettyRequest = buildNettyRequest(request);
         try {
-            handshake(httpWebSocketResponse, ctx, request, responseEnded, nettyRequest);
+            handshake(httpWebSocketResponse, ctx, request, responseEnded, nettyRequest, renderingExpectation);
         } finally {
             nettyRequest.release();
         }
     }
 
-    private void handshake(HttpWebSocketResponse httpWebSocketResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, Runnable responseEnded, FullHttpRequest nettyRequest) {
+    private void handshake(HttpWebSocketResponse httpWebSocketResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, Runnable responseEnded, FullHttpRequest nettyRequest, Expectation renderingExpectation) {
         String host = request.getFirstHeader("Host");
         String uri = request.getPath().getValue();
         String scheme = ctx.pipeline().get(SslHandler.class) != null ? "wss" : "ws";
@@ -164,7 +176,7 @@ public class HttpWebSocketResponseActionHandler {
 
                         List<WebSocketMessage> messages = httpWebSocketResponse.getMessages();
                         if (messages != null && !messages.isEmpty()) {
-                            scheduleMessages(messages, 0, ctx, httpWebSocketResponse, request, handshaker,
+                            scheduleMessages(messages, 0, ctx, httpWebSocketResponse, request, renderingExpectation, handshaker,
                                 streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId,
                                 streamBreakpointMatcher != null ? streamBreakpointMatcher.getId() : null);
                         } else if (httpWebSocketResponse.getMatchers() == null || httpWebSocketResponse.getMatchers().isEmpty()) {
@@ -230,7 +242,7 @@ public class HttpWebSocketResponseActionHandler {
     }
 
     private void scheduleMessages(List<WebSocketMessage> messages, int index, ChannelHandlerContext ctx,
-                                  HttpWebSocketResponse httpWebSocketResponse, org.mockserver.model.HttpRequest request,
+                                  HttpWebSocketResponse httpWebSocketResponse, org.mockserver.model.HttpRequest request, Expectation renderingExpectation,
                                   WebSocketServerHandshaker handshaker,
                                   boolean streamBreakpointsActive, String streamId, String reqMethod, String reqPath,
                                   boolean useWsDispatch, String breakpointClientId,
@@ -263,19 +275,19 @@ public class HttpWebSocketResponseActionHandler {
                     // templateType is set on the response (binary frames are never templated). Rendering
                     // happens before breakpoint dispatch so interception observes the rendered bytes.
                     String text = httpWebSocketResponse.getTemplateType() != null
-                        ? templateRenderer.render(httpWebSocketResponse.getTemplateType(), message.getText(), request)
+                        ? templateRenderer.render(httpWebSocketResponse.getTemplateType(), message.getText(), request, renderingExpectation)
                         : message.getText();
                     frameBytes = text.getBytes(StandardCharsets.UTF_8);
                     isBinary = false;
                 } else {
-                    scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, handshaker,
+                    scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, renderingExpectation, handshaker,
                         streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                     return;
                 }
 
                 if (!streamBreakpointsActive) {
                     // Default-off fast path: write immediately
-                    writeWebSocketFrame(frameBytes, isBinary, ctx, request, messages, index, httpWebSocketResponse,
+                    writeWebSocketFrame(frameBytes, isBinary, ctx, request, messages, index, httpWebSocketResponse, renderingExpectation,
                         handshaker, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                     return;
                 }
@@ -294,7 +306,7 @@ public class HttpWebSocketResponseActionHandler {
                     decisionFuture = wsFuture;
                 } else {
                     // WS dispatch rejected (cap/not connected) -- write immediately
-                    writeWebSocketFrame(frameBytes, isBinary, ctx, request, messages, index, httpWebSocketResponse,
+                    writeWebSocketFrame(frameBytes, isBinary, ctx, request, messages, index, httpWebSocketResponse, renderingExpectation,
                         handshaker, streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                     return;
                 }
@@ -305,19 +317,19 @@ public class HttpWebSocketResponseActionHandler {
                 decisionFuture.thenAccept(decision ->
                     ctx.channel().eventLoop().execute(() -> {
                         if (!ctx.channel().isActive()) {
-                            scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, handshaker,
+                            scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, renderingExpectation, handshaker,
                                 streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             return;
                         }
                         switch (decision.getAction()) {
                             case CONTINUE -> writeWebSocketFrame(capturedFrameBytes, finalIsBinary, ctx, request,
-                                messages, index, httpWebSocketResponse, handshaker, streamBreakpointsActive, streamId,
+                                messages, index, httpWebSocketResponse, renderingExpectation, handshaker, streamBreakpointsActive, streamId,
                                 reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             case MODIFY -> writeWebSocketFrame(decision.getReplacementBody(), finalIsBinary, ctx, request,
-                                messages, index, httpWebSocketResponse, handshaker, streamBreakpointsActive, streamId,
+                                messages, index, httpWebSocketResponse, renderingExpectation, handshaker, streamBreakpointsActive, streamId,
                                 reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             case DROP ->
-                                scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, handshaker,
+                                scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, renderingExpectation, handshaker,
                                     streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
                             case INJECT -> {
                                 // Write original frame, then inject extra, then proceed
@@ -330,11 +342,11 @@ public class HttpWebSocketResponseActionHandler {
                                             ? new BinaryWebSocketFrame(Unpooled.wrappedBuffer(decision.getInjectedBody()))
                                             : new TextWebSocketFrame(Unpooled.wrappedBuffer(decision.getInjectedBody()));
                                         ctx.writeAndFlush(injectedFrame).addListener(f2 ->
-                                            scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request,
+                                            scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, renderingExpectation,
                                                 handshaker, streamBreakpointsActive, streamId, reqMethod, reqPath,
                                                 useWsDispatch, breakpointClientId, streamBreakpointId));
                                     } else {
-                                        scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request,
+                                        scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, renderingExpectation,
                                             handshaker, streamBreakpointsActive, streamId, reqMethod, reqPath,
                                             useWsDispatch, breakpointClientId, streamBreakpointId);
                                     }
@@ -388,7 +400,7 @@ public class HttpWebSocketResponseActionHandler {
      */
     private void writeWebSocketFrame(byte[] frameBytes, boolean isBinary, ChannelHandlerContext ctx,
                                      org.mockserver.model.HttpRequest request, List<WebSocketMessage> messages,
-                                     int index, HttpWebSocketResponse httpWebSocketResponse,
+                                     int index, HttpWebSocketResponse httpWebSocketResponse, Expectation renderingExpectation,
                                      WebSocketServerHandshaker handshaker,
                                      boolean streamBreakpointsActive, String streamId, String reqMethod, String reqPath,
                                      boolean useWsDispatch, String breakpointClientId, String streamBreakpointId) {
@@ -409,7 +421,7 @@ public class HttpWebSocketResponseActionHandler {
                             .setArguments(index + 1, messages.size(), request)
                     );
                 }
-                scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, handshaker,
+                scheduleMessages(messages, index + 1, ctx, httpWebSocketResponse, request, renderingExpectation, handshaker,
                     streamBreakpointsActive, streamId, reqMethod, reqPath, useWsDispatch, breakpointClientId, streamBreakpointId);
             } else if (clientGoneException(future.cause())) {
                 // a client that has gone is an ordinary end of the response

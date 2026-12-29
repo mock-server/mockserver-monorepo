@@ -959,6 +959,8 @@
                         <exclude>**/GrpcConversionCostCalibrationTest.java</exclude>
                         <!-- Sets/clears the mockserver.maxOpenAPI*Growth / minOpenAPIGrowthCharacters JVM system properties and property cache -->
                         <exclude>**/OpenAPIExpansionLimitsConfigurationTest.java</exclude>
+                        <!-- Sets/clears the mockserver.controlPlaneNamespaceMapping JVM system property and property cache -->
+                        <exclude>**/NamespaceIsolationConfiguredCostTest.java</exclude>
                         <!-- Mutates mockserver.driftDetectionEnabled/driftSampleRate global ConfigurationProperties -->
                         <exclude>**/DriftDetectionConfigTest.java</exclude>
                         <!-- Mutates the JVM-global java.security.Security provider list (removes/re-adds the BC provider)
@@ -1196,6 +1198,7 @@
                                 <include>**/GrpcConversionLimitsConfigurationTest.java</include>
                                 <include>**/GrpcConversionCostCalibrationTest.java</include>
                                 <include>**/OpenAPIExpansionLimitsConfigurationTest.java</include>
+                                <include>**/NamespaceIsolationConfiguredCostTest.java</include>
                                 <include>**/DriftDetectionConfigTest.java</include>
                                 <include>**/BCKeyAndCertificateFactoryLazyProviderTest.java</include>
                                 <include>**/OpenAiResponsesStateTest.java</include>
@@ -1244,7 +1247,7 @@
                             <reuseForks>false</reuseForks>
                             <!-- set here, not as includes, so a -Dtest run does not run its classes here too, and a
                                  rename fails the build rather than running nothing -->
-                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest,FormParameterSplitCostTest,JsonLogFormatOffCostTest,PerHostServerCertificateLookupCostTest,CompactLogFormatCostTest,MultiValueSchemaValidationTextLimitTest</test>
+                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest,FormParameterSplitCostTest,JsonLogFormatOffCostTest,PerHostServerCertificateLookupCostTest,CompactLogFormatCostTest,MultiValueSchemaValidationTextLimitTest,NamespaceIsolationUnconfiguredCostTest,NamespaceIsolationConfiguredCostTest</test>
                             <argLine>@{argLine} -Duser.language=en -Duser.country=GB -Dmockserver.testOutput=${mockserver.testOutput} -Dmockserver.maxLogEntries=1000 ${mockserver.leakArgLine} ${mockserver.testArgLine} -XX:TieredStopAtLevel=1</argLine>
                             <!-- its own report files, so the parallel phase's report of the class is kept -->
                             <reportNameSuffix>without-c2</reportNameSuffix>

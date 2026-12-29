@@ -14,6 +14,7 @@ import org.junit.Test;
 import org.mockserver.grpc.GrpcFrameCodec;
 import org.mockserver.grpc.GrpcJsonMessageConverter;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.GrpcBidiResponse;
 import org.mockserver.model.GrpcBidiRule;
 import org.mockserver.model.GrpcStreamMessage;
@@ -21,10 +22,13 @@ import org.mockserver.model.HttpTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -86,6 +90,41 @@ public class Http3GrpcBidiTemplatingTest {
         for (Http3DataFrame frame : outboundData) {
             frame.release();
         }
+    }
+
+    private String scenarioReplyFor(org.mockserver.configuration.Configuration configuration, Expectation expectation) throws Exception {
+        Descriptors.MethodDescriptor method = bidiMethodDescriptor();
+        GrpcJsonMessageConverter converter = new GrpcJsonMessageConverter(TypeRegistry.newBuilder().add(method.getInputType()).add(method.getOutputType()).build());
+        GrpcBidiResponse config = GrpcBidiResponse.grpcBidiResponse()
+            .withRule(GrpcBidiRule.grpcBidiRule(".*")
+                .withResponse(GrpcStreamMessage
+                    .grpcStreamMessage("{\"name\": \"$scenario.get('h3-bidi-flow')\"}")
+                    .withTemplateType(HttpTemplate.TemplateType.VELOCITY)))
+            .withStatusName("OK");
+        List<Http3DataFrame> outboundData = new ArrayList<>();
+        Http3GrpcBidiStreamHandler handler = new Http3GrpcBidiStreamHandler(
+            mockStreamCtx(outboundData), method, converter, config, () -> { }, logger, configuration, null, null, null, null)
+            .withRenderingExpectation(expectation);
+
+        handler.start(org.mockserver.model.HttpRequest.request());
+        handler.onData(GrpcFrameCodec.encode(converter.toProtobuf("{\"name\":\"Alice\"}", method.getInputType())));
+        handler.onInputClosed();
+
+        assertThat(outboundData.size(), is(1));
+        String reply = decodeDataFrame(outboundData.get(0), converter, method);
+        outboundData.get(0).release();
+        return reply;
+    }
+
+    @Test
+    public void withANamespaceMappingOnlyAnExpectationWithNoNamespaceRendersTheScenarioHelperOverHttp3() throws Exception {
+        // an unset scenario reads as Started, so a reply that holds Started has reached the scenario helper
+        org.mockserver.configuration.Configuration mapped = org.mockserver.configuration.Configuration.configuration()
+            .controlPlaneNamespaceMapping(Map.of("scope:team-a", Set.of("payments")));
+
+        assertThat(scenarioReplyFor(mapped, new Expectation(org.mockserver.model.HttpRequest.request("/a"))), containsString("Started"));
+        assertThat(scenarioReplyFor(mapped, new Expectation(org.mockserver.model.HttpRequest.request("/n")).withNamespace("payments")), not(containsString("Started")));
+        assertThat(scenarioReplyFor(mapped, null), not(containsString("Started")));
     }
 
     private static String decodeDataFrame(Http3DataFrame frame, GrpcJsonMessageConverter converter, Descriptors.MethodDescriptor method) {

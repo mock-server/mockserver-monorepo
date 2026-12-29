@@ -67,6 +67,13 @@ public class TemplateFunctions implements Supplier<Object> {
         .build();
 
     /**
+     * {@link #BUILT_IN_HELPERS} without {@code scenario}: every engine binds these while
+     * {@code controlPlaneNamespaceMapping} is set, because scenario state is shared by every namespace.
+     */
+    public static final Map<String, Object> BUILT_IN_HELPERS_WITHOUT_SHARED_STATE = ImmutableMap.copyOf(
+        com.google.common.collect.Maps.filterKeys(BUILT_IN_HELPERS, name -> !"scenario".equals(name)));
+
+    /**
      * Helpers added after the JavaScript engine started binding every helper on every render. Velocity and
      * Mustache hold them in their shared bindings like the others; JavaScript binds them only for a template
      * that names them, so other JavaScript templates do no extra work.

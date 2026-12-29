@@ -18,6 +18,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -57,6 +58,12 @@ public class ConfigurationTest {
 
     private static void clearRingBufferSizeOverride() {
         clearPropertyAndCache("mockserver.ringBufferSize");
+    }
+
+    private static void clearCacheOnly(String key) {
+        String value = System.getProperty(key);
+        clearPropertyAndCache(key);
+        System.setProperty(key, value);
     }
 
     private static void clearPropertyAndCache(String key) {
@@ -853,6 +860,61 @@ public class ConfigurationTest {
             assertThat(ConfigurationProperties.maxExpectationsSizeInBytes(), equalTo(0L));
         } finally {
             clearPropertyAndCache("mockserver.maxExpectationsSizeInBytes");
+        }
+    }
+
+    @Test
+    public void shouldSetAndGetMaxExpectationsPerNamespace() {
+        try {
+            // default - no limit
+            clearPropertyAndCache("mockserver.maxExpectationsPerNamespace");
+            assertThat(ConfigurationProperties.maxExpectationsPerNamespace(), equalTo(0));
+            assertThat(new Configuration().maxExpectationsPerNamespace(), equalTo(0));
+
+            // system property form
+            System.setProperty("mockserver.maxExpectationsPerNamespace", "25");
+            clearCacheOnly("mockserver.maxExpectationsPerNamespace");
+            assertThat(new Configuration().maxExpectationsPerNamespace(), equalTo(25));
+
+            // static setter
+            ConfigurationProperties.maxExpectationsPerNamespace(50);
+            assertThat(System.getProperty("mockserver.maxExpectationsPerNamespace"), equalTo("50"));
+            assertThat(new Configuration().maxExpectationsPerNamespace(), equalTo(50));
+
+            // fluent setter -> instance value overrides the static one
+            assertThat(new Configuration().maxExpectationsPerNamespace(7).maxExpectationsPerNamespace(), equalTo(7));
+        } finally {
+            clearPropertyAndCache("mockserver.maxExpectationsPerNamespace");
+        }
+    }
+
+    @Test
+    public void shouldSetAndGetControlPlaneNamespaceMapping() {
+        try {
+            // default - callers are not bound to namespaces
+            clearPropertyAndCache("mockserver.controlPlaneNamespaceMapping");
+            assertThat(new Configuration().controlPlaneNamespaceMapping().isEmpty(), equalTo(true));
+
+            // system property form
+            System.setProperty("mockserver.controlPlaneNamespaceMapping", "scope:team-a=payments;scope:platform-admins=*");
+            clearCacheOnly("mockserver.controlPlaneNamespaceMapping");
+            assertThat(new Configuration().controlPlaneNamespaceMapping().get("scope:team-a"), equalTo(Collections.singleton("payments")));
+            assertThat(ControlPlaneAuthenticationSettings.of(new Configuration()).controlPlaneNamespaceMapping().get("scope:platform-admins"), equalTo(Collections.singleton("*")));
+
+            // static setter round-trips through the property format
+            ConfigurationProperties.controlPlaneNamespaceMapping(Collections.singletonMap("user:team-b", new java.util.LinkedHashSet<>(Arrays.asList("search", "search-ci"))));
+            assertThat(System.getProperty("mockserver.controlPlaneNamespaceMapping"), equalTo("user:team-b=search,search-ci"));
+            assertThat(new Configuration().controlPlaneNamespaceMapping().get("user:team-b"), equalTo(new java.util.LinkedHashSet<>(Arrays.asList("search", "search-ci"))));
+
+            // fluent string setter -> instance value overrides the static one
+            assertThat(new Configuration().controlPlaneNamespaceMapping("sub:team-c=orders").controlPlaneNamespaceMapping().keySet(), equalTo(Collections.singleton("sub:team-c")));
+
+            // a malformed property fails closed where it is read, never as "no mapping"
+            System.setProperty("mockserver.controlPlaneNamespaceMapping", "team-a");
+            clearCacheOnly("mockserver.controlPlaneNamespaceMapping");
+            assertThrows(IllegalArgumentException.class, () -> ControlPlaneAuthenticationSettings.of(new Configuration()).controlPlaneNamespaceMapping());
+        } finally {
+            clearPropertyAndCache("mockserver.controlPlaneNamespaceMapping");
         }
     }
 

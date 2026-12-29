@@ -301,6 +301,46 @@ public class HttpStateAuditTest {
     }
 
     @Test
+    public void aRequestRefusedForACallerBoundToNamespacesIsAuditedAsForbiddenAndLogged() {
+        Configuration configuration = configuration()
+            .logLevel("INFO")
+            .controlPlaneAuditEnabled(true)
+            .controlPlaneNamespaceMapping(Map.of("scope:team-a", Set.of("payments")));
+        List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
+        MockServerLogger logger = new MockServerLogger(configuration, HttpStateAuditTest.class) {
+            @Override
+            public void logEvent(org.mockserver.log.model.LogEntry logEntry) {
+                logged.add(logEntry.getMessage());
+            }
+        };
+        httpState.stop();
+        httpState = new HttpState(configuration, logger, new Scheduler(configuration, logger, true));
+        httpState.setControlPlaneAuthenticationHandler(new AuthenticationHandler() {
+            @Override
+            public boolean controlPlaneRequestAuthenticated(HttpRequest request) {
+                return true;
+            }
+
+            @Override
+            public AuthenticationResult authenticate(HttpRequest request) {
+                return AuthenticationResult.authenticated("team-a-ci", "verified-oidc", Map.of(), Set.of("team-a"));
+            }
+        });
+
+        handle(request("/mockserver/expectation").withMethod("PUT")
+            .withBody("[{\"httpRequest\":{\"path\":\"/x\"},\"httpResponse\":{\"body\":{\"type\":\"FILE\",\"filePath\":\"/etc/hosts\"}}}]"));
+        handle(request("/mockserver/expectation").withMethod("PUT")
+            .withBody("[{\"httpRequest\":{\"path\":\"/x\"},\"httpResponse\":{\"statusCode\":200}}]"));
+
+        List<AuditEntry> entries = AuditStore.getInstance().getRecent(10);
+        assertThat(entries.size(), is(2));
+        assertThat(entries.stream().filter(entry -> entry.getOutcome().equals("FORBIDDEN")).count(), is(1L));
+        assertThat(entries.stream().filter(entry -> entry.getOutcome().equals("AUTHORIZED")).count(), is(1L));
+        assertThat(entries.stream().allMatch(entry -> entry.getPrincipal().equals("team-a-ci")), is(true));
+        assertThat(logged.stream().anyMatch(message -> message.contains("control plane request forbidden") && message.contains("a FILE body") && message.contains("team-a-ci")), is(true));
+    }
+
+    @Test
     public void legacyBooleanHandlerFallsBackToBestEffortPrincipal() {
         // a handler implementing ONLY the boolean SPI authenticates via the default adapter
         // (no verified principal) and audit must fall back to best-effort extraction

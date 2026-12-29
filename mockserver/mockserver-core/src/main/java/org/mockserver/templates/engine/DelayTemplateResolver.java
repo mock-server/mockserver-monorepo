@@ -3,6 +3,7 @@ package org.mockserver.templates.engine;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.model.Delay;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpTemplate;
@@ -41,6 +42,16 @@ public class DelayTemplateResolver {
      * original {@code delay} is returned unchanged.
      */
     public Delay resolve(Delay delay, HttpRequest request) {
+        return resolve(delay, request, null);
+    }
+
+    /**
+     * As {@link #resolve(Delay, HttpRequest)}.
+     *
+     * @param renderingExpectation the expectation the delay belongs to, or null when it is not known, which renders
+     *                             the template as a namespaced expectation's template ({@link TemplateRenderScope})
+     */
+    public Delay resolve(Delay delay, HttpRequest request, Expectation renderingExpectation) {
         if (delay == null || !delay.hasTemplate() || request == null) {
             return delay;
         }
@@ -48,6 +59,7 @@ public class DelayTemplateResolver {
         if (templateEngine == null) {
             return fallback(delay, "unsupported delay templateType " + delay.getTemplateType(), null, request);
         }
+        Object scope = TemplateRenderScope.enter(configuration, renderingExpectation);
         try {
             String rendered = templateEngine.renderTemplate(delay.getTemplate(), request);
             Long millis = parseMillis(rendered);
@@ -57,6 +69,8 @@ public class DelayTemplateResolver {
             return Delay.milliseconds(millis);
         } catch (Throwable throwable) {
             return fallback(delay, "exception rendering delay template", throwable, request);
+        } finally {
+            TemplateRenderScope.exit(scope);
         }
     }
 

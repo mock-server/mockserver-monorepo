@@ -216,4 +216,23 @@ public class RequestMatchersPeekTest {
         assertThat(peeked.getHttpResponse().getStatusCode(), is(201));
         assertThat(logger.rendered, is(empty()));
     }
+
+    @Test
+    public void peekSkipsAnExpectationOfAnotherNamespaceAsTheCommittedMatchDoes() {
+        HttpRequest matcher = request().withMethod("POST").withPath("/svc/Chat");
+        Expectation namespaced = new Expectation(matcher, Times.unlimited(), null, 10).withNamespace("payments").thenRespond(response().withStatusCode(201));
+        Expectation global = new Expectation(matcher, Times.once(), null, 0).thenRespond(response().withStatusCode(200));
+        requestMatchers.add(namespaced, API);
+        requestMatchers.add(global, API);
+
+        HttpRequest withoutNamespace = request().withMethod("POST").withPath("/svc/Chat");
+        assertThat(requestMatchers.peekFirstMatchingExpectation(withoutNamespace), is(global));
+        assertThat(requestMatchers.peekFirstMatchingExpectation(request().withMethod("POST").withPath("/svc/Chat").withHeader("X-MockServer-Namespace", "payments")), is(namespaced));
+        assertThat(requestMatchers.peekFirstMatchingExpectation(request().withMethod("POST").withPath("/svc/Chat").withHeader("X-MockServer-Namespace", "search")), is(global));
+        assertThat(global.getTimes().getRemainingTimes(), is(1));
+
+        // the committed match serves the same expectation the probe found, once
+        assertThat(requestMatchers.firstMatchingExpectation(withoutNamespace), is(global));
+        assertThat(global.getTimes().getRemainingTimes(), is(0));
+    }
 }

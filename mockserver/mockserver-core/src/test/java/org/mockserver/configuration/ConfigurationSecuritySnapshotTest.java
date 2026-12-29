@@ -33,9 +33,9 @@ public class ConfigurationSecuritySnapshotTest {
     public void controlPlaneAuthenticationSnapshotShouldMatchTheGettersForEveryValue() throws Exception {
         List<String> checked = assertSnapshotMatchesGetters(ControlPlaneAuthenticationSettings.class,
             configuration -> ControlPlaneAuthenticationSettings.of(configuration));
-        assertThat(checked, hasSize(19));
+        assertThat(checked, hasSize(20));
         assertThat(checked, hasItems("controlPlaneTLSMutualAuthenticationRequired", "controlPlaneJWTAuthenticationRequired",
-            "controlPlaneOidcAuthenticationRequired", "controlPlaneAuthorizationEnabled", "controlPlaneScopeMapping",
+            "controlPlaneOidcAuthenticationRequired", "controlPlaneAuthorizationEnabled", "controlPlaneScopeMapping", "controlPlaneNamespaceMapping",
             "controlPlaneBasicAuthenticationRequired", "controlPlaneBasicAuthenticationCredentials"));
     }
 
@@ -100,6 +100,9 @@ public class ConfigurationSecuritySnapshotTest {
             return Collections.singleton("distinctive-" + name);
         }
         if (type == Map.class) {
+            if (name.equals("controlPlaneNamespaceMapping")) {
+                return Collections.singletonMap("scope:distinctive", Collections.singleton("distinctive-namespace"));
+            }
             return name.equals("controlPlaneScopeMapping")
                 ? Collections.singletonMap("distinctive", ControlPlaneRole.MUTATE)
                 : Collections.singletonMap("distinctive", name);

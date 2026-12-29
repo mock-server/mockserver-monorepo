@@ -23,6 +23,7 @@ import org.mockserver.grpc.GrpcStreamMessageTemplateRenderer;
 import org.mockserver.grpc.IncrementalGrpcFrameDecoder;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.Expectation;
 import org.mockserver.mock.breakpoint.PausedStreamFrame;
 import org.mockserver.mock.breakpoint.StreamFrameBreakpointRegistry;
 import org.mockserver.mock.breakpoint.StreamFrameDecision;
@@ -126,6 +127,7 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
     // Renders bidi response messages, applying optional per-message response templating against
     // the matched inbound message. Static (no templateType) messages pass through unchanged.
     private final GrpcStreamMessageTemplateRenderer templateRenderer;
+    private Expectation renderingExpectation;
 
     // Completion callback: invoked exactly once when the stream finishes (normal or error)
     // or when the channel becomes inactive (client disconnect / abandoned stream).
@@ -288,6 +290,16 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
             this.inboundBreakpointClientId = null;
             this.inboundBreakpointId = null;
         }
+    }
+
+
+    /**
+     * The matched expectation, so templated messages render as its template ({@link org.mockserver.templates.engine.TemplateRenderScope});
+     * without it they render as a namespaced expectation's template. Set before the handler is installed.
+     */
+    public GrpcBidiStreamHandler withRenderingExpectation(Expectation renderingExpectation) {
+        this.renderingExpectation = renderingExpectation;
+        return this;
     }
 
     @Override
@@ -630,7 +642,7 @@ public class GrpcBidiStreamHandler extends ChannelInboundHandlerAdapter {
     }
 
     private void writeGrpcMessage(ChannelHandlerContext ctx, GrpcStreamMessage message, String inboundJson) {
-        writeGrpcMessage(ctx, templateRenderer.render(message, inboundJson));
+        writeGrpcMessage(ctx, templateRenderer.render(message, inboundJson, renderingExpectation));
     }
 
     private void writeGrpcMessage(ChannelHandlerContext ctx, String json) {

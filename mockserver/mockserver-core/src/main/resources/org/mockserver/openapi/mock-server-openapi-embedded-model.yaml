@@ -100,7 +100,22 @@ paths:
                 items:
                   $ref: "#/components/schemas/Expectation"
         '400':
-          description: incorrect request format
+          description: >-
+            incorrect request format; an expectation that would take its namespace past
+            maxExpectationsPerNamespace (nothing in the request is added); or, for a caller bound to several
+            namespaces by controlPlaneNamespaceMapping, an expectation that names no namespace
+        '403':
+          description: >-
+            the caller is bound to namespaces by controlPlaneNamespaceMapping and an expectation is in, or
+            would replace one in, a namespace it may not use, or uses scenario state (scenarioName,
+            scenarioState, newScenarioState, capture or crossProtocolScenarios), or reaches server files,
+            classes, callbacks, named counters or other templates (a FILE or WASM body, templateFile, a schema
+            not given inline or a $ref or $schema to another document, an XML schema with schemaLocation,
+            specUrlOrPayload, a class or object callback, a rateLimit name or chaos quotaName, a Velocity
+            #parse, #include or #evaluate, a JavaScript template, or any Velocity template while
+            velocityDisallowClassLoading is false), which namespaces do not isolate (nothing in
+            the request is added, and the body is checked before any file or URL in it is read). A caller bound
+            to one namespace is given it for every expectation that names none
         '406':
           description: invalid expectation
       requestBody:
@@ -379,6 +394,12 @@ paths:
           description: expectations and recorded requests cleared
         '400':
           description: incorrect request format
+        '403':
+          description: >-
+            the caller is bound to namespaces by controlPlaneNamespaceMapping, and either names a namespace it
+            may not use or asks to clear the log (type=log). A bound caller's clear removes only its
+            namespace's expectations, and an expectation id outside it is answered as one that does not
+            exist (400); one bound to several namespaces must name one, or gets a 400
       parameters:
         - in: query
           name: type
@@ -464,6 +485,12 @@ paths:
       responses:
         '200':
           description: expectations and recorded requests cleared
+        '400':
+          description: the caller is bound to several namespaces by controlPlaneNamespaceMapping and names none
+        '403':
+          description: >-
+            the caller is bound to namespaces by controlPlaneNamespaceMapping and names one it may not use.
+            A bound caller's reset clears only its namespace's expectations
   /mockserver/retrieve:
     put:
       tags:
@@ -675,6 +702,12 @@ paths:
                 description: List of recorded log messages
         '400':
           description: incorrect request format
+        '403':
+          description: >-
+            the caller is bound to namespaces by controlPlaneNamespaceMapping, and either names a namespace it
+            may not use or asks for anything but type=active_expectations (or for forwardUnmatchedTo). A bound
+            caller is given only its namespace's active expectations, and an expectation id outside it is
+            answered as one that does not exist (400); one bound to several namespaces must name one, or gets a 400
         '500':
           description: the response is too large to build in memory; the body says why and how to retrieve less
           content:

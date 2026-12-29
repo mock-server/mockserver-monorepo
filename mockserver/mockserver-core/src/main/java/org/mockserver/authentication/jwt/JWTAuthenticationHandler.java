@@ -67,6 +67,7 @@ public class JWTAuthenticationHandler implements AuthenticationHandler {
         return this;
     }
 
+    public static final String PRINCIPAL_SOURCE = "verified-jwt";
     public static final String VERIFIED_ISSUER_CLAIM = "verifiedJwtIssuer";
     public static final String VERIFIED_SUBJECT_CLAIM = "verifiedJwtSubject";
 
@@ -77,8 +78,8 @@ public class JWTAuthenticationHandler implements AuthenticationHandler {
 
     /**
      * Authenticates as {@link #controlPlaneRequestAuthenticated} does, carrying the validated token's issuer and
-     * subject as {@value #VERIFIED_ISSUER_CLAIM} and {@value #VERIFIED_SUBJECT_CLAIM}. No principal is set, so the
-     * audit record is unchanged.
+     * subject as {@value #VERIFIED_ISSUER_CLAIM} and {@value #VERIFIED_SUBJECT_CLAIM}, from source
+     * {@value #PRINCIPAL_SOURCE}. No principal is set, so the audit record is unchanged.
      */
     @Override
     public AuthenticationResult authenticate(HttpRequest request) {
@@ -93,7 +94,7 @@ public class JWTAuthenticationHandler implements AuthenticationHandler {
         if (claims.getSubject() != null) {
             verified.put(VERIFIED_SUBJECT_CLAIM, claims.getSubject());
         }
-        return AuthenticationResult.authenticated(null, "none", verified, Set.of());
+        return AuthenticationResult.authenticated(null, PRINCIPAL_SOURCE, verified, Set.of());
     }
 
     /**

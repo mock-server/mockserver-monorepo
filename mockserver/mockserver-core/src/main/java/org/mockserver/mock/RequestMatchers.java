@@ -463,6 +463,10 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     }
 
     public Expectation add(Expectation expectation, Cause cause) {
+        return add(expectation, cause, null);
+    }
+
+    private Expectation add(Expectation expectation, Cause cause, NamespaceQuotaReservation reservation) {
         Expectation upsertedExpectation = null;
         if (expectation != null) {
             validateSteps(expectation);
@@ -498,6 +502,12 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                 // it cannot deadlock the way the reverted commit 98ab5d8de did by holding this
                 // monitor across expectationBackend.put.
                 synchronized (this) {
+                    // under the monitor, so a concurrent add of the same id from another namespace cannot slip in
+                    if (reservation != null) {
+                        reservation.requireReplaceable(expectationId);
+                    }
+                    // under the monitor, so two adds to one namespace cannot both take its last place
+                    enforceNamespaceQuota(expectation, reservation);
                     boolean added = false;
                     boolean changed = false;
                     retiredRequestDefinitions.forget(expectationId);
@@ -592,6 +602,178 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             addHostAsSubjectAlternativeName(expectation);
         }
         return upsertedExpectation;
+    }
+
+    /**
+     * Places in namespaces held for a batch of expectations while it is added, so the batch fits its namespaces whole or
+     * is refused before any of it is added, and two batches cannot both take a namespace's last places. Add the batch's
+     * expectations through {@link #add(Expectation, Cause)} on it, and close it once they are added.
+     */
+    public static final class NamespaceQuotaReservation implements AutoCloseable {
+
+        private final RequestMatchers requestMatchers;
+        // namespace to the ids whose places are held and not yet taken, guarded by the RequestMatchers monitor
+        private final Map<String, Set<String>> pending;
+        // which stored expectation's namespace an add may replace, or null for any
+        private final java.util.function.Predicate<String> mayReplace;
+
+        private NamespaceQuotaReservation(RequestMatchers requestMatchers, Map<String, Set<String>> pending, java.util.function.Predicate<String> mayReplace) {
+            this.requestMatchers = requestMatchers;
+            this.pending = pending;
+            this.mayReplace = mayReplace;
+        }
+
+        // under the monitor
+        private void requireReplaceable(String id) {
+            if (mayReplace != null) {
+                Expectation stored = requestMatchers.storedExpectation(id);
+                if (stored != null && !mayReplace.test(stored.getNamespace())) {
+                    throw new ExpectationIdTakenException(id);
+                }
+            }
+        }
+
+        public Expectation add(Expectation expectation, Cause cause) {
+            return requestMatchers.add(expectation, cause, this);
+        }
+
+        // true when an add through it is the same as a plain add: it holds no place and may replace any namespace
+        boolean holdsNothing() {
+            return pending.isEmpty() && mayReplace == null;
+        }
+
+        // under the monitor: true when the expectation takes a place this reservation holds
+        private boolean take(String namespace, String id) {
+            Set<String> ids = pending.get(namespace);
+            if (ids == null || !ids.remove(id)) {
+                return false;
+            }
+            requestMatchers.releaseNamespacePlaces(namespace, 1);
+            return true;
+        }
+
+        @Override
+        public void close() {
+            if (pending.isEmpty()) {
+                return;
+            }
+            synchronized (requestMatchers) {
+                pending.forEach((namespace, ids) -> requestMatchers.releaseNamespacePlaces(namespace, ids.size()));
+                pending.clear();
+            }
+        }
+    }
+
+    // places held by open reservations, by namespace; null until the first, guarded by this monitor
+    private Map<String, Integer> reservedNamespacePlaces;
+    // what a batch that needs no new place is given, so no limit costs no allocation
+    private final NamespaceQuotaReservation noReservation = new NamespaceQuotaReservation(this, Collections.emptyMap(), null);
+
+    /**
+     * An add was refused because its id is held by an expectation in a namespace the reservation may not replace.
+     */
+    public static final class ExpectationIdTakenException extends IllegalArgumentException {
+        ExpectationIdTakenException(String id) {
+            super("expectation id " + id + " is held by an expectation in another namespace");
+        }
+    }
+
+    private void releaseNamespacePlaces(String namespace, int places) {
+        if (places > 0 && reservedNamespacePlaces != null) {
+            reservedNamespacePlaces.computeIfPresent(namespace, (ignored, held) -> held > places ? held - places : null);
+        }
+    }
+
+    private int reservedNamespacePlaces(String namespace) {
+        return reservedNamespacePlaces == null ? 0 : reservedNamespacePlaces.getOrDefault(namespace, 0);
+    }
+
+    /**
+     * Refuses {@code expectation} when it would take its namespace past {@code maxExpectationsPerNamespace}, counting the
+     * places open reservations hold. Called under the monitor, as in {@link #add}. Costs a null check for an expectation without a
+     * namespace and a property read when no limit is set.
+     *
+     * @throws IllegalArgumentException naming the property when the namespace is full
+     */
+    void enforceNamespaceQuota(Expectation expectation, NamespaceQuotaReservation reservation) {
+        String namespace = expectation.getNamespace();
+        if (namespace == null) {
+            return;
+        }
+        int quota = configuration.maxExpectationsPerNamespace();
+        if (quota <= 0 || (reservation != null && reservation.take(namespace, expectation.getId())) || !takesNewPlace(namespace, expectation.getId())) {
+            return;
+        }
+        refuseOverQuota(namespace, heldInNamespace(namespace) + reservedNamespacePlaces(namespace), 1, quota);
+    }
+
+    /**
+     * Holds the places a batch of expectations needs in each namespace, refusing the whole batch before any of it is
+     * added when a namespace would pass {@code maxExpectationsPerNamespace}. Replacing an active expectation by id within
+     * its own namespace takes no new place. A linear scan under the monitor, made only when the limit is set.
+     *
+     * @throws IllegalArgumentException naming the property when a namespace would be over its limit
+     */
+    public NamespaceQuotaReservation reserveNamespaceQuota(Collection<Expectation> expectations) {
+        return reserveNamespaceQuota(expectations, null);
+    }
+
+    /**
+     * As {@link #reserveNamespaceQuota(Collection)}, and each add through the reservation is refused with
+     * {@link ExpectationIdTakenException}, under the monitor, when its id is stored in a namespace
+     * {@code mayReplace} rejects (null for an expectation with no namespace).
+     *
+     * @param mayReplace which stored namespaces the batch may replace, or null for any
+     */
+    public NamespaceQuotaReservation reserveNamespaceQuota(Collection<Expectation> expectations, java.util.function.Predicate<String> mayReplace) {
+        int quota = configuration.maxExpectationsPerNamespace();
+        if (quota <= 0 || expectations == null) {
+            return mayReplace == null ? noReservation : new NamespaceQuotaReservation(this, Collections.emptyMap(), mayReplace);
+        }
+        Map<String, Set<String>> newPlaces = new HashMap<>();
+        synchronized (this) {
+            for (Expectation expectation : expectations) {
+                String namespace = expectation != null ? expectation.getNamespace() : null;
+                if (namespace != null && takesNewPlace(namespace, expectation.getId())) {
+                    newPlaces.computeIfAbsent(namespace, ignored -> new HashSet<>()).add(expectation.getId());
+                }
+            }
+            for (Map.Entry<String, Set<String>> added : newPlaces.entrySet()) {
+                refuseOverQuota(added.getKey(), heldInNamespace(added.getKey()) + reservedNamespacePlaces(added.getKey()), added.getValue().size(), quota);
+            }
+            if (!newPlaces.isEmpty() && reservedNamespacePlaces == null) {
+                reservedNamespacePlaces = new HashMap<>();
+            }
+            newPlaces.forEach((namespace, ids) -> reservedNamespacePlaces.merge(namespace, ids.size(), Integer::sum));
+        }
+        return newPlaces.isEmpty() && mayReplace == null ? noReservation : new NamespaceQuotaReservation(this, newPlaces, mayReplace);
+    }
+
+    private boolean takesNewPlace(String namespace, String id) {
+        Expectation existing = httpRequestMatchers.getByKey(id).map(HttpRequestMatcher::getExpectation).orElse(null);
+        return existing == null || !namespace.equals(existing.getNamespace()) || !existing.isActive();
+    }
+
+    private long heldInNamespace(String namespace) {
+        return httpRequestMatchers.stream()
+            .map(HttpRequestMatcher::getExpectation)
+            .filter(stored -> stored != null && stored.isActive() && namespace.equals(stored.getNamespace()))
+            .count();
+    }
+
+    private static void refuseOverQuota(String namespace, long taken, int adding, int quota) {
+        if (taken + adding > quota) {
+            throw new IllegalArgumentException("namespace \"" + namespace + "\" has " + taken + " of its " + quota + " place" + (quota == 1 ? "" : "s")
+                + " taken and adding " + adding + " more would pass maxExpectationsPerNamespace"
+                + ", clear some of its expectations or raise maxExpectationsPerNamespace");
+        }
+    }
+
+    /**
+     * @return the stored expectation with {@code id}, or null
+     */
+    public Expectation storedExpectation(String id) {
+        return id == null ? null : httpRequestMatchers.getByKey(id).map(HttpRequestMatcher::getExpectation).orElse(null);
     }
 
     /**
@@ -2612,8 +2794,11 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         boolean parsedBodyCacheOpened = openParsedBodyCache(requestDefinition);
         try {
             MatchDifference matchDifference = withoutMatchResultLogging(requestDefinition);
+            // the same namespace gate as firstMatchingExpectation, so the probe cannot pick an expectation the committed scan skips
+            String requestNamespace = extractRequestNamespace(requestDefinition);
             for (HttpRequestMatcher httpRequestMatcher : httpRequestMatchers.toSortedList()) {
                 if ((httpRequestMatcher.isResponseInProgress() || httpRequestMatcher.isActive())
+                    && matchesNamespace(httpRequestMatcher.getExpectation(), requestNamespace)
                     && httpRequestMatcher.matches(matchDifference, requestDefinition)) {
                     return httpRequestMatcher.getExpectation();
                 }

@@ -43,6 +43,8 @@ public class HttpForwardTemplateActionHandler extends HttpForwardAction {
         if (templateEngine != null) {
             HttpRequest templatedRequest = render(httpTemplate, originalRequest, templateEngine);
             if (templatedRequest != null) {
+                // sending a FILE body reads the file, so a refused one is never sent
+                TemplatedFileBodyRefusal.refuseIfFileBody(configuration, templatedRequest.getBody());
                 String originalHost = originalRequest.getFirstHeader("Host");
                 String templatedHost = templatedRequest.getFirstHeader("Host");
                 boolean templateExplicitlySetHost = templatedHost != null && !templatedHost.equals(originalHost);

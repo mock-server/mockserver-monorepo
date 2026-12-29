@@ -152,6 +152,7 @@ public class Configuration {
     // memory usage
     private volatile Integer maxExpectations;
     private volatile Long maxExpectationsSizeInBytes;
+    private volatile Integer maxExpectationsPerNamespace;
     private volatile Integer maxLogEntries;
     private volatile Long maxEventLogSizeInBytes;
     private volatile Integer maxLoggedBodyBytes;
@@ -434,6 +435,7 @@ public class Configuration {
     private volatile String controlPlaneOidcScopeClaim;
     private volatile Boolean controlPlaneAuthorizationEnabled;
     private volatile Map<String, org.mockserver.authentication.authorization.ControlPlaneRole> controlPlaneScopeMapping;
+    private volatile Map<String, Set<String>> controlPlaneNamespaceMapping;
     private volatile Boolean controlPlaneBasicAuthenticationRequired;
     private volatile String controlPlaneBasicAuthenticationCredentials;
     private volatile String controlPlaneBasicAuthenticationUsersFile;
@@ -1970,6 +1972,30 @@ public class Configuration {
      */
     public Configuration maxExpectations(Integer maxExpectations) {
         this.maxExpectations = maxExpectations;
+        return this;
+    }
+
+    public Integer maxExpectationsPerNamespace() {
+        if (maxExpectationsPerNamespace == null) {
+            return ConfigurationProperties.maxExpectationsPerNamespace();
+        }
+        return maxExpectationsPerNamespace;
+    }
+
+    /**
+     * <p>
+     * Maximum number of active expectations each namespace may hold. Adding an expectation to a namespace that is
+     * already at the limit is refused with a 400 naming this property, instead of evicting another namespace's
+     * expectations from the shared {@link #maxExpectations} queue. Expectations without a namespace are not counted.
+     * </p>
+     * <p>
+     * The default is 0 (no limit)
+     * </p>
+     *
+     * @param maxExpectationsPerNamespace maximum number of active expectations per namespace, or 0 for no limit
+     */
+    public Configuration maxExpectationsPerNamespace(Integer maxExpectationsPerNamespace) {
+        this.maxExpectationsPerNamespace = maxExpectationsPerNamespace;
         return this;
     }
 
@@ -6486,6 +6512,43 @@ public class Configuration {
         return controlPlaneScopeMapping(ConfigurationProperties.parseScopeMapping(controlPlaneScopeMapping));
     }
 
+    public Map<String, Set<String>> controlPlaneNamespaceMapping() {
+        if (controlPlaneNamespaceMapping == null) {
+            return ConfigurationProperties.controlPlaneNamespaceMapping();
+        }
+        return controlPlaneNamespaceMapping;
+    }
+
+    /**
+     * <p>
+     * Binds control plane callers to the namespaces they may use. Each entry maps a typed match, scope:&lt;scope or group&gt;,
+     * sub:&lt;OIDC or JWT subject&gt;, dn:&lt;client certificate subject&gt; or user:&lt;Basic user name&gt;, to one or more namespaces;
+     * {@value ConfigurationProperties#ANY_NAMESPACE} leaves the caller unbound. A bound caller can create, update, clear and
+     * retrieve only its own namespaces' expectations, a request naming another namespace is refused with 403, and a caller
+     * with a single namespace that names none is given it. Every other control plane operation, including verification and
+     * reading the request log, is refused for a bound caller. Fixed at startup. Requires control plane authentication.
+     * </p>
+     *
+     * @param controlPlaneNamespaceMapping mapping from a typed match (scope:, sub:, dn: or user:) to namespaces
+     * @throws IllegalArgumentException when an entry has no typed match or no namespace
+     */
+    public Configuration controlPlaneNamespaceMapping(Map<String, Set<String>> controlPlaneNamespaceMapping) {
+        this.controlPlaneNamespaceMapping = controlPlaneNamespaceMapping != null ? ConfigurationProperties.checkedNamespaceMapping(controlPlaneNamespaceMapping) : null;
+        publishControlPlaneAuthenticationSettings();
+        return this;
+    }
+
+    /**
+     * Sets the namespace mapping from the {@code mockserver.controlPlaneNamespaceMapping} property format: entries
+     * separated by ";" or new lines, each match=namespace[,namespace...], for example: scope:team-a=payments;scope:platform-admins=*
+     *
+     * @param controlPlaneNamespaceMapping the mapping in the property format
+     * @throws IllegalArgumentException when an entry names no match or no namespace
+     */
+    public Configuration controlPlaneNamespaceMapping(String controlPlaneNamespaceMapping) {
+        return controlPlaneNamespaceMapping(ConfigurationProperties.parseNamespaceMapping(controlPlaneNamespaceMapping));
+    }
+
     public Boolean controlPlaneBasicAuthenticationRequired() {
         if (controlPlaneBasicAuthenticationRequired == null) {
             return ConfigurationProperties.controlPlaneBasicAuthenticationRequired();
@@ -6686,6 +6749,7 @@ public class Configuration {
         controlPlaneOidcScopeClaim = values.oidcScopeClaim;
         controlPlaneAuthorizationEnabled = values.authorizationEnabled;
         controlPlaneScopeMapping = values.scopeMapping;
+        controlPlaneNamespaceMapping = values.namespaceMapping;
         controlPlaneBasicAuthenticationRequired = values.basicAuthenticationRequired;
         controlPlaneBasicAuthenticationCredentials = values.basicAuthenticationCredentials;
         controlPlaneBasicAuthenticationUsersFile = values.basicAuthenticationUsersFile;
@@ -6766,6 +6830,7 @@ public class Configuration {
             controlPlaneOidcScopeClaim,
             controlPlaneAuthorizationEnabled,
             controlPlaneScopeMapping,
+            controlPlaneNamespaceMapping,
             controlPlaneBasicAuthenticationRequired,
             controlPlaneBasicAuthenticationCredentials,
             controlPlaneBasicAuthenticationUsersFile,
@@ -6784,6 +6849,15 @@ public class Configuration {
                 matchingClaimsFailure = exception;
             }
         }
+        Map<String, Set<String>> namespaceMapping = raw.namespaceMapping;
+        RuntimeException namespaceMappingFailure = null;
+        if (namespaceMapping == null) {
+            try {
+                namespaceMapping = ConfigurationProperties.controlPlaneNamespaceMapping();
+            } catch (RuntimeException exception) {
+                namespaceMappingFailure = exception;
+            }
+        }
         ControlPlaneAuthenticationSettings.Values resolved = new ControlPlaneAuthenticationSettings.Values(
             raw.tlsMutualAuthenticationRequired != null ? raw.tlsMutualAuthenticationRequired : ConfigurationProperties.controlPlaneTLSMutualAuthenticationRequired(),
             raw.tlsMutualAuthenticationCAChain != null ? raw.tlsMutualAuthenticationCAChain : ConfigurationProperties.controlPlaneTLSMutualAuthenticationCAChain(),
@@ -6800,12 +6874,13 @@ public class Configuration {
             raw.oidcScopeClaim != null ? raw.oidcScopeClaim : ConfigurationProperties.controlPlaneOidcScopeClaim(),
             raw.authorizationEnabled != null ? raw.authorizationEnabled : ConfigurationProperties.controlPlaneAuthorizationEnabled(),
             raw.scopeMapping != null ? raw.scopeMapping : ConfigurationProperties.controlPlaneScopeMapping(),
+            namespaceMapping,
             raw.basicAuthenticationRequired != null ? raw.basicAuthenticationRequired : ConfigurationProperties.controlPlaneBasicAuthenticationRequired(),
             raw.basicAuthenticationCredentials != null ? raw.basicAuthenticationCredentials : ConfigurationProperties.controlPlaneBasicAuthenticationCredentials(),
             raw.basicAuthenticationUsersFile != null ? raw.basicAuthenticationUsersFile : ConfigurationProperties.controlPlaneBasicAuthenticationUsersFile(),
             raw.basicAuthenticationAllowInsecure != null ? raw.basicAuthenticationAllowInsecure : ConfigurationProperties.controlPlaneBasicAuthenticationAllowInsecure()
         );
-        return new ControlPlaneAuthenticationSettings(raw, resolved, matchingClaimsFailure, generation);
+        return new ControlPlaneAuthenticationSettings(raw, resolved, matchingClaimsFailure, namespaceMappingFailure, generation);
     }
 
     private ServerTlsSettings.Values serverTlsValues() {

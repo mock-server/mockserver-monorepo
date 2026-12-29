@@ -871,6 +871,7 @@ public class ConfigurationDTOTest {
         // decide what each control-plane user may do, so a control-plane request must not change them
         "controlPlaneAuthorizationEnabled",
         "controlPlaneScopeMapping",
+        "controlPlaneNamespaceMapping",
         // switching it off would hide the control-plane changes that follow
         "controlPlaneAuditEnabled",
         // decides where every dashboard viewer's browser sends usage events
@@ -1076,6 +1077,11 @@ public class ConfigurationDTOTest {
                 return new ArrayList<>(Arrays.asList(
                     org.mockserver.model.ProxyPassMapping.proxyPass("/api", "https://api.example.com"),
                     org.mockserver.model.ProxyPassMapping.proxyPass("/cdn", "http://cdn.example.com:8080")));
+            case "controlPlaneNamespaceMapping":
+                // typed Map<String, Set<String>> — distinct matches, one with several namespaces
+                return new java.util.LinkedHashMap<>(ImmutableMap.of(
+                    "scope:team-a", new java.util.LinkedHashSet<>(Arrays.asList("payments", "refunds")),
+                    "scope:platform-admins", java.util.Collections.singleton("*")));
             case "controlPlaneScopeMapping":
                 // typed Map<String, ControlPlaneRole> — build a real non-empty map of distinct roles
                 return new java.util.LinkedHashMap<>(ImmutableMap.of(

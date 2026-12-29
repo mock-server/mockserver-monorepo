@@ -45,6 +45,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     private Integer maxExpectations;
     private Long maxExpectationsSizeInBytes;
+    private Integer maxExpectationsPerNamespace;
     private Integer maxLogEntries;
     private Long maxEventLogSizeInBytes;
     private Integer maxLoggedBodyBytes;
@@ -360,6 +361,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private String controlPlaneOidcScopeClaim;
     private Boolean controlPlaneAuthorizationEnabled;
     private Map<String, org.mockserver.authentication.authorization.ControlPlaneRole> controlPlaneScopeMapping;
+    private Map<String, java.util.Set<String>> controlPlaneNamespaceMapping;
     private Boolean controlPlaneBasicAuthenticationRequired;
     private String controlPlaneBasicAuthenticationCredentials;
     private String controlPlaneBasicAuthenticationUsersFile;
@@ -462,6 +464,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
             this.maxExpectations = configuration.maxExpectations();
             this.maxExpectationsSizeInBytes = configuration.maxExpectationsSizeInBytes();
+            this.maxExpectationsPerNamespace = configuration.maxExpectationsPerNamespace();
             this.maxLogEntries = configuration.maxLogEntries();
             this.maxEventLogSizeInBytes = configuration.maxEventLogSizeInBytes();
             this.maxLoggedBodyBytes = configuration.maxLoggedBodyBytes();
@@ -790,6 +793,14 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.controlPlaneAuthorizationEnabled = configuration.controlPlaneAuthorizationEnabled();
             Map<String, org.mockserver.authentication.authorization.ControlPlaneRole> scopeMapping = configuration.controlPlaneScopeMapping();
             this.controlPlaneScopeMapping = scopeMapping != null && !scopeMapping.isEmpty() ? scopeMapping : null;
+            Map<String, java.util.Set<String>> namespaceMapping;
+            try {
+                namespaceMapping = configuration.controlPlaneNamespaceMapping();
+            } catch (IllegalArgumentException malformed) {
+                // the server refuses every control plane request while it is malformed, and says why in its log
+                namespaceMapping = null;
+            }
+            this.controlPlaneNamespaceMapping = namespaceMapping != null && !namespaceMapping.isEmpty() ? namespaceMapping : null;
             this.controlPlaneBasicAuthenticationRequired = configuration.controlPlaneBasicAuthenticationRequired();
             this.controlPlaneBasicAuthenticationCredentials = configuration.controlPlaneBasicAuthenticationCredentials();
             this.controlPlaneBasicAuthenticationUsersFile = configuration.controlPlaneBasicAuthenticationUsersFile();
@@ -871,6 +882,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (maxExpectationsSizeInBytes != null && maxExpectationsSizeInBytes < 0) {
             throw new IllegalArgumentException("maxExpectationsSizeInBytes must be greater than or equal to 0, got: " + maxExpectationsSizeInBytes);
+        }
+        if (maxExpectationsPerNamespace != null && maxExpectationsPerNamespace < 0) {
+            throw new IllegalArgumentException("maxExpectationsPerNamespace must be greater than or equal to 0, got: " + maxExpectationsPerNamespace);
         }
         if (maxOpenAiResponsesSizeInBytes != null && maxOpenAiResponsesSizeInBytes < 0) {
             throw new IllegalArgumentException("maxOpenAiResponsesSizeInBytes must be greater than or equal to 0, got: " + maxOpenAiResponsesSizeInBytes);
@@ -1006,6 +1020,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
         configuration.maxExpectations(maxExpectations);
         configuration.maxExpectationsSizeInBytes(maxExpectationsSizeInBytes);
+        configuration.maxExpectationsPerNamespace(maxExpectationsPerNamespace);
         configuration.maxLogEntries(maxLogEntries);
         configuration.maxEventLogSizeInBytes(maxEventLogSizeInBytes);
         configuration.maxLoggedBodyBytes(maxLoggedBodyBytes);
@@ -1348,6 +1363,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
         configuration.controlPlaneOidcScopeClaim(controlPlaneOidcScopeClaim);
         configuration.controlPlaneAuthorizationEnabled(controlPlaneAuthorizationEnabled);
         configuration.controlPlaneScopeMapping(controlPlaneScopeMapping);
+        configuration.controlPlaneNamespaceMapping(controlPlaneNamespaceMapping);
         configuration.controlPlaneBasicAuthenticationRequired(controlPlaneBasicAuthenticationRequired);
         configuration.controlPlaneBasicAuthenticationCredentials(maskFreeOrUnset(controlPlaneBasicAuthenticationCredentials));
         configuration.controlPlaneBasicAuthenticationUsersFile(controlPlaneBasicAuthenticationUsersFile);
@@ -1623,6 +1639,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (maxExpectationsSizeInBytes != null) {
             target.maxExpectationsSizeInBytes(maxExpectationsSizeInBytes);
+        }
+        if (maxExpectationsPerNamespace != null) {
+            target.maxExpectationsPerNamespace(maxExpectationsPerNamespace);
         }
         if (maxLogEntries != null) {
             target.maxLogEntries(maxLogEntries);
@@ -2443,8 +2462,8 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         // clusterVerifyFanInPeers and clusterFanInPeerAuthToken are deliberately not applied: the token is sent to
         // every peer, so a runtime update must not choose where it goes (see HttpState.applyConfigurationUpdate)
-        // the controlPlaneOidc* properties, controlPlaneAuthorizationEnabled and controlPlaneScopeMapping are
-        // deliberately not applied: they decide who may use the control plane and what each user may do, so they
+        // the controlPlaneOidc* properties, controlPlaneAuthorizationEnabled, controlPlaneScopeMapping and
+        // controlPlaneNamespaceMapping are deliberately not applied: they decide who may use the control plane and what each user may do, so they
         // are fixed at startup (see HttpState.applyConfigurationUpdate)
         // the controlPlaneBasicAuthentication* properties are deliberately not applied: they decide who may use the
         // control plane, so they are fixed at startup (see HttpState.applyConfigurationUpdate)
@@ -2821,6 +2840,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setMaxExpectationsSizeInBytes(Long maxExpectationsSizeInBytes) {
         this.maxExpectationsSizeInBytes = maxExpectationsSizeInBytes;
+        return this;
+    }
+
+    public Integer getMaxExpectationsPerNamespace() {
+        return maxExpectationsPerNamespace;
+    }
+
+    public ConfigurationDTO setMaxExpectationsPerNamespace(Integer maxExpectationsPerNamespace) {
+        this.maxExpectationsPerNamespace = maxExpectationsPerNamespace;
         return this;
     }
 
@@ -5520,6 +5548,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setControlPlaneScopeMapping(Map<String, org.mockserver.authentication.authorization.ControlPlaneRole> controlPlaneScopeMapping) {
         this.controlPlaneScopeMapping = controlPlaneScopeMapping;
+        return this;
+    }
+
+    public Map<String, java.util.Set<String>> getControlPlaneNamespaceMapping() {
+        return controlPlaneNamespaceMapping;
+    }
+
+    public ConfigurationDTO setControlPlaneNamespaceMapping(Map<String, java.util.Set<String>> controlPlaneNamespaceMapping) {
+        this.controlPlaneNamespaceMapping = controlPlaneNamespaceMapping;
         return this;
     }
 
