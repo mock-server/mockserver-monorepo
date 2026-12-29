@@ -54,12 +54,12 @@ public class PerHostServerCertificatesTest {
         Configuration configuration = configuration();
         NettySslContextFactory factory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
         SslContext shared = factory.createServerSslContext();
-        X509Certificate sharedLeaf = servedLeafCertificate(shared, null);
+        X509Certificate sharedLeaf = servedLeafCertificate(shared, null, factory.trustCertificateChain(null)[0]);
 
         SslContext first = factory.createServerSslContext("first.per-host.test");
         SslContext second = factory.createServerSslContext("second.per-host.test");
-        X509Certificate firstLeaf = servedLeafCertificate(first, "first.per-host.test");
-        X509Certificate secondLeaf = servedLeafCertificate(second, "second.per-host.test");
+        X509Certificate firstLeaf = servedLeafCertificate(first, "first.per-host.test", factory.trustCertificateChain(null)[0]);
+        X509Certificate secondLeaf = servedLeafCertificate(second, "second.per-host.test", factory.trustCertificateChain(null)[0]);
 
         assertThat(dnsNames(firstLeaf), contains("first.per-host.test"));
         assertThat(dnsNames(secondLeaf), contains("second.per-host.test"));
@@ -104,7 +104,7 @@ public class PerHostServerCertificatesTest {
 
         assertThat(factory.cachedServerSslContext("localhost"), is(sameInstance(shared)));
         assertThat(factory.createServerSslContext("configured.per-host.test"), is(sameInstance(shared)));
-        assertThat(dnsNames(servedLeafCertificate(shared, "configured.per-host.test")), hasItem("configured.per-host.test"));
+        assertThat(dnsNames(servedLeafCertificate(shared, "configured.per-host.test", factory.trustCertificateChain(null)[0])), hasItem("configured.per-host.test"));
         assertThat(factory.hostServerSslContextCount(), is(0));
     }
 
@@ -130,7 +130,7 @@ public class PerHostServerCertificatesTest {
         SslContext one = factory.createServerSslContext("one.per-host.test");
         SslContext two = factory.createServerSslContext("two.per-host.test");
         SslContext three = factory.createServerSslContext("three.per-host.test");
-        BigInteger twoSerial = servedLeafCertificate(two, "two.per-host.test").getSerialNumber();
+        BigInteger twoSerial = servedLeafCertificate(two, "two.per-host.test", factory.trustCertificateChain(null)[0]).getSerialNumber();
         // used again, so "two" is now the least recently used
         assertThat(factory.cachedServerSslContext("one.per-host.test"), is(sameInstance(one)));
 
@@ -143,7 +143,7 @@ public class PerHostServerCertificatesTest {
         assertThat("dropped", factory.cachedServerSslContext("two.per-host.test"), is(nullValue()));
 
         SslContext twoAgain = factory.createServerSslContext("two.per-host.test");
-        X509Certificate twoAgainLeaf = servedLeafCertificate(twoAgain, "two.per-host.test");
+        X509Certificate twoAgainLeaf = servedLeafCertificate(twoAgain, "two.per-host.test", factory.trustCertificateChain(null)[0]);
         assertThat(dnsNames(twoAgainLeaf), contains("two.per-host.test"));
         assertThat("issued again", twoAgainLeaf.getSerialNumber(), is(not(twoSerial)));
         assertThat(factory.hostServerSslContextCount(), is(3));
@@ -173,7 +173,7 @@ public class PerHostServerCertificatesTest {
 
         assertThat(factory.cachedServerSslContext("trailing.per-host.test."), is(sameInstance(built)));
         assertThat(factory.createServerSslContext("trailing.per-host.test."), is(sameInstance(built)));
-        assertThat(dnsNames(servedLeafCertificate(built, "trailing.per-host.test")), contains("trailing.per-host.test"));
+        assertThat(dnsNames(servedLeafCertificate(built, "trailing.per-host.test", factory.trustCertificateChain(null)[0])), contains("trailing.per-host.test"));
         assertThat(factory.hostServerSslContextCount(), is(1));
     }
 
@@ -310,12 +310,12 @@ public class PerHostServerCertificatesTest {
     public void shouldIssueHostCertificatesFromTheDynamicCertificateAuthorityAndAgainWhenItChanges() throws Exception {
         Configuration configuration = configuration();
         NettySslContextFactory factory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
-        X509Certificate fromBundledAuthority = servedLeafCertificate(factory.createServerSslContext("ca.per-host.test"), "ca.per-host.test");
+        X509Certificate fromBundledAuthority = servedLeafCertificate(factory.createServerSslContext("ca.per-host.test"), "ca.per-host.test", factory.trustCertificateChain(null)[0]);
 
         configuration
             .dynamicallyCreateCertificateAuthorityCertificate(true)
             .directoryToSaveDynamicSSLCertificate(temporaryFolder.newFolder().getAbsolutePath());
-        X509Certificate fromDynamicAuthority = servedLeafCertificate(factory.createServerSslContext("ca.per-host.test"), "ca.per-host.test");
+        X509Certificate fromDynamicAuthority = servedLeafCertificate(factory.createServerSslContext("ca.per-host.test"), "ca.per-host.test", factory.trustCertificateChain(null)[0]);
 
         X509Certificate dynamicAuthority = factory.trustCertificateChain(null)[0];
         assertThat(fromDynamicAuthority.getSerialNumber(), is(not(fromBundledAuthority.getSerialNumber())));

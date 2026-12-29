@@ -6,13 +6,9 @@ import org.junit.Test;
 import org.mockserver.integration.ClientAndServer;
 
 import javax.net.ssl.SNIHostName;
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import java.security.PublicKey;
-import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Collections;
 import java.util.HashSet;
@@ -24,6 +20,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.mockserver.configuration.Configuration.configuration;
+import static org.mockserver.netty.MockServerCaTrustTestSupport.caTrustingSslContext;
 import static org.mockserver.stop.Stop.stopQuietly;
 
 /**
@@ -78,9 +75,10 @@ public class SniLeafKeyPairReuseIntegrationTest {
 
     private static X509Certificate servedLeafCertificate(String sniHost) throws Exception {
         // connect by IP so JSSE adds no implicit SNI, then set the chosen SNI host explicitly
-        try (SSLSocket socket = (SSLSocket) trustAllSslContext().getSocketFactory().createSocket("127.0.0.1", mockServer.getPort())) {
+        try (SSLSocket socket = (SSLSocket) caTrustingSslContext().getSocketFactory().createSocket("127.0.0.1", mockServer.getPort())) {
             socket.setSoTimeout(30_000);
             SSLParameters sslParameters = socket.getSSLParameters();
+            sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
             sslParameters.setServerNames(Collections.singletonList(new SNIHostName(sniHost)));
             socket.setSSLParameters(sslParameters);
             socket.startHandshake();
@@ -98,24 +96,5 @@ public class SniLeafKeyPairReuseIntegrationTest {
             }
         }
         return dnsNames;
-    }
-
-    private static SSLContext trustAllSslContext() throws Exception {
-        SSLContext sslContext = SSLContext.getInstance("TLS");
-        sslContext.init(null, new TrustManager[]{new X509TrustManager() {
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-            }
-        }}, new SecureRandom());
-        return sslContext;
     }
 }

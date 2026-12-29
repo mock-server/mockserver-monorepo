@@ -10,45 +10,38 @@ import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLEngineResult;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
+import javax.net.ssl.TrustManagerFactory;
 import java.nio.ByteBuffer;
+import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Collections;
 
 /**
- * Runs a TLS handshake in memory between a trust-all JDK client and an engine of a server {@link SslContext}, and
- * returns the leaf certificate the server presented.
+ * Runs a TLS handshake in memory between a JDK client and an engine of a server {@link SslContext}, and returns the
+ * leaf certificate the server presented. The client trusts only the given certificate authority and checks the
+ * leaf names the SNI host, or {@code localhost} when no SNI host is sent, so the handshake fails otherwise.
  */
 public final class InMemoryTlsHandshake {
 
     private InMemoryTlsHandshake() {
     }
 
-    public static X509Certificate servedLeafCertificate(SslContext serverContext, String sniHostname) throws Exception {
+    public static X509Certificate servedLeafCertificate(SslContext serverContext, String sniHostname, X509Certificate trustedCertificateAuthority) throws Exception {
+        KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
+        trustStore.load(null, null);
+        trustStore.setCertificateEntry("certificate-authority", trustedCertificateAuthority);
+        TrustManagerFactory trustManagerFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trustManagerFactory.init(trustStore);
         SSLContext clientContext = SSLContext.getInstance("TLS");
-        clientContext.init(null, new TrustManager[]{new X509TrustManager() {
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-            }
-        }}, new SecureRandom());
-        SSLEngine client = clientContext.createSSLEngine();
+        clientContext.init(null, trustManagerFactory.getTrustManagers(), new SecureRandom());
+        SSLEngine client = clientContext.createSSLEngine(sniHostname != null ? sniHostname : "localhost", 443);
         client.setUseClientMode(true);
-        if (sniHostname != null) {
-            SSLParameters parameters = client.getSSLParameters();
-            parameters.setServerNames(Collections.singletonList(new SNIHostName(sniHostname)));
-            client.setSSLParameters(parameters);
-        }
+        SSLParameters parameters = client.getSSLParameters();
+        parameters.setEndpointIdentificationAlgorithm("HTTPS");
+        // an empty list guarantees no SNI is sent
+        parameters.setServerNames(sniHostname != null ? Collections.singletonList(new SNIHostName(sniHostname)) : Collections.emptyList());
+        client.setSSLParameters(parameters);
         SSLEngine server = serverContext.newEngine(UnpooledByteBufAllocator.DEFAULT);
         try {
             ByteBuffer clientToServer = ByteBuffer.allocate(256 * 1024);

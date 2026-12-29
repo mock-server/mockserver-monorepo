@@ -149,7 +149,7 @@ public class CertificateHardeningGlobalStateTest {
         NettySslContextFactory nettySslContextFactory = new NettySslContextFactory(configuration, new MockServerLogger(), true);
         String host = "renewal.per-host.test";
         SslContext first = nettySslContextFactory.createServerSslContext(host);
-        X509Certificate firstLeaf = servedLeafCertificate(first, host);
+        X509Certificate firstLeaf = servedLeafCertificate(first, host, sharedFactory.certificateAuthorityX509Certificate());
         assertThat(cachedServerSslContext(nettySslContextFactory, host), is(sameInstance(first)));
         long firstNotBefore = firstLeaf.getNotBefore().getTime();
         long validityWindow = firstLeaf.getNotAfter().getTime() - firstNotBefore;
@@ -159,7 +159,7 @@ public class CertificateHardeningGlobalStateTest {
         SslContext renewed = nettySslContextFactory.createServerSslContext(host);
         BCKeyAndCertificateFactory.renewalClock = originalRenewalClock;
 
-        X509Certificate renewedLeaf = servedLeafCertificate(renewed, host);
+        X509Certificate renewedLeaf = servedLeafCertificate(renewed, host, sharedFactory.certificateAuthorityX509Certificate());
         assertThat(renewed, is(not(sameInstance(first))));
         assertThat(renewedLeaf.getSerialNumber(), is(not(firstLeaf.getSerialNumber())));
         assertThat("renewal re-signs for the same key pair", renewedLeaf.getPublicKey(), is(firstLeaf.getPublicKey()));
