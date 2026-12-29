@@ -18,6 +18,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.log.model.LogEntry.LogMessageType.EXPECTATION_MATCHED;
 import static org.mockserver.log.model.LogEntry.LogMessageType.FORWARDED_REQUEST;
 import static org.mockserver.log.model.LogEntry.LogMessageType.RECEIVED_REQUEST;
@@ -211,5 +212,64 @@ public class LogEntrySerializerBodyOnceTest {
 
         assertThat(entry.getMessage(), containsString(REQUEST_BODY));
         assertThat(entry.getArguments()[0] instanceof HttpRequest, is(true));
+    }
+
+    @Test
+    public void shouldJoinAndEscapeTheQuotedRequestButKeepTheRawPathInHttpRequest() throws Exception {
+        // compactLogFormat is off: LOG_ENTRIES quotes the entry's own request in its compact form regardless
+        String path = "/a\r\n2026-01-01 INFO forged\u001b[31m\tx";
+        HttpRequest request = request().withMethod("GET").withPath(path);
+        LogEntry entry = new LogEntry()
+            .setType(RECEIVED_REQUEST)
+            .setLogLevel(Level.INFO)
+            .setHttpRequest(request)
+            .setMessageFormat(RECEIVED_REQUEST_MESSAGE_FORMAT)
+            .setArguments(request);
+
+        JsonNode node = serialize(entry);
+
+        String quoted = "GET /a 2026-01-01 INFO forged\\u001b[31m\\tx";
+        assertThat(node.get("arguments").get(0).asText(), is(quoted));
+        StringBuilder message = new StringBuilder();
+        for (JsonNode line : node.get("message")) {
+            message.append(line.asText()).append('|');
+        }
+        assertThat(message.toString(), containsString(quoted));
+        assertThat(message.toString(), not(containsString("\r")));
+        assertThat(message.toString(), not(containsString("\u001b")));
+        assertThat(message.toString(), not(containsString("\t")));
+        assertThat(node.at("/httpRequest/path").asText(), is(path));
+    }
+
+    @Test
+    public void shouldRedactACredentialHoldingAnEscapeFromTheQuotedRequestPath() throws Exception {
+        assertCredentialInPathIsRedacted("s3cr\u001betvalue12345");
+    }
+
+    @Test
+    public void shouldRedactACredentialHoldingALineFeedFromTheQuotedRequestPath() throws Exception {
+        assertCredentialInPathIsRedacted("s3cr\netvalue12345");
+    }
+
+    @Test
+    public void shouldRedactACredentialHoldingANextLineFromTheQuotedRequestPath() throws Exception {
+        assertCredentialInPathIsRedacted("s3cr\u0085etvalue12345");
+    }
+
+    // the quoted METHOD /path is scrubbed as received, before its control characters are joined or escaped
+    private static void assertCredentialInPathIsRedacted(String secret) throws Exception {
+        HttpRequest request = request().withMethod("GET").withPath("/k/" + secret).withQueryStringParameter("token", secret);
+        LogEntry entry = new LogEntry()
+            .setType(RECEIVED_REQUEST)
+            .setLogLevel(Level.INFO)
+            .setHttpRequest(request)
+            .setMessageFormat(RECEIVED_REQUEST_MESSAGE_FORMAT)
+            .setArguments(request);
+
+        JsonNode node = MAPPER.readTree(new LogEntrySerializer(new MockServerLogger(), configuration().redactSecretsInLog(true)).serialize(entry));
+
+        assertThat(node.get("arguments").toString(), not(containsString("etvalue12345")));
+        assertThat(node.get("message").toString(), not(containsString("etvalue12345")));
+        assertThat(node.get("arguments").get(0).asText(), containsString("GET /k/"));
     }
 }

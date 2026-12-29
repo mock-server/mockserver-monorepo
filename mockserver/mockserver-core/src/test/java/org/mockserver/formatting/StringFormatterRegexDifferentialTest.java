@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -74,7 +75,7 @@ public class StringFormatterRegexDifferentialTest {
     public void indentAndToStringMatchesTheRegexOnRandomText() {
         // every terminator, the characters either side of the scan's range checks, a surrogate pair, and replacement-syntax characters
         char[] alphabet = {'a', ' ', '\t', '\n', '\u000b', '\f', '\r', '\u000e', '\u0084', '\u0085', '\u0086', '\u2027', '\u2028', '\u2029', '\u202a', 'ü', '\ud83d', '\ude00', '$', '\\'};
-        java.util.Random random = new java.util.Random(126);
+        Random random = new Random(126);
         for (int iteration = 0; iteration < 50_000; iteration++) {
             char[] text = new char[random.nextInt(24)];
             for (int i = 0; i < text.length; i++) {
@@ -94,6 +95,54 @@ public class StringFormatterRegexDifferentialTest {
             for (Object[] arguments : argumentSets()) {
                 assertThat("message=" + escape(message), StringFormatter.formatCompactLogMessage(message, arguments),
                     is(referenceFormatCompactLogMessage(message, arguments)));
+            }
+        }
+    }
+
+    @Test
+    public void toCompactStringMatchesThePerCallRegexOnPrintableTextAndLineFeeds() {
+        // where the old regex already kept a value on one line its output must not change
+        char[] alphabet = {'a', 'Z', '0', ' ', '\n', '{', '}', '"', '$', '\\', '~', '\u00e9'};
+        Random random = new Random(262);
+        for (int iteration = 0; iteration < 50_000; iteration++) {
+            char[] text = new char[random.nextInt(140)];
+            for (int i = 0; i < text.length; i++) {
+                text[i] = alphabet[random.nextInt(alphabet.length)];
+            }
+            String value = new String(text);
+            assertThat("value=" + escape(value), StringFormatter.toCompactString(value), is(referenceToCompactString(value)));
+        }
+    }
+
+    @Test
+    public void toCompactStringMatchesARegexOfTheRuleOnEveryWhitespaceAndControlCharacter() {
+        // a regex statement of the rule: each whitespace run holding a line break joined, every other control escaped
+        char[] alphabet = {'a', ' ', '\t', '\n', '\u000b', '\f', '\r', '\u001b', '\u0085', '\u009b', '\u2028', '\u2029',
+            '\u202e', '\u200f', '\u00e9', '['};
+        Random random = new Random(263);
+        for (int iteration = 0; iteration < 50_000; iteration++) {
+            // long enough for most outputs to be cut, often inside an escape or a run of spaces
+            char[] text = new char[random.nextInt(240)];
+            for (int i = 0; i < text.length; i++) {
+                text[i] = alphabet[random.nextInt(alphabet.length)];
+            }
+            String value = new String(text);
+            assertThat("value=" + escape(value), StringFormatter.toCompactString(value), is(regexOfTheRule(value)));
+        }
+    }
+
+    @Test
+    public void toCompactStringMatchesARegexOfTheRuleWhereTheCutWindowEndsInASpaceRun() {
+        // a clean prefix reaching the window, then spaces a later line break may join: random text never builds one
+        String[] terminators = {"\n", "\r\n", "\u0085", "\u2028", "\u2029", "\t", "\u001b", ""};
+        for (int prefix = 100; prefix <= 135; prefix++) {
+            for (int spaces = 0; spaces <= 40; spaces++) {
+                for (String terminator : terminators) {
+                    for (int tail = 0; tail <= 12; tail += 6) {
+                        String value = "a".repeat(prefix) + " ".repeat(spaces) + terminator + "b".repeat(tail);
+                        assertThat("value=" + escape(value), StringFormatter.toCompactString(value), is(regexOfTheRule(value)));
+                    }
+                }
             }
         }
     }
@@ -156,7 +205,8 @@ public class StringFormatterRegexDifferentialTest {
         final String[] messageParts = message.split("\\{}");
         final StringBuilder logMessage = new StringBuilder();
         for (int i = 0; i < messageParts.length; i++) {
-            String part = messageParts[i].trim();
+            // the parts are joined and escaped as the arguments are; this reference pins only the split
+            String part = StringFormatter.joinLinesAndEscapeControlCharacters(messageParts[i].trim()).trim();
             if (i > 0 && logMessage.length() > 0 && !part.isEmpty()) {
                 logMessage.append(" ");
             }
@@ -172,6 +222,29 @@ public class StringFormatterRegexDifferentialTest {
             }
         }
         return logMessage.toString();
+    }
+
+    private static String referenceToCompactString(String value) {
+        String str = value.replaceAll("\\s*\\n\\s*", " ").trim();
+        if (str.length() > 120) {
+            str = StringFormatter.prefixWithoutSplittingSurrogatePair(str, 117) + "...";
+        }
+        return str;
+    }
+
+    private static String regexOfTheRule(String value) {
+        String joined = value.trim().replaceAll("[\\s\\u0085\\u2028\\u2029]*[\\n\\r\\u0085\\u2028\\u2029][\\s\\u0085\\u2028\\u2029]*", " ");
+        String str = StringFormatter.escapeControlCharactersForLog(joined).trim();
+        if (str.length() > 120) {
+            // the alphabet has no backslash, so every backslash starts an escape, which the cut must not split
+            int cut = 117;
+            int backslash = str.lastIndexOf('\\', cut - 1);
+            if (backslash >= 0 && backslash + (str.charAt(backslash + 1) == 'u' ? 6 : 2) > cut) {
+                cut = backslash;
+            }
+            str = StringFormatter.prefixWithoutSplittingSurrogatePair(str, cut) + "...";
+        }
+        return str;
     }
 
     private static String escape(String value) {

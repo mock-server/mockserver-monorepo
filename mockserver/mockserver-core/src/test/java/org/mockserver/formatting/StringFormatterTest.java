@@ -262,6 +262,144 @@ public class StringFormatterTest {
         assertThat(logMessage, is("returning response: 200 for request: POST request_path for action: forward"));
     }
 
+    // ---- compactLogFormat keeps every value on one line ----
+
+    @Test
+    public void shouldJoinALoneCarriageReturnInACompactValue() {
+        assertCompactAndFullForms("path\r2026-01-01 INFO forged", "path 2026-01-01 INFO forged");
+    }
+
+    @Test
+    public void shouldJoinACarriageReturnLineFeedInACompactValue() {
+        assertCompactAndFullForms("path \r\n 2026-01-01 INFO forged", "path 2026-01-01 INFO forged");
+    }
+
+    @Test
+    public void shouldJoinANextLineCharacterInACompactValue() {
+        assertCompactAndFullForms("path\u00852026-01-01 INFO forged", "path 2026-01-01 INFO forged");
+    }
+
+    @Test
+    public void shouldJoinALineSeparatorInACompactValue() {
+        assertCompactAndFullForms("path\u20282026-01-01 INFO forged", "path 2026-01-01 INFO forged");
+    }
+
+    @Test
+    public void shouldJoinAParagraphSeparatorInACompactValue() {
+        assertCompactAndFullForms("path\u20292026-01-01 INFO forged", "path 2026-01-01 INFO forged");
+    }
+
+    @Test
+    public void shouldEscapeAnEscapeCharacterInACompactValue() {
+        assertCompactAndFullForms("path\u001b[2J\u001b[31mred", "path\\u001b[2J\\u001b[31mred");
+    }
+
+    @Test
+    public void shouldEscapeAC1ControlInACompactValue() {
+        assertCompactAndFullForms("path\u009b2Jred", "path\\u009b2Jred");
+    }
+
+    @Test
+    public void shouldEscapeABidiControlInACompactValue() {
+        assertCompactAndFullForms("invoice\u202Efdp.exe", "invoice\\u202efdp.exe");
+        assertCompactAndFullForms("a\u2066b\u2069c", "a\\u2066b\\u2069c");
+    }
+
+    @Test
+    public void shouldEscapeTabAndOtherWhitespaceControlsOnlyOutsideALineBreak() {
+        assertThat(toCompactString("a\tb\u000bc\fd"), is("a\\tb\\u000bc\\u000cd"));
+        assertThat(toCompactString("a \t\u000b\f\n\t b"), is("a b"));
+    }
+
+    @Test
+    public void shouldJoinEveryRunOfLineBreaksIntoOneSpace() {
+        assertThat(toCompactString("  {\n  \"a\" : 1,\r\n\u2028  \"b\" : 2\u0085}\n  "), is("{ \"a\" : 1, \"b\" : 2 }"));
+        assertThat(toCompactString("\u2028leading and trailing\u2029"), is("leading and trailing"));
+    }
+
+    @Test
+    public void shouldJoinAndEscapeTheRequestPathAndExpectationIdInTheCompactForm() {
+        assertThat(toCompactString(request("/a\rforged\u001b[0m").withMethod("GET")), is("GET /a forged\\u001b[0m"));
+        assertThat(toCompactString(new Expectation(request("x")).withId("id\u2028forged")), is("id forged"));
+    }
+
+    @Test
+    public void shouldLeaveNoTrailingSpaceWhenARequestPathEndsInALineBreak() {
+        assertThat(toCompactString(request("/a\r\n").withMethod("GET")), is("GET /a"));
+        assertThat(toCompactString(request("/a\u2028")), is("/a"));
+    }
+
+    @Test
+    public void shouldTrimTheCompactExpectationId() {
+        assertThat(toCompactString(new Expectation(request("x")).withId(" id\u2028")), is("id"));
+    }
+
+    @Test
+    public void shouldCutBeforeAnEscapeThatStraddlesTheCompactCut() {
+        assertThat(toCompactString("a".repeat(115) + "\u001b" + "b".repeat(10)), is("a".repeat(115) + "..."));
+        assertThat(toCompactString("a".repeat(116) + "\t" + "b".repeat(10)), is("a".repeat(116) + "..."));
+        assertThat(toCompactString("a".repeat(111) + "\u001b" + "b".repeat(10)), is("a".repeat(111) + "\\u001b..."));
+        // after a joined line break at the start the cut moves with the text
+        assertThat(toCompactString("\u2028" + "a".repeat(115) + "\u001b" + "b".repeat(10)), is("a".repeat(115) + "..."));
+    }
+
+    @Test
+    public void shouldCutALiteralBackslashUInPrintableTextAsBefore() {
+        assertThat(toCompactString("a".repeat(115) + "\\u001b" + "b".repeat(10)), is("a".repeat(115) + "\\u..."));
+    }
+
+    @Test
+    public void shouldCutALargeValueToTheSameStartAsTheWholeValueWouldGive() {
+        String start = "a\u009b".repeat(10) + " \r\n " + "b\tc".repeat(5);
+        String compactStart = "a\\u009b".repeat(10) + " " + "b\\tc".repeat(5);
+
+        assertThat(toCompactString(start + "\u009b".repeat(1_000_000) + "\n"), is(compactStart + "\\u009b".repeat(4) + "..."));
+        assertThat(toCompactString(start + " ".repeat(1_000_000) + "end"), is(compactStart + " ".repeat(26) + "..."));
+        assertThat(toCompactString("x".repeat(1_000_000) + "\n"), is("x".repeat(117) + "..."));
+        assertThat(toCompactString("x" + " ".repeat(300) + "y"), is("x" + " ".repeat(116) + "..."));
+    }
+
+    @Test
+    public void shouldJoinSpacesPastTheCutWindowWithTheLineBreakThatEndsThem() {
+        assertThat(toCompactString("a".repeat(100) + " ".repeat(30) + "\n" + "bbbbb"), is("a".repeat(100) + " bbbbb"));
+        assertThat(toCompactString(String.format("%-140s\n%-140s\n", "ORDER 0001 WIDGET 12 EUR", "ORDER 0002 GADGET 3 EUR")),
+            is("ORDER 0001 WIDGET 12 EUR ORDER 0002 GADGET 3 EUR"));
+        assertThat(toCompactString("x" + " ".repeat(300) + "\ny"), is("x y"));
+    }
+
+    @Test
+    public void shouldEscapeTheWholeCompactMessageArgumentByArgument() {
+        String logMessage = formatCompactLogMessage("received request:{}with header:{}", request("/p\u2029x").withMethod("GET"), "v\r\n\u001b[31m");
+
+        assertThat(logMessage, is("received request: GET /p x with header: v \\u001b[31m"));
+    }
+
+    @Test
+    public void shouldJoinAndEscapeTheMessageFormatInTheCompactForm() {
+        String logMessage = formatCompactLogMessage("returning response:{}for forwarded request\n\n in json:{}done\r\nnext\u001b[2J", response().withStatusCode(201), request("/p").withMethod("GET"));
+
+        assertThat(logMessage, is("returning response: 201 for forwarded request in json: GET /p done next\\u001b[2J"));
+    }
+
+    @Test
+    public void shouldReturnAPrintableCompactValueWithoutCopyingIt() {
+        String value = "GET /some/path?q=caf\u00e9 {\"json\": true}";
+
+        assertThat(toCompactString(value) == value, is(true));
+    }
+
+    private static void assertCompactAndFullForms(String value, String compact) {
+        String compactForm = toCompactString(value);
+        assertThat(compactForm, is(compact));
+        for (char c : compactForm.toCharArray()) {
+            assertThat("raw control character U+" + Integer.toHexString(c) + " in " + compactForm,
+                c >= 0x20 && !(c >= 0x7F && c <= 0x9F) && c != 0x200E && c != 0x200F && c != 0x2028 && c != 0x2029 && !(c >= 0x202A && c <= 0x202E) && !(c >= 0x2066 && c <= 0x2069), is(true));
+        }
+        // the full text format leaves the value as it was, indenting each continuation line
+        assertThat(StringFormatter.formatLogMessage("value:{}", value),
+            is("value:" + NEW_LINE + NEW_LINE + value.replaceAll("(?m)^", "  ") + NEW_LINE));
+    }
+
     @Test
     public void shouldFormatBytes() {
         // given

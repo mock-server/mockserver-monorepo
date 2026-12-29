@@ -539,4 +539,24 @@ public class LogEntryTest {
         assertThat(logEntry.getArguments()[1], is("abcde... (3 more characters not logged)"));
         assertThat(logEntry.getArguments()[2], is("short"));
     }
+
+    @Test
+    public void shouldKeepTheCompactMessageOfAnEntryWithoutArgumentsOnOneLine() {
+        LogEntry entry = new LogEntry()
+            .setMessageFormat("  read [/a]\r\n2026-01-01 INFO forged\rnext\u001b[31m red \u202Efdp.exe\n");
+
+        String compact = entry.getCompactMessage();
+
+        assertThat(compact, is("read [/a] 2026-01-01 INFO forged next\\u001b[31m red \\u202efdp.exe"));
+        assertThat(entry.getMessage(), containsString("\r\n2026-01-01 INFO forged\rnext\u001b[31m"));
+    }
+
+    @Test
+    public void shouldJoinAMultiLineMessageWithoutArgumentsIntoOneCompactLine() {
+        LogEntry entry = new LogEntry()
+            .setMessageFormat("loaded properties:\n  mockserver.logLevel = INFO\n  mockserver.compactLogFormat = true\n");
+
+        assertThat(entry.getCompactMessage(), is("loaded properties: mockserver.logLevel = INFO mockserver.compactLogFormat = true"));
+        assertThat(new LogEntry().setMessageFormat("started on port: 1080").getCompactMessage(), is("started on port: 1080"));
+    }
 }

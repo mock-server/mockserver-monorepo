@@ -29,7 +29,9 @@ import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.formatting.StringFormatter.formatCompactLogMessage;
 import static org.mockserver.formatting.StringFormatter.formatLogMessage;
+import static org.mockserver.formatting.StringFormatter.joinLinesAndEscapeControlCharacters;
 import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+import static org.mockserver.formatting.StringFormatter.unescapedShortForm;
 import static org.mockserver.model.HttpRequest.request;
 
 /**
@@ -1044,7 +1046,9 @@ public class LogEntry implements EventTranslator<LogEntry> {
 
     private String compactMessageFor(Redaction redaction) {
         if (arguments == null) {
-            return messageFormatFor(redaction);
+            // redacted first, then kept on one line as formatCompactLogMessage keeps each message part
+            String format = messageFormatFor(redaction);
+            return format == null ? null : joinLinesAndEscapeControlCharacters(format.trim()).trim();
         }
         if (redaction != null) {
             // each argument is redacted and scrubbed before the compact form shortens it: a credential cut to a
@@ -1176,7 +1180,11 @@ public class LogEntry implements EventTranslator<LogEntry> {
         Object[] serialized = new Object[arguments.length];
         for (int i = 0; i < arguments.length; i++) {
             Object own = ownHttpMessage(arguments[i]);
-            if (own != null) {
+            String shortForm = own == null ? null : unescapedShortForm(own);
+            if (shortForm != null) {
+                // scrubbed as received: escaping would hide a credential holding a control character from the scrub
+                serialized[i] = joinLinesAndEscapeControlCharacters(redaction == null ? shortForm : redaction.scrub(shortForm)).trim();
+            } else if (own != null) {
                 String compact = org.mockserver.formatting.StringFormatter.toCompactString(own);
                 serialized[i] = redaction == null ? compact : redaction.scrub(compact);
             } else {

@@ -34,6 +34,11 @@ public class StringFormatter {
     private static final Joiner newLineJoiner = Joiner.on(NEW_LINE);
     // compiled once; String.split(String) would compile it on every call
     private static final Pattern ARGUMENT_PLACEHOLDER = Pattern.compile("\\{}");
+    private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
+    private static final int COMPACT_MAX_LENGTH = 120;
+    private static final int COMPACT_CUT_LENGTH = 117;
+    // output longer than this is cut whatever follows: trimming removes at most a joined line break at each end
+    private static final int COMPACT_WINDOW = COMPACT_MAX_LENGTH + 2;
     private static final ClassValue<Boolean> TO_STRING_IS_JSON = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
@@ -209,7 +214,7 @@ public class StringFormatter {
         final String[] messageParts = ARGUMENT_PLACEHOLDER.split(message);
         final StringBuilder logMessage = new StringBuilder();
         for (int i = 0; i < messageParts.length; i++) {
-            String part = messageParts[i].trim();
+            String part = joinLinesAndEscapeControlCharacters(messageParts[i].trim()).trim();
             if (i > 0 && logMessage.length() > 0 && !part.isEmpty()) {
                 logMessage.append(" ");
             }
@@ -232,9 +237,30 @@ public class StringFormatter {
         if (argument == null) {
             return "";
         }
+        String shortForm = unescapedShortForm(argument);
+        if (shortForm != null) {
+            return joinLinesAndEscapeControlCharacters(shortForm).trim();
+        }
+        if (argument instanceof Expectation) {
+            String id = joinLinesAndEscapeControlCharacters(((Expectation) argument).getId());
+            return id == null ? null : id.trim();
+        }
+        if (argument instanceof Action) {
+            Action<?> action = (Action<?>) argument;
+            Action.Type type = action.getType();
+            return type != null ? type.name().toLowerCase() : "action";
+        }
+        return compactValue(String.valueOf(argument));
+    }
+
+    /**
+     * The short form of a response (its status) or request ({@code METHOD path}) as received, before
+     * {@link #joinLinesAndEscapeControlCharacters(String)}: a credential is scrubbed from this form, since escaping
+     * changes the text a scrub looks for. {@code null} for any other argument.
+     */
+    public static String unescapedShortForm(Object argument) {
         if (argument instanceof HttpResponse) {
-            HttpResponse response = (HttpResponse) argument;
-            Integer statusCode = response.getStatusCode();
+            Integer statusCode = ((HttpResponse) argument).getStatusCode();
             return statusCode != null ? String.valueOf(statusCode) : "response";
         }
         if (argument instanceof HttpRequest) {
@@ -250,20 +276,150 @@ public class StringFormatter {
             }
             return "request";
         }
-        if (argument instanceof Expectation) {
-            return ((Expectation) argument).getId();
+        return null;
+    }
+
+    /**
+     * Keeps a value on one compact log line: each run of whitespace holding a line break ({@code \n}, {@code \r},
+     * NEL, LS or PS) becomes one space, as {@code \s*\n\s*} did, and each other control character is escaped as
+     * {@link #escapeControlCharactersForLog(String)} escapes it. Returns the same instance when nothing changes.
+     */
+    public static String joinLinesAndEscapeControlCharacters(String value) {
+        return value == null ? null : joinLinesAndEscape(value, 0, value.length(), false);
+    }
+
+    /*
+     * The trimmed, joined and escaped value, cut to COMPACT_CUT_LENGTH characters and "..." when longer than
+     * COMPACT_MAX_LENGTH. Only as much of the value is read and copied as the cut keeps, so a large body costs no
+     * more than a short one; a cut never splits an escape or a surrogate pair.
+     */
+    private static String compactValue(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) <= ' ') {
+            start++;
         }
-        if (argument instanceof Action) {
-            Action<?> action = (Action<?>) argument;
-            Action.Type type = action.getType();
-            return type != null ? type.name().toLowerCase() : "action";
+        while (end > start && value.charAt(end - 1) <= ' ') {
+            end--;
         }
-        String str = String.valueOf(argument);
-        str = str.replaceAll("\\s*\\n\\s*", " ").trim();
-        if (str.length() > 120) {
-            str = prefixWithoutSplittingSurrogatePair(str, 117) + "...";
+        return joinLinesAndEscape(value, start, end, true);
+    }
+
+    private static String joinLinesAndEscape(String value, int start, int end, boolean compact) {
+        int limit = compact ? COMPACT_WINDOW : Integer.MAX_VALUE;
+        int first = start;
+        while (first < end && !isLogControlCharacter(value.charAt(first))) {
+            first++;
+            // only behind a non-space is the prefix final: a later line break would join the spaces before it
+            if (first - start > limit && value.charAt(first - 1) != ' ') {
+                return cutCompact(value.substring(start, start + limit + 1), -1, -1);
+            }
         }
-        return str;
+        if (first == end) {
+            String clean = start == 0 && end == value.length() ? value : value.substring(start, end);
+            return compact ? cutCompact(clean, -1, -1) : clean;
+        }
+        // a run holding a line break may start with spaces already passed by the scan
+        int runStart = first;
+        while (runStart > start && value.charAt(runStart - 1) == ' ') {
+            runStart--;
+        }
+        StringBuilder joined = new StringBuilder(Math.min(end - start, limit) + 16).append(value, start, runStart);
+        // the last escape starting before the cut: the only one a cut can fall inside
+        int escapeStart = -1;
+        int escapeEnd = -1;
+        int i = runStart;
+        while (i < end && joined.length() <= limit) {
+            char c = value.charAt(i);
+            if (!isCompactWhitespace(c)) {
+                int escape = appendTrackingEscape(joined, c, compact);
+                if (escape >= 0) {
+                    escapeStart = escape;
+                    escapeEnd = joined.length();
+                }
+                i++;
+                continue;
+            }
+            int runEnd = i;
+            boolean lineBreak = false;
+            while (runEnd < end && isCompactWhitespace(value.charAt(runEnd))) {
+                lineBreak |= isLineBreak(value.charAt(runEnd));
+                runEnd++;
+            }
+            if (lineBreak) {
+                joined.append(' ');
+            } else {
+                for (int j = i; j < runEnd && joined.length() <= limit; j++) {
+                    int escape = appendTrackingEscape(joined, value.charAt(j), compact);
+                    if (escape >= 0) {
+                        escapeStart = escape;
+                        escapeEnd = joined.length();
+                    }
+                }
+            }
+            i = runEnd;
+        }
+        return compact ? cutCompact(joined.toString(), escapeStart, escapeEnd) : joined.toString();
+    }
+
+    // appends as appendForLog does; returns where it started when it wrote an escape a compact cut could split, else -1
+    private static int appendTrackingEscape(StringBuilder joined, char c, boolean compact) {
+        int before = joined.length();
+        boolean beforeCut = compact && before < COMPACT_CUT_LENGTH + (before > 0 && joined.charAt(0) == ' ' ? 1 : 0);
+        appendForLog(joined, c);
+        return beforeCut && joined.length() - before > 1 ? before : -1;
+    }
+
+    private static String cutCompact(String joined, int escapeStart, int escapeEnd) {
+        // a joined line break is the only space the output can start with, or end with when nothing was left out
+        int shift = !joined.isEmpty() && joined.charAt(0) == ' ' ? 1 : 0;
+        String text = joined.length() > COMPACT_WINDOW ? joined.substring(shift) : joined.trim();
+        if (text.length() <= COMPACT_MAX_LENGTH) {
+            return text;
+        }
+        int cut = COMPACT_CUT_LENGTH;
+        if (escapeStart - shift < cut && cut < escapeEnd - shift) {
+            cut = escapeStart - shift;
+        }
+        return prefixWithoutSplittingSurrogatePair(text, cut) + "...";
+    }
+
+    private static boolean isLineBreak(char c) {
+        return c == '\n' || c == '\r' || c == 0x85 || c == 0x2028 || c == 0x2029;
+    }
+
+    // the characters of regex \s, and the line breaks it leaves out
+    private static boolean isCompactWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == 0x0B || c == '\f' || isLineBreak(c);
+    }
+
+    private static boolean isLogControlCharacter(char c) {
+        return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x200E || c == 0x200F
+            || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+    }
+
+    private static void appendForLog(StringBuilder escaped, char c) {
+        if (!isLogControlCharacter(c)) {
+            escaped.append(c);
+            return;
+        }
+        switch (c) {
+            case '\r':
+                escaped.append("\\r");
+                break;
+            case '\n':
+                escaped.append("\\n");
+                break;
+            case '\t':
+                escaped.append("\\t");
+                break;
+            default:
+                escaped.append("\\u")
+                    .append(HEX_DIGITS[(c >> 12) & 0xF])
+                    .append(HEX_DIGITS[(c >> 8) & 0xF])
+                    .append(HEX_DIGITS[(c >> 4) & 0xF])
+                    .append(HEX_DIGITS[c & 0xF]);
+        }
     }
 
     /**
@@ -340,30 +496,13 @@ public class StringFormatter {
         StringBuilder escaped = null;
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            boolean control = c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x200E || c == 0x200F
-                || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
-            if (!control) {
-                if (escaped != null) {
-                    escaped.append(c);
-                }
-                continue;
-            }
             if (escaped == null) {
+                if (!isLogControlCharacter(c)) {
+                    continue;
+                }
                 escaped = new StringBuilder(value.length() + 16).append(value, 0, i);
             }
-            switch (c) {
-                case '\r':
-                    escaped.append("\\r");
-                    break;
-                case '\n':
-                    escaped.append("\\n");
-                    break;
-                case '\t':
-                    escaped.append("\\t");
-                    break;
-                default:
-                    escaped.append(String.format("\\u%04x", (int) c));
-            }
+            appendForLog(escaped, c);
         }
         return escaped == null ? value : escaped.toString();
     }

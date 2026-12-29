@@ -113,6 +113,7 @@
   a735b798-8aec-4c15-b264-c6d3c93fda1d</code></pre>
     <p><strong>Compact:</strong></p>
     <pre class="code" style="padding: 2px;"><code class="code">INFO - 50850 returning response: 200 for request: POST /oauth2/token from expectation: a735b798-8aec-4c15-b264-c6d3c93fda1d</code></pre>
+    <p>Each value stays on its one line: line breaks inside a logged value (a request path, header or body, for example) are joined into a space, and other control characters, such as the escape codes that colour or clear a terminal, are written as escapes such as <span class="inline_code">\u001b</span>.</p>
     <p>Example:</p>
     <pre class="code" style="padding: 2px;"><code class="code">-Dmockserver.compactLogFormat="true"</code></pre>
     <p>Tip: combine with <a href="#button_configuration_log_level_overrides">logLevelOverrides</a> for maximum control. For example, enable compact format and suppress startup/shutdown noise:</p>
