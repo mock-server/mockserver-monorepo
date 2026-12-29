@@ -169,6 +169,11 @@ check "python testcontainers: only python" "mockserver-python" "$(clients py_tc)
 change jekyll-www.mock-server.com/mockserver-openapi.yaml
 run_case jekyll_spec
 check "published OpenAPI copy: only node" "mockserver-node" "$(clients jekyll_spec)"
+change jekyll-www.mock-server.com/schema/expectation.json
+run_case jekyll_schema
+check "committed expectation schema: runs Java (PublishedExpectationSchemaSyncTest)" "yes" "$(has jekyll_schema mockserver-java)"
+check "committed expectation schema: no clients" "" "$(clients jekyll_schema)"
+check "committed expectation schema: runs infra (test-schema-publish.sh)" "yes" "$(has jekyll_schema mockserver-infra)"
 
 echo "--- 4. FORCE_ALL_CLIENTS"
 change mockserver/mockserver-netty/src/main/java/org/mockserver/netty/http3/Http3Server.java

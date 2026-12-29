@@ -218,9 +218,10 @@ trigger_client_if_changed() {
 # test-fixtures/ is included: the Java model is round-tripped against the same shared corpus.
 # The paths live in lib/snapshot-image-inputs.sh, which the perf run reads to tell which commits share a :snapshot image.
 # examples/java builds only in mockserver-java, and one of its tests checks the Java on extensions.html
-# against it, so either alone runs that pipeline too. Neither is in the :snapshot image, so they stay
+# against it, so either alone runs that pipeline too; so does the committed expectation schema, which
+# PublishedExpectationSchemaSyncTest checks. None is in the :snapshot image, so they stay
 # out of JAVA_TRIGGER_REGEX, which also decides which commits share an image.
-JAVA_EXAMPLES_TRIGGER_REGEX='^(examples/java/|jekyll-www\.mock-server\.com/mock_server/extensions\.html$)'
+JAVA_EXAMPLES_TRIGGER_REGEX='^(examples/java/|jekyll-www\.mock-server\.com/mock_server/extensions\.html$|jekyll-www\.mock-server\.com/schema/)'
 JAVA_CHANGES="$(java_trigger_changes <<<"$CHANGED_FILES")"
 if [ -n "$JAVA_CHANGES" ]; then
   trigger_if_changed "$JAVA_TRIGGER_REGEX" "mockserver-java" "MockServer Java"
@@ -264,7 +265,7 @@ trigger_if_changed "^docker_build/maven/" "mockserver-build-image" "MockServer B
 #
 # The metrics sources route here so a metric rename runs hosting-validate, which checks the
 # alert rules against the names and labels the server registers.
-if grep -qE -- "^(\.buildkite/|\.github/|terraform/|docker/|scripts/|helm/|docs/|examples/|jekyll-www\.mock-server\.com/mockserver-openapi\.yaml|mockserver/mockserver-core/src/main/java/org/mockserver/metrics/|AGENTS\.md|CLAUDE\.md|opencode\.jsonc|\.opencode/|\.claude/)" <<<"$CHANGED_FILES"; then
+if grep -qE -- "^(\.buildkite/|\.github/|terraform/|docker/|scripts/|helm/|docs/|examples/|jekyll-www\.mock-server\.com/mockserver-openapi\.yaml|jekyll-www\.mock-server\.com/schema/|mockserver/mockserver-core/src/main/java/org/mockserver/metrics/|AGENTS\.md|CLAUDE\.md|opencode\.jsonc|\.opencode/|\.claude/)" <<<"$CHANGED_FILES"; then
   echo "--- :pipeline: Triggering MockServer Infra (infra changes)"
   # Same hybrid as every other trigger (native on push, command on PR).
   emit_trigger "mockserver-infra" "MockServer Infra"

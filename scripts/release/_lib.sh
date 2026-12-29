@@ -1190,3 +1190,79 @@ pm_repo_available() {
   is_dry_run && return 0
   curl -fsSL -o /dev/null --max-time 30 "https://api.github.com/repos/$repo" 2>/dev/null
 }
+
+# -----------------------------------------------------------------------------
+# Expectation JSON Schema (schema.sh publishes it, verify.sh checks it)
+# -----------------------------------------------------------------------------
+
+# The committed copies are the server's own schema: PublishedExpectationSchemaSyncTest
+# (mockserver-core) fails when either one differs from what the server validates against.
+# shellcheck disable=SC2034  # read by schema.sh, verify.sh and test-schema-publish.sh
+EXPECTATION_SCHEMA_DIR="$REPO_ROOT/jekyll-www.mock-server.com/schema"
+# shellcheck disable=SC2034
+EXPECTATION_SCHEMA_FILES=(expectation.json expectations.json)
+# shellcheck disable=SC2034
+EXPECTATION_SCHEMA_BASE_URL="https://www.mock-server.com/schema"
+JSON_SCHEMA_DRAFT_07="http://json-schema.org/draft-07/schema#"
+
+# expectation_schema_locations <version>: the folders under /schema/ that schema.sh
+# publishes to and verify.sh checks, one per line ("" is /schema/ itself).
+expectation_schema_locations() {
+  printf '%s\n' "" "latest/" "$1/"
+}
+
+# schema_at_location <committed-file> <id-url>: the committed schema with $schema and $id
+# first; nothing else changes.
+schema_at_location() {
+  # shellcheck disable=SC2016  # jq program: $schema/$id are jq variables
+  jq --arg schema "$JSON_SCHEMA_DRAFT_07" --arg id "$2" \
+    '{"$schema": $schema, "$id": $id} + del(.["$schema"], .["$id"])' "$1"
+}
+
+# schema_problems <committed-file> <published-file> [expected-id]: one line per problem,
+# nothing when the published file has every committed definition, every $ref in it
+# resolves inside it, no $id in it is a JSON Schema meta-schema's (Ajv 8 rejects a file
+# that embeds one), and (if given) its $id is expected-id.
+schema_problems() {
+  local committed="$1" published="$2" expected_id="${3:-}" out
+  # shellcheck disable=SC2016  # jq program: $want/$got/$id are jq variables
+  if ! out=$(jq -nr --arg id "$expected_id" --slurpfile want "$committed" --slurpfile got "$published" '
+      def pointer_get($doc):
+        reduce .[] as $k ($doc;
+          if type == "object" then .[$k]
+          elif type == "array" and ($k | test("^[0-9]+$")) then .[$k | tonumber]
+          else null end);
+      def resolves($doc):
+        if . == "#" then true
+        elif startswith("#/") then
+          (.[2:] | split("/") | map(gsub("~1"; "/") | gsub("~0"; "~")) | pointer_get($doc)) != null
+        else false end;
+      ($want[0].definitions // {}) as $wanted
+      | ($got[0] // {}) as $doc
+      | (if ($wanted | length) == 0 then "committed schema has no definitions" else empty end),
+        (if $id != "" and $doc["$id"] != $id then "wrong $id: \($doc["$id"]) (expected \($id))" else empty end),
+        (($wanted | keys) - (($doc.definitions // {}) | keys) | .[] | "missing definition: \(.)"),
+        ([$doc | .. | objects | .["$id"]? | strings | select(startswith("http://json-schema.org/"))]
+          | unique | .[] | "$id taken from a JSON Schema meta-schema: \(.)"),
+        ([$doc | .. | objects | .["$ref"]? | strings] | unique | .[]
+          | select(resolves($doc) | not) | "dangling $ref: \(.)")
+    ' 2>&1); then
+    echo "not valid JSON: $published"
+    return
+  fi
+  [[ -z "$out" ]] || printf '%s\n' "$out"
+}
+
+# published_schema_problems <url> <committed-file> <expected-id>: fetches url (any scheme
+# curl reads, file:// included) and prints schema_problems for it, or why it could not.
+published_schema_problems() {
+  local url="$1" committed="$2" expected_id="$3" fetched
+  mkdir -p "$REPO_ROOT/.tmp"
+  fetched="$(mktemp "$REPO_ROOT/.tmp/published-schema.XXXXXX")"
+  if curl -fsS --retry 3 --connect-timeout 10 --max-time 30 -o "$fetched" "$url" 2>/dev/null; then
+    schema_problems "$committed" "$fetched" "$expected_id"
+  else
+    echo "could not fetch $url"
+  fi
+  rm -f "$fetched"
+}

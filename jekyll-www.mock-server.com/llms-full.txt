@@ -2280,7 +2280,7 @@ The MCP endpoint follows the Model Context Protocol specification and provides t
 
 **mockserver://guide** (MockServer 10.0 or later) - A short guide for coding agents: creating expectations, verifying calls, looking at what arrived, debugging a 404 and the commonest mistakes. Read it first.
 
-**mockserver://schema/expectation** (MockServer 10.0 or later) - The JSON Schema the server checks every expectation against; use this copy. With an older version, read the schema errors in the `400` response of `PUT /mockserver/expectation`. The copy at https://www.mock-server.com/schema/expectation.json is out of date: some $refs do not resolve.
+**mockserver://schema/expectation** (MockServer 10.0 or later) - The JSON Schema the server checks every expectation against; use this copy. With an older version, read the schema errors in the `400` response of `PUT /mockserver/expectation`. From 10.0, https://www.mock-server.com/schema/expectation.json is the latest release's schema and https://www.mock-server.com/schema/<version>/expectation.json is that release's; copies published before 10.0 may be out of date (some $refs may not resolve).
 
 **mockserver://examples** (MockServer 10.0 or later) - Worked examples, each naming a tool and the exact arguments to pass.
 

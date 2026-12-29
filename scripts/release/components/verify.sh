@@ -9,7 +9,8 @@
 #   Maven Central core + plugin, brew-tar artifact, Docker Hub, GHCR images
 #   (mockserver + mockserver-webhook, anonymous pull), npm × 2, PyPI,
 #   RubyGems, GitHub Release, Helm chart (tarball + index.yaml), Website,
-#   JSON Schema, Javadoc, SwaggerHub (version + default).
+#   JSON Schema (/schema/, /schema/latest/ and /schema/$V/ hold every committed definition and
+#   no dangling $ref), Javadoc, SwaggerHub (version + default).
 #
 # Soft checks (warn, don't fail):
 #   Homebrew formula — bumped asynchronously by BrewTestBot, may not be
@@ -134,6 +135,21 @@ check_body_contains() {
     log_info "  PASS  $label"
   else
     log_error "  FAIL  $label  (pattern not found: $pattern) — $url"
+    HARD_FAILS+=("$label")
+  fi
+}
+
+# check_schema <label> <url> <committed-file> <expected-id>
+# The published schema must parse, have every definition the committed copy has, carry
+# expected-id as its $id, and resolve every $ref.
+check_schema() {
+  local label="$1" url="$2" committed="$3" expected_id="$4" problems
+  problems=$(published_schema_problems "$url" "$committed" "$expected_id")
+  if [[ -z "$problems" ]]; then
+    log_info "  PASS  $label  ($(jq '.definitions | length' "$committed") definitions, every \$ref resolves)"
+  else
+    log_error "  FAIL  $label  ($(wc -l <<<"$problems" | tr -d ' ') problem(s)) — $url"
+    head -20 <<<"$problems" | sed 's/^/          /' >&2
     HARD_FAILS+=("$label")
   fi
 }
@@ -375,8 +391,14 @@ check_body_contains "live site links to OpenAPI spec $API_V" \
 
 log_info ""
 log_info "== JSON Schema =="
-check_http "expectation schema" "https://www.mock-server.com/schema/expectation.json"
-check_http "expectations schema" "https://www.mock-server.com/schema/expectations.json"
+while IFS= read -r location; do
+  for file in "${EXPECTATION_SCHEMA_FILES[@]}"; do
+    check_schema "schema/$location$file is the committed schema" \
+      "$EXPECTATION_SCHEMA_BASE_URL/$location$file" \
+      "$EXPECTATION_SCHEMA_DIR/$file" \
+      "$EXPECTATION_SCHEMA_BASE_URL/$location$file"
+  done
+done < <(expectation_schema_locations "$V")
 
 log_info ""
 log_info "== SwaggerHub =="

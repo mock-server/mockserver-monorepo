@@ -33,7 +33,7 @@ If you want to override the recommendation, fine — but be deliberate about it.
 ./scripts/release/test-all.sh --quick
 ```
 
-Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, always runs). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
+Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, and the offline schema publish test, `test-schema-publish.sh`, always run). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
 
 ### 3. Trigger a dry-run on Buildkite (recommended for major releases)
 
@@ -95,6 +95,7 @@ Versioned Site and Update Version References run first (sequentially), then the 
 | Helm chart | https://www.mock-server.com/index.yaml — should list the new version |
 | Versioned docs site (major/minor only) | `https://<release-version-with-dash>.mock-server.com` — e.g. `7-6.mock-server.com`. Verify it serves the **new** version and that the **previous** version's subdomain still serves the **old** one; `latest_version` in `terraform/website/terraform.tfvars` decides which bucket `main` publishes into, so a missed versioned-site step overwrites the previous archive in place |
 | Website | https://www.mock-server.com — version pin in the footer should match |
+| Expectation JSON Schema | https://www.mock-server.com/schema/expectation.json, `/schema/latest/expectation.json` and `/schema/<release-version>/expectation.json` (and `expectations.json`). `verify.sh` fails the release if any of them lacks a definition the committed copy has, has a dangling `$ref`, or has the wrong `$id` |
 | Homebrew/homebrew-core (a few hours later — bumped by BrewTestBot) | https://formulae.brew.sh/api/formula/mockserver.json → `.versions.stable` should equal `<release-version>` |
 
 ### 9. Homebrew homebrew-core — fully automated, no action required
@@ -346,6 +347,12 @@ file means nothing is accepted (the safe default).
 > queue wait. An operator who sees "waiting for agent" should check the perf pipeline
 > schedule rather than assume the gate is stuck.
 
+### Expectation JSON Schema publishing
+
+**`schema.sh` publishes the committed copies of the server's schema; it builds nothing.** `jekyll-www.mock-server.com/schema/expectation.json` and `expectations.json` are kept equal to the schema the server validates against by `PublishedExpectationSchemaSyncTest` (mockserver-core). Each release writes them to `/schema/`, `/schema/latest/` and `/schema/<version>/` of `WEBSITE_BUCKET`, each with `$schema` and an `$id` naming its own URL and otherwise unchanged. It refuses to upload if any `$ref` dangles or a json-schema.org meta-schema `$id` is embedded, and invalidates `/schema/*` on `DISTRIBUTION_ID` without waiting for it. `verify.sh` then checks `/schema/`, `/schema/latest/` and `/schema/<version>/` on `www`. If Verify fails on `/schema/` or `/schema/latest/` because an edge still served the previous file before the invalidation finished, re-run the Verify step; nothing needs re-publishing. Both paths are tested offline by `scripts/release/test-schema-publish.sh` (in `test-all.sh` and in the infra pipeline).
+
+Releases before 10.0 published a `jq` merge of a fixed file list that had fallen behind the server. The per-minor hosts of those releases are frozen, so `https://<major>-<minor>.mock-server.com/schema/expectation.json` there keeps that file, which may be out of date (some `$ref`s may not resolve; the 9.4 copy on `www` lacked 18 definitions and had 15 dangling `$ref`s). Nothing re-uploads them by hand. See [website.md → Agent-Facing Files](website.md#agent-facing-files-versions-and-the-expectation-schema).
+
 ### SwaggerHub versioning convention
 
 `scripts/release/components/swaggerhub.sh` enforces that **both** the SwaggerHub registry label and the uploaded spec body's `info.version` field use the `major.minor.x` form (e.g. `7.0.x`), never the full patch version. The script:
@@ -525,7 +532,7 @@ python3 scripts/release/version_refs.py check . --list   # every occurrence with
 | `helm` | `helm lint`, `helm package` | `helm push` to `oci://ghcr.io/mock-server/charts`, S3 upload, commit/push |
 | `javadoc` | `mvn javadoc:aggregate` | S3 sync |
 | `website` | `bundle install`, `jekyll build` | S3 sync, CloudFront invalidation |
-| `schema` | jq-generate self-contained schemas | S3 sync |
+| `schema` | Write the committed copies (`jekyll-www.mock-server.com/schema/`) for `/schema/`, `/schema/latest/` and `/schema/<version>/` with `$schema` and `$id` set, and check every `$ref` resolves | S3 sync, CloudFront invalidation of `/schema/*` |
 | `swaggerhub` | Validate spec file | POST to SwaggerHub |
 | `github` | Extract changelog notes, print preview | `gh release create` |
 | `versioned-site` | `terraform plan` | `terraform apply`, S3 mirror |

@@ -242,6 +242,23 @@ if [[ -z "$ONLY" || "$ONLY" == *"central-portal-guard"* ]]; then
   fi
 fi
 
+# The expectation schema publish and the checks verify.sh runs on the live copy, against
+# file:// and a localhost server. No AWS.
+if [[ -z "$ONLY" || "$ONLY" == *"schema-publish"* ]]; then
+  echo ""
+  echo "────────────────────────────────────────────────────────────"
+  echo "▶  schema-publish"
+  echo "────────────────────────────────────────────────────────────"
+  if "$SCRIPT_DIR/test-schema-publish.sh" > "$LOGS_DIR/schema-publish.log" 2>&1; then
+    results_pass+=("schema-publish")
+    echo "✓ PASS"
+  else
+    results_fail+=("schema-publish")
+    echo "✗ FAIL — last lines:"
+    tail -15 "$LOGS_DIR/schema-publish.log" | sed 's/^/  │ /'
+  fi
+fi
+
 if [[ -z "$ONLY" || "$ONLY" == *"input-validation"* ]]; then
   echo ""
   echo "────────────────────────────────────────────────────────────"

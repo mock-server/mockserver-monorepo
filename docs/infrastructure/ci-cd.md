@@ -80,7 +80,8 @@ git diff against base"]
     DIFF --> MATCH{"Match changed paths
 against rules"}
     MATCH -->|mockserver/ excluding maven-plugin, mockserver-ui/, or test-fixtures/| JAVA["trigger: mockserver-java"]
-    MATCH -->|"examples/java/ or mock_server/extensions.html"| JAVA
+    MATCH -->|"examples/java/, mock_server/extensions.html
+    or schema/ (the committed expectation schema)"| JAVA
     MATCH -->|mockserver-ui/| UI["trigger: mockserver-ui"]
     MATCH -->|"mockserver-node/, mockserver-client-node/
     OR a wire-contract change"| NODE["trigger: mockserver-node"]
@@ -94,15 +95,17 @@ against rules"}
     MATCH -->|container_integration_tests/| CONTAINER["trigger: mockserver-container-tests"]
     MATCH -->|jekyll-www.mock-server.com/| WEBSITE["trigger: mockserver-website"]
     MATCH -->|docker_build/maven/| BUILD_IMG["trigger: mockserver-build-image"]
-    MATCH -->|".buildkite/ .github/ terraform/ scripts/ examples/ OpenAPI spec etc."| INFRA["trigger: mockserver-infra"]
+    MATCH -->|".buildkite/ .github/ terraform/ scripts/ examples/ OpenAPI spec, schema/ etc."| INFRA["trigger: mockserver-infra"]
     MATCH -->|no match| DEFAULT["inline: no-op step"]
 ```
 
-`examples/java/` and `jekyll-www.mock-server.com/mock_server/extensions.html` also trigger
-`mockserver-java`: `examples/java` builds only there (`scripts/buildkite_quick_build.sh`), and
-`RequestFilterAndResponseTransformerExampleTest` checks the page's Java against it. They are kept
-out of `JAVA_TRIGGER_REGEX` in `lib/snapshot-image-inputs.sh`, because that list also decides which
-commits share a `:snapshot` image and neither path is in the image.
+`examples/java/`, `jekyll-www.mock-server.com/mock_server/extensions.html` and
+`jekyll-www.mock-server.com/schema/` also trigger `mockserver-java`: `examples/java` builds only
+there (`scripts/buildkite_quick_build.sh`), `RequestFilterAndResponseTransformerExampleTest` checks
+the page's Java against it, and `PublishedExpectationSchemaSyncTest` checks the committed schema
+copies against the server. They are kept out of `JAVA_TRIGGER_REGEX` in
+`lib/snapshot-image-inputs.sh`, because that list also decides which commits share a `:snapshot`
+image and none of these paths is in the image.
 
 #### Client Conformance Triggering
 
@@ -338,7 +341,8 @@ gate fixtures** (`perf-preflight-gate-test.sh`, which also fails when a gating b
 (`collections-validate.sh`) regenerates the Postman and Bruno collections from the
 OpenAPI spec and fails if the committed `examples/postman/**` or `examples/bruno/**`
 have drifted — so `examples/` and `jekyll-www.mock-server.com/mockserver-openapi.yaml`
-also route to this pipeline. Regeneration proves nothing about whether the examples work, so
+also route to this pipeline. So does `jekyll-www.mock-server.com/schema/`, for the release's
+expectation schema publish checks (`scripts/release/test-schema-publish.sh`). Regeneration proves nothing about whether the examples work, so
 `collections-live-validate.sh` also fires every Postman example at a live MockServer and fails on a
 400/415/500. A bodyless request for a required body had shipped for `/mockserver/baseline/compare`
 and `/mockserver/pact/import`, green under the drift check, until a reviewer ran the examples by hand.

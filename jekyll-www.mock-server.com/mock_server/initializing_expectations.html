@@ -119,7 +119,7 @@ public class MyTest {
     <li><strong>Array of expectations:</strong> <a href="https://www.mock-server.com/schema/expectations.json">https://www.mock-server.com/schema/expectations.json</a></li>
 </ul>
 
-<p><strong>These copies are out of date: some <code>$ref</code>s do not resolve.</strong> From MockServer 10.0.0, a running server serves the schema it checks expectations against as the MCP resource <code>mockserver://schema/expectation</code>; with an older version, the <code>400</code> response of <code>PUT /mockserver/expectation</code> lists each schema error. <!-- version-ref:keep --></p>
+<p>From MockServer 10.0.0, these copies are the latest release's schema, and <span class="inline_code">https://www.mock-server.com/schema/&lt;version&gt;/</span> holds the copies for that release. <strong>Copies published before 10.0.0, which the sites of earlier versions still serve, may be out of date (some <code>$ref</code>s may not resolve).</strong> A running server of 10.0.0 or later also serves the schema it checks expectations against as the MCP resource <code>mockserver://schema/expectation</code>; with an older version, the <code>400</code> response of <code>PUT /mockserver/expectation</code> lists each schema error. <!-- version-ref:keep --></p>
 
 <p>The schema is also registered with the <a href="https://www.schemastore.org/json/">JSON Schema Store</a>, which means IDEs will automatically apply the schema to files matching these patterns:</p>
 <ul>

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Build self-contained JSON Schema files and publish to S3.
+# Publish the expectation JSON Schema to S3: the committed copies under
+# jekyll-www.mock-server.com/schema/ (the server's own schema, kept in step by
+# PublishedExpectationSchemaSyncTest), each with $schema and $id set for where it
+# is served: /schema/, /schema/latest/ and /schema/$RELEASE_VERSION/.
 #
-# Dry-run: build + validate schemas locally, skip S3 upload.
+# Dry-run: build + validate the files locally, skip the S3 upload.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,65 +26,47 @@ skip_unless_release_type "schema" full,post-maven
 log_step "Publish JSON Schema $RELEASE_VERSION (dry-run=$DRY_RUN)"
 sync_to_origin_master
 
-SCHEMA_DIR="$REPO_ROOT/mockserver/mockserver-core/src/main/resources/org/mockserver/model/schema"
 OUTPUT_DIR="$REPO_ROOT/.tmp/schema"
 rm -rf "$OUTPUT_DIR"; mkdir -p "$OUTPUT_DIR"
 
-REFERENCE_FILES=(
-  expectation requestDefinition openAPIDefinition httpRequest httpResponse
-  httpTemplate httpForward httpClassCallback httpObjectCallback
-  httpOverrideForwardedRequest httpForwardValidateAction httpError
-  httpSseResponse httpWebSocketResponse afterAction times timeToLive
-  stringOrJsonSchema body bodyWithContentType delay connectionOptions
-  keyToMultiValue keyToValue socketAddress protocol draft-07
-)
-
-build_self_contained_schema() {
-  local main_file="$1" output_file="$2"
-  local schema; schema=$(cat "$SCHEMA_DIR/${main_file}.json")
-  for ref in "${REFERENCE_FILES[@]}"; do
-    [[ "$ref" == "$main_file" ]] && continue
-    local ref_file="$SCHEMA_DIR/${ref}.json"
-    [[ -f "$ref_file" ]] || { log_error "Missing ref: $ref_file"; exit 1; }
-    local definition; definition=$(cat "$ref_file")
-    # NOTE: must use `!= null`, not `// empty`. `empty` in jq produces no
-    # output, and `if (empty) then ... else ... end` produces no output,
-    # which silently writes a 0-byte schema file.
-    schema=$(echo "$schema" | jq --arg name "$ref" --argjson def "$definition" '
-      .definitions[$name] = $def |
-      if ($def.definitions != null) then
-        reduce ($def.definitions | to_entries[]) as $entry (.; .definitions[$entry.key] = $entry.value)
-      else . end
-    ')
+log_info "Build schemas from $EXPECTATION_SCHEMA_DIR"
+problems=0
+while IFS= read -r location; do
+  mkdir -p "$OUTPUT_DIR/$location"
+  for file in "${EXPECTATION_SCHEMA_FILES[@]}"; do
+    committed="$EXPECTATION_SCHEMA_DIR/$file"
+    [[ -f "$committed" ]] || { log_error "Missing committed schema: $committed"; exit 1; }
+    id="$EXPECTATION_SCHEMA_BASE_URL/$location$file"
+    output="$OUTPUT_DIR/$location$file"
+    schema_at_location "$committed" "$id" > "$output"
+    found="$(schema_problems "$committed" "$output" "$id")"
+    if [[ -n "$found" ]]; then
+      log_error "  $location$file:"
+      sed 's/^/      /' <<<"$found" >&2
+      problems=$((problems + 1))
+    else
+      log_info "  $location$file: $(jq '.definitions | length' "$output") definitions, every \$ref resolves, \$id $id"
+    fi
   done
-  schema=$(echo "$schema" | jq --arg id "https://www.mock-server.com/schema/${main_file}.json" '
-    . + {"$id": $id, "$schema": "http://json-schema.org/draft-07/schema#"}')
-  echo "$schema" | jq '.' > "$output_file"
-  log_info "  generated $output_file ($(wc -c < "$output_file" | tr -d ' ') bytes)"
-}
-
-log_info "Build self-contained expectation schema"
-build_self_contained_schema "expectation" "$OUTPUT_DIR/expectation.json"
-log_info "Build self-contained expectations (array) schema"
-build_self_contained_schema "expectations" "$OUTPUT_DIR/expectations.json"
-
-log_info "Validate"
-shopt -s nullglob
-for f in "$OUTPUT_DIR"/*.json; do
-  jq empty "$f" >/dev/null
-  def_count=$(jq '.definitions | length' "$f")
-  log_info "  $(basename "$f"): $def_count definitions"
-done
+done < <(expectation_schema_locations "$RELEASE_VERSION")
+[[ "$problems" -eq 0 ]] || { log_error "$problems schema file(s) failed validation; nothing uploaded"; exit 1; }
 
 if is_dry_run; then
-  log_dry "skip: aws s3 sync of schemas"
+  log_dry "skip: aws s3 sync of schemas + CloudFront invalidation of /schema/*"
   log_info "Built: $OUTPUT_DIR/"
 else
   [[ -n "${WEBSITE_BUCKET:-}" ]] || { log_error "WEBSITE_BUCKET not set"; exit 1; }
+  [[ -n "${DISTRIBUTION_ID:-}" ]] || { log_error "DISTRIBUTION_ID not set — versioned-site.sh should have populated it"; exit 1; }
   assume_website_role
+  # No --delete: /schema/<version>/ of earlier releases stays published.
   aws s3 sync "$OUTPUT_DIR/" "s3://$WEBSITE_BUCKET/schema/" \
     --content-type "application/schema+json" \
     --cache-control "public, max-age=86400"
+  # website.sh invalidates /* in parallel; this one runs after the upload, so no
+  # edge keeps serving the previous schema for the max-age above.
+  aws cloudfront create-invalidation \
+    --distribution-id "$DISTRIBUTION_ID" \
+    --paths "/schema/*"
 fi
 
 log_info "Schema publish complete"
