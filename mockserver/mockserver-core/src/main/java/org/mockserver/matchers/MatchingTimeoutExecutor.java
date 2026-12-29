@@ -23,6 +23,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
+import static org.mockserver.formatting.StringFormatter.escapeControlCharactersForLog;
 import static org.slf4j.event.Level.WARN;
 
 /**
@@ -420,8 +421,9 @@ public final class MatchingTimeoutExecutor {
                 );
             }
         } else {
-            // callers without a MockServerLogger still get an observable trace of the timeout
-            LOGGER.warn("{} regex evaluation timed out after {}ms for pattern:{} — treating as non-match (raise mockserver.regexMatchingTimeoutMillis or simplify the pattern to suppress this; {} more in the last {}s were counted but not logged)", description, fired, patternLogValue, suppressed, WARNING_INTERVAL_SECONDS);
+            // callers without a MockServerLogger still get an observable trace of the timeout; the pattern is
+            // user-supplied, so its control characters are escaped to keep it on one log line
+            LOGGER.warn("{} regex evaluation timed out after {}ms for pattern:{} — treating as non-match (raise mockserver.regexMatchingTimeoutMillis or simplify the pattern to suppress this; {} more in the last {}s were counted but not logged)", description, fired, escapeControlCharactersForLog(String.valueOf(patternLogValue)), suppressed, WARNING_INTERVAL_SECONDS);
         }
     }
 
