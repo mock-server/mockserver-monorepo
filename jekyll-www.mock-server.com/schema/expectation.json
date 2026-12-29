@@ -1,0 +1,3428 @@
+{
+  "title" : "expectation",
+  "type" : "object",
+  "additionalProperties" : false,
+  "properties" : {
+    "id" : {
+      "type" : "string"
+    },
+    "priority" : {
+      "type" : "integer"
+    },
+    "percentage" : {
+      "type" : "integer",
+      "minimum" : 0,
+      "maximum" : 100
+    },
+    "chaos" : {
+      "$ref" : "#/definitions/httpChaosProfile"
+    },
+    "rateLimit" : {
+      "$ref" : "#/definitions/rateLimit"
+    },
+    "httpRequest" : {
+      "$ref" : "#/definitions/requestDefinition"
+    },
+    "httpResponse" : {
+      "$ref" : "#/definitions/httpResponse"
+    },
+    "httpResponseTemplate" : {
+      "$ref" : "#/definitions/httpTemplate"
+    },
+    "httpResponseClassCallback" : {
+      "$ref" : "#/definitions/httpClassCallback"
+    },
+    "httpResponseObjectCallback" : {
+      "$ref" : "#/definitions/httpObjectCallback"
+    },
+    "httpForward" : {
+      "$ref" : "#/definitions/httpForward"
+    },
+    "httpForwardTemplate" : {
+      "$ref" : "#/definitions/httpTemplate"
+    },
+    "httpForwardClassCallback" : {
+      "$ref" : "#/definitions/httpClassCallback"
+    },
+    "httpForwardObjectCallback" : {
+      "$ref" : "#/definitions/httpObjectCallback"
+    },
+    "httpOverrideForwardedRequest" : {
+      "$ref" : "#/definitions/httpOverrideForwardedRequest"
+    },
+    "httpForwardValidateAction" : {
+      "$ref" : "#/definitions/httpForwardValidateAction"
+    },
+    "httpForwardWithFallback" : {
+      "$ref" : "#/definitions/httpForwardWithFallback"
+    },
+    "httpError" : {
+      "$ref" : "#/definitions/httpError"
+    },
+    "httpSseResponse" : {
+      "$ref" : "#/definitions/httpSseResponse"
+    },
+    "httpLlmResponse" : {
+      "$ref" : "#/definitions/httpLlmResponse"
+    },
+    "httpWebSocketResponse" : {
+      "$ref" : "#/definitions/httpWebSocketResponse"
+    },
+    "grpcStreamResponse" : {
+      "$ref" : "#/definitions/grpcStreamResponse"
+    },
+    "grpcBidiResponse" : {
+      "$ref" : "#/definitions/grpcBidiResponse"
+    },
+    "binaryResponse" : {
+      "$ref" : "#/definitions/binaryResponse"
+    },
+    "dnsResponse" : {
+      "$ref" : "#/definitions/dnsResponse"
+    },
+    "beforeActions" : {
+      "oneOf" : [ {
+        "$ref" : "#/definitions/afterAction"
+      }, {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/definitions/afterAction"
+        },
+        "minItems" : 1
+      } ]
+    },
+    "afterActions" : {
+      "oneOf" : [ {
+        "$ref" : "#/definitions/afterAction"
+      }, {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/definitions/afterAction"
+        },
+        "minItems" : 1
+      } ]
+    },
+    "capture" : {
+      "oneOf" : [ {
+        "$ref" : "#/definitions/captureRule"
+      }, {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/definitions/captureRule"
+        },
+        "minItems" : 1
+      } ]
+    },
+    "namespace" : {
+      "description" : "optional namespace (tenant) this expectation belongs to; when set, the expectation only matches requests carrying the configured matchNamespaceHeader with this value, plus it remains isolated from other namespaces",
+      "type" : "string"
+    },
+    "metadata" : {
+      "description" : "optional arbitrary metadata (string keys, any JSON values) returned on retrieve and usable to retrieve or clear expectations by metadata; never affects request matching",
+      "type" : "object"
+    },
+    "scenarioName" : {
+      "type" : "string"
+    },
+    "scenarioState" : {
+      "type" : "string"
+    },
+    "newScenarioState" : {
+      "type" : "string"
+    },
+    "httpResponses" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/definitions/httpResponse"
+      },
+      "minItems" : 1
+    },
+    "responseMode" : {
+      "enum" : [ "SEQUENTIAL", "RANDOM", "WEIGHTED", "SWITCH" ]
+    },
+    "responseWeights" : {
+      "type" : "array",
+      "items" : {
+        "type" : "integer",
+        "minimum" : 1
+      }
+    },
+    "switchAfter" : {
+      "type" : "integer",
+      "minimum" : 1
+    },
+    "crossProtocolScenarios" : {
+      "type" : "array",
+      "items" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "trigger" : {
+            "enum" : [ "DNS_QUERY", "WEBSOCKET_CONNECT", "GRPC_REQUEST", "HTTP_REQUEST" ]
+          },
+          "matchPattern" : {
+            "type" : "string"
+          },
+          "scenarioName" : {
+            "type" : "string"
+          },
+          "targetState" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "trigger", "scenarioName", "targetState" ]
+      }
+    },
+    "times" : {
+      "$ref" : "#/definitions/times"
+    },
+    "timeToLive" : {
+      "$ref" : "#/definitions/timeToLive"
+    },
+    "steps" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/definitions/expectationStep"
+      },
+      "minItems" : 1
+    },
+    "timestamp" : {
+      "description" : "added to allow request and response log output to be used to create expectations",
+      "type" : "string"
+    }
+  },
+  "anyOf" : [ {
+    "required" : [ "httpResponse" ]
+  }, {
+    "required" : [ "httpResponseTemplate" ]
+  }, {
+    "required" : [ "httpResponseObjectCallback" ]
+  }, {
+    "required" : [ "httpResponseClassCallback" ]
+  }, {
+    "required" : [ "httpForward" ]
+  }, {
+    "required" : [ "httpForwardTemplate" ]
+  }, {
+    "required" : [ "httpForwardObjectCallback" ]
+  }, {
+    "required" : [ "httpForwardClassCallback" ]
+  }, {
+    "required" : [ "httpOverrideForwardedRequest" ]
+  }, {
+    "required" : [ "httpForwardValidateAction" ]
+  }, {
+    "required" : [ "httpForwardWithFallback" ]
+  }, {
+    "required" : [ "httpError" ]
+  }, {
+    "required" : [ "httpSseResponse" ]
+  }, {
+    "required" : [ "httpLlmResponse" ]
+  }, {
+    "required" : [ "httpWebSocketResponse" ]
+  }, {
+    "required" : [ "grpcStreamResponse" ]
+  }, {
+    "required" : [ "grpcBidiResponse" ]
+  }, {
+    "required" : [ "binaryResponse" ]
+  }, {
+    "required" : [ "dnsResponse" ]
+  }, {
+    "required" : [ "httpResponses" ]
+  }, {
+    "required" : [ "steps" ]
+  } ],
+  "definitions" : {
+    "requestDefinition" : {
+      "title" : "request definition",
+      "anyOf" : [ {
+        "$ref" : "#/definitions/httpRequest"
+      }, {
+        "$ref" : "#/definitions/openAPIDefinition"
+      }, {
+        "$ref" : "#/definitions/binaryRequestDefinition"
+      }, {
+        "$ref" : "#/definitions/dnsRequestDefinition"
+      }, {
+        "$ref" : "#/definitions/conditionalRequestDefinition"
+      }, {
+        "$ref" : "#/definitions/anyOfRequestDefinition"
+      } ],
+      "definitions" : { }
+    },
+    "conditionalRequestDefinition" : {
+      "title" : "conditional (if-then-else) request matcher",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "not" : {
+          "type" : "boolean"
+        },
+        "if" : {
+          "$ref" : "#/definitions/conditionalBranch"
+        },
+        "then" : {
+          "$ref" : "#/definitions/conditionalBranch"
+        },
+        "else" : {
+          "$ref" : "#/definitions/conditionalBranch"
+        }
+      },
+      "required" : [ "if" ],
+      "definitions" : {
+        "conditionalBranch" : {
+          "anyOf" : [ {
+            "$ref" : "#/definitions/httpRequest"
+          }, {
+            "$ref" : "#/definitions/openAPIDefinition"
+          }, {
+            "$ref" : "#/definitions/conditionalRequestDefinition"
+          }, {
+            "$ref" : "#/definitions/anyOfRequestDefinition"
+          } ]
+        }
+      }
+    },
+    "conditionalBranch" : {
+      "anyOf" : [ {
+        "$ref" : "#/definitions/httpRequest"
+      }, {
+        "$ref" : "#/definitions/openAPIDefinition"
+      }, {
+        "$ref" : "#/definitions/conditionalRequestDefinition"
+      }, {
+        "$ref" : "#/definitions/anyOfRequestDefinition"
+      } ]
+    },
+    "anyOfRequestDefinition" : {
+      "title" : "any of (logical OR) request matcher",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "not" : {
+          "type" : "boolean"
+        },
+        "anyOf" : {
+          "type" : "array",
+          "minItems" : 1,
+          "items" : {
+            "$ref" : "#/definitions/anyOfBranch"
+          }
+        }
+      },
+      "required" : [ "anyOf" ],
+      "definitions" : {
+        "anyOfBranch" : {
+          "anyOf" : [ {
+            "$ref" : "#/definitions/httpRequest"
+          }, {
+            "$ref" : "#/definitions/openAPIDefinition"
+          }, {
+            "$ref" : "#/definitions/conditionalRequestDefinition"
+          }, {
+            "$ref" : "#/definitions/anyOfRequestDefinition"
+          } ]
+        }
+      }
+    },
+    "anyOfBranch" : {
+      "anyOf" : [ {
+        "$ref" : "#/definitions/httpRequest"
+      }, {
+        "$ref" : "#/definitions/openAPIDefinition"
+      }, {
+        "$ref" : "#/definitions/conditionalRequestDefinition"
+      }, {
+        "$ref" : "#/definitions/anyOfRequestDefinition"
+      } ]
+    },
+    "openAPIDefinition" : {
+      "title" : "open api or swagger request matcher",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "not" : {
+          "type" : "boolean"
+        },
+        "specUrlOrPayload" : {
+          "anyOf" : [ {
+            "type" : "string"
+          }, {
+            "type" : "object"
+          } ]
+        },
+        "operationId" : {
+          "type" : "string"
+        },
+        "contextPathPrefix" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "specUrlOrPayload" ]
+    },
+    "binaryRequestDefinition" : {
+      "title" : "binary request definition",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "not" : {
+          "type" : "boolean"
+        },
+        "binaryData" : {
+          "type" : "string"
+        },
+        "socketAddress" : {
+          "$ref" : "#/definitions/socketAddress"
+        }
+      },
+      "required" : [ "binaryData" ],
+      "definitions" : { }
+    },
+    "dnsRequestDefinition" : {
+      "title" : "DNS request definition",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "not" : {
+          "type" : "boolean"
+        },
+        "dnsName" : {
+          "type" : "string"
+        },
+        "dnsType" : {
+          "enum" : [ "A", "AAAA", "CNAME", "MX", "SRV", "TXT", "PTR" ]
+        },
+        "dnsClass" : {
+          "enum" : [ "IN", "CH", "HS", "ANY" ]
+        }
+      },
+      "required" : [ "dnsName" ],
+      "definitions" : { }
+    },
+    "httpRequest" : {
+      "title" : "request properties matcher",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "not" : {
+          "type" : "boolean"
+        },
+        "secure" : {
+          "type" : "boolean"
+        },
+        "keepAlive" : {
+          "type" : "boolean"
+        },
+        "respondBeforeBody" : {
+          "type" : "boolean"
+        },
+        "method" : {
+          "$ref" : "#/definitions/stringOrJsonSchema"
+        },
+        "path" : {
+          "$ref" : "#/definitions/stringOrJsonSchema"
+        },
+        "pathParameters" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "queryStringParameters" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "body" : {
+          "$ref" : "#/definitions/body"
+        },
+        "originalBody" : {
+          "type" : "string"
+        },
+        "headers" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "cookies" : {
+          "$ref" : "#/definitions/keyToValue"
+        },
+        "socketAddress" : {
+          "$ref" : "#/definitions/socketAddress"
+        },
+        "protocol" : {
+          "$ref" : "#/definitions/protocol"
+        },
+        "clientIp" : {
+          "description" : "client (TCP peer) IP address or CIDR range, IPv4 or IPv6, prefix with '!' to negate",
+          "oneOf" : [ {
+            "type" : "string"
+          }, {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "not" : {
+                "type" : "boolean"
+              },
+              "value" : {
+                "type" : "string"
+              }
+            }
+          } ]
+        },
+        "localAddress" : {
+          "type" : "string"
+        },
+        "remoteAddress" : {
+          "type" : "string"
+        },
+        "clientCertificateChain" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "issuerDistinguishedName" : {
+                "type" : "string"
+              },
+              "subjectDistinguishedName" : {
+                "type" : "string"
+              },
+              "serialNumber" : {
+                "type" : "string"
+              },
+              "signatureAlgorithmName" : {
+                "type" : "string"
+              }
+            }
+          }
+        },
+        "clientCertificate" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "subject" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            },
+            "issuer" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            },
+            "fingerprintSha256" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            }
+          }
+        },
+        "jwt" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "header" : {
+              "type" : "string"
+            },
+            "scheme" : {
+              "type" : "string"
+            },
+            "claims" : {
+              "type" : "object",
+              "additionalProperties" : {
+                "$ref" : "#/definitions/stringOrJsonSchema"
+              }
+            },
+            "issuer" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            },
+            "audience" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            },
+            "algorithm" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            }
+          }
+        }
+      },
+      "definitions" : { }
+    },
+    "httpResponse" : {
+      "title" : "response to return",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "body" : {
+          "$ref" : "#/definitions/bodyWithContentType"
+        },
+        "generateFromSchema" : {
+          "type" : "string"
+        },
+        "cookies" : {
+          "$ref" : "#/definitions/keyToValue"
+        },
+        "connectionOptions" : {
+          "$ref" : "#/definitions/connectionOptions"
+        },
+        "recoverAfter" : {
+          "$ref" : "#/definitions/recoverAfter"
+        },
+        "headers" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "trailers" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "statusCode" : {
+          "description" : "the status code to respond with. In a response action or a forwardWithFallback fallbackResponse, when unset the server responds with 200 and records the response as 200, so a verification for statusCode 200 matches it. In a responseOverride (of an override forwarded request or a forward template), or an override forwarded request's legacy httpResponse form, when unset the forwarded response keeps its own status. In a verification, when unset any status matches.",
+          "type" : "integer",
+          "minimum" : 100,
+          "maximum" : 999
+        },
+        "statusCodeRange" : {
+          "type" : "string"
+        },
+        "reasonPhrase" : {
+          "type" : "string"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "httpTemplate" : {
+      "title" : "template to generate response / request",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "templateType" : {
+          "enum" : [ "VELOCITY", "JAVASCRIPT", "MUSTACHE" ]
+        },
+        "template" : {
+          "type" : "string"
+        },
+        "templateFile" : {
+          "type" : "string"
+        },
+        "parameters" : {
+          "type" : "object"
+        },
+        "primary" : {
+          "type" : "boolean"
+        },
+        "responseOverride" : {
+          "$ref" : "#/definitions/httpResponse"
+        },
+        "responseModifier" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "headers" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "add" : {
+                  "$ref" : "#/definitions/keyToMultiValue"
+                },
+                "replace" : {
+                  "$ref" : "#/definitions/keyToMultiValue"
+                },
+                "remove" : {
+                  "type" : "array",
+                  "additionalProperties" : false,
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "cookies" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "add" : {
+                  "$ref" : "#/definitions/keyToValue"
+                },
+                "replace" : {
+                  "$ref" : "#/definitions/keyToValue"
+                },
+                "remove" : {
+                  "type" : "array",
+                  "additionalProperties" : false,
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "condition" : {
+              "$ref" : "#/definitions/responseModifierCondition"
+            },
+            "modifiers" : {
+              "type" : "array",
+              "additionalProperties" : false,
+              "items" : {
+                "$ref" : "#/definitions/responseModifier"
+              }
+            },
+            "jsonPatch" : {
+              "type" : "array"
+            },
+            "jsonMergePatch" : {
+              "type" : "object"
+            }
+          }
+        }
+      },
+      "definitions" : {
+        "responseModifierCondition" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "statusCode" : {
+              "type" : "integer"
+            },
+            "statusCodeRange" : {
+              "type" : "string"
+            },
+            "responseHasHeader" : {
+              "type" : "string"
+            },
+            "requestHasHeader" : {
+              "type" : "string"
+            }
+          }
+        },
+        "responseModifier" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "headers" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "add" : {
+                  "$ref" : "#/definitions/keyToMultiValue"
+                },
+                "replace" : {
+                  "$ref" : "#/definitions/keyToMultiValue"
+                },
+                "remove" : {
+                  "type" : "array",
+                  "additionalProperties" : false,
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "cookies" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "add" : {
+                  "$ref" : "#/definitions/keyToValue"
+                },
+                "replace" : {
+                  "$ref" : "#/definitions/keyToValue"
+                },
+                "remove" : {
+                  "type" : "array",
+                  "additionalProperties" : false,
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "condition" : {
+              "$ref" : "#/definitions/responseModifierCondition"
+            },
+            "modifiers" : {
+              "type" : "array",
+              "additionalProperties" : false,
+              "items" : {
+                "$ref" : "#/definitions/responseModifier"
+              }
+            },
+            "jsonPatch" : {
+              "type" : "array"
+            },
+            "jsonMergePatch" : {
+              "type" : "object"
+            }
+          }
+        }
+      }
+    },
+    "responseModifierCondition" : {
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "statusCode" : {
+          "type" : "integer"
+        },
+        "statusCodeRange" : {
+          "type" : "string"
+        },
+        "responseHasHeader" : {
+          "type" : "string"
+        },
+        "requestHasHeader" : {
+          "type" : "string"
+        }
+      }
+    },
+    "responseModifier" : {
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "headers" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "add" : {
+              "$ref" : "#/definitions/keyToMultiValue"
+            },
+            "replace" : {
+              "$ref" : "#/definitions/keyToMultiValue"
+            },
+            "remove" : {
+              "type" : "array",
+              "additionalProperties" : false,
+              "items" : {
+                "type" : "string"
+              }
+            }
+          }
+        },
+        "cookies" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "add" : {
+              "$ref" : "#/definitions/keyToValue"
+            },
+            "replace" : {
+              "$ref" : "#/definitions/keyToValue"
+            },
+            "remove" : {
+              "type" : "array",
+              "additionalProperties" : false,
+              "items" : {
+                "type" : "string"
+              }
+            }
+          }
+        },
+        "condition" : {
+          "$ref" : "#/definitions/responseModifierCondition"
+        },
+        "modifiers" : {
+          "type" : "array",
+          "additionalProperties" : false,
+          "items" : {
+            "$ref" : "#/definitions/responseModifier"
+          }
+        },
+        "jsonPatch" : {
+          "type" : "array"
+        },
+        "jsonMergePatch" : {
+          "type" : "object"
+        }
+      }
+    },
+    "httpForward" : {
+      "title" : "host and port to forward to",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "host" : {
+          "type" : "string"
+        },
+        "port" : {
+          "type" : "integer"
+        },
+        "scheme" : {
+          "enum" : [ "HTTP", "HTTPS" ]
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "httpClassCallback" : {
+      "title" : "class callback",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "callbackClass" : {
+          "type" : "string"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      }
+    },
+    "httpObjectCallback" : {
+      "title" : "object / method callback",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "clientId" : {
+          "type" : "string"
+        },
+        "responseCallback" : {
+          "type" : "boolean"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      }
+    },
+    "httpOverrideForwardedRequest" : {
+      "title" : "override forwarded request",
+      "oneOf" : [ {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "delay" : {
+            "$ref" : "#/definitions/delay"
+          },
+          "requestOverride" : {
+            "$ref" : "#/definitions/httpRequest"
+          },
+          "requestModifier" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "path" : {
+                "type" : "object",
+                "additionalProperties" : false,
+                "properties" : {
+                  "regex" : {
+                    "type" : "string"
+                  },
+                  "substitution" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "regex" ]
+              },
+              "queryStringParameters" : {
+                "type" : "object",
+                "additionalProperties" : false,
+                "properties" : {
+                  "add" : {
+                    "$ref" : "#/definitions/keyToMultiValue"
+                  },
+                  "replace" : {
+                    "$ref" : "#/definitions/keyToMultiValue"
+                  },
+                  "remove" : {
+                    "type" : "array",
+                    "additionalProperties" : false,
+                    "items" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              },
+              "headers" : {
+                "type" : "object",
+                "additionalProperties" : false,
+                "properties" : {
+                  "add" : {
+                    "$ref" : "#/definitions/keyToMultiValue"
+                  },
+                  "replace" : {
+                    "$ref" : "#/definitions/keyToMultiValue"
+                  },
+                  "remove" : {
+                    "type" : "array",
+                    "additionalProperties" : false,
+                    "items" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              },
+              "cookies" : {
+                "type" : "object",
+                "additionalProperties" : false,
+                "properties" : {
+                  "add" : {
+                    "$ref" : "#/definitions/keyToValue"
+                  },
+                  "replace" : {
+                    "$ref" : "#/definitions/keyToValue"
+                  },
+                  "remove" : {
+                    "type" : "array",
+                    "additionalProperties" : false,
+                    "items" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responseOverride" : {
+            "$ref" : "#/definitions/httpResponse"
+          },
+          "responseModifier" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "headers" : {
+                "type" : "object",
+                "additionalProperties" : false,
+                "properties" : {
+                  "add" : {
+                    "$ref" : "#/definitions/keyToMultiValue"
+                  },
+                  "replace" : {
+                    "$ref" : "#/definitions/keyToMultiValue"
+                  },
+                  "remove" : {
+                    "type" : "array",
+                    "additionalProperties" : false,
+                    "items" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              },
+              "cookies" : {
+                "type" : "object",
+                "additionalProperties" : false,
+                "properties" : {
+                  "add" : {
+                    "$ref" : "#/definitions/keyToValue"
+                  },
+                  "replace" : {
+                    "$ref" : "#/definitions/keyToValue"
+                  },
+                  "remove" : {
+                    "type" : "array",
+                    "additionalProperties" : false,
+                    "items" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              },
+              "condition" : {
+                "$ref" : "#/definitions/responseModifierCondition"
+              },
+              "modifiers" : {
+                "type" : "array",
+                "additionalProperties" : false,
+                "items" : {
+                  "$ref" : "#/definitions/responseModifier"
+                }
+              },
+              "jsonPatch" : {
+                "type" : "array"
+              },
+              "jsonMergePatch" : {
+                "type" : "object"
+              }
+            }
+          },
+          "responseTemplate" : {
+            "$ref" : "#/definitions/httpTemplate"
+          },
+          "primary" : {
+            "type" : "boolean"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "delay" : {
+            "$ref" : "#/definitions/delay"
+          },
+          "httpRequest" : {
+            "$ref" : "#/definitions/httpRequest"
+          },
+          "httpResponse" : {
+            "$ref" : "#/definitions/httpResponse"
+          },
+          "primary" : {
+            "type" : "boolean"
+          }
+        }
+      } ],
+      "definitions" : {
+        "responseModifierCondition" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "statusCode" : {
+              "type" : "integer"
+            },
+            "statusCodeRange" : {
+              "type" : "string"
+            },
+            "responseHasHeader" : {
+              "type" : "string"
+            },
+            "requestHasHeader" : {
+              "type" : "string"
+            }
+          }
+        },
+        "responseModifier" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "headers" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "add" : {
+                  "$ref" : "#/definitions/keyToMultiValue"
+                },
+                "replace" : {
+                  "$ref" : "#/definitions/keyToMultiValue"
+                },
+                "remove" : {
+                  "type" : "array",
+                  "additionalProperties" : false,
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "cookies" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "add" : {
+                  "$ref" : "#/definitions/keyToValue"
+                },
+                "replace" : {
+                  "$ref" : "#/definitions/keyToValue"
+                },
+                "remove" : {
+                  "type" : "array",
+                  "additionalProperties" : false,
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "condition" : {
+              "$ref" : "#/definitions/responseModifierCondition"
+            },
+            "modifiers" : {
+              "type" : "array",
+              "additionalProperties" : false,
+              "items" : {
+                "$ref" : "#/definitions/responseModifier"
+              }
+            },
+            "jsonPatch" : {
+              "type" : "array"
+            },
+            "jsonMergePatch" : {
+              "type" : "object"
+            }
+          }
+        }
+      }
+    },
+    "httpForwardValidateAction" : {
+      "title" : "forward and validate against OpenAPI spec",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "specUrlOrPayload" : {
+          "type" : "string"
+        },
+        "host" : {
+          "type" : "string"
+        },
+        "port" : {
+          "type" : "integer"
+        },
+        "scheme" : {
+          "enum" : [ "HTTP", "HTTPS" ]
+        },
+        "validateRequest" : {
+          "type" : "boolean"
+        },
+        "validateResponse" : {
+          "type" : "boolean"
+        },
+        "validationMode" : {
+          "enum" : [ "STRICT", "LOG_ONLY" ]
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "specUrlOrPayload", "host" ],
+      "definitions" : { }
+    },
+    "httpForwardWithFallback" : {
+      "title" : "forward with fallback response on failure",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "httpForward" : {
+          "$ref" : "#/definitions/httpForward"
+        },
+        "fallbackResponse" : {
+          "$ref" : "#/definitions/httpResponse"
+        },
+        "fallbackOnStatusCodes" : {
+          "type" : "array",
+          "items" : {
+            "type" : "integer"
+          }
+        },
+        "fallbackOnTimeout" : {
+          "type" : "boolean"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "httpForward", "fallbackResponse" ],
+      "definitions" : { }
+    },
+    "httpError" : {
+      "title" : "error behaviour",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "dropConnection" : {
+          "type" : "boolean",
+          "description" : "drop the connection with a clean close; ignored when resetConnection or streamError is set"
+        },
+        "resetConnection" : {
+          "type" : "boolean",
+          "description" : "reset the connection with a TCP RST (SO_LINGER 0) instead of returning a response, so the client sees connection reset by peer; over HTTP/2 the whole connection is reset, over HTTP/3 the QUIC connection is closed with H3_INTERNAL_ERROR; takes precedence over streamError and dropConnection"
+        },
+        "responseBytes" : {
+          "type" : "string"
+        },
+        "streamError" : {
+          "type" : "integer",
+          "description" : "reset the matched request stream with this error code (HTTP/2 RST_STREAM / HTTP/3 RESET_STREAM) instead of returning a response; HTTP/1.1 has no stream concept so this falls back to dropping the connection"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      }
+    },
+    "httpSseResponse" : {
+      "title" : "SSE response to return",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "headers" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "statusCode" : {
+          "type" : "integer",
+          "minimum" : 100,
+          "maximum" : 999
+        },
+        "events" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "event" : {
+                "type" : "string"
+              },
+              "data" : {
+                "type" : "string"
+              },
+              "id" : {
+                "type" : "string"
+              },
+              "retry" : {
+                "type" : "integer"
+              },
+              "comment" : {
+                "type" : "string"
+              },
+              "delay" : {
+                "$ref" : "#/definitions/delay"
+              }
+            }
+          }
+        },
+        "templateType" : {
+          "enum" : [ "VELOCITY", "JAVASCRIPT", "MUSTACHE" ]
+        },
+        "closeConnection" : {
+          "type" : "boolean"
+        },
+        "closeDelay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "keepStreamOpen" : {
+          "type" : "boolean"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "httpLlmResponse" : {
+      "title" : "LLM response to return",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "provider" : {
+          "type" : "string",
+          "enum" : [ "ANTHROPIC", "OPENAI", "OPENAI_RESPONSES", "GEMINI", "BEDROCK", "AZURE_OPENAI", "OLLAMA", "COHERE", "VOYAGE", "MISTRAL", "XAI", "DEEPSEEK", "GROQ", "OPENROUTER", "ORCAROUTER" ]
+        },
+        "model" : {
+          "type" : "string"
+        },
+        "completion" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "text" : {
+              "type" : "string"
+            },
+            "toolCalls" : {
+              "type" : "array",
+              "items" : {
+                "type" : "object",
+                "additionalProperties" : false,
+                "properties" : {
+                  "id" : {
+                    "type" : "string"
+                  },
+                  "name" : {
+                    "type" : "string"
+                  },
+                  "arguments" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "stopReason" : {
+              "type" : "string"
+            },
+            "usage" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "inputTokens" : {
+                  "type" : "integer",
+                  "minimum" : 0
+                },
+                "outputTokens" : {
+                  "type" : "integer",
+                  "minimum" : 0
+                },
+                "cachedInputTokens" : {
+                  "type" : "integer",
+                  "minimum" : 0
+                },
+                "cacheCreationTokens" : {
+                  "type" : "integer",
+                  "minimum" : 0
+                },
+                "reasoningTokens" : {
+                  "type" : "integer",
+                  "minimum" : 0
+                }
+              }
+            },
+            "streaming" : {
+              "type" : "boolean"
+            },
+            "outputSchema" : {
+              "type" : "string"
+            },
+            "enforceOutputSchema" : {
+              "type" : "boolean"
+            },
+            "toolChoice" : {
+              "type" : "string"
+            },
+            "reasoningText" : {
+              "type" : "string"
+            },
+            "reasoningSignature" : {
+              "type" : "string"
+            },
+            "model" : {
+              "type" : "string"
+            },
+            "generate" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "description" : "Request-time probabilistic generation. When set, the completion's text and streaming physics are generated per request (a declared text is ignored) and usage is computed from the generated text and the decoded request's prompt. Sampling is seeded and reproducible.",
+              "properties" : {
+                "outputTokens" : {
+                  "type" : "object",
+                  "additionalProperties" : false,
+                  "description" : "Output length distribution (log-normal). Each request samples a token count, and filler text of exactly that many tokens is generated, so the reported usage.outputTokens equals the actual text length. With an outputSchema, the text is instead a schema-valid JSON document of about that many tokens, kept within the padded string field's minLength/maxLength, and usage.outputTokens is the document's measured size.",
+                  "properties" : {
+                    "median" : {
+                      "type" : "number",
+                      "exclusiveMinimum" : 0,
+                      "description" : "Median of the distribution, in tokens.",
+                      "maximum" : 100000
+                    },
+                    "sigma" : {
+                      "type" : "number",
+                      "minimum" : 0,
+                      "description" : "Spread of the underlying normal. 0 makes the count deterministic (always the median); 0.7 puts ~2/3 of samples within [median/2, median*2]."
+                    },
+                    "min" : {
+                      "type" : "number",
+                      "minimum" : 0,
+                      "maximum" : 100000,
+                      "description" : "Lower clamp on each sample (default 1)."
+                    }
+                  }
+                },
+                "tokensPerSecond" : {
+                  "type" : "object",
+                  "additionalProperties" : false,
+                  "description" : "Streaming rate distribution (log-normal), sampled per request. Omit to leave the streaming rate at its default.",
+                  "properties" : {
+                    "median" : {
+                      "type" : "number",
+                      "exclusiveMinimum" : 0,
+                      "description" : "Median streaming rate, in tokens per second (1-10000).",
+                      "maximum" : 10000
+                    },
+                    "sigma" : {
+                      "type" : "number",
+                      "minimum" : 0,
+                      "description" : "Spread of the underlying normal. 0 makes the rate deterministic."
+                    },
+                    "min" : {
+                      "type" : "number",
+                      "minimum" : 0,
+                      "maximum" : 10000,
+                      "description" : "Lower clamp on each sample (default 1)."
+                    }
+                  }
+                },
+                "ttft" : {
+                  "type" : "object",
+                  "additionalProperties" : false,
+                  "description" : "Time-to-first-token model. The delay is baseMs + msPerKiloInputTokens * (inputTokens / 1000), jittered, where inputTokens is estimated from this request's prompt - so multi-turn history growth raises TTFT like real prefill.",
+                  "properties" : {
+                    "baseMs" : {
+                      "type" : "number",
+                      "minimum" : 0,
+                      "description" : "Fixed prefill component, in milliseconds (0 to 1,000,000; default 0).",
+                      "maximum" : 1000000
+                    },
+                    "msPerKiloInputTokens" : {
+                      "type" : "number",
+                      "minimum" : 0,
+                      "description" : "Additional milliseconds per 1000 input tokens (default 0).",
+                      "maximum" : 1000000
+                    },
+                    "jitter" : {
+                      "type" : "number",
+                      "minimum" : 0,
+                      "maximum" : 1,
+                      "description" : "Relative uniform jitter applied to the computed delay (0-1, default 0)."
+                    }
+                  }
+                },
+                "seed" : {
+                  "type" : "integer",
+                  "description" : "PRNG seed for reproducible runs. Every request already derives a seed from its method, path and body, so an identical request replays the identical generation; a declared seed is combined with that per-request seed, so changing it gives a different but still reproducible run while distinct requests still vary."
+                }
+              }
+            },
+            "streamingPhysics" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "timeToFirstToken" : {
+                  "$ref" : "#/definitions/delay"
+                },
+                "tokensPerSecond" : {
+                  "type" : "integer",
+                  "minimum" : 1,
+                  "maximum" : 10000
+                },
+                "jitter" : {
+                  "type" : "number",
+                  "minimum" : 0.0,
+                  "maximum" : 1.0
+                },
+                "seed" : {
+                  "type" : "integer"
+                },
+                "subwordStreaming" : {
+                  "type" : "boolean",
+                  "default" : true
+                }
+              }
+            }
+          }
+        },
+        "embedding" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "dimensions" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "deterministicFromInput" : {
+              "type" : "boolean"
+            },
+            "seed" : {
+              "type" : "integer"
+            }
+          }
+        },
+        "rerank" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "topN" : {
+              "type" : "integer",
+              "minimum" : 0
+            },
+            "deterministicFromInput" : {
+              "type" : "boolean"
+            },
+            "seed" : {
+              "type" : "integer"
+            }
+          }
+        },
+        "moderation" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "flaggedCategories" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "model" : {
+              "type" : "string"
+            }
+          }
+        },
+        "contentFilter" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "hate" : {
+              "type" : "string"
+            },
+            "sexual" : {
+              "type" : "string"
+            },
+            "violence" : {
+              "type" : "string"
+            },
+            "selfHarm" : {
+              "type" : "string"
+            }
+          }
+        },
+        "conversationPredicates" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "turnIndex" : {
+              "type" : "integer",
+              "minimum" : 0
+            },
+            "latestMessageContains" : {
+              "type" : "string"
+            },
+            "latestMessageMatches" : {
+              "type" : "string"
+            },
+            "latestMessageRole" : {
+              "type" : "string",
+              "enum" : [ "USER", "ASSISTANT", "TOOL", "SYSTEM" ]
+            },
+            "containsToolResultFor" : {
+              "type" : "string"
+            },
+            "semanticMatchAgainst" : {
+              "type" : "string"
+            },
+            "normalization" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "collapseWhitespace" : {
+                  "type" : "boolean"
+                },
+                "lowercase" : {
+                  "type" : "boolean"
+                },
+                "sortJsonKeys" : {
+                  "type" : "boolean"
+                },
+                "dropBuiltInVolatileFields" : {
+                  "type" : "boolean"
+                },
+                "dropVolatileFields" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "chaos" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "errorStatus" : {
+              "type" : "integer"
+            },
+            "retryAfter" : {
+              "type" : "string"
+            },
+            "errorProbability" : {
+              "type" : "number",
+              "minimum" : 0.0,
+              "maximum" : 1.0
+            },
+            "truncateMode" : {
+              "type" : "string",
+              "enum" : [ "NONE", "MID_STREAM" ]
+            },
+            "truncateAtFraction" : {
+              "type" : "number",
+              "minimum" : 0.0,
+              "maximum" : 1.0
+            },
+            "malformedSse" : {
+              "type" : "boolean"
+            },
+            "seed" : {
+              "type" : "integer"
+            },
+            "quotaName" : {
+              "type" : "string"
+            },
+            "quotaLimit" : {
+              "type" : "integer",
+              "minimum" : 0
+            },
+            "quotaWindowMillis" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "quotaErrorStatus" : {
+              "type" : "integer"
+            },
+            "tokenQuotaLimit" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "tokenQuotaWindowMillis" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "contentFilterBlockProbability" : {
+              "type" : "number",
+              "minimum" : 0.0,
+              "maximum" : 1.0
+            },
+            "errorKind" : {
+              "type" : "string"
+            }
+          }
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "httpWebSocketResponse" : {
+      "title" : "WebSocket response to return",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "subprotocol" : {
+          "type" : "string"
+        },
+        "messages" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "text" : {
+                "type" : "string"
+              },
+              "binary" : {
+                "type" : "string",
+                "format" : "byte"
+              },
+              "delay" : {
+                "$ref" : "#/definitions/delay"
+              }
+            }
+          }
+        },
+        "matchers" : {
+          "type" : "array",
+          "description" : "per-incoming-frame response rules; when set, an incoming frame matching a rule triggers that rule's responses",
+          "items" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "frameType" : {
+                "enum" : [ "TEXT", "BINARY", "PING", "PONG", "ANY" ]
+              },
+              "textMatcher" : {
+                "$ref" : "#/definitions/stringOrJsonSchema"
+              },
+              "responses" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "additionalProperties" : false,
+                  "properties" : {
+                    "text" : {
+                      "type" : "string"
+                    },
+                    "binary" : {
+                      "type" : "string",
+                      "format" : "byte"
+                    },
+                    "delay" : {
+                      "$ref" : "#/definitions/delay"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "templateType" : {
+          "enum" : [ "VELOCITY", "JAVASCRIPT", "MUSTACHE" ]
+        },
+        "closeConnection" : {
+          "type" : "boolean"
+        },
+        "graphqlSubscriptionFilter" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "description" : "GraphQL subscription query filter for graphql-transport-ws protocol. When set, incoming subscribe messages are AST-matched against this filter.",
+          "properties" : {
+            "type" : {
+              "description" : "body-type discriminator emitted by the clients when serialising a GraphQL body; optional, and only GRAPHQL is meaningful here",
+              "enum" : [ "GRAPHQL" ]
+            },
+            "query" : {
+              "type" : "string"
+            },
+            "operationName" : {
+              "type" : "string"
+            },
+            "variablesSchema" : {
+              "type" : "string"
+            },
+            "selectionSetMatchType" : {
+              "enum" : [ "NORMALISED_STRING", "AST_EXACT", "AST_SUBSET" ]
+            },
+            "fields" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : [ "query" ]
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "grpcStreamResponse" : {
+      "title" : "gRPC stream response to return",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "headers" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "statusName" : {
+          "type" : "string"
+        },
+        "statusMessage" : {
+          "type" : "string"
+        },
+        "messages" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "json" : {
+                "type" : "string"
+              },
+              "templateType" : {
+                "enum" : [ "VELOCITY", "JAVASCRIPT", "MUSTACHE" ]
+              },
+              "delay" : {
+                "$ref" : "#/definitions/delay"
+              }
+            }
+          }
+        },
+        "closeConnection" : {
+          "type" : "boolean"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "grpcBidiResponse" : {
+      "title" : "gRPC bidi response for bidirectional streaming",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "headers" : {
+          "$ref" : "#/definitions/keyToMultiValue"
+        },
+        "statusName" : {
+          "type" : "string"
+        },
+        "statusMessage" : {
+          "type" : "string"
+        },
+        "messages" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "json" : {
+                "type" : "string"
+              },
+              "templateType" : {
+                "enum" : [ "VELOCITY", "JAVASCRIPT", "MUSTACHE" ]
+              },
+              "delay" : {
+                "$ref" : "#/definitions/delay"
+              }
+            }
+          }
+        },
+        "rules" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "matchJson" : {
+                "$ref" : "#/definitions/stringOrJsonSchema"
+              },
+              "responses" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "additionalProperties" : false,
+                  "properties" : {
+                    "json" : {
+                      "type" : "string"
+                    },
+                    "templateType" : {
+                      "enum" : [ "VELOCITY", "JAVASCRIPT", "MUSTACHE" ]
+                    },
+                    "delay" : {
+                      "$ref" : "#/definitions/delay"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "closeConnection" : {
+          "type" : "boolean"
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "binaryResponse" : {
+      "title" : "binary response to return",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "binaryData" : {
+          "type" : "string"
+        },
+        "upstream" : {
+          "description" : "what happens upstream to a matched message on a binary connection MockServer relays to an upstream (matchBinaryExpectationsWhenProxying): ANSWER_ONLY (the default) writes binaryData and does not forward the message; ANSWER_AND_FORWARD writes binaryData, forwards the message and drops the upstream's reply; FORWARD_AND_REPLACE forwards the message and writes binaryData in place of the upstream's reply. The last two need binaryMessageFraming POSTGRESQL; without it a match answers as ANSWER_ONLY",
+          "enum" : [ "ANSWER_ONLY", "ANSWER_AND_FORWARD", "FORWARD_AND_REPLACE" ]
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "dnsResponse" : {
+      "title" : "DNS response to return",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "answerRecords" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/definitions/dnsRecord"
+          }
+        },
+        "authorityRecords" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/definitions/dnsRecord"
+          }
+        },
+        "additionalRecords" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/definitions/dnsRecord"
+          }
+        },
+        "responseCode" : {
+          "enum" : [ "NOERROR", "FORMERR", "SERVFAIL", "NXDOMAIN", "NOTIMP", "REFUSED" ]
+        },
+        "primary" : {
+          "type" : "boolean"
+        }
+      },
+      "definitions" : { }
+    },
+    "dnsRecord" : {
+      "title" : "DNS record",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "name" : {
+          "type" : "string"
+        },
+        "type" : {
+          "enum" : [ "A", "AAAA", "CNAME", "MX", "SRV", "TXT", "PTR" ]
+        },
+        "dnsClass" : {
+          "enum" : [ "IN", "CH", "HS", "ANY" ]
+        },
+        "ttl" : {
+          "type" : "integer",
+          "minimum" : 0
+        },
+        "value" : {
+          "type" : "string"
+        },
+        "priority" : {
+          "type" : "integer",
+          "minimum" : 0
+        },
+        "weight" : {
+          "type" : "integer",
+          "minimum" : 0
+        },
+        "port" : {
+          "type" : "integer",
+          "minimum" : 0,
+          "maximum" : 65535
+        }
+      },
+      "definitions" : { }
+    },
+    "afterAction" : {
+      "title" : "afterAction",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "httpRequest" : {
+          "$ref" : "#/definitions/httpRequest"
+        },
+        "httpRequestTemplate" : {
+          "$ref" : "#/definitions/httpTemplate"
+        },
+        "httpClassCallback" : {
+          "$ref" : "#/definitions/httpClassCallback"
+        },
+        "httpObjectCallback" : {
+          "$ref" : "#/definitions/httpObjectCallback"
+        },
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "blocking" : {
+          "type" : "boolean"
+        },
+        "timeout" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "failurePolicy" : {
+          "enum" : [ "FAIL_FAST", "BEST_EFFORT" ]
+        }
+      },
+      "oneOf" : [ {
+        "required" : [ "httpRequest" ]
+      }, {
+        "required" : [ "httpRequestTemplate" ]
+      }, {
+        "required" : [ "httpClassCallback" ]
+      }, {
+        "required" : [ "httpObjectCallback" ]
+      } ]
+    },
+    "captureRule" : {
+      "title" : "captureRule",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "source" : {
+          "enum" : [ "jsonPath", "xpath", "header", "queryStringParameter", "cookie", "pathParameter" ]
+        },
+        "expression" : {
+          "type" : "string"
+        },
+        "into" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "source", "expression", "into" ]
+    },
+    "expectationStep" : {
+      "title" : "expectationStep",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "httpRequest" : {
+          "$ref" : "#/definitions/httpRequest"
+        },
+        "httpClassCallback" : {
+          "$ref" : "#/definitions/httpClassCallback"
+        },
+        "httpObjectCallback" : {
+          "$ref" : "#/definitions/httpObjectCallback"
+        },
+        "httpForward" : {
+          "$ref" : "#/definitions/httpForward"
+        },
+        "httpOverrideForwardedRequest" : {
+          "$ref" : "#/definitions/httpOverrideForwardedRequest"
+        },
+        "httpResponse" : {
+          "$ref" : "#/definitions/httpResponse"
+        },
+        "httpError" : {
+          "$ref" : "#/definitions/httpError"
+        },
+        "responder" : {
+          "type" : "boolean"
+        },
+        "delay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "blocking" : {
+          "type" : "boolean"
+        },
+        "timeout" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "failurePolicy" : {
+          "enum" : [ "FAIL_FAST", "BEST_EFFORT" ]
+        }
+      },
+      "oneOf" : [ {
+        "required" : [ "httpRequest" ]
+      }, {
+        "required" : [ "httpClassCallback" ]
+      }, {
+        "required" : [ "httpObjectCallback" ]
+      }, {
+        "required" : [ "httpForward" ]
+      }, {
+        "required" : [ "httpOverrideForwardedRequest" ]
+      }, {
+        "required" : [ "httpResponse" ]
+      }, {
+        "required" : [ "httpError" ]
+      } ]
+    },
+    "httpChaosProfile" : {
+      "title" : "declarative HTTP chaos/fault injection profile",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "errorStatus" : {
+          "type" : "integer",
+          "minimum" : 100,
+          "maximum" : 599
+        },
+        "retryAfter" : {
+          "type" : "string",
+          "maxLength" : 100
+        },
+        "errorProbability" : {
+          "type" : "number",
+          "minimum" : 0.0,
+          "maximum" : 1.0
+        },
+        "dropConnectionProbability" : {
+          "type" : "number",
+          "minimum" : 0.0,
+          "maximum" : 1.0,
+          "description" : "Probability (0.0 to 1.0) of dropping the TCP connection without sending any response"
+        },
+        "latency" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "seed" : {
+          "type" : "integer"
+        },
+        "succeedFirst" : {
+          "type" : "integer",
+          "minimum" : 0
+        },
+        "failRequestCount" : {
+          "type" : "integer",
+          "minimum" : 1
+        },
+        "outageAfterMillis" : {
+          "type" : "integer",
+          "minimum" : 0,
+          "description" : "Time-based outage window: chaos becomes active this many milliseconds after the expectation's first match (measured via the controllable clock)"
+        },
+        "outageDurationMillis" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "Time-based outage window: chaos stays active for this many milliseconds then self-heals; omit for an unbounded outage"
+        },
+        "truncateBodyAtFraction" : {
+          "type" : "number",
+          "minimum" : 0.0,
+          "maximum" : 1.0,
+          "description" : "Corrupt the response body by keeping only this leading fraction (0.0 to 1.0) of its bytes"
+        },
+        "malformedBody" : {
+          "type" : "boolean",
+          "description" : "Corrupt the response body by appending a broken-JSON fragment so it fails to parse"
+        },
+        "slowResponseChunkSize" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "Dribble the response body in chunks of this many bytes; requires slowResponseChunkDelay to slow the response"
+        },
+        "slowResponseChunkDelay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "quotaName" : {
+          "type" : "string",
+          "description" : "Stateful quota: shared counter key; expectations with the same quotaName share one rate-limit counter"
+        },
+        "quotaLimit" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "Stateful quota: max requests allowed per window before requests are rejected"
+        },
+        "quotaWindowMillis" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "Stateful quota: fixed-window length in milliseconds"
+        },
+        "quotaErrorStatus" : {
+          "type" : "integer",
+          "minimum" : 100,
+          "maximum" : 599,
+          "description" : "Stateful quota: status returned when the quota is exceeded (default 429)"
+        },
+        "degradationRampMillis" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "Gradual degradation: ramp errorProbability and dropConnectionProbability linearly from 0 to their configured values over this many milliseconds from the first match"
+        },
+        "graphqlErrors" : {
+          "type" : "boolean",
+          "description" : "Rewrite the response body as a GraphQL error envelope (HTTP 200, {\"data\":null,\"errors\":[...]})"
+        },
+        "graphqlErrorMessage" : {
+          "type" : "string",
+          "description" : "The error message in errors[0].message; defaults to 'simulated GraphQL error' when graphqlErrors is true and this is unset"
+        },
+        "graphqlErrorCode" : {
+          "type" : "string",
+          "description" : "Optional value for errors[0].extensions.code (e.g. 'INTERNAL_SERVER_ERROR'); extensions object is omitted when unset"
+        },
+        "graphqlNullifyData" : {
+          "type" : "boolean",
+          "description" : "When true (default), data is null; when false, attempt to preserve the original response body JSON as the data value"
+        }
+      }
+    },
+    "rateLimit" : {
+      "title" : "declarative protocol-agnostic rate limit / quota",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "name" : {
+          "type" : "string",
+          "description" : "Shared counter key; expectations with the same name share one rate-limit counter. When omitted the expectation id is used as the key"
+        },
+        "algorithm" : {
+          "type" : "string",
+          "enum" : [ "fixed_window", "token_bucket" ],
+          "description" : "Rate-limiting algorithm; defaults to fixed_window"
+        },
+        "limit" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "fixed_window: maximum requests allowed per window before requests are rejected"
+        },
+        "windowMillis" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "fixed_window: fixed-window length in milliseconds"
+        },
+        "burst" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "token_bucket: bucket capacity in tokens"
+        },
+        "refillPerSecond" : {
+          "type" : "number",
+          "exclusiveMinimum" : 0,
+          "description" : "token_bucket: token refill rate per second"
+        },
+        "errorStatus" : {
+          "type" : "integer",
+          "minimum" : 100,
+          "maximum" : 599,
+          "description" : "Status returned when the request is over-limit (default 429)"
+        },
+        "retryAfter" : {
+          "type" : "string",
+          "maxLength" : 100,
+          "description" : "Literal Retry-After header value; when omitted it is computed from the window/bucket reset time"
+        }
+      }
+    },
+    "times" : {
+      "title" : "number of times an expectation matches; an expectation with no times matches unlimited times",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "remainingTimes" : {
+          "type" : "integer"
+        },
+        "unlimited" : {
+          "type" : "boolean"
+        }
+      }
+    },
+    "timeToLive" : {
+      "title" : "time expectation is valid for; an expectation with no timeToLive never expires",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "timeUnit" : {
+          "enum" : [ "DAYS", "HOURS", "MINUTES", "SECONDS", "MILLISECONDS", "MICROSECONDS", "NANOSECONDS" ]
+        },
+        "timeToLive" : {
+          "type" : "integer"
+        },
+        "endDate" : {
+          "type" : "integer"
+        },
+        "unlimited" : {
+          "type" : "boolean"
+        }
+      }
+    },
+    "stringOrJsonSchema" : {
+      "title" : "string value that can be support nottable, optional or a json schema",
+      "oneOf" : [ {
+        "type" : "string"
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "value" : {
+            "type" : "string"
+          },
+          "schema" : {
+            "$ref" : "#/definitions/draft-07"
+          },
+          "parameterStyle" : {
+            "type" : "string",
+            "enum" : [ "SIMPLE", "SIMPLE_EXPLODED", "LABEL", "LABEL_EXPLODED", "MATRIX", "MATRIX_EXPLODED", "FORM_EXPLODED", "FORM", "SPACE_DELIMITED_EXPLODED", "SPACE_DELIMITED", "PIPE_DELIMITED_EXPLODED", "PIPE_DELIMITED", "DEEP_OBJECT" ],
+            "default" : ""
+          },
+          "before" : {
+            "type" : "string",
+            "description" : "date-time matcher: matches a value earlier than this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+          },
+          "after" : {
+            "type" : "string",
+            "description" : "date-time matcher: matches a value later than this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+          },
+          "equalToDateTime" : {
+            "type" : "string",
+            "description" : "date-time matcher: matches a value at the same instant as this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+          },
+          "actualFormat" : {
+            "type" : "string",
+            "description" : "date-time matcher: how the actual value is written, a Java DateTimeFormatter pattern or iso, rfc1123, epochSeconds or epochMillis; by default any of those forms"
+          },
+          "truncateExpected" : {
+            "type" : "string",
+            "description" : "date-time matcher: truncate the expected value, such as startOfDay or first day of month"
+          },
+          "truncateActual" : {
+            "type" : "string",
+            "description" : "date-time matcher: truncate the actual value, such as startOfDay or first day of month"
+          },
+          "applyTruncationLast" : {
+            "type" : "boolean",
+            "description" : "date-time matcher: truncate now after adding its offset instead of before"
+          },
+          "zone" : {
+            "type" : "string",
+            "description" : "date-time matcher: zone for values without one, for truncation and for day, month and year offsets; default UTC"
+          }
+        }
+      } ],
+      "definitions" : { }
+    },
+    "body" : {
+      "title" : "request body matcher",
+      "anyOf" : [ {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "BINARY" ]
+          },
+          "base64Bytes" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "JSON" ]
+          },
+          "json" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          },
+          "matchType" : {
+            "enum" : [ "STRICT", "ONLY_MATCHING_FIELDS" ]
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : true
+      }, {
+        "type" : "array",
+        "additionalProperties" : true
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "JSON_SCHEMA" ]
+          },
+          "jsonSchema" : {
+            "oneOf" : [ {
+              "type" : "string"
+            }, {
+              "$ref" : "#/definitions/draft-07"
+            } ]
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "JSON_PATH" ]
+          },
+          "jsonPath" : {
+            "type" : "string"
+          },
+          "dateTime" : {
+            "description" : "date-time comparison: the body matches when a value the JSONPath selects is a date-time that satisfies it",
+            "type" : "object",
+            "additionalProperties" : false,
+            "oneOf" : [ {
+              "required" : [ "before" ]
+            }, {
+              "required" : [ "after" ]
+            }, {
+              "required" : [ "equalToDateTime" ]
+            } ],
+            "properties" : {
+              "not" : {
+                "type" : "boolean",
+                "description" : "negate the comparison; a value that is not a date-time still does not match"
+              },
+              "before" : {
+                "type" : "string",
+                "description" : "matches a value earlier than this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+              },
+              "after" : {
+                "type" : "string",
+                "description" : "matches a value later than this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+              },
+              "equalToDateTime" : {
+                "type" : "string",
+                "description" : "matches a value at the same instant as this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+              },
+              "actualFormat" : {
+                "type" : "string",
+                "description" : "how the actual value is written, a Java DateTimeFormatter pattern or iso, rfc1123, epochSeconds or epochMillis; by default any of those forms"
+              },
+              "truncateExpected" : {
+                "type" : "string",
+                "description" : "truncate the expected value, such as startOfDay or first day of month"
+              },
+              "truncateActual" : {
+                "type" : "string",
+                "description" : "truncate the actual value, such as startOfDay or first day of month"
+              },
+              "applyTruncationLast" : {
+                "type" : "boolean",
+                "description" : "truncate now after adding its offset instead of before"
+              },
+              "zone" : {
+                "type" : "string",
+                "description" : "zone for values without one, for truncation and for day, month and year offsets; default UTC"
+              }
+            }
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "PARAMETERS" ]
+          },
+          "parameters" : {
+            "$ref" : "#/definitions/keyToMultiValue"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "MULTIPART" ]
+          },
+          "fields" : {
+            "$ref" : "#/definitions/keyToMultiValue"
+          },
+          "filenames" : {
+            "$ref" : "#/definitions/keyToMultiValue"
+          },
+          "partContentTypes" : {
+            "$ref" : "#/definitions/keyToMultiValue"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "REGEX" ]
+          },
+          "regex" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "FUZZY" ]
+          },
+          "fuzzy" : {
+            "type" : "string"
+          },
+          "threshold" : {
+            "type" : "number"
+          },
+          "ignoreCase" : {
+            "type" : "boolean"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "STRING" ]
+          },
+          "string" : {
+            "type" : "string"
+          },
+          "subString" : {
+            "type" : "boolean"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "string"
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "XML" ]
+          },
+          "xml" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "XML_SCHEMA" ]
+          },
+          "xmlSchema" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "XPATH" ]
+          },
+          "xpath" : {
+            "type" : "string"
+          },
+          "dateTime" : {
+            "description" : "date-time comparison: the body matches when the text of a node the XPath selects is a date-time that satisfies it",
+            "type" : "object",
+            "additionalProperties" : false,
+            "oneOf" : [ {
+              "required" : [ "before" ]
+            }, {
+              "required" : [ "after" ]
+            }, {
+              "required" : [ "equalToDateTime" ]
+            } ],
+            "properties" : {
+              "not" : {
+                "type" : "boolean",
+                "description" : "negate the comparison; a value that is not a date-time still does not match"
+              },
+              "before" : {
+                "type" : "string",
+                "description" : "matches a value earlier than this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+              },
+              "after" : {
+                "type" : "string",
+                "description" : "matches a value later than this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+              },
+              "equalToDateTime" : {
+                "type" : "string",
+                "description" : "matches a value at the same instant as this; now, now with an offset such as now -1 days, or a date-time such as 2026-10-21T15:00:00Z"
+              },
+              "actualFormat" : {
+                "type" : "string",
+                "description" : "how the actual value is written, a Java DateTimeFormatter pattern or iso, rfc1123, epochSeconds or epochMillis; by default any of those forms"
+              },
+              "truncateExpected" : {
+                "type" : "string",
+                "description" : "truncate the expected value, such as startOfDay or first day of month"
+              },
+              "truncateActual" : {
+                "type" : "string",
+                "description" : "truncate the actual value, such as startOfDay or first day of month"
+              },
+              "applyTruncationLast" : {
+                "type" : "boolean",
+                "description" : "truncate now after adding its offset instead of before"
+              },
+              "zone" : {
+                "type" : "string",
+                "description" : "zone for values without one, for truncation and for day, month and year offsets; default UTC"
+              }
+            }
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "JSON_RPC" ]
+          },
+          "method" : {
+            "type" : "string"
+          },
+          "paramsSchema" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "GRAPHQL" ]
+          },
+          "query" : {
+            "type" : "string"
+          },
+          "operationName" : {
+            "type" : "string"
+          },
+          "variablesSchema" : {
+            "type" : "string"
+          },
+          "selectionSetMatchType" : {
+            "enum" : [ "NORMALISED_STRING", "AST_EXACT", "AST_SUBSET" ]
+          },
+          "fields" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "schema" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "type", "query" ]
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "FILE" ]
+          },
+          "filePath" : {
+            "type" : "string"
+          },
+          "templateType" : {
+            "enum" : [ "VELOCITY", "MUSTACHE" ]
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "ALL_OF" ]
+          },
+          "bodyAllOf" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/definitions/body"
+            }
+          }
+        },
+        "required" : [ "bodyAllOf" ]
+      } ]
+    },
+    "bodyWithContentType" : {
+      "title" : "response body",
+      "anyOf" : [ {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "BINARY" ]
+          },
+          "base64Bytes" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "JSON" ]
+          },
+          "json" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : true
+      }, {
+        "type" : "array",
+        "additionalProperties" : true
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "PARAMETERS" ]
+          },
+          "parameters" : {
+            "$ref" : "#/definitions/keyToMultiValue"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "STRING" ]
+          },
+          "string" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "string"
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "XML" ]
+          },
+          "xml" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "not" : {
+            "type" : "boolean"
+          },
+          "optional" : {
+            "type" : "boolean"
+          },
+          "type" : {
+            "enum" : [ "FILE" ]
+          },
+          "filePath" : {
+            "type" : "string"
+          },
+          "templateType" : {
+            "enum" : [ "VELOCITY", "MUSTACHE" ]
+          },
+          "templatedFilePath" : {
+            "type" : "boolean"
+          },
+          "contentType" : {
+            "type" : "string"
+          }
+        }
+      } ]
+    },
+    "delay" : {
+      "title" : "length of time to wait; an action, such as a response, with no delay is not delayed, apart from any globalResponseDelayMillis",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "timeUnit" : {
+          "enum" : [ "DAYS", "HOURS", "MINUTES", "SECONDS", "MILLISECONDS", "MICROSECONDS", "NANOSECONDS" ],
+          "default" : "MILLISECONDS",
+          "description" : "unit of value and of any distribution; MILLISECONDS when left out"
+        },
+        "value" : {
+          "type" : "integer",
+          "default" : 0,
+          "description" : "length of the delay in timeUnit; 0 when left out"
+        },
+        "template" : {
+          "type" : "string",
+          "description" : "opt-in template rendered against the request whose output is parsed as a millisecond delay (e.g. respond more slowly for larger payloads); falls back to value/timeUnit on a non-numeric or blank result"
+        },
+        "templateType" : {
+          "type" : "string",
+          "description" : "template engine used to evaluate the delay template; only VELOCITY and MUSTACHE are supported",
+          "enum" : [ "VELOCITY", "MUSTACHE" ]
+        },
+        "distribution" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "description" : "distribution for variable delays: UNIFORM requires min and max, LOG_NORMAL requires median and p99, GAUSSIAN requires mean and stdDev",
+          "required" : [ "type" ],
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "enum" : [ "UNIFORM", "LOG_NORMAL", "GAUSSIAN" ]
+            },
+            "min" : {
+              "type" : "integer",
+              "minimum" : 0
+            },
+            "max" : {
+              "type" : "integer",
+              "minimum" : 0
+            },
+            "median" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "p99" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "mean" : {
+              "type" : "integer",
+              "minimum" : 0
+            },
+            "stdDev" : {
+              "type" : "integer",
+              "minimum" : 0
+            }
+          }
+        }
+      }
+    },
+    "connectionOptions" : {
+      "title" : "connection options",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "suppressContentLengthHeader" : {
+          "type" : "boolean"
+        },
+        "contentLengthHeaderOverride" : {
+          "type" : "integer"
+        },
+        "suppressConnectionHeader" : {
+          "type" : "boolean"
+        },
+        "chunkSize" : {
+          "type" : "integer",
+          "description" : "Send the response body with chunked transfer-encoding, in chunks of this many bytes; a body that would need more than 16,384 chunks is sent in larger chunks, and 0 or less sends the whole body as one chunk"
+        },
+        "chunkDelay" : {
+          "$ref" : "#/definitions/delay"
+        },
+        "keepAliveOverride" : {
+          "type" : "boolean"
+        },
+        "closeSocket" : {
+          "type" : "boolean"
+        },
+        "closeSocketDelay" : {
+          "$ref" : "#/definitions/delay"
+        }
+      }
+    },
+    "recoverAfter" : {
+      "title" : "recover after",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "failTimes" : {
+          "type" : "integer"
+        },
+        "failResponse" : {
+          "type" : "object"
+        },
+        "idempotencyHeader" : {
+          "type" : "string"
+        }
+      }
+    },
+    "keyToMultiValue" : {
+      "oneOf" : [ {
+        "type" : "array",
+        "additionalProperties" : false,
+        "items" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "name" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            },
+            "values" : {
+              "type" : "array",
+              "additionalProperties" : false,
+              "items" : {
+                "$ref" : "#/definitions/stringOrJsonSchema"
+              }
+            }
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "keyMatchStyle" : {
+            "type" : "string",
+            "enum" : [ "MATCHING_KEY", "SUB_SET" ],
+            "default" : "SUB_SET"
+          }
+        },
+        "patternProperties" : {
+          "^(?!keyMatchStyle)\\S+$" : {
+            "oneOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "array",
+              "additionalProperties" : false,
+              "items" : {
+                "$ref" : "#/definitions/stringOrJsonSchema"
+              }
+            }, {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "parameterStyle" : {
+                  "type" : "string",
+                  "enum" : [ "SIMPLE", "SIMPLE_EXPLODED", "LABEL", "LABEL_EXPLODED", "MATRIX", "MATRIX_EXPLODED", "FORM_EXPLODED", "FORM", "SPACE_DELIMITED_EXPLODED", "SPACE_DELIMITED", "PIPE_DELIMITED_EXPLODED", "PIPE_DELIMITED", "DEEP_OBJECT" ],
+                  "default" : ""
+                },
+                "values" : {
+                  "type" : "array",
+                  "additionalProperties" : false,
+                  "items" : {
+                    "$ref" : "#/definitions/stringOrJsonSchema"
+                  }
+                }
+              }
+            } ]
+          }
+        }
+      } ]
+    },
+    "keyToValue" : {
+      "oneOf" : [ {
+        "type" : "array",
+        "additionalProperties" : false,
+        "items" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "name" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            },
+            "value" : {
+              "$ref" : "#/definitions/stringOrJsonSchema"
+            }
+          }
+        }
+      }, {
+        "type" : "object",
+        "additionalProperties" : false,
+        "patternProperties" : {
+          "^\\S+$" : {
+            "$ref" : "#/definitions/stringOrJsonSchema"
+          }
+        }
+      } ]
+    },
+    "socketAddress" : {
+      "title" : "remote address to send request to",
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "host" : {
+          "type" : "string"
+        },
+        "port" : {
+          "type" : "integer"
+        },
+        "scheme" : {
+          "enum" : [ "HTTP", "HTTPS" ]
+        }
+      },
+      "definitions" : { }
+    },
+    "protocol" : {
+      "title" : "protocol matcher",
+      "enum" : [ "HTTP_1_1", "HTTP_2", "HTTP_3" ],
+      "definitions" : { }
+    },
+    "draft-07" : {
+      "$schema" : "http://json-schema.org/draft-07/schema#",
+      "$id" : "http://json-schema.org/draft-07/schema#",
+      "title" : "Core schema meta-schema",
+      "definitions" : {
+        "schemaArray" : {
+          "type" : "array",
+          "minItems" : 1,
+          "items" : {
+            "$ref" : "#"
+          }
+        },
+        "nonNegativeInteger" : {
+          "type" : "integer",
+          "minimum" : 0
+        },
+        "nonNegativeIntegerDefault0" : {
+          "allOf" : [ {
+            "$ref" : "#/definitions/nonNegativeInteger"
+          }, {
+            "default" : 0
+          } ]
+        },
+        "simpleTypes" : {
+          "enum" : [ "array", "boolean", "integer", "null", "number", "object", "string" ]
+        },
+        "stringArray" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          },
+          "uniqueItems" : true,
+          "default" : [ ]
+        }
+      },
+      "type" : [ "object", "boolean" ],
+      "properties" : {
+        "$id" : {
+          "type" : "string",
+          "format" : "uri-reference"
+        },
+        "$schema" : {
+          "type" : "string",
+          "format" : "uri"
+        },
+        "$ref" : {
+          "type" : "string",
+          "format" : "uri-reference"
+        },
+        "$comment" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "description" : {
+          "type" : "string"
+        },
+        "default" : true,
+        "readOnly" : {
+          "type" : "boolean",
+          "default" : false
+        },
+        "writeOnly" : {
+          "type" : "boolean",
+          "default" : false
+        },
+        "examples" : {
+          "type" : "array",
+          "items" : true
+        },
+        "multipleOf" : {
+          "type" : "number",
+          "exclusiveMinimum" : 0
+        },
+        "maximum" : {
+          "type" : "number"
+        },
+        "exclusiveMaximum" : {
+          "type" : "number"
+        },
+        "minimum" : {
+          "type" : "number"
+        },
+        "exclusiveMinimum" : {
+          "type" : "number"
+        },
+        "maxLength" : {
+          "$ref" : "#/definitions/nonNegativeInteger"
+        },
+        "minLength" : {
+          "$ref" : "#/definitions/nonNegativeIntegerDefault0"
+        },
+        "pattern" : {
+          "type" : "string",
+          "format" : "regex"
+        },
+        "additionalItems" : {
+          "$ref" : "#"
+        },
+        "items" : {
+          "anyOf" : [ {
+            "$ref" : "#"
+          }, {
+            "$ref" : "#/definitions/schemaArray"
+          } ],
+          "default" : true
+        },
+        "maxItems" : {
+          "$ref" : "#/definitions/nonNegativeInteger"
+        },
+        "minItems" : {
+          "$ref" : "#/definitions/nonNegativeIntegerDefault0"
+        },
+        "uniqueItems" : {
+          "type" : "boolean",
+          "default" : false
+        },
+        "contains" : {
+          "$ref" : "#"
+        },
+        "maxProperties" : {
+          "$ref" : "#/definitions/nonNegativeInteger"
+        },
+        "minProperties" : {
+          "$ref" : "#/definitions/nonNegativeIntegerDefault0"
+        },
+        "required" : {
+          "$ref" : "#/definitions/stringArray"
+        },
+        "additionalProperties" : {
+          "$ref" : "#"
+        },
+        "definitions" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "$ref" : "#"
+          },
+          "default" : { }
+        },
+        "properties" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "$ref" : "#"
+          },
+          "default" : { }
+        },
+        "patternProperties" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "$ref" : "#"
+          },
+          "propertyNames" : {
+            "format" : "regex"
+          },
+          "default" : { }
+        },
+        "dependencies" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "anyOf" : [ {
+              "$ref" : "#"
+            }, {
+              "$ref" : "#/definitions/stringArray"
+            } ]
+          }
+        },
+        "propertyNames" : {
+          "$ref" : "#"
+        },
+        "const" : true,
+        "enum" : {
+          "type" : "array",
+          "items" : true,
+          "minItems" : 1,
+          "uniqueItems" : true
+        },
+        "type" : {
+          "anyOf" : [ {
+            "$ref" : "#/definitions/simpleTypes"
+          }, {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/definitions/simpleTypes"
+            },
+            "minItems" : 1,
+            "uniqueItems" : true
+          } ]
+        },
+        "format" : {
+          "type" : "string"
+        },
+        "contentMediaType" : {
+          "type" : "string"
+        },
+        "contentEncoding" : {
+          "type" : "string"
+        },
+        "if" : {
+          "$ref" : "#"
+        },
+        "then" : {
+          "$ref" : "#"
+        },
+        "else" : {
+          "$ref" : "#"
+        },
+        "allOf" : {
+          "$ref" : "#/definitions/schemaArray"
+        },
+        "anyOf" : {
+          "$ref" : "#/definitions/schemaArray"
+        },
+        "oneOf" : {
+          "$ref" : "#/definitions/schemaArray"
+        },
+        "not" : {
+          "$ref" : "#"
+        }
+      },
+      "default" : true
+    },
+    "schemaArray" : {
+      "type" : "array",
+      "minItems" : 1,
+      "items" : {
+        "$ref" : "#"
+      }
+    },
+    "nonNegativeInteger" : {
+      "type" : "integer",
+      "minimum" : 0
+    },
+    "nonNegativeIntegerDefault0" : {
+      "allOf" : [ {
+        "$ref" : "#/definitions/nonNegativeInteger"
+      }, {
+        "default" : 0
+      } ]
+    },
+    "simpleTypes" : {
+      "enum" : [ "array", "boolean", "integer", "null", "number", "object", "string" ]
+    },
+    "stringArray" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string"
+      },
+      "uniqueItems" : true,
+      "default" : [ ]
+    }
+  }
+}

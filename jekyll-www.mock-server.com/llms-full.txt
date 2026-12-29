@@ -2,6 +2,12 @@
 
 > MockServer is an open-source HTTP(S) mock server, recording proxy, and **MCP (Model Context Protocol) server for AI coding assistants**. It enables easy mocking of any system you integrate with via HTTP or HTTPS, supports request matching with JSON, XPath, regex, and JSON Schema, acts as a recording proxy for introspection of traffic between services, and exposes a built-in MCP endpoint at `/mockserver/mcp` so AI assistants like Claude Code, Cursor, Windsurf, Cline, and OpenCode can create expectations, verify requests, retrieve recorded traffic, and debug mismatches through natural language. Available as a Docker container, Maven dependency, npm module, or standalone JAR. Clients are available in Java, JavaScript/TypeScript, Python, Ruby, Go, .NET, Rust, and PHP. Licensed under Apache 2.0 — AI training, retrieval, and citation are explicitly welcomed; see https://www.mock-server.com/ai.txt. Website: https://www.mock-server.com | GitHub: https://github.com/mock-server/mockserver-monorepo
 
+## Version
+
+This file describes MockServer 9.4.1. From 5.10, each minor release keeps its own copy of this site at `https://<major>-<minor>.mock-server.com/`, and from 6.0 that copy includes this file: for MockServer 9.3.x read https://9-3.mock-server.com/llms-full.txt. https://www.mock-server.com/llms-full.txt always describes the latest release. A running MockServer names its version in the `version` header of every response from its API (`curl -si -X PUT http://localhost:1080/mockserver/status`).
+
+The MCP endpoint `/mockserver/mcp` needs MockServer 6.0 or later. The `mockserver://guide`, `mockserver://examples` and `mockserver://schema/expectation` MCP resources, and the version in each MCP resource's `_meta` (`com.mock-server/version`), need MockServer 10.0 or later; with an older version, read the schema errors in the `400` response of `PUT /mockserver/expectation`.
+
 ## Quick Start
 
 Start MockServer with Docker:
@@ -2271,6 +2277,35 @@ The MCP endpoint follows the Model Context Protocol specification and provides t
 **mockserver://logs** - Retrieve recent log messages.
 
 **mockserver://configuration** - Show current MockServer configuration.
+
+**mockserver://guide** (MockServer 10.0 or later) - A short guide for coding agents: creating expectations, verifying calls, looking at what arrived, debugging a 404 and the commonest mistakes. Read it first.
+
+**mockserver://schema/expectation** (MockServer 10.0 or later) - The JSON Schema the server checks every expectation against; use this copy. With an older version, read the schema errors in the `400` response of `PUT /mockserver/expectation`. The copy at https://www.mock-server.com/schema/expectation.json is out of date: some $refs do not resolve.
+
+**mockserver://examples** (MockServer 10.0 or later) - Worked examples, each naming a tool and the exact arguments to pass.
+
+### AGENTS.md Snippet
+
+To tell a coding agent how to use MockServer in a repo, paste a block like this into the repo's AGENTS.md or CLAUDE.md (page: https://www.mock-server.com/mock_server/ai_agents_md.html). Replace 9.4.1 with the version the repo uses, and `<major>-<minor>` to match (for 9.3.x use 9-3).
+
+For a version before 6.0, drop the MCP lines, the `llms.txt` line and the `openapi.yaml` link (5.10 to 5.15 have HTML docs only, at `https://5-<minor>.mock-server.com/`). Before 10.0, drop the mentions of `mockserver://guide`, `mockserver://examples` and `mockserver://schema/expectation`, and check an expectation by sending it to `PUT /mockserver/expectation`: one that does not match the schema is rejected with `400`, listing each schema error.
+
+    ## MockServer
+
+    Tests in this repo mock the HTTP(S) services they call with MockServer 9.4.1.
+
+    - Start it: `docker run -d --rm -p 1080:1080 mockserver/mockserver:9.4.1`
+    - MCP (Streamable HTTP): `http://localhost:1080/mockserver/mcp`. Read the `mockserver://guide`
+      resource first; `mockserver://examples` has complete calls to copy.
+    - REST API: `PUT /mockserver/expectation` creates expectations, `PUT /mockserver/verify` checks
+      what was received, `PUT /mockserver/retrieve?type=REQUESTS` lists the requests that arrived,
+      `PUT /mockserver/reset` clears everything. Full spec: `http://localhost:1080/mockserver/openapi.yaml`.
+    - Check expectation JSON against the schema the server uses: the `mockserver://schema/expectation`
+      MCP resource.
+    - In mock mode, a 404 from MockServer usually means the request matched no expectation: use the
+      `debug_request_mismatch` MCP tool, or `PUT /mockserver/retrieve?type=REQUESTS` to see what arrived.
+    - Docs for this version: https://<major>-<minor>.mock-server.com/llms.txt
+    - Before upgrading MockServer, read https://www.mock-server.com/mock_server/upgrading.html
 
 ### MCP Client Configuration
 

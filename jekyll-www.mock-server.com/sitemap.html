@@ -4,7 +4,7 @@ layout: page
 ---
 
 <nav class="sitemap">
-	{% assign url = page.url|remove:'index.html' %} {% assign sorted_pages = site.pages | sort:"pageOrder" %}
+	{% assign sorted_pages = site.pages | sort:"pageOrder" %}
 	<ul>
 		<li><span>What?</span>
 			<ul>
@@ -12,32 +12,19 @@ layout: page
 				<li><a href="/#why-use-mockserver">Why use MockServer</a></li>
 			</ul>
 		</li>
-		<li><span>Mocking</span>
+		{% for sec in site.data.nav.sections %}
+		<li><span>{{ sec.name | escape }}</span>
 			<ul>
-				{% for page in sorted_pages %} {% if page.section == 'Mock Server'%}
+				{% for page in sorted_pages %} {% if page.section == sec.name %}
 				<li typeof="sioc:Page" about="{{ page.url | prepend: site.baseurl }}" class="{% if page.subsection != true %}subsection_subpage{% endif %}">
 					<a href="{{ page.url | prepend: site.baseurl }}" property="dc:title">{{ page.title }}</a>
 				</li>
 				{% endif %} {% endfor %}
+				{% for link in sec.extraLinks %}
+				<li><a href="{{ link.url }}">{{ link.title }}</a></li>
+				{% endfor %}
 			</ul>
 		</li>
-		<li><span>Proxying</span>
-			<ul>
-				{% for page in sorted_pages %} {% if page.section == 'Proxy'%}
-				<li typeof="sioc:Page" about="{{ page.url | prepend: site.baseurl }}" class="{% if page.subsection != true %}subsection_subpage{% endif %}">
-					<a href="{{ page.url | prepend: site.baseurl }}" property="dc:title">{{ page.title }}</a>
-				</li>
-				{% endif %} {% endfor %}
-			</ul>
-		</li>
-		<li><span>Where?</span>
-			<ul>
-				{% for page in sorted_pages %} {% if page.section == 'Where'%}
-				<li typeof="sioc:Page" about="{{ page.url | prepend: site.baseurl }}" class="{% if page.subsection != true %}subsection_subpage{% endif %}">
-					<a href="{{ page.url | prepend: site.baseurl }}" property="dc:title">{{ page.title }}</a>
-				</li>
-				{% endif %} {% endfor %}
-			</ul>
-		</li>
+		{% endfor %}
 	</ul>
 </nav>

@@ -1,0 +1,130 @@
+---
+title: AGENTS.md Snippet for MockServer
+shortTitle: AGENTS.md Snippet
+description: "Paste this short block into your repo's AGENTS.md or CLAUDE.md so coding agents know how to start MockServer and use its REST and MCP endpoints."
+layout: page
+pageOrder: 1.5
+section: 'AI & MCP'
+subsection: true
+sitemap:
+  priority: 0.8
+  changefreq: 'monthly'
+  lastmod: 2026-12-29T00:00:00+00:00
+keywords: "agents.md, claude.md, mockserver agents.md, coding agent instructions, ai coding assistant mockserver, expectation json schema, llms.txt"
+schema_faq:
+  - question: "How do I tell a coding agent to use MockServer in my repo?"
+    answer: "Paste the MockServer block from this page into the AGENTS.md (or CLAUDE.md) at the root of your repo. It tells the agent how to start MockServer, which REST and MCP endpoints to call, where the expectation JSON Schema is, and which documentation matches the MockServer version your tests use."
+  - question: "Where is the MockServer expectation JSON Schema?"
+    answer: "From MockServer 10.0, a running MockServer serves the schema it checks expectations against as the MCP resource mockserver://schema/expectation, so it always matches that server. Use that copy. With an older version, send the expectation to PUT /mockserver/expectation and read the schema errors in its 400 response. The copy at https://www.mock-server.com/schema/expectation.json is out of date: some $refs do not resolve."
+  - question: "How does an agent find the documentation for the MockServer version it runs?"
+    answer: "Every response from MockServer's own API carries a version header, and from MockServer 10.0 every MCP resource also carries the version in _meta. From 5.10, each minor release keeps its own copy of this site at https://<major>-<minor>.mock-server.com/, and from 6.0 that copy includes llms.txt and llms-full.txt, so an agent using MockServer 9.3.x can read https://9-3.mock-server.com/llms.txt."
+---
+{% assign version_parts = site.mockserver_version | split: '.' %}
+{% assign version_site = 'https://' | append: version_parts[0] | append: '-' | append: version_parts[1] | append: '.mock-server.com' %}
+{% assign version_major = version_parts[0] | plus: 0 %}
+{% if version_major < 10 %}{% assign guidance_since = 'the release after ' | append: site.mockserver_version %}{% else %}{% assign guidance_since = '10.0' %}{% endif %}
+<p>Coding agents such as Claude Code, Codex, Cursor, GitHub Copilot and OpenCode read an instructions file at the root of your repo before they start work. Paste the block below into that file, and the agent knows how to start MockServer, which endpoints to call, how to check an expectation before sending it, and which documentation matches the MockServer version your tests use.</p>
+
+<h2>The snippet</h2>
+
+<p>Copy this into <code>AGENTS.md</code> (or <code>CLAUDE.md</code>). It is written for MockServer {{ site.mockserver_version }}. If your tests use another version, change the version where it appears, use that version's documentation site (see <a href="#versions">Documentation for your version</a>), and drop the lines that version does not support (see <a href="#minimum-versions">Which lines need which version</a>). If your tests start MockServer another way, such as Testcontainers, the JUnit extension or the Maven plugin, say so on the "Start it" line instead.</p>
+
+<pre class="prettyprint code"><code class="code">## MockServer
+
+Tests in this repo mock the HTTP(S) services they call with MockServer {{ site.mockserver_version }}.
+
+- Start it: `docker run -d --rm -p 1080:1080 mockserver/mockserver:{{ site.mockserver_version }}`
+- MCP (Streamable HTTP): `http://localhost:1080/mockserver/mcp`. Read the `mockserver://guide`
+  resource first; `mockserver://examples` has complete calls to copy.
+- REST API: `PUT /mockserver/expectation` creates expectations, `PUT /mockserver/verify` checks
+  what was received, `PUT /mockserver/retrieve?type=REQUESTS` lists the requests that arrived,
+  `PUT /mockserver/reset` clears everything. Full spec: `http://localhost:1080/mockserver/openapi.yaml`.
+- Check expectation JSON against the schema the server uses: the `mockserver://schema/expectation`
+  MCP resource.
+- In mock mode, a 404 from MockServer usually means the request matched no expectation: use the
+  `debug_request_mismatch` MCP tool, or `PUT /mockserver/retrieve?type=REQUESTS` to see what arrived.
+- Docs for this version: {{ version_site }}/llms.txt
+- Before upgrading MockServer, read https://www.mock-server.com/mock_server/upgrading.html</code></pre>
+
+<h2 id="minimum-versions">Which lines need which version</h2>
+
+<table class="comparison_table">
+    <thead>
+        <tr>
+            <th>Line</th>
+            <th>Needs MockServer</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>Start it, REST API (except the <code>openapi.yaml</code> link), upgrade guide</td>
+            <td>5.10 or later</td>
+        </tr>
+        <tr>
+            <td>The MCP endpoint, the <code>debug_request_mismatch</code> tool and the <code>openapi.yaml</code> link</td>
+            <td>6.0 or later</td>
+        </tr>
+        <tr>
+            <td>Docs for this version (<code>llms.txt</code>)</td>
+            <td>6.0 or later; for 5.10 to 5.15, the HTML docs at <code>https://5-&lt;minor&gt;.mock-server.com/</code></td>
+        </tr>
+        <tr>
+            <td>The <code>mockserver://guide</code>, <code>mockserver://examples</code> and <code>mockserver://schema/expectation</code> MCP resources</td>
+            <td>{{ guidance_since }} or later</td>
+        </tr>
+    </tbody>
+</table>
+
+<p>For an older version, drop the lines it does not support. To check an expectation without the schema resource, send it to <code>PUT /mockserver/expectation</code>: an expectation that does not match the schema is rejected with <code>400</code>, and the response body lists each schema error.</p>
+
+<h2>Where to put it</h2>
+
+<table class="comparison_table">
+    <thead>
+        <tr>
+            <th>Your agent</th>
+            <th>File</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>Codex, Cursor, GitHub Copilot's coding agent, OpenCode and others that read <code>AGENTS.md</code></td>
+            <td><code>AGENTS.md</code> at the root of the repo</td>
+        </tr>
+        <tr>
+            <td>Claude Code</td>
+            <td><code>CLAUDE.md</code>; if the repo already has an <code>AGENTS.md</code>, a <code>CLAUDE.md</code> containing the line <code>@AGENTS.md</code> loads the same block</td>
+        </tr>
+    </tbody>
+</table>
+
+<p>Connect the agent to MockServer's MCP endpoint as well, so it can call the tools the snippet names: see <a href="/mock_server/ai_mcp_setup.html">MCP Setup</a>.</p>
+
+<h2>What each line gives the agent</h2>
+
+<ul>
+    <li><strong>The version.</strong> The agent starts the same MockServer your tests use and reads the documentation for that version, not the newest one.</li>
+    <li><strong>The MCP endpoint and guide.</strong> <code>mockserver://guide</code> ({{ guidance_since }} or later) is a short guide to creating expectations, verifying calls and debugging a 404, served by the running server, so it always matches it. The <a href="/mock_server/ai_mcp_tools.html">MCP Tools Reference</a> lists every tool and resource.</li>
+    <li><strong>The REST endpoints.</strong> Agents that do not use MCP, and scripts the agent writes, can call the REST API directly. See <a href="/mock_server/ai_openapi.html">OpenAPI for AI</a>.</li>
+    <li><strong>The schema.</strong> An expectation that does not match the schema is rejected with <code>400</code>. Checking first saves the agent a round trip.</li>
+    <li><strong>The 404 hint.</strong> In mock mode, a 404 from MockServer usually means the request matched no expectation; the agent should look at what arrived before changing the expectation. See <a href="/mock_server/troubleshooting_matching.html">Troubleshooting Matching</a>.</li>
+    <li><strong>The upgrade guide.</strong> Major releases change defaults. The <a href="/mock_server/upgrading.html">upgrade guides</a> list each change and what to do about it.</li>
+</ul>
+
+<h2 id="versions">Documentation for your version</h2>
+
+<p>www.mock-server.com documents the latest release. From 5.10, each minor release keeps its own copy of the whole site at <code>https://&lt;major&gt;-&lt;minor&gt;.mock-server.com/</code>; from 6.0 that copy includes its own <code>llms.txt</code> and <code>llms-full.txt</code>. For example, MockServer 9.3.x is documented at <a href="https://9-3.mock-server.com/llms.txt">https://9-3.mock-server.com/llms.txt</a>. The site for {{ site.mockserver_version }} is <a href="{{ version_site }}/">{{ version_site }}</a>.</p>
+
+<p>To find the version a MockServer is running, read the <code>version</code> header on any response from its API:</p>
+
+<pre class="prettyprint code"><code class="code">curl -si -X PUT http://localhost:1080/mockserver/status | grep -i '^version'</code></pre>
+
+<p>Over MCP, from {{ guidance_since }}, every resource in <code>resources/list</code> carries the version in <code>_meta</code> as <code>com.mock-server/version</code>.</p>
+
+<h2 id="schema">Expectation JSON Schema</h2>
+
+<p>From {{ guidance_since }}, the schema MockServer checks every expectation against is the MCP resource <code>mockserver://schema/expectation</code>, served by the running server, so it always matches it. Use that copy. With an older version, read the schema errors in the <code>400</code> response of <code>PUT /mockserver/expectation</code>.</p>
+
+<p>The copies at <a href="https://www.mock-server.com/schema/expectation.json">https://www.mock-server.com/schema/expectation.json</a> (one expectation) and <a href="https://www.mock-server.com/schema/expectations.json">https://www.mock-server.com/schema/expectations.json</a> (an array) are out of date: some <code>$ref</code>s do not resolve, and an expectation the server accepts can fail against them. Editors that understand JSON Schema check an expectations file as you type when it names one of them, as shown in <a href="/mock_server/initializing_expectations.html">Expectation Initializers</a>.</p>
+
+{% include_subpage _includes/ai_see_also.html %}

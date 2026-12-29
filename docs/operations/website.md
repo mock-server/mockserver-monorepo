@@ -349,6 +349,26 @@ These settings keep the website account's bill down. The account is shared with 
 | `robots.txt` | Search engine crawl directives |
 | `feed.xml` | Atom/RSS feed |
 
+`sitemap.xml` lists every HTML page that is not excluded; `sitemap.html` lists the pages of each section in `_data/nav.yml`, in nav order, so a new section or page needs no sitemap edit.
+
+## Agent-Facing Files: Versions and the Expectation Schema
+
+**From 5.10, every minor release keeps its own copy of the whole site at `https://<major>-<minor>.mock-server.com/`, so that is where an agent finds the documentation for the version it runs; from 6.0 that copy includes `llms.txt` and `llms-full.txt`.** The authoritative expectation schema is the MCP resource `mockserver://schema/expectation`, which ships with the `mockserver://guide` and `mockserver://examples` resources in 10.0.0 (MCP itself starts at 6.0). The page and `llms*.txt` say which version each feature needs, and that the published `/schema/` copies are out of date (below). In `llms*.txt` minimum versions are written with two parts (`6.0`, `10.0`), which `version_refs.py` never matches, so those files need no marker (never write them as `10.0.0`); on the page the version comes from Liquid (`guidance_since`). `jekyll-www.mock-server.com/schema/` is in `_config.yml`'s `exclude`, so the committed copies never reach `_site/` and a manual `aws s3 sync _site/` cannot overwrite the live `/schema/`. `www` documents the latest release. `llms.txt` and `llms-full.txt` start with a `## Version` section naming the release they describe (a literal version that `version_refs.py` bumps at release) and that URL pattern. `mock_server/ai_agents_md.html` is the copyable AGENTS.md block; it builds the per-minor URL from `site.mockserver_version`. <!-- version-ref:keep -->
+
+| File | Source | Published by |
+|---|---|---|
+| `schema/expectation.json` | `JsonSchemaExpectationValidator.getSchema()`, the schema the server validates against and serves as `mockserver://schema/expectation` | Not yet published: Jekyll excludes `schema/`, and `scripts/release/components/schema.sh` uploads its own `jq` build to `/schema/` instead |
+| `schema/expectations.json` | core `expectations.json` (the array) with that schema as its `expectation` definition | same |
+
+`PublishedExpectationSchemaSyncTest` (mockserver-core) fails when either committed copy differs from what the server builds. After changing a file under `org/mockserver/model/schema/`, regenerate both:
+
+```bash
+cd mockserver && ./mvnw -pl mockserver-core -am test -Dtest=PublishedExpectationSchemaSyncTest \
+  -Dsurefire.failIfNoSpecifiedTests=false -Dmockserver.publishedSchema.regenerate=true
+```
+
+`schema.sh` still builds what it uploads with its own `jq` merge over a fixed list of schema files, which no longer matches the server's list, so the live `/schema/expectation.json` lacks the newer definitions until `schema.sh` publishes the committed copies instead.
+
 ## Proxy Sub-includes
 
 `proxy/_includes/` contains reusable fragments for proxy documentation:
