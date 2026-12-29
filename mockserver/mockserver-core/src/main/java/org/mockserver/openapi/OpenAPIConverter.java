@@ -411,7 +411,10 @@ public class OpenAPIConverter {
                                             response.withBody(serialise(schemaExample, generationOptions));
                                         }
                                     } else {
-                                        org.mockserver.openapi.examples.models.Example generatedExample = ExampleBuilder.fromSchema(mediaType.getSchema(), openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
+                                        Map<String, Schema> definitions = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
+                                        org.mockserver.openapi.examples.models.Example generatedExample = isJsonContentType(contentType.getKey()) && OpenAPIParser.isPlainObjectBody(mediaType)
+                                            ? ExampleBuilder.fromBodySchema(mediaType.getSchema(), definitions, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration)
+                                            : ExampleBuilder.fromSchema(mediaType.getSchema(), definitions, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
                                         if (generatedExample instanceof StringExample stringExample) {
                                             if (isJsonContentType(contentType.getKey())) {
                                                 response.withBody(json(serialiseGenerated(stringExample.getValue(), generationOptions)));

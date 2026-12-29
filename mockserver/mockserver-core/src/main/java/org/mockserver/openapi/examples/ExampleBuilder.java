@@ -148,6 +148,93 @@ public class ExampleBuilder {
         }
     }
 
+    /**
+     * As {@link #fromSchema(Schema, Map, GenerationOptions, Direction, Configuration)} for a JSON body: when that gives
+     * no example, the {@link #minimalObject} of the schema, such as {@code {}} for a bare {@code type: object}.
+     */
+    public static Example fromBodySchema(Schema<?> schema, Map<String, Schema> definitions, GenerationOptions generationOptions, Direction direction, Configuration configuration) {
+        Example example = fromSchema(schema, definitions, generationOptions, direction, configuration);
+        return example != null ? example : minimalObject(schema, definitions, generationOptions);
+    }
+
+    /**
+     * @return for a schema that is only an object, such as a bare {@code type: object}, the smallest object with its
+     * {@code required} properties and {@code minProperties}, each valued {@code {}}; {@code null} for any other
+     * schema, or when {@code maxProperties} or what is left of the run's budget has no room for them
+     */
+    public static ObjectExample minimalObject(Schema<?> schema, Map<String, Schema> definitions, GenerationOptions generationOptions) {
+        Schema<?> resolved = referencedSchema(schema, definitions);
+        if (!onlyAnObject(resolved)) {
+            return null;
+        }
+        Set<String> names = new LinkedHashSet<>(resolved.getRequired() != null ? resolved.getRequired() : List.of());
+        int size = Math.max(names.size(), resolved.getMinProperties() != null ? resolved.getMinProperties() : 0);
+        if (resolved.getMaxProperties() != null && size > resolved.getMaxProperties()) {
+            return null;
+        }
+        GenerationOptions run = GenerationOptions.forRun(generationOptions);
+        try {
+            GenerationBudget budget = run.getBudget();
+            GenerationBudget importTotal = run.getImportTotal();
+            // the object, one value per property and, at most, every name's characters, checked before any name is
+            // built; a required name such as additionalProp2 can push the generated names one further each
+            long nodes = size + 1L;
+            long generated = size - names.size() + names.stream().filter(name -> name.startsWith(ADDITIONAL_PROP)).count();
+            long maxCharacters = names.stream().mapToLong(String::length).sum() + ADDITIONAL_PROP.length() * generated + digitsOfOneTo(generated);
+            if (!fits(budget, nodes, maxCharacters) || (importTotal != null && !fits(importTotal, nodes, maxCharacters))) {
+                return null;
+            }
+            for (int i = 1; names.size() < size; i++) {
+                names.add(ADDITIONAL_PROP + i);
+            }
+            long characters = names.stream().mapToLong(String::length).sum();
+            budget.countNodes(nodes);
+            budget.countCharacters(characters);
+            ObjectExample object = new ObjectExample();
+            for (String name : names) {
+                ObjectExample value = new ObjectExample();
+                value.setName(name);
+                object.put(name, value);
+            }
+            return object;
+        } finally {
+            run.endRun();
+        }
+    }
+
+    private static final String ADDITIONAL_PROP = "additionalProp";
+
+    /** @return how many digits the numbers 1 to {@code n} have together */
+    private static long digitsOfOneTo(long n) {
+        long digits = 0;
+        for (long low = 1, width = 1; low <= n; low *= 10, width++) {
+            digits += (Math.min(n, low * 10 - 1) - low + 1) * width;
+        }
+        return digits;
+    }
+
+    private static boolean fits(GenerationBudget budget, long nodes, long characters) {
+        return nodes <= budget.getMaxNodes() - budget.getNodes() && characters <= budget.getMaxCharacters() - budget.getCharacters();
+    }
+
+    /**
+     * @return whether the schema is an object with no properties, no example and nothing else, such as a
+     * combinator, {@code not}, {@code enum}, {@code const} or a schema for other properties, that a minimal
+     * object with {@code {}} values could break
+     */
+    private static boolean onlyAnObject(Schema<?> schema) {
+        if (schema == null || schema instanceof ComposedSchema || schema.getExample() != null || (schema.getProperties() != null && !schema.getProperties().isEmpty())
+            || (schema.getAdditionalProperties() != null && !Boolean.TRUE.equals(schema.getAdditionalProperties()))
+            || schema.getPatternProperties() != null || schema.getUnevaluatedProperties() != null) {
+            return false;
+        }
+        boolean object = schema instanceof ObjectSchema || schema instanceof MapSchema || "object".equals(schema.getType()) || (schema.getTypes() != null && schema.getTypes().contains("object"));
+        List<?> enumMembers = enumMembers(schema);
+        return object && schema.getAllOf() == null && schema.getAnyOf() == null && schema.getOneOf() == null && schema.getNot() == null
+            && schema.getIf() == null && schema.getPropertyNames() == null && schema.getDependentRequired() == null && schema.getDependentSchemas() == null
+            && (enumMembers == null || enumMembers.isEmpty()) && constValue(schema) == null;
+    }
+
     public static Example fromProperty(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location) {
         return fromProperty(name, property, definitions, processedModels, modelsStartedProcessing, location, null, null, Direction.UNSPECIFIED);
     }

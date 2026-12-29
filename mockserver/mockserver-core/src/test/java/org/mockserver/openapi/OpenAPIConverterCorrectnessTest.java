@@ -6,6 +6,7 @@ import org.mockserver.file.FileReader;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
 import java.util.List;
 import java.util.Optional;
@@ -245,5 +246,122 @@ public class OpenAPIConverterCorrectnessTest {
         assertThat(widget.getHttpResponse().getStatusCode(), is(202));
         Expectation webhook = expectationFor(expectations, "POST webhook:itemEvent (2)");
         assertThat(webhook.getHttpResponse().getStatusCode(), is(200));
+    }
+
+    // --- a response whose schema is a plain object gets an empty JSON object ---
+
+    private static final String PLAIN_OBJECT_RESPONSES = "openapi: 3.0.0\n"
+        + "info: {title: plain objects, version: '1'}\n"
+        + "paths:\n"
+        + "  /json:\n"
+        + "    get:\n"
+        + "      operationId: json\n"
+        + "      responses:\n"
+        + "        '200': {description: ok, content: {application/json: {schema: {type: object, description: anything}}}}\n"
+        + "  /required:\n"
+        + "    get:\n"
+        + "      operationId: required\n"
+        + "      responses:\n"
+        + "        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Named'}}}}\n"
+        + "  /xml:\n"
+        + "    get:\n"
+        + "      operationId: xml\n"
+        + "      responses:\n"
+        + "        '200': {description: ok, content: {application/xml: {schema: {type: object}}}}\n"
+        + "components:\n"
+        + "  schemas:\n"
+        + "    Named: {type: object, required: [name]}\n";
+
+    @Test
+    public void shouldGiveAJsonResponseWhoseSchemaIsAPlainObjectTheSmallestValidObject() {
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(PLAIN_OBJECT_RESPONSES, null);
+
+        HttpResponse json = expectationFor(expectations, "json").getHttpResponse();
+        assertThat(json.getBodyAsString(), is("{ }"));
+        assertThat(OpenAPIResponseValidator.validate(PLAIN_OBJECT_RESPONSES, "json", json, mockServerLogger), is(empty()));
+
+        HttpResponse required = expectationFor(expectations, "required").getHttpResponse();
+        assertThat(required.getBodyAsString(), is("{\n  \"name\" : { }\n}"));
+        assertThat(OpenAPIResponseValidator.validate(PLAIN_OBJECT_RESPONSES, "required", required, mockServerLogger), is(empty()));
+    }
+
+    @Test
+    public void shouldLeaveANonJsonResponseWhoseSchemaIsAPlainObjectWithoutABody() {
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(PLAIN_OBJECT_RESPONSES, null);
+
+        assertThat(expectationFor(expectations, "xml").getHttpResponse().getBodyAsString(), is(nullValue()));
+    }
+
+    /** each response schema as written in the spec, then as a JSON Schema that refers to #/definitions instead */
+    private static final String[][] COMBINED_OBJECT_RESPONSES = {
+        {"{allOf: [{type: object, required: [a]}]}", "{\"allOf\": [{\"type\": \"object\", \"required\": [\"a\"]}]}"},
+        {"{allOf: [{$ref: '#/components/schemas/B'}]}", "{\"allOf\": [{\"$ref\": \"#/definitions/B\"}]}"},
+        {"{allOf: [{type: object}, {required: [a]}]}", "{\"allOf\": [{\"type\": \"object\"}, {\"required\": [\"a\"]}]}"},
+        {"{allOf: [{type: object}, {not: {type: object}}]}", "{\"allOf\": [{\"type\": \"object\"}, {\"not\": {\"type\": \"object\"}}]}"},
+        {"{allOf: [{type: object}, {additionalProperties: false, required: [a]}]}", "{\"allOf\": [{\"type\": \"object\"}, {\"additionalProperties\": false, \"required\": [\"a\"]}]}"},
+        {"{type: object, allOf: [{required: [a]}]}", "{\"type\": \"object\", \"allOf\": [{\"required\": [\"a\"]}]}"},
+        {"{oneOf: [{type: object, required: [a]}]}", "{\"oneOf\": [{\"type\": \"object\", \"required\": [\"a\"]}]}"},
+        {"{anyOf: [{type: object}, {required: [a]}]}", "{\"anyOf\": [{\"type\": \"object\"}, {\"required\": [\"a\"]}]}"},
+        {"{type: object, oneOf: [{required: [a]}]}", "{\"type\": \"object\", \"oneOf\": [{\"required\": [\"a\"]}]}"},
+        {"{$ref: '#/components/schemas/D'}", "{\"$ref\": \"#/definitions/D\"}"},
+    };
+
+    @Test
+    public void shouldGiveAResponseWhoseObjectSchemaIsCombinedABodyValidAgainstTheSchemaAsWrittenOrNone() {
+        StringBuilder spec = new StringBuilder("openapi: 3.0.0\ninfo: {title: combined objects, version: '1'}\npaths:\n");
+        for (int i = 0; i < COMBINED_OBJECT_RESPONSES.length; i++) {
+            spec.append("  /p").append(i).append(":\n    get:\n      operationId: op").append(i)
+                .append("\n      responses:\n        '200': {description: ok, content: {application/json: {schema: ").append(COMBINED_OBJECT_RESPONSES[i][0]).append("}}}\n");
+        }
+        spec.append("components:\n  schemas:\n    B: {type: object, required: [a]}\n    C: {type: object}\n    D: {$ref: '#/components/schemas/C'}\n");
+        String definitions = ", \"definitions\": {\"B\": {\"type\": \"object\", \"required\": [\"a\"]}, \"C\": {\"type\": \"object\"}, \"D\": {\"$ref\": \"#/definitions/C\"}}}";
+
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec.toString(), null);
+
+        for (int i = 0; i < COMBINED_OBJECT_RESPONSES.length; i++) {
+            String body = expectationFor(expectations, "op" + i).getHttpResponse().getBodyAsString();
+            String schema = COMBINED_OBJECT_RESPONSES[i][1];
+            String jsonSchema = schema.substring(0, schema.length() - 1) + definitions;
+            if (body != null) {
+                assertThat(schema + " gave " + body, new JsonSchemaValidator(mockServerLogger, jsonSchema).isValid(body, false), is(""));
+            }
+        }
+        // a $ref chain to a plain object still gets {}
+        assertThat(expectationFor(expectations, "op" + (COMBINED_OBJECT_RESPONSES.length - 1)).getHttpResponse().getBodyAsString(), is("{ }"));
+    }
+
+    @Test
+    public void shouldIgnoreAnAuthorsOwnPlainObjectBodyMark() {
+        String spec = "openapi: 3.0.0\n"
+            + "info: {title: author mark, version: '1'}\n"
+            + "paths:\n"
+            + "  /marked:\n"
+            + "    get:\n"
+            + "      operationId: marked\n"
+            + "      responses:\n"
+            + "        '200': {description: ok, content: {application/json: {x-mockserver-plain-object-body: true, schema: {allOf: [{type: object, required: [a]}]}}}}\n";
+
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        assertThat(expectationFor(expectations, "marked").getHttpResponse().getBodyAsString(), is(nullValue()));
+    }
+
+    @Test
+    public void shouldGiveAPlainObjectFromAComponentResponseAnEmptyObject() {
+        String spec = "openapi: 3.0.0\n"
+            + "info: {title: component response, version: '1'}\n"
+            + "paths:\n"
+            + "  /shared:\n"
+            + "    get:\n"
+            + "      operationId: shared\n"
+            + "      responses:\n"
+            + "        '200': {$ref: '#/components/responses/Anything'}\n"
+            + "components:\n"
+            + "  responses:\n"
+            + "    Anything: {description: ok, content: {application/json: {schema: {type: object}}}}\n";
+
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        assertThat(expectationFor(expectations, "shared").getHttpResponse().getBodyAsString(), is("{ }"));
     }
 }

@@ -4,9 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.hash.Hashing;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Schema;
+import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.openapi.examples.BoundedExampleWriter;
 import org.mockserver.openapi.examples.ExampleBuilder;
@@ -17,8 +20,11 @@ import org.mockserver.openapi.examples.JsonNodeExampleSerializer;
 import org.mockserver.openapi.examples.models.Example;
 import org.mockserver.openapi.examples.models.StringExample;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
@@ -48,6 +54,17 @@ public class JsonSchemaResponseSynthesizer {
     // the component name the inline schema is mounted under inside the synthetic OpenAPI document
     static final String ROOT_SCHEMA_NAME = "GeneratedResponse";
 
+    /**
+     * A schema that cannot be read or validated just gives no body, so the check logs nothing through MockServer;
+     * the validator library may still log a warning, such as for an unknown keyword, when it compiles the schema.
+     */
+    private static final MockServerLogger QUIET_LOGGER = new MockServerLogger(JsonSchemaResponseSynthesizer.class) {
+        @Override
+        public void logEvent(LogEntry logEntry) {
+        }
+    };
+    /** each minimal object's verdict, so a schema that fails to compile, which is not cached as compiled, is not compiled per request */
+    private static final LRUCache<String, Boolean> MINIMAL_OBJECT_VALIDITY = new LRUCache<>(new MockServerLogger(), 250, TimeUnit.MINUTES.toMillis(30));
     private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
     private static final ObjectWriter EXAMPLE_WRITER =
         ObjectMapperFactory.createObjectMapper(new JsonNodeExampleSerializer()).writer();
@@ -105,6 +122,11 @@ public class JsonSchemaResponseSynthesizer {
             }
             Schema<?> rootSchema = schemas.get(ROOT_SCHEMA_NAME);
             Example example = ExampleBuilder.fromSchema(rootSchema, schemas, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
+            boolean minimalObject = false;
+            if (example == null) {
+                example = ExampleBuilder.minimalObject(rootSchema, schemas, generationOptions);
+                minimalObject = example != null;
+            }
             if (example == null) {
                 return null;
             }
@@ -112,13 +134,26 @@ public class JsonSchemaResponseSynthesizer {
                 ? GenerationBudget.maxSerialisedCharacters(GenerationBudget.DEFAULT_MAX_CHARACTERS)
                 : generationOptions.maxSerialisedCharacters());
             Object value = example instanceof StringExample stringExample ? stringExample.getValue() : example;
-            return BoundedExampleWriter.writeJson(EXAMPLE_WRITER, value, maxSerialisedCharacters);
+            String body = BoundedExampleWriter.writeJson(EXAMPLE_WRITER, value, maxSerialisedCharacters);
+            // the OpenAPI 3.0 wrapper drops keywords, such as patternProperties and propertyNames, that a minimal object can break
+            return minimalObject && !validAgainst(jsonSchema, body) ? null : body;
         } catch (GeneratedExampleTooLargeException tooLarge) {
             throw new JsonSchemaResponseSynthesisException("the response generated from the supplied JSON schema would be too large", tooLarge);
         } catch (Exception | StackOverflowError failure) {
             // not Throwable: an OutOfMemoryError (or any other Error) must propagate, not become a schema problem
             throw new JsonSchemaResponseSynthesisException("unable to generate a schema-valid response from the supplied JSON schema", failure);
         }
+    }
+
+    private static boolean validAgainst(String jsonSchema, String body) {
+        String key = Hashing.sha256().hashString(jsonSchema + '\0' + body, StandardCharsets.UTF_8).toString();
+        return MINIMAL_OBJECT_VALIDITY.getOrCompute(key, ignored -> {
+            try {
+                return JsonSchemaValidator.cachedLocalRefsOnlyJsonSchemaValidator(QUIET_LOGGER, jsonSchema).isValid(body, false).isEmpty();
+            } catch (Exception unvalidated) {
+                return false;
+            }
+        });
     }
 
     /**

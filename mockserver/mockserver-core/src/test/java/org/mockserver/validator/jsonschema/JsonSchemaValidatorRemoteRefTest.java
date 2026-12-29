@@ -137,6 +137,29 @@ public class JsonSchemaValidatorRemoteRefTest {
     public void shouldNotConnectToTheRemoteRefHostByDefault() throws Exception {
         // given a schema whose remote $ref points at a loopback listener that records every connection
         System.clearProperty(JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY);
+
+        // then validating a body against it makes no connection
+        assertNoConnectionWhileValidating(schema -> validateWithinNoHangBound(schema, "{ \"value\": 123 }"));
+    }
+
+    @Test
+    public void shouldNotConnectToTheRemoteRefHostFromALocalRefsOnlyValidatorEvenWithTheOptIn() throws Exception {
+        // given remote refs are allowed
+        System.setProperty(JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY, "true");
+
+        // then a local-refs-only validator still makes no connection, and reports the ref as an error
+        assertNoConnectionWhileValidating(schema -> {
+            String result = JsonSchemaValidator.cachedLocalRefsOnlyJsonSchemaValidator(mockServerLogger, schema).isValid("{ \"value\": 123 }");
+            assertThat(result, not(is("")));
+            return result;
+        });
+    }
+
+    private interface Validation {
+        String validate(String schema) throws Exception;
+    }
+
+    private void assertNoConnectionWhileValidating(Validation validation) throws Exception {
         try (ServerSocket listener = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
             BlockingQueue<Integer> connectedFromPorts = new LinkedBlockingQueue<>();
             Thread acceptor = new Thread(() -> {
@@ -150,12 +173,10 @@ public class JsonSchemaValidatorRemoteRefTest {
             }, "remote-ref-listener");
             acceptor.setDaemon(true);
             acceptor.start();
-            String schema = remoteRefSchema("http://127.0.0.1:" + listener.getLocalPort() + "/external-schema.json");
 
-            // when validating a body against it
-            validateWithinNoHangBound(schema, "{ \"value\": 123 }");
+            validation.validate(remoteRefSchema("http://127.0.0.1:" + listener.getLocalPort() + "/external-schema.json"));
 
-            // then the only connection the listener sees is this marker, made after validation; connections are
+            // the only connection the listener sees is this marker, made after validation; connections are
             // accepted in order, so any fetch during validation would have been recorded before it
             List<Integer> seen = new ArrayList<>();
             int markerPort;

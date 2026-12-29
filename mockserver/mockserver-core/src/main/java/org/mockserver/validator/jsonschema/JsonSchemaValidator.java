@@ -62,6 +62,8 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
     private final String schema;
     private final JsonNode schemaJsonNode;
     private Schema validator;
+    /** never fetch a remote or file {@code $ref}, whatever {@link #JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY} says */
+    private final boolean localRefsOnly;
     private final static ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
 
     /**
@@ -78,11 +80,13 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         private final String schema;
         private final JsonNode schemaJsonNode;
         private final Schema validator;
+        private final boolean localRefsOnly;
 
-        private CompiledSchema(String schema, JsonNode schemaJsonNode, Schema validator) {
+        private CompiledSchema(String schema, JsonNode schemaJsonNode, Schema validator, boolean localRefsOnly) {
             this.schema = schema;
             this.schemaJsonNode = schemaJsonNode;
             this.validator = validator;
+            this.localRefsOnly = localRefsOnly;
         }
     }
 
@@ -114,11 +118,34 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
             // logger is used only for any compile-time logging; per-call validation logging still uses
             // the caller's logger via the wrapper instance below.
             JsonSchemaValidator built = new JsonSchemaValidator(new MockServerLogger(), schemaJson);
-            return new CompiledSchema(built.schema, built.schemaJsonNode, built.validator);
+            return new CompiledSchema(built.schema, built.schemaJsonNode, built.validator, false);
         });
         // wrap a fresh, thread-confined instance around the shared immutable compilation, carrying the
         // caller's logger so error-log routing is identical to constructing a validator per request
         return new JsonSchemaValidator(mockServerLogger, compiled);
+    }
+
+    /**
+     * As {@link #cachedJsonSchemaValidator}, but never fetching a remote or file {@code $ref}, even when
+     * {@link #JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY} allows it, so such a {@code $ref} fails validation.
+     */
+    public static JsonSchemaValidator cachedLocalRefsOnlyJsonSchemaValidator(MockServerLogger mockServerLogger, String schemaJson) {
+        String key = "local-refs-only:" + Hashing.sha256().hashString(schemaJson, java.nio.charset.StandardCharsets.UTF_8);
+        CompiledSchema compiled = COMPILED_SCHEMA_CACHE.getOrCompute(key, k -> {
+            JsonSchemaValidator built = new JsonSchemaValidator(new MockServerLogger(), schemaJson, true);
+            return new CompiledSchema(built.schema, built.schemaJsonNode, built.validator, true);
+        });
+        return new JsonSchemaValidator(mockServerLogger, compiled);
+    }
+
+    private JsonSchemaValidator(MockServerLogger mockServerLogger, String schema, boolean localRefsOnly) {
+        this.mockServerLogger = mockServerLogger;
+        this.type = null;
+        this.localRefsOnly = localRefsOnly;
+        this.schema = schema;
+        this.schemaJsonNode = getSchemaJsonNode();
+        // strict JSON from the lenient parse, as the constructor given a parsed node does
+        this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(this.schemaJsonNode.toString(), InputFormat.JSON);
     }
 
     private JsonSchemaValidator(MockServerLogger mockServerLogger, CompiledSchema compiled) {
@@ -127,6 +154,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         this.schema = compiled.schema;
         this.schemaJsonNode = compiled.schemaJsonNode;
         this.validator = compiled.validator;
+        this.localRefsOnly = compiled.localRefsOnly;
     }
 
     /**
@@ -139,11 +167,13 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         this.schema = compiled.schema;
         this.schemaJsonNode = compiled.schemaJsonNode;
         this.validator = compiled.validator;
+        this.localRefsOnly = compiled.localRefsOnly;
     }
 
     public JsonSchemaValidator(MockServerLogger mockServerLogger, String schema) {
         this.mockServerLogger = mockServerLogger;
         this.type = null;
+        this.localRefsOnly = false;
         if (schema.trim().endsWith(".json")) {
             this.schema = FileReader.readFileFromClassPathOrPath(schema);
         } else if (schema.trim().endsWith("}")) {
@@ -158,6 +188,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
     public JsonSchemaValidator(MockServerLogger mockServerLogger, String schema, JsonNode schemaJsonNode) {
         this.mockServerLogger = mockServerLogger;
         this.type = null;
+        this.localRefsOnly = false;
         this.schema = schema;
         this.schemaJsonNode = schemaJsonNode;
         // use the pre-parsed JsonNode serialized to strict JSON for schema loading,
@@ -169,6 +200,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
     public JsonSchemaValidator(MockServerLogger mockServerLogger, Class<?> type, String routePath, String mainSchemeFile, String... referenceFiles) {
         this.mockServerLogger = mockServerLogger;
         this.type = type;
+        this.localRefsOnly = false;
         if (!schemaCache.containsKey(mainSchemeFile)) {
             schemaCache.put(mainSchemeFile, addReferencesIntoSchema(routePath, mainSchemeFile, referenceFiles));
         }
@@ -191,20 +223,20 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
                 }
             }
         }
-        return createSchemaRegistry(DEFAULT_JSON_SCHEMA_VERSION);
+        return createSchemaRegistry(DEFAULT_JSON_SCHEMA_VERSION, allowRemoteRefs());
     }
 
     private SchemaRegistry getSchemaRegistry(String metaSchemaValue) {
         if (metaSchemaValue.contains("draft-03") || metaSchemaValue.contains("draft-04")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_4);
+            return createSchemaRegistry(SpecificationVersion.DRAFT_4, allowRemoteRefs());
         } else if (metaSchemaValue.contains("draft-05") || metaSchemaValue.contains("draft-06")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_6);
+            return createSchemaRegistry(SpecificationVersion.DRAFT_6, allowRemoteRefs());
         } else if (metaSchemaValue.contains("draft-07")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_7);
+            return createSchemaRegistry(SpecificationVersion.DRAFT_7, allowRemoteRefs());
         } else if (metaSchemaValue.contains("draft/2019-09")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_2019_09);
+            return createSchemaRegistry(SpecificationVersion.DRAFT_2019_09, allowRemoteRefs());
         }
-        return createSchemaRegistry(DEFAULT_JSON_SCHEMA_VERSION);
+        return createSchemaRegistry(DEFAULT_JSON_SCHEMA_VERSION, allowRemoteRefs());
     }
 
     // SECURITY: schemes that the IriResourceLoader would fetch over the network or from
@@ -222,8 +254,11 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         return Boolean.parseBoolean(System.getProperty(JSON_SCHEMA_ALLOW_REMOTE_REFS_PROPERTY, "false"));
     }
 
-    private static SchemaRegistry createSchemaRegistry(SpecificationVersion version) {
-        final boolean allowRemoteRefs = isRemoteRefsAllowed();
+    private boolean allowRemoteRefs() {
+        return !localRefsOnly && isRemoteRefsAllowed();
+    }
+
+    private static SchemaRegistry createSchemaRegistry(SpecificationVersion version, boolean allowRemoteRefs) {
         return SchemaRegistry.withDefaultDialect(version, builder -> {
             builder.schemaRegistryConfig(SCHEMA_REGISTRY_CONFIG);
             if (allowRemoteRefs) {

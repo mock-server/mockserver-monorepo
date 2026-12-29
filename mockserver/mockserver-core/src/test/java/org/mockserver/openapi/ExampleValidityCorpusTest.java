@@ -129,7 +129,7 @@ public class ExampleValidityCorpusTest {
         CONSTRAINT_ARRAY(true),
         /** D U7 (D-11): a generated object breaks minProperties or maxProperties */
         CONSTRAINT_OBJECT(true),
-        /** no unit queued: the spec declares a response body, but its schema, such as a bare type: object, gives none */
+        /** the spec declares a response body, but its schema gives none; a JSON body of only an object gets the smallest valid object */
         RESPONSE_BODY_MISSING(true),
         /** no unit queued: a oneOf member with required and another keyword, such as not, so the required-only fallback leaves it */
         COMBINATOR_MEMBER_NOT_REQUIRED_ONLY(true),

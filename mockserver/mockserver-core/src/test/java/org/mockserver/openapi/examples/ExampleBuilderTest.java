@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import io.swagger.v3.oas.models.media.*;
 import org.junit.Test;
 import org.mockserver.openapi.examples.models.*;
+import org.mockserver.testing.AllocationMeasurement;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -338,6 +339,70 @@ public class ExampleBuilderTest {
         schema.setAdditionalProperties(Boolean.TRUE);
         Example result = build(schema);
         assertThat(result, is(instanceOf(ObjectExample.class)));
+    }
+
+    // --- body of a plain object ---
+
+    @Test
+    public void shouldGiveAPlainObjectNoExampleExceptAsABody() throws Exception {
+        assertThat(build(new ObjectSchema()), is(nullValue()));
+        assertThat(json(fromBodySchema(new ObjectSchema(), NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null)), is("{}"));
+    }
+
+    @Test
+    public void shouldGiveABodyThatRefersToAPlainObjectAnEmptyObject() throws Exception {
+        Map<String, Schema> definitions = Map.of("Anything", new ObjectSchema());
+        assertThat(json(fromBodySchema(new Schema<>().$ref("#/components/schemas/Anything"), definitions, staticValues(), Direction.RESPONSE, null)), is("{}"));
+    }
+
+    @Test
+    public void shouldGiveNoMinimalObjectBodyWhenASchemaForOtherPropertiesCouldRejectItsEmptyValues() {
+        Schema<?> patterns = new ObjectSchema().required(List.of("x-id"));
+        patterns.setPatternProperties(Map.of("^x-", new BooleanSchema()));
+        assertThat(fromBodySchema(patterns, NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));
+        Schema<?> additional = new ObjectSchema().required(List.of("a")).additionalProperties(new ObjectSchema().required(List.of("b")));
+        assertThat(fromBodySchema(additional, NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));
+    }
+
+    @Test
+    public void shouldChargeNothingForAPlainObjectBodyWithMoreMinPropertiesThanTheRunAllows() {
+        // 60,000 and 99,999 fit the run's 100,000 values but not its 1,000,000 characters of names
+        for (int minProperties : new int[]{60_000, 99_999, 1_000_000_000}) {
+            GenerationOptions options = GenerationOptions.forImport(staticValues(), 2_000_000, 20_000_000);
+            assertThat(fromBodySchema(new ObjectSchema().minProperties(minProperties), NO_DEFINITIONS, options, Direction.RESPONSE, null), is(nullValue()));
+            // only the one value fromSchema counts for the schema itself
+            assertThat(options.getImportTotal().getNodes(), is(1L));
+            assertThat(options.getImportTotal().getCharacters(), is(0L));
+        }
+    }
+
+    @Test
+    public void shouldRefuseAPlainObjectWhoseNamesWouldNotFitWithoutBuildingThem() {
+        for (int minProperties : new int[]{60_000, 99_999}) {
+            Schema<?> schema = new ObjectSchema().minProperties(minProperties);
+            minimalObject(schema, NO_DEFINITIONS, staticValues());
+            long least = Long.MAX_VALUE;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                long before = AllocationMeasurement.allocatedBytes();
+                assertThat(minimalObject(schema, NO_DEFINITIONS, staticValues()), is(nullValue()));
+                least = Math.min(least, AllocationMeasurement.allocatedBytes() - before);
+            }
+            // building the names allocated about 7 MB for 60,000 and 12 MB for 99,999
+            assertThat("bytes allocated refusing minProperties " + minProperties, least, lessThan(256L * 1024));
+        }
+    }
+
+    @Test
+    public void shouldGiveNoPlainObjectBodyThatTheImportTotalHasNoRoomFor() {
+        GenerationOptions options = GenerationOptions.forImport(staticValues(), 5, 1_000);
+        assertThat(fromBodySchema(new ObjectSchema().minProperties(10), NO_DEFINITIONS, options, Direction.RESPONSE, null), is(nullValue()));
+        assertThat(options.getImportTotal().getNodes(), is(1L));
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAnObjectWithAConstraintTheMinimalObjectCouldBreak() {
+        assertThat(fromBodySchema(new ObjectSchema().not(new ObjectSchema()), NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));
+        assertThat(fromBodySchema(new ObjectSchema().minProperties(2).maxProperties(1), NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));
     }
 
     // --- composition ---

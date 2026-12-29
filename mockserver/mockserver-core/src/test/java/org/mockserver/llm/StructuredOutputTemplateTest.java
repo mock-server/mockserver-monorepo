@@ -106,6 +106,11 @@ public class StructuredOutputTemplateTest {
         }
     }
 
+    @Test
+    public void shouldRejectAPlainObjectBecauseItHasNoStringFieldForTheText() {
+        assertThat(rejection("{\"type\":\"object\"}"), containsString("a document matching it has no string field to carry generated text"));
+    }
+
     // --- outputSchema must be self-contained ---
 
     @Test

@@ -4,7 +4,9 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.media.ComposedSchema;
+import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.parser.OpenAPIResolver;
 import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.extensions.SwaggerParserExtension;
@@ -27,6 +29,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -41,6 +44,8 @@ public class OpenAPIParser {
 
     public static final String OPEN_API_LOAD_ERROR = "Unable to load API spec";
     private static final String SPEC_PROBLEMS = "loaded OpenAPI spec with problems that may stop parts of it working as expected, {}";
+    static final String PLAIN_OBJECT_BODY_EXTENSION = "x-mockserver-plain-object-body";
+    private static final String COMPONENT_SCHEMA_PREFIX = "#/components/schemas/";
     private static final String INLINE_JSON_SCHEMA_PROBLEMS = "inline JSON Schema for a generated response body breaks OpenAPI 3.0 rules, so the body may ignore parts of it (the schema is read as #/components/schemas/" + JsonSchemaResponseSynthesizer.ROOT_SCHEMA_NAME + "), {}";
 
     // An inline spec always holds whitespace or starts with '{' or a YAML key, so it never matches.
@@ -151,6 +156,7 @@ public class OpenAPIParser {
         if (openAPI.getOpenapi() != null && openAPI.getOpenapi().startsWith("3.1")) {
             return read(parser, specUrlOrPayload, url, parseOptions(true));
         }
+        markPlainObjectBodies(openAPI);
         ParseOptions parseOptions = parseOptions(true);
         try {
             new OpenAPIResolver(openAPI, new ArrayList<>(), url ? specUrlOrPayload : null, null, parseOptions).resolve(result);
@@ -159,6 +165,63 @@ public class OpenAPIParser {
             result.getMessages().add(exception.getMessage());
         }
         return result;
+    }
+
+    /**
+     * Marks, before the spec is resolved, each response media type whose schema is a plain {@code type: object} or a
+     * {@code $ref} chain to one, because full resolution merges an {@code allOf} into a schema that looks like a plain
+     * object but has lost its members' {@code required} and {@code not}; see {@link #isPlainObjectBody}.
+     */
+    private static void markPlainObjectBodies(OpenAPI openAPI) {
+        Map<String, Schema> schemas = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
+        List<ApiResponse> responses = new ArrayList<>();
+        if (openAPI.getComponents() != null && openAPI.getComponents().getResponses() != null) {
+            responses.addAll(openAPI.getComponents().getResponses().values());
+        }
+        if (openAPI.getPaths() != null) {
+            for (PathItem pathItem : openAPI.getPaths().values()) {
+                for (Pair<String, Operation> operation : mapOperations(pathItem)) {
+                    if (operation.getRight().getResponses() != null) {
+                        responses.addAll(operation.getRight().getResponses().values());
+                    }
+                }
+            }
+        }
+        for (ApiResponse response : responses) {
+            if (response != null && response.getContent() != null) {
+                for (MediaType mediaType : response.getContent().values()) {
+                    if (mediaType != null && plainObject(mediaType.getSchema(), schemas, new HashSet<>())) {
+                        mediaType.addExtension(PLAIN_OBJECT_BODY_EXTENSION, PlainObjectBody.MARK);
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean plainObject(Schema<?> schema, Map<String, Schema> schemas, Set<String> refsFollowed) {
+        if (schema == null) {
+            return false;
+        }
+        String ref = schema.get$ref();
+        if (ref != null) {
+            return ref.startsWith(COMPONENT_SCHEMA_PREFIX) && schemas != null && refsFollowed.add(ref)
+                && plainObject(schemas.get(ref.substring(COMPONENT_SCHEMA_PREFIX.length())), schemas, refsFollowed);
+        }
+        return !(schema instanceof ComposedSchema) && "object".equals(schema.getType())
+            && schema.getAllOf() == null && schema.getAnyOf() == null && schema.getOneOf() == null && schema.getNot() == null;
+    }
+
+    /**
+     * @return whether the spec, before it was resolved, gave this response media type a plain {@code type: object}
+     * schema or a {@code $ref} chain to one; only an OpenAPI 3.0 spec read from OpenAPI 3.0 is marked
+     */
+    static boolean isPlainObjectBody(MediaType mediaType) {
+        return mediaType.getExtensions() != null && mediaType.getExtensions().get(PLAIN_OBJECT_BODY_EXTENSION) == PlainObjectBody.MARK;
+    }
+
+    /** the mark's value, which no spec can hold, so an author's own {@code x-mockserver-plain-object-body} marks nothing */
+    private enum PlainObjectBody {
+        MARK
     }
 
     private static final class EnumKeepingResolver extends ResolverFully {

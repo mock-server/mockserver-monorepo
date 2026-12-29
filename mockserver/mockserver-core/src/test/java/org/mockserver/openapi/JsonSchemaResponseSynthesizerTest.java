@@ -8,6 +8,7 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
 import org.mockserver.openapi.examples.GenerationOptions;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.slf4j.event.Level;
 
 import java.util.List;
@@ -170,6 +171,63 @@ public class JsonSchemaResponseSynthesizerTest {
     @Test
     public void shouldKeepTheEnumOfAnAllOf() throws Exception {
         assertThat(synthesizer.synthesizeResponse("{\"allOf\":[{\"type\":\"string\"}],\"enum\":[\"ia\",\"ib\"]}"), is("\"ia\""));
+    }
+
+    @Test
+    public void shouldGenerateAnEmptyObjectForAPlainObject() {
+        assertValidAgainstItsSchema("{\"type\":\"object\"}", "{}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"description\":\"any object\",\"maxProperties\":0}", "{}");
+    }
+
+    @Test
+    public void shouldGenerateTheSmallestObjectValidAgainstAPlainObjectsConstraints() {
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"minProperties\":2}", "{\"additionalProp1\":{},\"additionalProp2\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"required\":[\"id\",\"name\"]}", "{\"id\":{},\"name\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"required\":[\"id\"],\"minProperties\":2}", "{\"id\":{},\"additionalProp1\":{}}");
+        // the OpenAPI wrapper drops patternProperties, so this body is kept only after it is checked against them
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"patternProperties\":{\"^x-\":{\"type\":\"object\"}},\"required\":[\"x-a\"]}", "{\"x-a\":{}}");
+    }
+
+    @Test
+    public void shouldGenerateNoBodyForAPlainObjectWhoseConstraintsCannotBeMet() {
+        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"minProperties\":2,\"maxProperties\":1}"), is(nullValue()));
+    }
+
+    @Test
+    public void shouldKeepTheOldBodyOfAnObjectThatAlreadyGeneratesEvenWhenItBreaksMinProperties() {
+        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"integer\"}}"), is("{\"additionalProp1\":0,\"additionalProp2\":0,\"additionalProp3\":0}"));
+        // a known gap: an object with additionalProperties already gave {}, which breaks minProperties, and keeps it so existing bodies do not change
+        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"additionalProperties\":true,\"minProperties\":1}"), is("{}"));
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAPlainObjectWithMoreMinPropertiesThanTheGenerationBudget() {
+        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"minProperties\":1000000000}"), is(nullValue()));
+    }
+
+    @Test
+    public void shouldGiveAPlainObjectWhoseKeywordsTheOpenAPIWrapperDropsAValidBodyOrNone() {
+        String draft202012 = "\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",";
+        for (String schema : List.of(
+            "{\"type\":\"object\",\"patternProperties\":{\"^x-\":{\"type\":\"integer\"}},\"required\":[\"x-a\"]}",
+            "{\"type\":\"object\",\"patternProperties\":{\".*\":{\"type\":\"integer\"}},\"minProperties\":1}",
+            "{\"type\":\"object\",\"propertyNames\":{\"maxLength\":1},\"minProperties\":1}",
+            "{\"type\":\"object\",\"propertyNames\":{\"enum\":[\"q\"]},\"required\":[\"z\"]}",
+            "{\"type\":\"object\",\"dependencies\":{\"a\":[\"b\"]},\"required\":[\"a\"]}",
+            "{" + draft202012 + "\"type\":\"object\",\"dependentRequired\":{\"a\":[\"b\"]},\"required\":[\"a\"]}",
+            "{" + draft202012 + "\"type\":\"object\",\"unevaluatedProperties\":false,\"required\":[\"a\"]}"
+        )) {
+            String body = synthesizer.synthesizeResponse(schema);
+            if (body != null) {
+                assertThat(schema, new JsonSchemaValidator(new MockServerLogger(JsonSchemaResponseSynthesizerTest.class), schema).isValid(body, false), is(""));
+            }
+        }
+    }
+
+    private void assertValidAgainstItsSchema(String schema, String expectedBody) {
+        String body = synthesizer.synthesizeResponse(schema);
+        assertThat(schema, body, is(expectedBody));
+        assertThat(schema, new JsonSchemaValidator(new MockServerLogger(JsonSchemaResponseSynthesizerTest.class), schema).isValid(body, false), is(""));
     }
 
     @Test
