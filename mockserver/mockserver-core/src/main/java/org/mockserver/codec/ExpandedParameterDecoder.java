@@ -8,11 +8,16 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.BodySource;
 import org.mockserver.matchers.MatchingTimeoutExecutor;
+import org.mockserver.model.Cookies;
+import org.mockserver.model.Header;
+import org.mockserver.model.Headers;
 import org.mockserver.model.HttpRequest;
+import org.mockserver.model.NottableSchemaString;
 import org.mockserver.model.NottableString;
 import org.mockserver.model.Parameter;
 import org.mockserver.model.ParameterStyle;
 import org.mockserver.model.Parameters;
+import org.mockserver.openapi.OpenApiSchemaTypes;
 import org.mockserver.url.PercentDecoding;
 import org.slf4j.event.Level;
 
@@ -238,6 +243,10 @@ public class ExpandedParameterDecoder {
                 } else if (style != null && style.isExploded()) {
                     for (Parameter matchedEntry : matched.getEntries()) {
                         if (matcherEntry.getName().getValue().equals(matchedEntry.getName().getValue()) || parameterNameMatches(matcherEntry.getName().getValue(), matchedEntry.getName().getValue())) {
+                            if ("object".equals(schemaType) && isJsonObject(matchedEntry.getValues())) {
+                                // rebuilt by an earlier match of the same request
+                                continue;
+                            }
                             int otherValues = valueCount - matchedEntry.getValues().size();
                             List<NottableString> splitValues = splitOnDelimiter(style, matcherEntry.getName().getValue(), matchedEntry.getValues(), remaining(maxValues, otherValues));
                             if (splitValues == null) {
@@ -245,10 +254,11 @@ public class ExpandedParameterDecoder {
                             }
                             if ("object".equals(schemaType)) {
                                 String json;
+                                NottableSchemaString schema = schema(matcherEntry.getValues());
                                 if (style.isExplodedObjectStyle()) {
-                                    json = reconstructExplodedObject(splitValues, decode);
+                                    json = reconstructExplodedObject(splitValues, decode, schema);
                                 } else {
-                                    json = reconstructObjectFromAlternatingValues(decode ? percentDecode(splitValues) : splitValues);
+                                    json = reconstructObjectFromAlternatingValues(decode ? percentDecode(splitValues) : splitValues, schema);
                                 }
                                 if (json != null) {
                                     matchedEntry.replaceValues(Collections.singletonList(string(json)));
@@ -277,6 +287,125 @@ public class ExpandedParameterDecoder {
             }
         }
         return true;
+    }
+
+    private static boolean isJsonObject(List<NottableString> values) {
+        return values.size() == 1 && values.get(0).getValue() != null && values.get(0).getValue().startsWith("{") && JSON_VALUE.matcher(values.get(0).getValue()).matches();
+    }
+
+    /**
+     * @return whether {@link #splitHeaders} would read any of these headers: one whose matcher name has the
+     * {@code array} or {@code object} schema type an OpenAPI expectation gives it
+     */
+    public static boolean splitsHeaders(Headers matcher) {
+        return matcher != null && matcher.anyKey(PathParametersDecoder::isPercentDecodedAfterSplitting);
+    }
+
+    /**
+     * @return whether {@link #splitCookies} would read any of these cookies, as {@link #splitsHeaders} for headers
+     */
+    public static boolean splitsCookies(Cookies matcher) {
+        if (matcher != null) {
+            for (Map.Entry<NottableString, NottableString> matcherEntry : matcher.getMap().entrySet()) {
+                if (PathParametersDecoder.isPercentDecodedAfterSplitting(matcherEntry.getKey()) && matcherEntry.getValue() instanceof NottableSchemaString) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Reads each {@code array} or {@code object} header of an OpenAPI expectation as request validation does: its
+     * value split on {@code ,} and each item, key and value percent-decoded. The request is forwarded and logged as
+     * received, so it is never changed.
+     *
+     * @return {@code matched}, or a copy whose value for each such header is its items, or one JSON object
+     */
+    public Headers splitHeaders(Headers matcher, Headers matched) {
+        if (matcher == null || matched == null || matched.isEmpty()) {
+            return matched;
+        }
+        Headers split = null;
+        for (Header matcherEntry : matcher.getEntries()) {
+            NottableString name = matcherEntry.getName();
+            if (PathParametersDecoder.isPercentDecodedAfterSplitting(name)) {
+                for (Header matchedEntry : matched.getEntries()) {
+                    if (name.getValue().equalsIgnoreCase(matchedEntry.getName().getValue())) {
+                        List<NottableString> items = splitOnCommas(matchedEntry.getValues());
+                        List<NottableString> values;
+                        if ("object".equals(name.getSchemaType())) {
+                            String json = object(items, name.getParameterStyle() != null && name.getParameterStyle().isExplodedObjectStyle(), schema(matcherEntry.getValues()));
+                            values = json != null ? Collections.singletonList(string(json)) : matchedEntry.getValues();
+                        } else {
+                            values = percentDecode(items);
+                        }
+                        if (split == null) {
+                            split = matched.clone();
+                        }
+                        split.replaceEntry(new Header(matchedEntry.getName(), values));
+                    }
+                }
+            }
+        }
+        return split != null ? split : matched;
+    }
+
+    /**
+     * As {@link #splitHeaders} for cookies, whose value for each such cookie is one JSON array or object, as a cookie
+     * has a single value; a cookie object is exploded ({@code k=v}) unless its style says otherwise.
+     */
+    public Cookies splitCookies(Cookies matcher, Cookies matched) {
+        if (matcher == null || matched == null || matched.isEmpty()) {
+            return matched;
+        }
+        Cookies split = null;
+        for (Map.Entry<NottableString, NottableString> matcherEntry : matcher.getMap().entrySet()) {
+            NottableString name = matcherEntry.getKey();
+            if (PathParametersDecoder.isPercentDecodedAfterSplitting(name) && matcherEntry.getValue() instanceof NottableSchemaString schema) {
+                for (Map.Entry<NottableString, NottableString> matchedEntry : matched.getMap().entrySet()) {
+                    if (name.getValue().equalsIgnoreCase(matchedEntry.getKey().getValue()) && matchedEntry.getValue() != null && matchedEntry.getValue().getValue() != null) {
+                        List<NottableString> items = splitOnCommas(Collections.singletonList(matchedEntry.getValue()));
+                        String json;
+                        if ("object".equals(name.getSchemaType())) {
+                            json = object(items, name.getParameterStyle() == null || name.getParameterStyle().isExplodedObjectStyle(), schema);
+                        } else {
+                            json = schema.arrayJson(percentDecode(items));
+                        }
+                        if (json != null) {
+                            if (split == null) {
+                                split = matched.clone();
+                            }
+                            split.withEntry(matchedEntry.getKey(), string(json));
+                        }
+                    }
+                }
+            }
+        }
+        return split != null ? split : matched;
+    }
+
+    // as request validation splits a header or cookie: on every comma, keeping empty items
+    private static List<NottableString> splitOnCommas(List<NottableString> values) {
+        List<NottableString> items = new ArrayList<>();
+        for (NottableString value : values) {
+            if (value.getValue() == null) {
+                continue;
+            }
+            for (String item : value.getValue().split(",", -1)) {
+                items.add(string(item));
+            }
+        }
+        return items;
+    }
+
+    private String object(List<NottableString> items, boolean exploded, NottableSchemaString schema) {
+        return exploded ? reconstructExplodedObject(items, true, schema) : reconstructObjectFromAlternatingValues(percentDecode(items), schema);
+    }
+
+    // the schema an OpenAPI expectation gives a parameter, whose property types its object values are read as
+    private static NottableSchemaString schema(List<NottableString> matcherValues) {
+        return matcherValues.size() == 1 && matcherValues.get(0) instanceof NottableSchemaString schema ? schema : null;
     }
 
     /**
@@ -322,16 +451,16 @@ public class ExpandedParameterDecoder {
             for (Parameter entry : toRemove) {
                 matched.remove(entry.getName().getValue());
             }
-            String json = buildJsonObject(properties);
+            String json = buildJsonObject(properties, schema(matcherEntry.getValues()));
             matched.withEntry(baseName, json);
         }
     }
 
     String reconstructExplodedObject(List<NottableString> values) {
-        return reconstructExplodedObject(values, false);
+        return reconstructExplodedObject(values, false, null);
     }
 
-    private String reconstructExplodedObject(List<NottableString> values, boolean decode) {
+    private String reconstructExplodedObject(List<NottableString> values, boolean decode, NottableSchemaString schema) {
         LinkedHashMap<String, String> properties = new LinkedHashMap<>();
         for (NottableString value : values) {
             String val = value.getValue();
@@ -347,10 +476,14 @@ public class ExpandedParameterDecoder {
         if (properties.isEmpty()) {
             return null;
         }
-        return buildJsonObject(properties);
+        return buildJsonObject(properties, schema);
     }
 
     String reconstructObjectFromAlternatingValues(List<NottableString> values) {
+        return reconstructObjectFromAlternatingValues(values, null);
+    }
+
+    private String reconstructObjectFromAlternatingValues(List<NottableString> values, NottableSchemaString schema) {
         if (values.size() < 2 || values.size() % 2 != 0) {
             return null;
         }
@@ -358,10 +491,10 @@ public class ExpandedParameterDecoder {
         for (int i = 0; i < values.size(); i += 2) {
             properties.put(values.get(i).getValue(), values.get(i + 1).getValue());
         }
-        return buildJsonObject(properties);
+        return buildJsonObject(properties, schema);
     }
 
-    private static String buildJsonObject(LinkedHashMap<String, String> properties) {
+    private static String buildJsonObject(LinkedHashMap<String, String> properties, NottableSchemaString schema) {
         StringBuilder sb = new StringBuilder("{");
         boolean first = true;
         for (Map.Entry<String, String> entry : properties.entrySet()) {
@@ -369,7 +502,12 @@ public class ExpandedParameterDecoder {
                 sb.append(",");
             }
             sb.append("\"").append(escapeJsonString(entry.getKey())).append("\":");
-            sb.append("\"").append(escapeJsonString(entry.getValue())).append("\"");
+            String primitiveType = schema != null ? schema.primitivePropertyType(entry.getKey()) : null;
+            if (primitiveType != null) {
+                sb.append(OpenApiSchemaTypes.scalarJson(primitiveType, entry.getValue()));
+            } else {
+                sb.append("\"").append(escapeJsonString(entry.getValue())).append("\"");
+            }
             first = false;
         }
         sb.append("}");

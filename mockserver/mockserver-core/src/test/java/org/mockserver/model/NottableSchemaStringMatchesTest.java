@@ -3,10 +3,13 @@ package org.mockserver.model;
 import org.junit.Test;
 import org.mockserver.uuid.UUIDService;
 
+import java.util.Arrays;
+
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.model.NottableSchemaString.schemaString;
+import static org.mockserver.model.NottableString.string;
 
 public class NottableSchemaStringMatchesTest {
 
@@ -182,5 +185,14 @@ public class NottableSchemaStringMatchesTest {
         assertThat("date-time format should not match '2018-11-13 20:20:39'", string.matches("2018-11-13 20:20:39"), is(false));
         assertThat("NOT date-time format should not match ISO-8601", notString.matches("2018-11-13T20:20:39+00:00"), is(false));
         assertThat("NOT date-time format should match '2018-11-13 20:20:39'", notString.matches("2018-11-13 20:20:39"), is(true));
+    }
+
+    @Test
+    public void shouldReadArrayItemsAndObjectPropertiesByTheirTypeWhenNullIsListedFirst() {
+        NottableSchemaString array = schemaString("{\"type\": \"array\", \"items\": {\"type\": [\"null\", \"integer\"]}}");
+        assertThat(array.matches(null, null, Arrays.asList(string("1"), string("2"))), is(true));
+        assertThat(array.matches(null, null, Arrays.asList(string("1"), string("x"))), is(false));
+        NottableSchemaString object = schemaString("{\"type\": \"object\", \"properties\": {\"n\": {\"type\": [\"null\", \"boolean\"]}}}");
+        assertThat(object.primitivePropertyType("n"), is("boolean"));
     }
 }

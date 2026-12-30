@@ -37,7 +37,6 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 class OpenApiStyleParameterDeserializer {
 
     private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
-    private static final Pattern NUMERIC = Pattern.compile("[-+]?\\d+(\\.\\d+)?([eE][-+]?\\d+)?");
 
     /**
      * The outcome of attempting to decode a styled array/object parameter.
@@ -372,13 +371,7 @@ class OpenApiStyleParameterDeserializer {
      * a JSON string and correctly fails type validation); everything else is emitted as a JSON string.
      */
     static String coerceScalarToken(String type, String token) {
-        if (("integer".equals(type) || "number".equals(type)) && NUMERIC.matcher(token).matches()) {
-            return token;
-        }
-        if ("boolean".equals(type) && ("true".equals(token) || "false".equals(token))) {
-            return token;
-        }
-        return jsonString(token);
+        return OpenApiSchemaTypes.scalarJson(type, token);
     }
 
     private static String jsonString(String value) {

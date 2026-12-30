@@ -194,8 +194,9 @@ public class HttpRequestsPropertiesMatcher extends AbstractHttpRequestMatcher {
                 if (schema != null) {
                     try {
                         NottableString name = (parameter.getRequired() != null && parameter.getRequired() ? string(parameter.getName()) : optional(parameter.getName())).withStyle(parameterStyle(parameter.getExplode(), parameter.getStyle()));
-                        // a 3.1 path parameter needs its schema type, from types, for its items to be percent-decoded
-                        String schemaType = "path".equals(parameter.getIn()) ? OpenApiSchemaTypes.primaryType(schema) : schema.getType();
+                        // from types for OpenAPI 3.1, so an array or object parameter is split by its style; a query, header
+                        // or cookie content parameter holds one document, read whole as request validation reads it
+                        String schemaType = parameter.getSchema() != null || "path".equals(parameter.getIn()) ? OpenApiSchemaTypes.primaryType(schema) : null;
                         if (schemaType != null) {
                             name = name.withSchemaType(schemaType);
                         }

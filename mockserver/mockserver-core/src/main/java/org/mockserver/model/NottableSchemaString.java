@@ -10,6 +10,7 @@ import org.mockserver.collections.SubSetMatcher;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.MatchDifference;
 import org.mockserver.matchers.MatchIndeterminacy;
+import org.mockserver.openapi.OpenApiSchemaTypes;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.validator.SchemaProblem;
 import org.mockserver.validator.SchemaProblemReport;
@@ -24,7 +25,11 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.function.UnaryOperator;
 
 import static io.swagger.v3.parser.util.SchemaTypeUtil.*;
@@ -52,6 +57,10 @@ public class NottableSchemaString extends NottableMatcherString {
     private static final String BLANK_NOT_NULLABLE = "found blank value and value was not nullable";
     private final ObjectNode schemaJsonNode;
     private final String type;
+    // the integer, number or boolean type of an array schema's items, which an item read from a request must be written as
+    private final String itemType;
+    // the integer, number or boolean type of each property of an object schema that has one, read the same way
+    private final Map<String, String> propertyTypes;
     private final String json;
     private final JsonSchemaValidator jsonSchemaValidator;
 
@@ -128,6 +137,8 @@ public class NottableSchemaString extends NottableMatcherString {
             schemaJsonNode = null;
             type = null;
         }
+        itemType = primitiveItemType(schemaJsonNode, type);
+        propertyTypes = primitivePropertyTypes(schemaJsonNode, type);
         json = (Boolean.TRUE.equals(isNot()) ? NOT_CHAR : "") + schema;
         jsonSchemaValidator = new JsonSchemaValidator(MOCK_SERVER_LOGGER, this.json, this.schemaJsonNode);
     }
@@ -146,6 +157,8 @@ public class NottableSchemaString extends NottableMatcherString {
             schemaJsonNode = null;
             type = null;
         }
+        itemType = primitiveItemType(schemaJsonNode, type);
+        propertyTypes = primitivePropertyTypes(schemaJsonNode, type);
         json = (Boolean.TRUE.equals(isNot()) ? NOT_CHAR : "") + schema;
         if (schemaJsonNode != null) {
             jsonSchemaValidator = new JsonSchemaValidator(MOCK_SERVER_LOGGER, this.json, this.schemaJsonNode);
@@ -157,7 +170,7 @@ public class NottableSchemaString extends NottableMatcherString {
     public boolean matches(MockServerLogger mockServerLogger, MatchDifference context, List<NottableString> json) {
         if (isNotBlank(type) && type.equalsIgnoreCase("array")) {
             try {
-                return matches(mockServerLogger, context, OBJECT_MAPPER.writeValueAsString(json));
+                return matches(mockServerLogger, context, itemType != null ? arrayJson(json) : OBJECT_MAPPER.writeValueAsString(json));
             } catch (Throwable throwable) {
                 MOCK_SERVER_LOGGER.logEvent(
                     new LogEntry()
@@ -175,6 +188,67 @@ public class NottableSchemaString extends NottableMatcherString {
 
     public boolean matches(String json) {
         return matches(null, null, json);
+    }
+
+    /**
+     * @return the items of an array read from a request as a JSON array for this schema, each item a number or boolean
+     * when the schema's items are of that type and it spells one, else a string
+     */
+    public String arrayJson(List<NottableString> items) {
+        StringBuilder array = new StringBuilder("[");
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                array.append(',');
+            }
+            String item = items.get(i).getValue();
+            array.append(item == null ? "null" : OpenApiSchemaTypes.scalarJson(itemType != null ? itemType : STRING_TYPE, item));
+        }
+        return array.append(']').toString();
+    }
+
+    /**
+     * @return the integer, number or boolean type of the named property of this object schema, which a value read from
+     * a request must be written as; {@code null} for any other property
+     */
+    public String primitivePropertyType(String name) {
+        return propertyTypes.get(name);
+    }
+
+    private static String primitiveItemType(ObjectNode schema, String type) {
+        return schema != null && "array".equalsIgnoreCase(type) && schema.get("items") instanceof ObjectNode items ? primitiveType(items) : null;
+    }
+
+    private static Map<String, String> primitivePropertyTypes(ObjectNode schema, String type) {
+        Map<String, String> types = null;
+        if (schema != null && "object".equalsIgnoreCase(type) && schema.get("properties") instanceof ObjectNode properties) {
+            for (Iterator<Map.Entry<String, JsonNode>> fields = properties.fields(); fields.hasNext(); ) {
+                Map.Entry<String, JsonNode> property = fields.next();
+                String primitive = property.getValue() instanceof ObjectNode propertySchema ? primitiveType(propertySchema) : null;
+                if (primitive != null) {
+                    if (types == null) {
+                        types = new HashMap<>();
+                    }
+                    types.put(property.getKey(), primitive);
+                }
+            }
+        }
+        return types != null ? types : Collections.emptyMap();
+    }
+
+    private static String primitiveType(ObjectNode schema) {
+        JsonNode schemaType = schema.get(TYPE);
+        String primitive = null;
+        if (schemaType != null && schemaType.isTextual()) {
+            primitive = schemaType.textValue();
+        } else if (schemaType != null && schemaType.isArray()) {
+            for (JsonNode member : schemaType) {
+                if (member.isTextual() && !"null".equals(member.textValue())) {
+                    primitive = member.textValue();
+                    break;
+                }
+            }
+        }
+        return INTEGER_TYPE.equals(primitive) || NUMBER_TYPE.equals(primitive) || BOOLEAN_TYPE.equals(primitive) ? primitive : null;
     }
 
     @Override

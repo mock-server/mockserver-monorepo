@@ -114,6 +114,11 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
         // null unless the expectation declares a clientIp, so every other expectation skips it with one null test
         private final ClientIpMatcher clientIpMatcher;
         private final JsonSchemaBodyDecoder jsonSchemaBodyParser;
+        // whether an OpenAPI array or object header or cookie is read split, so every other expectation skips it
+        private final boolean splitsHeaders;
+        private final boolean splitsCookies;
+        // whether an OpenAPI query parameter is split on a copy, kept only by a match, so a failed match leaves the request as it was
+        private final boolean splitsQueryOnACopy;
 
         /**
          * Pre-apply EMPTY state only — every field {@code null} (httpRequests included), matching
@@ -136,6 +141,9 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             this.jwtMatcher = null;
             this.clientIpMatcher = null;
             this.jsonSchemaBodyParser = null;
+            this.splitsHeaders = false;
+            this.splitsCookies = false;
+            this.splitsQueryOnACopy = false;
         }
 
         /**
@@ -180,6 +188,9 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             this.jwtMatcher = jwtMatcher;
             this.clientIpMatcher = clientIpMatcher;
             this.jsonSchemaBodyParser = jsonSchemaBodyParser;
+            this.splitsHeaders = httpRequest != null && ExpandedParameterDecoder.splitsHeaders(httpRequest.getHeaders());
+            this.splitsCookies = httpRequest != null && ExpandedParameterDecoder.splitsCookies(httpRequest.getCookies());
+            this.splitsQueryOnACopy = httpRequest != null && httpRequest.getQueryStringParameters() != null && httpRequest.getQueryStringParameters().anyKey(name -> name.getParameterStyle() != null && name.getSchemaType() != null);
         }
     }
 
@@ -429,12 +440,12 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                         return false;
                     }
 
-                    boolean headersMatch = matches(HEADERS, context, compiled.headerMatcher, request.getHeaders());
+                    boolean headersMatch = matches(HEADERS, context, compiled.headerMatcher, compiled.splitsHeaders ? expandedParameterDecoder.splitHeaders(httpRequest.getHeaders(), request.getHeaders()) : request.getHeaders());
                     if (failFast(compiled, compiled.headerMatcher, context, matchDifferenceCount, becauseBuilder, headersMatch, HEADERS)) {
                         return false;
                     }
 
-                    boolean cookiesMatch = matches(COOKIES, context, compiled.cookieMatcher, request.getCookies());
+                    boolean cookiesMatch = matches(COOKIES, context, compiled.cookieMatcher, compiled.splitsCookies ? expandedParameterDecoder.splitCookies(httpRequest.getCookies(), request.getCookies()) : request.getCookies());
                     if (failFast(compiled, compiled.cookieMatcher, context, matchDifferenceCount, becauseBuilder, cookiesMatch, COOKIES)) {
                         return false;
                     }
@@ -455,6 +466,10 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                             } catch (IllegalArgumentException iae) {
                                 controlPlaneParameters = new Parameters();
                             }
+                            if (httpRequest.getPathParameters() != null) {
+                                // the copy drops it, and an OpenAPI array must be matched as a whole, not item by item
+                                controlPlaneParameters.withKeyMatchStyle(httpRequest.getPathParameters().getKeyMatchStyle());
+                            }
                             pathParameterMatcher = new MultiValueMapMatcher(mockServerLogger, controlPlaneParameters, controlPlaneMatcher);
 
                         }
@@ -464,10 +479,18 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                         return false;
                     }
 
-                    if (!controlPlaneMatcher) {
-                        expandedParameterDecoder.splitParameters(httpRequest.getQueryStringParameters(), request.getQueryStringParameters());
+                    Parameters queryStringParameters = request.getQueryStringParameters();
+                    if (compiled.splitsQueryOnACopy && queryStringParameters != null) {
+                        queryStringParameters = queryStringParameters.clone();
+                        expandedParameterDecoder.splitParameters(httpRequest.getQueryStringParameters(), queryStringParameters);
+                    } else if (!controlPlaneMatcher) {
+                        expandedParameterDecoder.splitParameters(httpRequest.getQueryStringParameters(), queryStringParameters);
                     }
-                    boolean queryStringParametersMatches = matches(QUERY_PARAMETERS, context, compiled.queryStringParameterMatcher, request.getQueryStringParameters());
+                    boolean queryStringParametersMatches = matches(QUERY_PARAMETERS, context, compiled.queryStringParameterMatcher, queryStringParameters);
+                    if (!queryStringParametersMatches && controlPlaneMatcher && queryStringParameters != request.getQueryStringParameters()) {
+                        // a recorded request is read both as a data-plane match reads it and, as before, as received
+                        queryStringParametersMatches = matches(QUERY_PARAMETERS, context, compiled.queryStringParameterMatcher, request.getQueryStringParameters());
+                    }
                     if (failFast(compiled, compiled.queryStringParameterMatcher, context, matchDifferenceCount, becauseBuilder, queryStringParametersMatches, QUERY_PARAMETERS)) {
                         return false;
                     }
@@ -506,6 +529,9 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                     if (!controlPlaneMatcher && finalMatchResult) {
                         // ensure actions have path parameters available to them
                         request.withPathParameters(pathParameters);
+                        if (queryStringParameters != request.getQueryStringParameters()) {
+                            request.withQueryStringParameters(queryStringParameters);
+                        }
                         // expose the matched expectation's path-pattern regex capture groups (numbered and
                         // named) on the request so a response/forward template can reference them; best-effort
                         // and never affects the already-decided match result above
