@@ -2,6 +2,7 @@ package org.mockserver.matchers;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.mockserver.collections.NottableStringMultiMap;
+import org.mockserver.collections.SubSetMatcher;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.Headers;
 import org.mockserver.model.KeyMatchStyle;
@@ -37,6 +38,8 @@ public class MultiValueMapMatcher extends NotMatcher<KeysToMultiValues<? extends
 
     public boolean matches(final MatchDifference context, KeysToMultiValues<? extends KeyToMultiValue, ? extends KeysToMultiValues> matched) {
         boolean result;
+        // a value's schema problems, already recorded, say why it differs; the whole maps would only repeat them
+        boolean explainedBySchemaProblem = false;
 
         if (matcher == null || matcher.isEmpty()) {
             result = true;
@@ -49,10 +52,12 @@ public class MultiValueMapMatcher extends NotMatcher<KeysToMultiValues<? extends
             }
             result = allKeysNotted || allKeysOptional;
         } else {
-            result = NottableStringMultiMap.multiMap(mockServerLogger, controlPlaneMatcher, matched).containsAll(mockServerLogger, context, matcher);
+            int outcome = NottableStringMultiMap.multiMap(mockServerLogger, controlPlaneMatcher, matched).containsAllOutcome(mockServerLogger, context, matcher);
+            result = outcome == SubSetMatcher.MATCHES;
+            explainedBySchemaProblem = outcome == SubSetMatcher.SCHEMA_VALUE_DOES_NOT_MATCH;
         }
 
-        if (!result && context != null) {
+        if (!result && context != null && !explainedBySchemaProblem) {
             context.addDifference(mockServerLogger, "multimap match failed expected:{}found:{}failed because:{}", keysToMultiValues, matched != null ? matched : "none", matched != null ? (matcher.getKeyMatchStyle() == KeyMatchStyle.SUB_SET ? "multimap is not a subset" : "multimap values don't match") : "none is not a subset");
         }
 

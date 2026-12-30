@@ -53,9 +53,9 @@ public class HttpRequestSerializerSchemaValidationTest {
         // then
         throwCorrectError(requestBytes,
             "3 errors:",
-            "$.headers.someHea derName: is not defined in the schema and the schema does not allow additional properties",
+            "$.headers['someHea derName']: field is not allowed, the schema does not allow additional properties",
             "$.headers: invalid header format",
-            "$.headers: should be valid to one and only one schema, but 0 are valid");
+            "$.headers: must match exactly one of 2 alternatives, matched none");
     }
 
     @Test
@@ -70,9 +70,9 @@ public class HttpRequestSerializerSchemaValidationTest {
         // then
         throwCorrectError(requestBytes,
             "3 errors:",
-            "$.pathParameters.path_somePara meterName: is not defined in the schema and the schema does not allow additional properties",
+            "$.pathParameters['path_somePara meterName']: field is not allowed, the schema does not allow additional properties",
             "$.pathParameters: invalid parameter format",
-            "$.pathParameters: should be valid to one and only one schema, but 0 are valid");
+            "$.pathParameters: must match exactly one of 2 alternatives, matched none");
     }
 
     @Test
@@ -87,9 +87,9 @@ public class HttpRequestSerializerSchemaValidationTest {
         // then
         throwCorrectError(requestBytes,
             "3 errors:",
-            "$.queryStringParameters.somePara meterName: is not defined in the schema and the schema does not allow additional properties",
+            "$.queryStringParameters['somePara meterName']: field is not allowed, the schema does not allow additional properties",
             "$.queryStringParameters: invalid parameter format",
-            "$.queryStringParameters: should be valid to one and only one schema, but 0 are valid");
+            "$.queryStringParameters: must match exactly one of 2 alternatives, matched none");
     }
 
     @Test
@@ -104,9 +104,9 @@ public class HttpRequestSerializerSchemaValidationTest {
         // then
         throwCorrectError(requestBytes,
             "3 errors:",
-            "$.cookies.someCoo kieName: is not defined in the schema and the schema does not allow additional properties",
+            "$.cookies['someCoo kieName']: field is not allowed, the schema does not allow additional properties",
             "$.cookies: invalid cookie format",
-            "$.cookies: should be valid to one and only one schema, but 0 are valid");
+            "$.cookies: must match exactly one of 2 alternatives, matched none");
     }
 
     @Test
@@ -120,7 +120,7 @@ public class HttpRequestSerializerSchemaValidationTest {
         // then
         throwCorrectError(requestBytes,
             "1 error:",
-            "$.extra_field: is not defined in the schema and the schema does not allow additional properties");
+            "$.extra_field: field is not allowed, the schema does not allow additional properties");
     }
 
     @Test

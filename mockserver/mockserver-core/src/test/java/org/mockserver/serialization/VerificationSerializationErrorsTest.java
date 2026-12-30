@@ -96,7 +96,7 @@ public class VerificationSerializationErrorsTest {
             assertThat(iae.getMessage(), containsString("incorrect verification json format for:"));
             assertThat(iae.getMessage(), containsString("schema validation errors:"));
             assertThat(iae.getMessage(), containsString("1 error:"));
-            assertThat(iae.getMessage(), containsString("should be valid to one and only one schema, but 2 are valid"));
+            assertThat(iae.getMessage(), containsString("must match exactly one of 3 alternatives, matched 2"));
         }
     }
 

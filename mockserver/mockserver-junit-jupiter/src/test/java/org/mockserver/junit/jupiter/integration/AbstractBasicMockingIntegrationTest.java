@@ -1604,8 +1604,8 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
             "  23 errors:\n" +
-            "   - $.binaryResponse: is missing but it is required\n" +
-            "   - $.dnsResponse: is missing but it is required\n" +
+            "   - $.binaryResponse: required field is missing\n" +
+            "   - $.dnsResponse: required field is missing\n" +
             "   - $.grpcBidiResponse: is missing, but is required, if specifying action of type GrpcBidiResponse\n" +
             "   - $.grpcStreamResponse: is missing, but is required, if specifying action of type GrpcStreamResponse\n" +
             "   - $.httpError: is missing, but is required, if specifying action of type Error\n" +
@@ -1624,8 +1624,8 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
             "   - $.httpResponses: is missing, but is required, if specifying action of type Responses\n" +
             "   - $.httpSseResponse: is missing, but is required, if specifying action of type SseResponse\n" +
             "   - $.httpWebSocketResponse: is missing, but is required, if specifying action of type WebSocketResponse\n" +
-            "   - $.incorrectField: is not defined in the schema and the schema does not allow additional properties\n" +
-            "   - $.steps: is missing but it is required\n" +
+            "   - $.incorrectField: field is not allowed, the schema does not allow additional properties\n" +
+            "   - $.steps: required field is missing\n" +
             "   - oneOf of the following must be specified [httpError, httpForward, httpForwardClassCallback, httpForwardObjectCallback, httpForwardTemplate, httpForwardValidateAction, httpForwardWithFallback, httpOverrideForwardedRequest, httpResponse, httpResponseClassCallback, httpResponseObjectCallback, httpResponseTemplate]" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
@@ -1659,15 +1659,15 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
             "  10 errors:\n" +
-            "   - $.anyOf: is missing but it is required\n" +
-            "   - $.binaryData: is missing but it is required\n" +
-            "   - $.dnsName: is missing but it is required\n" +
-            "   - $.if: is missing but it is required\n" +
-            "   - $.keepAlive: string found, boolean expected\n" +
-            "   - $.method: boolean found, string expected\n" +
-            "   - $.method: should be valid to one and only one schema, but 0 are valid\n" +
-            "   - $.path: integer found, string expected\n" +
-            "   - $.path: should be valid to one and only one schema, but 0 are valid\n" +
+            "   - $.anyOf: required field is missing\n" +
+            "   - $.binaryData: required field is missing\n" +
+            "   - $.dnsName: required field is missing\n" +
+            "   - $.if: required field is missing\n" +
+            "   - $.keepAlive: expected a boolean, found \"false\"\n" +
+            "   - $.method: must match exactly one of 2 alternatives, matched none\n" +
+            "   - $.method: expected a string, found true\n" +
+            "   - $.path: must match exactly one of 2 alternatives, matched none\n" +
+            "   - $.path: expected a string, found 500\n" +
             "   - $.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));

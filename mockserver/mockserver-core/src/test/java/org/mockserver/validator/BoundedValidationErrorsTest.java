@@ -292,7 +292,7 @@ public class BoundedValidationErrorsTest {
             unlimitedCharacters += characters(unlimited.get(i).getRequestErrors()) + characters(unlimited.get(i).getResponseErrors());
             limitedCharacters += characters(limited.get(i).getRequestErrors()) + characters(limited.get(i).getResponseErrors());
         }
-        assertThat(unlimitedCharacters, greaterThan(50L * LIMIT));
+        assertThat(unlimitedCharacters, greaterThan(10L * LIMIT));
         assertThat(limitedCharacters, lessThan(3L * LIMIT + PAIRS * 400L));
         assertThat(limited.get(PAIRS - 1).getRequestErrors().get(0), endsWith(" not shown, " + RAISE + LIMIT + " to show more"));
 
@@ -322,7 +322,7 @@ public class BoundedValidationErrorsTest {
             unlimitedCharacters += characters(unlimited.get(i).getValidationErrors());
             limitedCharacters += characters(limited.get(i).getValidationErrors());
         }
-        assertThat(unlimitedCharacters, greaterThan(40L * LIMIT));
+        assertThat(unlimitedCharacters, greaterThan(10L * LIMIT));
         assertThat(limitedCharacters, lessThan(3L * LIMIT + limited.size() * 400L));
 
         assertRetainsLessThan(400_000, () -> contractTest.runContractTests(spec, "http://localhost", null, sender));

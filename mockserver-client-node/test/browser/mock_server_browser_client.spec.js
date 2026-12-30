@@ -198,9 +198,9 @@ test.describe('mockServerClient browser client', () => {
 
       expect(result.failed).toBe(true);
       // The error message includes the invalid field name and a schema violation indicator.
-      // The exact phrasing varies by MockServer version ("not allowed by the schema" in older
-      // versions, "is not defined in the schema" in newer), so we check for both the field
-      // name and the general concept of a schema violation.
+      // The exact phrasing varies by MockServer version ("is not defined in the schema" before
+      // 10.0.0, "field is not allowed, the schema does not allow additional properties" from
+      // 10.0.0), so we check for both the field name and the general concept of a schema violation.
       expect(result.statusCode).toBe(400);
       expect(result.error).toContain('paths');
       expect(result.error).toMatch(/schema/);

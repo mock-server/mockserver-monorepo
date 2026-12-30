@@ -5,6 +5,8 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.RequestDefinition;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
@@ -96,6 +98,8 @@ public class MatchDifference {
     // Set when an HttpRequestPropertiesMatcher returned non-match from its METHOD or PATH fail-fast
     // check. A composite matcher sharing this context may evaluate more after that (see the javadoc).
     private boolean decidedByMethodOrPath;
+    // No field holds schema problems: each is kept on the difference it explains (SchemaMessage), so a
+    // context that records none is no larger than before.
 
     public MatchDifference(boolean detailedMatchFailures, RequestDefinition httpRequest) {
         this.detailedMatchFailures = detailedMatchFailures;
@@ -198,6 +202,15 @@ public class MatchDifference {
      */
     @SuppressWarnings("UnusedReturnValue")
     public MatchDifference addValidationFailure(MockServerLogger mockServerLogger, BoundedValidationErrors.Budget otherwise, String messageFormat, String expected, String found, String report) {
+        return addValidationFailure(mockServerLogger, otherwise, messageFormat, expected, found, report, null);
+    }
+
+    /**
+     * As {@link #addValidationFailure(MockServerLogger, BoundedValidationErrors.Budget, String, String, String, String)},
+     * with {@code problem}, when not null, explaining the difference for {@link #getSchemaProblems}.
+     */
+    @SuppressWarnings("UnusedReturnValue")
+    public MatchDifference addValidationFailure(MockServerLogger mockServerLogger, BoundedValidationErrors.Budget otherwise, String messageFormat, String expected, String found, String report, SchemaProblem problem) {
         if (recordsNothing(mockServerLogger)) {
             return this;
         }
@@ -206,12 +219,103 @@ public class MatchDifference {
             budget = otherwise;
         }
         if (budget == null || budget.keeps(length(expected) + length(found) + length(report))) {
-            return addDifference(mockServerLogger, messageFormat, expected, found, report);
+            return problem == null
+                ? addDifference(mockServerLogger, messageFormat, expected, found, report)
+                : addSchemaDifference(mockServerLogger, null, Collections.singletonList(problem), messageFormat, expected, found, report);
         }
         if (budget.firstNotShownIn(this, fieldName)) {
             return addDifference(mockServerLogger, "validation failed:{}", (Object) budget.notShown(report));
         }
         return this;
+    }
+
+    /**
+     * Records that a value failed a schema: {@code messageFormat} with {@code report}'s text and {@code schema}, as
+     * {@link #addValidationFailure} records them, and the report's problems for {@link #getSchemaProblems}.
+     */
+    @SuppressWarnings("UnusedReturnValue")
+    public MatchDifference addSchemaFailure(MockServerLogger mockServerLogger, String messageFormat, SchemaProblemReport report, String schema) {
+        if (recordsNothing(mockServerLogger)) {
+            return this;
+        }
+        String text = report.text();
+        BoundedValidationErrors.Budget budget = validationTextBudget();
+        if (budget == null || budget.keeps(length(text) + length(schema))) {
+            return addSchemaDifference(mockServerLogger, null, report.getProblems(), messageFormat, text, schema);
+        }
+        if (budget.firstNotShownIn(this, fieldName)) {
+            return addDifference(mockServerLogger, "validation failed:{}", (Object) budget.notShown(text));
+        }
+        return this;
+    }
+
+    /**
+     * Records that checking a value against {@code schema} failed without deciding, because of {@code undecided}.
+     */
+    @SuppressWarnings("UnusedReturnValue")
+    public MatchDifference addSchemaUndecided(MockServerLogger mockServerLogger, Throwable throwable, String messageFormat, SchemaProblem undecided, String schema) {
+        if (recordsNothing(mockServerLogger)) {
+            return this;
+        }
+        return addSchemaDifference(mockServerLogger, throwable, Collections.singletonList(undecided), messageFormat, undecided.line(), schema);
+    }
+
+    /**
+     * Records a difference, as {@link #addDifference(MockServerLogger, Throwable, String, Object...)} does, that
+     * {@code problem} explains, so {@link #getSchemaProblems} returns it; for a matcher with its own difference text.
+     */
+    @SuppressWarnings("UnusedReturnValue")
+    public MatchDifference addSchemaDifference(MockServerLogger mockServerLogger, Throwable throwable, SchemaProblem problem, String messageFormat, Object... arguments) {
+        if (recordsNothing(mockServerLogger)) {
+            return this;
+        }
+        return addSchemaDifference(mockServerLogger, throwable, Collections.singletonList(problem), messageFormat, arguments);
+    }
+
+    private MatchDifference addSchemaDifference(MockServerLogger mockServerLogger, Throwable throwable, List<SchemaProblem> problems, String messageFormat, Object... arguments) {
+        logDifference(mockServerLogger, throwable, messageFormat, arguments);
+        if (detailedMatchFailures && isNotBlank(messageFormat) && fieldName != null) {
+            record(fieldName, problems.isEmpty() ? new LazyMessage(messageFormat, arguments) : new SchemaMessage(problems, messageFormat, arguments));
+        }
+        return this;
+    }
+
+    /**
+     * True when a difference recorded now is kept or logged, so a matcher can skip building one otherwise.
+     */
+    public boolean recordsDifferences(MockServerLogger mockServerLogger) {
+        return !recordsNothing(mockServerLogger);
+    }
+
+    /**
+     * True when this context keeps the schema problems recorded with its differences.
+     */
+    public boolean keepsSchemaProblems() {
+        return detailedMatchFailures;
+    }
+
+    /**
+     * The schema problems explaining {@code field}'s differences, at most {@link SchemaProblemReport#MAX_PROBLEMS_SHOWN};
+     * empty unless this context keeps detailed differences.
+     */
+    public List<SchemaProblem> getSchemaProblems(Field field) {
+        List<LazyMessage> messages = differences == null ? null : differences.get(field);
+        if (messages == null) {
+            return Collections.emptyList();
+        }
+        List<SchemaProblem> problems = null;
+        for (LazyMessage message : messages) {
+            for (SchemaProblem problem : message.schemaProblems()) {
+                if (problems == null) {
+                    problems = new ArrayList<>();
+                }
+                if (problems.size() >= SchemaProblemReport.MAX_PROBLEMS_SHOWN) {
+                    return Collections.unmodifiableList(problems);
+                }
+                problems.add(problem);
+            }
+        }
+        return problems == null ? Collections.emptyList() : Collections.unmodifiableList(problems);
     }
 
     /**
@@ -269,6 +373,11 @@ public class MatchDifference {
 
     @SuppressWarnings("UnusedReturnValue")
     public MatchDifference addDifference(MockServerLogger mockServerLogger, Throwable throwable, String messageFormat, Object... arguments) {
+        logDifference(mockServerLogger, throwable, messageFormat, arguments);
+        return addDifference(messageFormat, arguments);
+    }
+
+    private void logDifference(MockServerLogger mockServerLogger, Throwable throwable, String messageFormat, Object[] arguments) {
         if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
             mockServerLogger.logEvent(
                 new LogEntry()
@@ -280,7 +389,6 @@ public class MatchDifference {
                     .setThrowable(throwable)
             );
         }
-        return addDifference(messageFormat, arguments);
     }
 
     @SuppressWarnings("UnusedReturnValue")
@@ -354,15 +462,17 @@ public class MatchDifference {
     public MatchDifference addDifference(Field fieldName, String messageFormat, Object... arguments) {
         if (detailedMatchFailures) {
             if (isNotBlank(messageFormat) && arguments != null && fieldName != null) {
-                if (this.differences == null) {
-                    this.differences = new HashMap<>();
-                }
-                this.differences
-                    .computeIfAbsent(fieldName, key -> new ArrayList<>())
-                    .add(new LazyMessage(messageFormat, arguments));
+                record(fieldName, new LazyMessage(messageFormat, arguments));
             }
         }
         return this;
+    }
+
+    private void record(Field field, LazyMessage message) {
+        if (this.differences == null) {
+            this.differences = new HashMap<>();
+        }
+        this.differences.computeIfAbsent(field, key -> new ArrayList<>()).add(message);
     }
 
     @SuppressWarnings("UnusedReturnValue")
@@ -382,6 +492,13 @@ public class MatchDifference {
     protected MatchDifference currentField(Field fieldName) {
         this.fieldName = fieldName;
         return this;
+    }
+
+    /**
+     * The field being compared, or null.
+     */
+    public Field getCurrentField() {
+        return fieldName;
     }
 
     public List<String> getDifferences(Field fieldName) {
@@ -430,7 +547,7 @@ public class MatchDifference {
      * {@code formatLogMessage(1, messageFormat, arguments)} and cannot be corrupted by a later
      * mutation of the argument objects.
      */
-    private static final class LazyMessage {
+    private static class LazyMessage {
         // When messageFormat is null the difference was supplied already-formatted (see the
         // String constructor) and 'formatted' holds it directly.
         //
@@ -466,6 +583,27 @@ public class MatchDifference {
                 formatted = formatLogMessage(1, messageFormat, (Object[]) arguments);
             }
             return formatted;
+        }
+
+        List<SchemaProblem> schemaProblems() {
+            return Collections.emptyList();
+        }
+    }
+
+    /**
+     * A difference explained by schema problems; a subclass so other differences carry no extra field.
+     */
+    private static final class SchemaMessage extends LazyMessage {
+        private final List<SchemaProblem> problems;
+
+        private SchemaMessage(List<SchemaProblem> problems, String messageFormat, Object... arguments) {
+            super(messageFormat, arguments);
+            this.problems = problems;
+        }
+
+        @Override
+        List<SchemaProblem> schemaProblems() {
+            return problems;
         }
     }
 

@@ -7,6 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblems;
 
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -15,7 +16,6 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
 public class JsonRpcMatcher extends BodyMatcher<String> {
     private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "objectMapper", "paramsValidator", "compiledMethodPattern"};
-    private static final String VALIDATION_FAILED = "schema validation failed without deciding, so it does not match even when negated";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final MockServerLogger mockServerLogger;
     private final String method;
@@ -126,7 +126,7 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
                 // a validation that fails decides nothing, so it is a non-match even when negated
                 MatchIndeterminacy.record();
                 if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "json-rpc params schema validation undecided expected:{}found:{}because:{}", paramsSchema, paramsNode.toString(), VALIDATION_FAILED + ": " + throwable);
+                    context.addDifference(mockServerLogger, throwable, "json-rpc params schema validation undecided expected:{}found:{}because:{}", paramsSchema, paramsNode.toString(), SchemaProblems.undecided(throwable).line());
                 }
                 return false;
             }

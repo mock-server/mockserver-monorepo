@@ -179,7 +179,7 @@ public class MustacheTemplateEngineTest {
     @Test
     public void shouldLogTemplateGenerationFailedWhenRenderedResponseIsNotAValidHttpResponse() {
         // given - a template that renders valid JSON which is NOT a valid HttpResponse ("path" is a
-        // request-only field, so it fails HttpResponse schema validation with "is not defined in the schema")
+        // request-only field, so it fails HttpResponse schema validation with "field is not allowed")
         String template = "{\"path\": \"{{ request.path }}\"}";
         HttpRequest request = request()
             .withPath("/api/orders/42")
@@ -229,7 +229,7 @@ public class MustacheTemplateEngineTest {
             .findFirst()
             .map(LogEntry::getMessage)
             .orElse("");
-        assertThat(message, containsString("$.statusCode: must have a minimum value of 100"));
+        assertThat(message, containsString("$.statusCode: must be at least 100, found "));
         assertThat(message, containsString("the template rendered a statusCode outside 100 to 999"));
     }
 

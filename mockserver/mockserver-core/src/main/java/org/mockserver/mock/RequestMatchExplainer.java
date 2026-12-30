@@ -69,7 +69,7 @@ final class RequestMatchExplainer {
             }
             result.set("differences", differences);
 
-            Map<MatchDifference.Field, String> hints = MismatchRemediation.allHints(allDifferences);
+            Map<MatchDifference.Field, String> hints = MismatchRemediation.allHints(allDifferences, matchDifference::getSchemaProblems);
             if (!hints.isEmpty()) {
                 ObjectNode remediationNode = objectMapper.createObjectNode();
                 for (Map.Entry<MatchDifference.Field, String> hintEntry : hints.entrySet()) {

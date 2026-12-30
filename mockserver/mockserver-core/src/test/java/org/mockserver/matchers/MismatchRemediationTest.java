@@ -1,6 +1,7 @@
 package org.mockserver.matchers;
 
 import org.junit.Test;
+import org.mockserver.validator.SchemaProblem;
 
 import java.util.*;
 
@@ -333,5 +334,49 @@ public class MismatchRemediationTest {
     public void shouldHandleNullPaths() {
         assertThat(MismatchRemediation.pathsDifferOnlyByTrailingSlash(null, "/api"), is(false));
         assertThat(MismatchRemediation.pathsDifferOnlyByTrailingSlash("/api", null), is(false));
+    }
+
+    // --- schema hints, by the kind of problem recorded ---
+
+    @Test
+    public void shouldSayAnUndecidedBodySchemaCannotBeChecked() {
+        List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.UNDECIDED, "the schema cannot be checked").build());
+
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("json schema match undecided because: ..."), problems),
+            is("the expectation's body schema cannot be checked, so the expectation never matches: correct the schema"));
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.HEADERS, Collections.singletonList("schema match undecided because: ..."), problems),
+            is("the expectation's headers schema cannot be checked, so the expectation never matches: correct the schema"));
+    }
+
+    @Test
+    public void shouldSayABodyIsNotJson() {
+        List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.NOT_JSON, "not valid JSON at line 1, column 5").build());
+
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("json schema match failed because: ..."), problems),
+            is("request body is not valid JSON, so it cannot match the expected JSON schema"));
+    }
+
+    @Test
+    public void shouldNameAnXmlSchemaAsXml() {
+        List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "cvc-datatype-valid").schemaType(SchemaProblem.SchemaType.XML_SCHEMA).build());
+
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because: ..."), problems),
+            is("request body does not match the expected XML schema"));
+    }
+
+    @Test
+    public void shouldGiveTheJsonSchemaHintForAnyOtherBodyProblem() {
+        List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.TYPE, "expected an integer, found \"x\"").location("$.id").build());
+
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("json schema match failed because: ..."), problems),
+            is("request body does not match the expected JSON schema"));
+    }
+
+    @Test
+    public void shouldReadTheKindFromTheTextWhenNoProblemsWereRecorded() {
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("json schema match undecided because: 1 error: - the schema cannot be checked")),
+            is("the expectation's body schema cannot be checked, so the expectation never matches: correct the schema"));
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed expected: <xs:schema/> found: <a/>")),
+            is("request body does not match the expected XML schema"));
     }
 }

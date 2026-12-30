@@ -1260,15 +1260,15 @@ public abstract class AbstractProxyIntegrationTest {
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
             "  10 errors:\n" +
-            "   - $.anyOf: is missing but it is required\n" +
-            "   - $.binaryData: is missing but it is required\n" +
-            "   - $.dnsName: is missing but it is required\n" +
-            "   - $.if: is missing but it is required\n" +
-            "   - $.keepAlive: string found, boolean expected\n" +
-            "   - $.method: boolean found, string expected\n" +
-            "   - $.method: should be valid to one and only one schema, but 0 are valid\n" +
-            "   - $.path: integer found, string expected\n" +
-            "   - $.path: should be valid to one and only one schema, but 0 are valid\n" +
+            "   - $.anyOf: required field is missing\n" +
+            "   - $.binaryData: required field is missing\n" +
+            "   - $.dnsName: required field is missing\n" +
+            "   - $.if: required field is missing\n" +
+            "   - $.keepAlive: expected a boolean, found \"false\"\n" +
+            "   - $.method: must match exactly one of 2 alternatives, matched none\n" +
+            "   - $.method: expected a string, found true\n" +
+            "   - $.path: must match exactly one of 2 alternatives, matched none\n" +
+            "   - $.path: expected a string, found 500\n" +
             "   - $.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
@@ -1304,7 +1304,7 @@ public abstract class AbstractProxyIntegrationTest {
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
             "  1 error:\n" +
-            "   - $.times: integer found, object expected" + NEW_LINE +
+            "   - $.times: expected an object, found 1" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
     }
@@ -1343,11 +1343,11 @@ public abstract class AbstractProxyIntegrationTest {
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
             "  6 errors:\n" +
-            "   - $.expectationIds: is missing but it is required\n" +
-            "   - $.httpRequest: is not defined in the schema and the schema does not allow additional properties\n" +
+            "   - $: must match exactly one of 3 alternatives, matched none\n" +
+            "   - $.expectationIds: required field is missing\n" +
+            "   - $.httpRequest: field is not allowed, the schema does not allow additional properties\n" +
             "   - $.httpRequests: is missing, but is required, if specifying action of type Requests\n" +
             "   - $.httpResponses: is missing, but is required, if specifying action of type Responses\n" +
-            "   - $: should be valid to one and only one schema, but 0 are valid\n" +
             "   - oneOf of the following must be specified [httpError, httpForward, httpForwardClassCallback, httpForwardObjectCallback, httpForwardTemplate, httpForwardValidateAction, httpForwardWithFallback, httpOverrideForwardedRequest, httpResponse, httpResponseClassCallback, httpResponseObjectCallback, httpResponseTemplate]" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));

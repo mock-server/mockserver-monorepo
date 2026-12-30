@@ -90,7 +90,7 @@ public class JsonSchemaHttpRequestAndHttpResponseValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.invalidField: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
     }
 
     @Test
@@ -107,8 +107,8 @@ public class JsonSchemaHttpRequestAndHttpResponseValidatorTest {
         // then
         assertThat(result, startsWith("3 error"));
         assertThat(result, containsString("$.httpRequest.body: should match one of its valid types"));
-        assertThat(result, containsString("$.method: is not defined in the schema and the schema does not allow additional properties"));
-        assertThat(result, containsString("$.path: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(result, containsString("$.method: field is not allowed, the schema does not allow additional properties"));
+        assertThat(result, containsString("$.path: field is not allowed, the schema does not allow additional properties"));
     }
 
 }

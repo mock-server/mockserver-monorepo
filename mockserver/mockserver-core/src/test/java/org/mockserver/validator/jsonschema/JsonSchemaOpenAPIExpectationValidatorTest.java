@@ -106,7 +106,7 @@ public class JsonSchemaOpenAPIExpectationValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.invalidField: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
     }
 
     @Test
@@ -118,7 +118,7 @@ public class JsonSchemaOpenAPIExpectationValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.specUrlOrPayload: integer found, string expected"));
+        assertThat(result, containsString("$.specUrlOrPayload: expected a string, found 123"));
     }
 
     @Test
@@ -131,7 +131,7 @@ public class JsonSchemaOpenAPIExpectationValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.contextPathPrefix: integer found, string expected"));
+        assertThat(result, containsString("$.contextPathPrefix: expected a string, found 123"));
     }
 
     @Test
@@ -144,7 +144,7 @@ public class JsonSchemaOpenAPIExpectationValidatorTest {
     public void shouldValidateMalformedJson() {
         // when
         String result = jsonSchemaValidator.isValid("not json");
-        assertThat(result, containsString("JsonParseException"));
+        assertThat(result, containsString(" - not valid JSON at line "));
     }
 
     @Test
@@ -185,6 +185,6 @@ public class JsonSchemaOpenAPIExpectationValidatorTest {
             "  }");
 
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.specKey: integer found, string expected"));
+        assertThat(result, containsString("$.specKey: expected a string, found 123"));
     }
 }

@@ -6,10 +6,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import org.apache.commons.lang3.StringUtils;
 import org.mockserver.log.model.LogEntry;
+import org.mockserver.collections.SubSetMatcher;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.MatchDifference;
 import org.mockserver.matchers.MatchIndeterminacy;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.slf4j.event.Level;
 
@@ -21,6 +25,7 @@ import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 import static io.swagger.v3.parser.util.SchemaTypeUtil.*;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
@@ -43,7 +48,8 @@ public class NottableSchemaString extends NottableMatcherString {
         .appendOffset("+HH:mm", "Z").toFormatter();
     private static final String TRUE = "true";
     private static final String TYPE = "type";
-    private static final String VALIDATION_FAILED = "schema validation failed without deciding, so it does not match even when negated";
+    private static final String NEGATED_SCHEMA_MATCHES = "matches the schema, which the expectation negates";
+    private static final String BLANK_NOT_NULLABLE = "found blank value and value was not nullable";
     private final ObjectNode schemaJsonNode;
     private final String type;
     private final String json;
@@ -186,17 +192,29 @@ public class NottableSchemaString extends NottableMatcherString {
                         }
                     }
                 }
-                String validationErrors = validate(json, context != null && context.recordsValidationText(mockServerLogger));
-                boolean result = isNot() != validationErrors.isEmpty();
-                if (!result && context != null) {
-                    context.addValidationFailure(mockServerLogger, null, "schema match failed expect:{}found:{}errors:{}", this.json, json, validationErrors);
+                boolean result;
+                if (context != null && context.recordsValidationText(mockServerLogger)) {
+                    SchemaProblemReport report = report(context, json);
+                    result = isNot() != report.isValid();
+                    if (!result && report.isValid()) {
+                        report = keyed(context, SchemaProblemReport.of(SchemaProblem.problem(SchemaProblem.Kind.NOT, NEGATED_SCHEMA_MATCHES).keyword("not").build()));
+                    }
+                    if (!result) {
+                        context.addSchemaFailure(mockServerLogger, "schema match failed because:{}schema:{}", report, SchemaProblems.abbreviateSchema(this.json));
+                    }
+                } else {
+                    // a failure recorded now would keep no validator text (see recordsValidationText), so none is built
+                    result = isNot() != validateWithoutReport(json).isEmpty();
                 }
                 return result;
             } catch (Throwable throwable) {
                 // a validation that fails decides nothing, so it is a non-match even when negated
                 MatchIndeterminacy.record();
-                if (context != null) {
-                    context.addDifference(mockServerLogger, "schema match undecided expect:{}found error:{}for:{}", this.json, VALIDATION_FAILED + ": " + throwable, json);
+                if (context != null && context.recordsDifferences(mockServerLogger)) {
+                    SchemaProblemReport undecided = SchemaProblemReport.of(SchemaProblems.undecided(throwable));
+                    String key = keyName(context);
+                    SchemaProblem problem = (key != null ? undecided.under(key) : undecided).getProblems().get(0);
+                    context.addSchemaUndecided(mockServerLogger, throwable, "schema match undecided because:{}schema:{}", problem, SchemaProblems.abbreviateSchema(this.json));
                 }
             }
             return false;
@@ -205,17 +223,70 @@ public class NottableSchemaString extends NottableMatcherString {
         }
     }
 
-    /**
-     * @param report false when only whether {@code json} is valid is needed, so no report is built
-     */
-    private String validate(String json, boolean report) {
-        if (schemaJsonNode.get("nullable") != null && TRUE.equals(schemaJsonNode.get("nullable").asText()) && StringUtils.isBlank(json)) {
+    private String validateWithoutReport(String json) {
+        if (isNullable() && StringUtils.isBlank(json)) {
             return "";
         } else if (StringUtils.isBlank(json)) {
-            return "found blank value and value was not nullable";
+            return BLANK_NOT_NULLABLE;
         } else {
-            return report ? jsonSchemaValidator.validate(json, false) : jsonSchemaValidator.validateWithoutReport(json);
+            return jsonSchemaValidator.validateWithoutReport(json);
         }
+    }
+
+    /**
+     * Why {@code json} fails the schema, located under the request key being checked, if any, and with a credential
+     * key's values not shown. A value that is not JSON is checked as the string it is, so a header {@code X-Count: zero}
+     * against {@code {"type":"integer"}} is reported as the wrong type rather than as unparseable; it fails either way.
+     */
+    private SchemaProblemReport report(MatchDifference context, String json) {
+        if (isNullable() && StringUtils.isBlank(json)) {
+            return SchemaProblemReport.valid();
+        }
+        String key = keyName(context);
+        SchemaProblemReport report;
+        if (StringUtils.isBlank(json)) {
+            report = SchemaProblemReport.of(SchemaProblem.problem(SchemaProblem.Kind.OTHER, BLANK_NOT_NULLABLE).build());
+        } else {
+            UnaryOperator<String> foundValues = foundValues(context, key);
+            report = jsonSchemaValidator.report(json, foundValues);
+            if (report.has(SchemaProblem.Kind.NOT_JSON) && !json.startsWith("\"")) {
+                // the value as a string says what is wrong with it; it is only used when it fails too, so the outcome is unchanged
+                SchemaProblemReport quoted = jsonSchemaValidator.report(SchemaProblems.quote(json), foundValues);
+                if (!quoted.isValid()) {
+                    report = quoted;
+                }
+            }
+        }
+        return key != null ? report.under(key) : report;
+    }
+
+    private static SchemaProblemReport keyed(MatchDifference context, SchemaProblemReport report) {
+        String key = keyName(context);
+        return key != null ? report.under(key) : report;
+    }
+
+    /**
+     * Whether a found value is shown: a cookie's value is a credential as often as not, and a header or parameter
+     * value whose name is not known might be one, so neither is shown; otherwise only a default credential name hides it.
+     */
+    private static UnaryOperator<String> foundValues(MatchDifference context, String key) {
+        MatchDifference.Field field = context.getCurrentField();
+        if (field == MatchDifference.Field.COOKIES) {
+            return SchemaProblems.HIDE_VALUES;
+        }
+        if (key == null && (field == MatchDifference.Field.HEADERS || field == MatchDifference.Field.QUERY_PARAMETERS || field == MatchDifference.Field.PATH_PARAMETERS)) {
+            return SchemaProblems.HIDE_VALUES;
+        }
+        return SchemaProblems.redactorFor(key);
+    }
+
+    private boolean isNullable() {
+        return schemaJsonNode.get("nullable") != null && TRUE.equals(schemaJsonNode.get("nullable").asText());
+    }
+
+    private static String keyName(MatchDifference context) {
+        NottableString key = SubSetMatcher.schemaValueKey();
+        return key == null ? null : SchemaProblems.shorten(key.getValue(), SchemaProblems.MAX_VALUE_CHARACTERS);
     }
 
     @SuppressWarnings("SameParameterValue")

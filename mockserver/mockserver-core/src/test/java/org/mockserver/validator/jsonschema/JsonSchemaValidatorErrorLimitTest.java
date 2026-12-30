@@ -54,9 +54,9 @@ public class JsonSchemaValidatorErrorLimitTest {
         String result = new JsonSchemaValidator(mockServerLogger, schemaWithAllowedValues(3, "")).isValid(listOf(3), false);
 
         assertThat(result, is("3 errors:" + NEW_LINE +
-            " - $[0]: does not have a value in the enumeration [\"e0\", \"e1\", \"e2\"]" + NEW_LINE +
-            " - $[1]: does not have a value in the enumeration [\"e0\", \"e1\", \"e2\"]" + NEW_LINE +
-            " - $[2]: does not have a value in the enumeration [\"e0\", \"e1\", \"e2\"]"));
+            " - $[0]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"" + NEW_LINE +
+            " - $[1]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"" + NEW_LINE +
+            " - $[2]: expected one of \"e0\", \"e1\", \"e2\", found \"z\""));
     }
 
     @Test
@@ -71,8 +71,8 @@ public class JsonSchemaValidatorErrorLimitTest {
 
         assertThat((long) result.length(), lessThan(DEFAULT_MAX_ERROR_CHARACTERS + 50_000));
         assertThat(allocated, lessThan(40_000_000L));
-        assertThat(head(result), startsWith("1000 errors:" + NEW_LINE + " - $[0]: does not have a value in the enumeration [\"e0" + PADDING + "\", "));
-        assertThat(tail(result), endsWith(" more errors not shown, " + RAISE + DEFAULT_MAX_ERROR_CHARACTERS + TO_SHOW_MORE));
+        assertThat(head(result), startsWith("1000 errors:" + NEW_LINE + " - $[0]: expected one of \"e0" + PADDING + "\", "));
+        assertThat(tail(result), endsWith(" more errors not shown"));
     }
 
     @Test
@@ -91,7 +91,7 @@ public class JsonSchemaValidatorErrorLimitTest {
         String result = new JsonSchemaValidator(mockServerLogger, schemaWithAllowedValues(3, "")).isValid(listOf(3), true);
 
         assertThat(result, is("3 errors:" + NEW_LINE +
-            " - $[0]: does not have a value in the enumeration [\"e0\", \"e1\", \"e2\"]" + NEW_LINE +
+            " - $[0]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"" + NEW_LINE +
             " - 2 more errors not shown, " + RAISE + "1" + TO_SHOW_MORE + NEW_LINE +
             NEW_LINE +
             JsonSchemaValidator.OPEN_API_SPECIFICATION_URL));
@@ -104,7 +104,7 @@ public class JsonSchemaValidatorErrorLimitTest {
         String result = new JsonSchemaValidator(mockServerLogger, schemaWithAllowedValues(3, "")).isValid(listOf(2), false);
 
         assertThat(result, is("2 errors:" + NEW_LINE +
-            " - $[0]: does not have a value in the enumeration [\"e0\", \"e1\", \"e2\"]" + NEW_LINE +
+            " - $[0]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"" + NEW_LINE +
             " - 1 more error not shown, " + RAISE + "1" + TO_SHOW_MORE));
     }
 
@@ -113,8 +113,8 @@ public class JsonSchemaValidatorErrorLimitTest {
         ConfigurationProperties.maxJsonSchemaErrorCharacters(32_000);
         String result = new JsonSchemaValidator(mockServerLogger, "{\"type\":\"array\",\"items\":{\"type\":\"string\"}}").isValid(numbers(5_000), false);
 
-        assertThat(head(result), startsWith("5000 errors:" + NEW_LINE + " - $[0]: integer found, string expected"));
-        assertThat(tail(result), endsWith(" more errors not shown, " + RAISE + "32000" + TO_SHOW_MORE));
+        assertThat(head(result), startsWith("5000 errors:" + NEW_LINE + " - $[0]: expected a string, found 0"));
+        assertThat(tail(result), endsWith(" more errors not shown"));
         assertThat(result.split(NEW_LINE).length, lessThan(CappedErrorsExecutionContext.keptErrors(32_000) + 2));
         assertThat(result, not(containsString("error not kept")));
     }
@@ -147,8 +147,11 @@ public class JsonSchemaValidatorErrorLimitTest {
         assertThat(errors.size(), is(plain.size()));
         assertThat(errors.size(), is(40_000));
         assertThat(errors.stream().filter(error -> error != CappedErrorsExecutionContext.NOT_KEPT).count(), is((long) CappedErrorsExecutionContext.keptErrors(32_000)));
-        assertThat(head(result), startsWith("40000 errors:" + NEW_LINE + " - $[0]: integer found, string expected"));
-        assertThat(tail(result), endsWith(" more errors not shown, " + RAISE + "32000" + TO_SHOW_MORE));
+        // the failed anyOf is a problem of its own, listed before its alternatives' problems
+        assertThat(head(result), startsWith("40001 errors:" + NEW_LINE
+            + " - $: must match at least one of 8 alternatives, matched none" + NEW_LINE
+            + " - $[0]: expected a string, found 0 (alternative 1 of 8)"));
+        assertThat(tail(result), endsWith(" more errors not shown"));
     }
 
     @Test

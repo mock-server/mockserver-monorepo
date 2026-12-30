@@ -59,7 +59,7 @@ public class HttpResponseSerializerSchemaValidationTest {
             assertThat(iae.getMessage(), containsString("incorrect response json format for:"));
             assertThat(iae.getMessage(), containsString("schema validation errors:"));
             assertThat(iae.getMessage(), containsString("1 error:"));
-            assertThat(iae.getMessage(), containsString("$.extra_field: is not defined in the schema and the schema does not allow additional properties"));
+            assertThat(iae.getMessage(), containsString("$.extra_field: field is not allowed, the schema does not allow additional properties"));
         }
     }
 

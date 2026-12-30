@@ -77,7 +77,7 @@ public class HttpTemplateOutputDeserializer {
             if (isEmpty(validationErrors)) {
                 result = objectMapper.readValue(json, dtoClass).buildObject();
             } else {
-                if (validationErrors.contains("statusCode: must have a")) {
+                if (validationErrors.contains("$.statusCode: must be at ")) {
                     validationErrors += NEW_LINE + NEW_LINE + "the template rendered a statusCode outside 100 to 999; an HTTP status line carries a three-digit code, so the rendered response was not used";
                 }
                 // The template rendered output that is not a valid HttpResponse/HttpRequest. Classify this

@@ -6,6 +6,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.NottableSchemaString;
+import org.mockserver.validator.SchemaProblem;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.mockserver.validator.xmlschema.XmlSchemaValidator;
 
@@ -14,6 +15,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
+import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.matchers.MatchDifference.Field.BODY;
 import static org.mockserver.matchers.MatchDifference.Field.HEADERS;
@@ -115,7 +117,9 @@ public class SchemaValidationFailsClosedTest {
         assertThat(new JsonSchemaMatcher(logger(5_000L), BROKEN_REF_SCHEMA).matches(context, "{\"a\": 1}"), is(false));
         assertThat(MatchIndeterminacy.since(mark), is(true));
         assertThat(context.getDifferences(BODY), hasItem(containsString("json schema match undecided")));
-        assertThat(context.getDifferences(BODY), hasItem(containsString("cannot be resolved")));
+        assertThat(context.getDifferences(BODY), hasItem(containsString("its $ref \"#/definitions/missing\" does not resolve to anything in the schema")));
+        assertThat(context.getDifferences(BODY), org.hamcrest.Matchers.not(hasItem(containsString("Exception"))));
+        assertThat(context.getSchemaProblems(BODY).get(0).getKind(), is(SchemaProblem.Kind.UNDECIDED));
     }
 
     @Test
@@ -123,7 +127,7 @@ public class SchemaValidationFailsClosedTest {
         MatchDifference context = context(BODY);
         assertThat(notMatcher(new JsonSchemaMatcher(logger(5_000L), BROKEN_REF_SCHEMA)).matches(context, "{\"a\": 1}"), is(false));
         assertThat(notMatcher(new JsonSchemaMatcher(logger(5_000L), BROKEN_REF_ON_PROPERTY_SCHEMA)).matches(null, "{\"a\": 1}"), is(false));
-        assertThat(context.getDifferences(BODY), hasItem(containsString("does not match even when negated")));
+        assertThat(context.getDifferences(BODY), hasItem(containsString("never matches, even when negated")));
     }
 
     @Test
@@ -137,7 +141,7 @@ public class SchemaValidationFailsClosedTest {
 
     @Test
     public void jsonSchemaValidatorStillReportsAFailedValidationAsAnError() {
-        assertThat(new JsonSchemaValidator(new MockServerLogger(), BROKEN_REF_SCHEMA).isValid("{\"a\": 1}", false), startsWith("InvalidSchemaRefException - "));
+        assertThat(new JsonSchemaValidator(new MockServerLogger(), BROKEN_REF_SCHEMA).isValid("{\"a\": 1}", false), startsWith("1 error:" + NEW_LINE + " - the schema cannot be checked, because its $ref"));
     }
 
     // parameter, header and cookie schemas
@@ -156,7 +160,7 @@ public class SchemaValidationFailsClosedTest {
         MatchDifference context = context(HEADERS);
         NottableSchemaString negated = notSchema(BROKEN_REF_SCHEMA);
         assertThat(negated.matches(new MockServerLogger(), context, "1"), is(false));
-        assertThat(context.getDifferences(HEADERS), hasItem(containsString("does not match even when negated")));
+        assertThat(context.getDifferences(HEADERS), hasItem(containsString("never matches, even when negated")));
     }
 
     @Test
@@ -177,6 +181,8 @@ public class SchemaValidationFailsClosedTest {
         assertThat(new JsonRpcMatcher(logger(5_000L), "tools/call", BROKEN_REF_SCHEMA).matches(context, body), is(false));
         assertThat(MatchIndeterminacy.since(mark), is(true));
         assertThat(context.getDifferences(BODY), hasItem(containsString("json-rpc params schema validation undecided")));
+        assertThat(context.getDifferences(BODY), hasItem(containsString("the schema cannot be checked, because its $ref")));
+        assertThat(context.getDifferences(BODY), org.hamcrest.Matchers.not(hasItem(containsString("Exception"))));
         assertThat(notMatcher(new JsonRpcMatcher(logger(5_000L), "tools/call", BROKEN_REF_SCHEMA)).matches(null, body), is(false));
 
         assertThat("control: params that fail a working schema match the negated matcher",
@@ -191,6 +197,8 @@ public class SchemaValidationFailsClosedTest {
         assertThat(new GraphQLMatcher(logger(5_000L), "query { a }", null, BROKEN_REF_SCHEMA).matches(context, body), is(false));
         assertThat(MatchIndeterminacy.since(mark), is(true));
         assertThat(context.getDifferences(BODY), hasItem(containsString("graphql variables schema validation undecided")));
+        assertThat(context.getDifferences(BODY), hasItem(containsString("the schema cannot be checked, because its $ref")));
+        assertThat(context.getDifferences(BODY), org.hamcrest.Matchers.not(hasItem(containsString("Exception"))));
         assertThat(notMatcher(new GraphQLMatcher(logger(5_000L), "query { a }", null, BROKEN_REF_SCHEMA)).matches(null, body), is(false));
 
         assertThat("control: variables that fail a working schema match the negated matcher",

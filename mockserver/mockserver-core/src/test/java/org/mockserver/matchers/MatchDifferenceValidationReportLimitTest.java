@@ -28,14 +28,16 @@ public class MatchDifferenceValidationReportLimitTest {
 
     @Test
     public void shouldKeepTheReportsOfEveryRequestInABatchWithinOneLimit() {
-        String params = listOf(300);
+        // a report lists at most 25 problems, so it takes many requests, each with long problem lines, to far exceed the limit
+        int requests = 600;
+        String params = listOf(30);
         StringBuilder batch = new StringBuilder("[");
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < requests; i++) {
             batch.append(i == 0 ? "" : ",").append("{\"jsonrpc\":\"2.0\",\"id\":").append(i).append(",\"method\":\"m\",\"params\":").append(params).append('}');
         }
         String body = batch.append(']').toString();
         String single = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\",\"params\":" + params + "}";
-        JsonRpcMatcher matcher = new JsonRpcMatcher(LOGGER, "m", SCHEMA);
+        JsonRpcMatcher matcher = new JsonRpcMatcher(LOGGER, "m", schemaWithAllowedValues(11, "x".repeat(20)));
 
         MatchDifference one = body(new MatchDifference(true, request()));
         assertThat(matcher.matches(one, single), is(false));
@@ -43,8 +45,8 @@ public class MatchDifferenceValidationReportLimitTest {
         assertThat(matcher.matches(all, body), is(false));
 
         long oneReport = characters(one);
-        assertThat(oneReport * 40, greaterThan(3 * DEFAULT_MAX_ERROR_CHARACTERS));
-        assertThat(characters(all), lessThan(2 * DEFAULT_MAX_ERROR_CHARACTERS));
+        assertThat(oneReport * requests, greaterThan(3L * DEFAULT_MAX_ERROR_CHARACTERS));
+        assertThat(characters(all), lessThan(2L * DEFAULT_MAX_ERROR_CHARACTERS));
         List<String> differences = all.getDifferences(MatchDifference.Field.BODY);
         assertThat(differences.get(differences.size() - 2), containsString(" errors not shown, raise maxJsonSchemaErrorCharacters"));
     }
@@ -58,31 +60,37 @@ public class MatchDifferenceValidationReportLimitTest {
         MatchDifference first = body(new ValidationReportLimitedMatchDifference(true, request(), budget));
         MatchDifference second = body(new ValidationReportLimitedMatchDifference(true, request(), budget));
         MatchDifference separate = body(new MatchDifference(true, request()));
-        matcher.matches(first, invalid);
+        // each report is short, so the first context uses the budget up over many failures
+        for (int i = 0; i < 2_000 && budget.keeps(0); i++) {
+            matcher.matches(first, invalid);
+        }
         matcher.matches(second, invalid);
         matcher.matches(separate, invalid);
 
-        assertThat(last(first), containsString("does not have a value in the enumeration"));
-        assertThat(last(second), not(containsString("does not have a value in the enumeration")));
+        assertThat(last(first), containsString("expected one of "));
+        assertThat(last(second), not(containsString("expected one of ")));
         assertThat(last(second), containsString("3000 errors not shown, raise maxJsonSchemaErrorCharacters"));
-        assertThat(last(separate), containsString("does not have a value in the enumeration"));
+        assertThat(last(separate), containsString("expected one of "));
     }
 
     @Test
     public void shouldCountTheReportsOfANestedDiagnosticContextAgainstItsParent() {
         JsonSchemaMatcher matcher = new JsonSchemaMatcher(LOGGER, SCHEMA);
         String invalid = listOf(3_000);
-        MatchDifference parent = body(new ValidationReportLimitedMatchDifference(true, request(), new BoundedValidationErrors.Budget()));
+        BoundedValidationErrors.Budget budget = new BoundedValidationErrors.Budget();
+        MatchDifference parent = body(new ValidationReportLimitedMatchDifference(true, request(), budget));
         MatchDifference nested = body(parent.nestedContext(true, request()));
         MatchDifference plainNested = body(new MatchDifference(true, request()).nestedContext(true, request()));
 
-        matcher.matches(nested, invalid);
+        for (int i = 0; i < 2_000 && budget.keeps(0); i++) {
+            matcher.matches(nested, invalid);
+        }
         matcher.matches(parent, invalid);
         matcher.matches(plainNested, invalid);
 
-        assertThat(last(nested), containsString("does not have a value in the enumeration"));
+        assertThat(last(nested), containsString("expected one of "));
         assertThat(last(parent), containsString("3000 errors not shown"));
-        assertThat(last(plainNested), containsString("does not have a value in the enumeration"));
+        assertThat(last(plainNested), containsString("expected one of "));
     }
 
     private static MatchDifference body(MatchDifference context) {
@@ -106,17 +114,25 @@ public class MatchDifferenceValidationReportLimitTest {
     }
 
     private static String schemaWithAllowedValues(int enumValues) {
+        return schemaWithAllowedValues(enumValues, "xxxxxxxxxx");
+    }
+
+    private static String schemaWithAllowedValues(int enumValues, String padding) {
         StringBuilder schema = new StringBuilder("{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[");
         for (int i = 0; i < enumValues; i++) {
-            schema.append(i == 0 ? "" : ",").append("\"e").append(i).append("xxxxxxxxxx\"");
+            schema.append(i == 0 ? "" : ",").append("\"e").append(i).append(padding).append('"');
         }
         return schema.append("]}}").toString();
     }
 
     private static String listOf(int items) {
+        return listOf(items, "z");
+    }
+
+    private static String listOf(int items, String item) {
         StringBuilder payload = new StringBuilder("[");
         for (int i = 0; i < items; i++) {
-            payload.append(i == 0 ? "" : ",").append("\"z\"");
+            payload.append(i == 0 ? "" : ",").append('"').append(item).append('"');
         }
         return payload.append(']').toString();
     }

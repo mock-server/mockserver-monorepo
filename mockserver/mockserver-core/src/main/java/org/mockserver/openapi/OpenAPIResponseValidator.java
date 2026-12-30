@@ -14,6 +14,7 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblems;
 
 import java.util.*;
 
@@ -207,7 +208,7 @@ public class OpenAPIResponseValidator {
                 } else {
                     jsonValue = OBJECT_MAPPER.writeValueAsString(headerValue);
                 }
-                String validationResult = validator.isValid(jsonValue, false);
+                String validationResult = validator.isValid(jsonValue, "Set-Cookie".equalsIgnoreCase(headerName) ? SchemaProblems.HIDE_VALUES : SchemaProblems.redactorFor(headerName));
                 if (isNotBlank(validationResult)) {
                     errors.add("response header " + headerName + " validation error: " + validationResult);
                 }

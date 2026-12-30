@@ -266,7 +266,9 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
                 "should contain preamble, got: " + error);
             assert.ok(String(error).indexOf("\"paths\" : \"/somePath\"") !== -1,
                 "should echo the invalid field, got: " + error);
-            assert.ok(String(error).indexOf("$.httpRequest.paths: is not defined in the schema") !== -1,
+            // the released server says "is not defined in the schema", 10.0.0 and later "field is not allowed"
+            assert.ok(String(error).indexOf("$.httpRequest.paths: is not defined in the schema") !== -1
+                || String(error).indexOf("$.httpRequest.paths: field is not allowed") !== -1,
                 "should flag the unknown property, got: " + error);
             assert.ok(String(error).indexOf("Documentation: https://mock-server.com/mock_server/creating_expectations.html") !== -1,
                 "should link to documentation, got: " + error);

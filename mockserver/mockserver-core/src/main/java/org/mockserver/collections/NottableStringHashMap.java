@@ -11,7 +11,6 @@ import org.mockserver.model.NottableString;
 import java.util.*;
 
 import static org.mockserver.collections.ImmutableEntry.entry;
-import static org.mockserver.collections.SubSetMatcher.containsSubset;
 import static org.mockserver.model.NottableString.string;
 
 /**
@@ -60,7 +59,15 @@ public class NottableStringHashMap {
     }
 
     public boolean containsAll(MockServerLogger mockServerLogger, MatchDifference context, NottableStringHashMap subset) {
-        return containsSubset(mockServerLogger, context, regexStringMatcher, subset.entryList(), entryList());
+        return containsAllOutcome(mockServerLogger, context, subset) == SubSetMatcher.MATCHES;
+    }
+
+    /**
+     * As {@link #containsAll}, as one of {@link SubSetMatcher#MATCHES}, {@link SubSetMatcher#DOES_NOT_MATCH} or
+     * {@link SubSetMatcher#SCHEMA_VALUE_DOES_NOT_MATCH}, when the value's schema problems, already recorded, say why.
+     */
+    public int containsAllOutcome(MockServerLogger mockServerLogger, MatchDifference context, NottableStringHashMap subset) {
+        return SubSetMatcher.subsetMatch(mockServerLogger, context, regexStringMatcher, subset.entryList(), entryList(), false);
     }
 
     public boolean allKeysNotted() {

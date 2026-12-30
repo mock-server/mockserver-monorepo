@@ -2,6 +2,7 @@ package org.mockserver.matchers;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.mockserver.collections.NottableStringHashMap;
+import org.mockserver.collections.SubSetMatcher;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.KeyAndValue;
 import org.mockserver.model.KeysAndValues;
@@ -32,6 +33,7 @@ public class HashMapMatcher extends NotMatcher<KeysAndValues<? extends KeyAndVal
 
     public boolean matches(final MatchDifference context, KeysAndValues<? extends KeyAndValue, ? extends KeysAndValues> matched) {
         boolean result;
+        boolean explainedBySchemaProblem = false;
 
         if (matcher == null || matcher.isEmpty()) {
             result = true;
@@ -44,10 +46,13 @@ public class HashMapMatcher extends NotMatcher<KeysAndValues<? extends KeyAndVal
             }
             result = allKeysNotted || allKeysOptional;
         } else {
-            result = NottableStringHashMap.hashMap(mockServerLogger, controlPlaneMatcher, matched).containsAll(mockServerLogger, context, matcher);
+            int outcome = NottableStringHashMap.hashMap(mockServerLogger, controlPlaneMatcher, matched).containsAllOutcome(mockServerLogger, context, matcher);
+            result = outcome == SubSetMatcher.MATCHES;
+            // a value's schema problems, already recorded, say why it differs; the whole maps would only repeat them
+            explainedBySchemaProblem = outcome == SubSetMatcher.SCHEMA_VALUE_DOES_NOT_MATCH;
         }
 
-        if (!result && context != null) {
+        if (!result && context != null && !explainedBySchemaProblem) {
             context.addDifference(mockServerLogger, "map subset match failed expected:{}found:{}failed because:{}", keysAndValues, matched != null ? matched : "none", matched != null ? "map is not a subset" : "none is not a subset");
         }
 

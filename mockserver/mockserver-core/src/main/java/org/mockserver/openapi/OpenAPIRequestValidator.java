@@ -15,8 +15,10 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblems;
 
 import java.util.*;
+import java.util.function.UnaryOperator;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
@@ -171,7 +173,7 @@ public class OpenAPIRequestValidator {
                     try {
                         String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
                         JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
-                        String validationResult = validator.isValid(result.json, false);
+                        String validationResult = validator.isValid(result.json, foundValues(in, name));
                         if (isNotBlank(validationResult)) {
                             errors.add(in + " parameter '" + name + "' validation error: " + validationResult);
                         }
@@ -203,7 +205,7 @@ public class OpenAPIRequestValidator {
                 if (coercedValue != null) {
                     String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
                     JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
-                    String validationResult = validator.isValid(coercedValue, false);
+                    String validationResult = validator.isValid(coercedValue, foundValues(in, name));
                     if (isNotBlank(validationResult)) {
                         errors.add(in + " parameter '" + name + "' validation error: " + validationResult);
                     }
@@ -212,6 +214,14 @@ public class OpenAPIRequestValidator {
                 errors.add(OpenAPIValidationErrors.unexpectedError("validating " + in + " parameter '" + name + "' against schema", throwable, logger));
             }
         }
+    }
+
+    /**
+     * How a parameter's schema errors show its value: never for a cookie, and never for a credential such as
+     * {@code Authorization} or {@code api_key}.
+     */
+    private static UnaryOperator<String> foundValues(String in, String name) {
+        return "cookie".equals(in) ? SchemaProblems.HIDE_VALUES : SchemaProblems.redactorFor(name);
     }
 
     private static String parameterValue(String in, String name, HttpRequest request, Map<String, String> pathValues) {

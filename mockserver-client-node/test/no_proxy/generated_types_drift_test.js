@@ -126,8 +126,8 @@ describe('mockServer.d.ts drift', function () {
      * member, but it is a REQUEST-level concept, declared only by requestDefinition.json and
      * conditionalRequestDefinition.json and reachable correctly through `httpRequest`
      * (RequestDefinition is a union that already includes OpenAPIDefinition). Sending it at the
-     * top level returns 400 "$.openAPIDefinition: is not defined in the schema and the schema
-     * does not allow additional properties".
+     * top level returns 400 "$.openAPIDefinition: field is not allowed, the schema does not
+     * allow additional properties".
      */
     it('declares no expectation member the server would reject', function () {
         var serverKeys = schemaExpectationKeys();

@@ -149,20 +149,37 @@ public class AsyncApiControlPlaneBoundsTest {
         return "[" + String.join(",", Collections.nCopies(items, "1")) + "]";
     }
 
+    /** Items of an array schema that a number fails, with ten 101-character allowed values each error lists. */
+    private static final String LONG_ENUM_ITEMS = longEnumItems();
+
+    private static String longEnumItems() {
+        StringBuilder items = new StringBuilder("{\"enum\":[");
+        for (int value = 0; value < 10; value++) {
+            items.append(value > 0 ? "," : "").append('"').append(value).append("k".repeat(100)).append('"');
+        }
+        return items.append("]}").toString();
+    }
+
     /** {@code messages} messages on channel c0 that all {@code $ref} one message whose example fails its schema. */
     private static String specWithFailingSharedExample(int messages, int items) {
+        return specWithFailingSharedExample(messages, items, "{\"type\":\"string\"}");
+    }
+
+    /** As above, with {@code itemSchema} as the schema of each item of the message's array payload. */
+    private static String specWithFailingSharedExample(int messages, int items, String itemSchema) {
         StringBuilder spec = new StringBuilder("{\"asyncapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},"
             + "\"channels\":{\"c0\":{\"address\":\"c0\",\"messages\":{");
         for (int m = 0; m < messages; m++) {
             spec.append(m > 0 ? "," : "").append("\"m").append(m).append("\":{\"$ref\":\"#/components/messages/M\"}");
         }
-        return spec.append("}}},\"components\":{\"messages\":{\"M\":{\"payload\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},")
+        return spec.append("}}},\"components\":{\"messages\":{\"M\":{\"payload\":{\"type\":\"array\",\"items\":").append(itemSchema).append("},")
             .append("\"examples\":[{\"payload\":").append(numbers(items)).append("}]}}}}").toString();
     }
 
-    private static void assertErrorsCut(JsonNode errors) {
+    private static void assertErrorsListedWithinTheDisplayCap(JsonNode errors) {
         assertThat(errors.asText().length(), lessThanOrEqualTo(AsyncApiControlPlaneImpl.MAX_VALIDATION_ERRORS_LENGTH + 20));
-        assertThat(errors.asText(), endsWith("chars)"));
+        // the report lists the first errors and counts the rest, so it stays within the limit before any cut
+        assertThat(errors.asText(), endsWith(" more errors not shown"));
     }
 
     @Test(timeout = 30_000)
@@ -171,12 +188,13 @@ public class AsyncApiControlPlaneBoundsTest {
 
         assertThat(MAPPER.writeValueAsString(response).length(), lessThan(1_500_000));
         assertThat(response.get("validationIssues").size(), greaterThan(0));
-        response.get("validationIssues").forEach(issue -> assertErrorsCut(issue.get("errors")));
+        response.get("validationIssues").forEach(issue -> assertErrorsListedWithinTheDisplayCap(issue.get("errors")));
     }
 
     @Test(timeout = 30_000)
     public void shouldKeepTheStatusResponseSmallWhenManyRecordedMessagesHaveManyErrors() throws Exception {
-        controlPlane.load(specWithFailingSharedExample(1_000, 1_000));
+        // each recorded message's report is about 22,000 characters, so it is cut, and 1,000 of them pass the budget
+        controlPlane.load(specWithFailingSharedExample(1_000, 1_000, LONG_ENUM_ITEMS));
         List<RecordedMessage> recorded = new ArrayList<>();
         String payload = numbers(100);
         for (int i = 0; i < 1_000; i++) {
@@ -203,11 +221,20 @@ public class AsyncApiControlPlaneBoundsTest {
 
         JsonNode status = controlPlane.status();
 
-        // 200,000 characters of recorded payloads, and at most 1,000,000 each of issue and recorded-message errors
-        assertThat(MAPPER.writeValueAsString(status).length(), lessThan(2_500_000));
         JsonNode first = status.get("recordedMessages").get(0);
         assertThat(first.get("schemaValid").asBoolean(), is(false));
-        assertErrorsCut(first.get("schemaErrors"));
+        assertThat(first.get("schemaErrors").asText().length(), lessThanOrEqualTo(AsyncApiControlPlaneImpl.MAX_VALIDATION_ERRORS_LENGTH + 20));
+        assertThat(first.get("schemaErrors").asText(), endsWith(" chars)"));
+        // once the recorded messages hold MAX_VALIDATION_ERRORS_CHARACTERS of errors, later ones keep only their length
+        JsonNode messages = status.get("recordedMessages");
+        assertThat(messages.get(messages.size() - 1).get("schemaErrors").asText(), matchesPattern("\\.\\.\\.\\(\\d+ chars\\)"));
+        long errorCharacters = 0;
+        for (JsonNode message : messages) {
+            errorCharacters += message.get("schemaErrors").asText().length();
+        }
+        assertThat(errorCharacters, lessThanOrEqualTo(AsyncApiControlPlaneImpl.MAX_VALIDATION_ERRORS_CHARACTERS + 1_000 * 20L));
+        // 200,000 characters of recorded payloads, and at most 1,000,000 each of issue and recorded-message errors
+        assertThat(MAPPER.writeValueAsString(status).length(), lessThan(2_500_000));
     }
 
     private static final String SHARED_MESSAGE = "{\"payload\":{\"type\":\"string\"},\"examples\":[{\"payload\":1}]";
@@ -257,7 +284,7 @@ public class AsyncApiControlPlaneBoundsTest {
 
     @Test(timeout = 30_000)
     public void shouldCountTheNamesOfIssuesTowardTheirTextLimit() {
-        // each issue carries the long channel name and about 4,000 characters of errors
+        // each issue carries the long channel name and about 1,000 characters of errors
         String spec = v3SpecWithALongChannelName(1_000, 20_000).replace(SHARED_MESSAGE,
             "{\"payload\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"examples\":[{\"payload\":" + numbers(100) + "}]");
         JsonNode issues = controlPlane.load(spec).get("validationIssues");

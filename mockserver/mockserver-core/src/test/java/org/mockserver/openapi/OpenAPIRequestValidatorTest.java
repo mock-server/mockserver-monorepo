@@ -409,4 +409,33 @@ public class OpenAPIRequestValidatorTest {
         assertThat(error, containsString("NullPointerException"));
         assertThat(error, not(containsString("null")));
     }
+
+    @Test
+    public void shouldNotShowTheValueOfACredentialOrCookieParameterThatFailsItsSchema() {
+        String spec = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/p\":{\"get\":{\"operationId\":\"g\",\"parameters\":["
+            + "{\"name\":\"Authorization\",\"in\":\"header\",\"required\":true,\"schema\":{\"type\":\"string\",\"pattern\":\"^Bearer .+$\"}},"
+            + "{\"name\":\"x-api-key\",\"in\":\"header\",\"schema\":{\"type\":\"string\",\"minLength\":40,\"enum\":[\"only-this\"]}},"
+            + "{\"name\":\"api_key\",\"in\":\"query\",\"schema\":{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}},"
+            + "{\"name\":\"session\",\"in\":\"cookie\",\"schema\":{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}},"
+            + "{\"name\":\"ids\",\"in\":\"cookie\",\"schema\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}},"
+            + "{\"name\":\"X-Count\",\"in\":\"header\",\"schema\":{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}}"
+            + "],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}";
+
+        List<String> errors = OpenAPIRequestValidator.validate(spec, request("/p").withMethod("GET")
+            .withHeader("Authorization", "Basic c2VjcmV0OnBhc3N3b3Jk")
+            .withHeader("x-api-key", "sk-live-SECRETKEY123")
+            .withQueryStringParameter("api_key", "SECRETQUERY99")
+            .withCookie("session", "SESSIONSECRET42")
+            .withCookie("ids", "1,COOKIESECRET7")
+            .withHeader("X-Count", "zero"), logger);
+
+        assertThat(errors, hasSize(6));
+        for (String secret : new String[]{"c2VjcmV0OnBhc3N3b3Jk", "SECRETKEY123", "SECRETQUERY99", "SESSIONSECRET42", "COOKIESECRET7"}) {
+            assertThat(errors.toString(), not(containsString(secret)));
+        }
+        assertThat(errors, hasItem(allOf(startsWith("header parameter 'Authorization' validation error"), containsString("found a redacted value"))));
+        assertThat(errors, hasItem(allOf(startsWith("header parameter 'x-api-key' validation error"), containsString("must be at least 40 characters"), not(containsString("characters, found")))));
+        // a value that is not a credential is shown as found
+        assertThat(errors, hasItem(allOf(startsWith("header parameter 'X-Count' validation error"), containsString("found \"zero\""))));
+    }
 }

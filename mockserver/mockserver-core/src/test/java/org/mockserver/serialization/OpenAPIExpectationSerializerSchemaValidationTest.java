@@ -42,7 +42,7 @@ public class OpenAPIExpectationSerializerSchemaValidationTest {
 
         // then
         thrown.expect(IllegalArgumentException.class);
-        thrown.expectMessage("$.extra_field: is not defined in the schema and the schema does not allow additional properties");
+        thrown.expectMessage("$.extra_field: field is not allowed, the schema does not allow additional properties");
 
         // when
         new OpenAPIExpectationSerializer(new MockServerLogger()).deserialize(requestBytes);

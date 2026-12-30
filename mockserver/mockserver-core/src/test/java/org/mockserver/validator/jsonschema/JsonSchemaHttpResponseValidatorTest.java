@@ -88,7 +88,7 @@ public class JsonSchemaHttpResponseValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.invalidField: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
     }
 
     @Test
@@ -102,7 +102,7 @@ public class JsonSchemaHttpResponseValidatorTest {
         // then
         assertThat(result, startsWith("2 error"));
         assertThat(result, containsString("$.body: should match one of its valid types"));
-        assertThat(result, containsString("$.statusCode: string found, integer expected"));
+        assertThat(result, containsString("$.statusCode: expected an integer, found \"100\""));
     }
 
     @Test
@@ -114,10 +114,10 @@ public class JsonSchemaHttpResponseValidatorTest {
 
         // then
         assertThat(result, startsWith("4 error"));
-        assertThat(result, containsString("$.headers: array found, object expected"));
-        assertThat(result, containsString("$.headers: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.headers[0]: string found, object expected"));
-        assertThat(result, containsString("$.headers[1]: string found, object expected"));
+        assertThat(result, containsString("$.headers: expected an object, found an array of 2 items"));
+        assertThat(result, containsString("$.headers: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.headers[0]: expected an object, found"));
+        assertThat(result, containsString("$.headers[1]: expected an object, found"));
     }
 
 }

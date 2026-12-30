@@ -10,7 +10,10 @@ import org.mockserver.model.*;
 import java.util.*;
 
 import static org.mockserver.collections.ImmutableEntry.entry;
-import static org.mockserver.collections.SubSetMatcher.containsSubset;
+import static org.mockserver.collections.SubSetMatcher.DOES_NOT_MATCH;
+import static org.mockserver.collections.SubSetMatcher.MATCHES;
+import static org.mockserver.collections.SubSetMatcher.SCHEMA_VALUE_DOES_NOT_MATCH;
+import static org.mockserver.collections.SubSetMatcher.subsetMatch;
 import static org.mockserver.model.NottableString.string;
 
 /**
@@ -81,16 +84,25 @@ public class NottableStringMultiMap extends ObjectWithReflectiveEqualsHashCodeTo
     }
 
     public boolean containsAll(MockServerLogger mockServerLogger, MatchDifference context, NottableStringMultiMap subset) {
+        return containsAllOutcome(mockServerLogger, context, subset) == MATCHES;
+    }
+
+    /**
+     * As {@link #containsAll}, as one of {@link SubSetMatcher#MATCHES}, {@link SubSetMatcher#DOES_NOT_MATCH} or
+     * {@link SubSetMatcher#SCHEMA_VALUE_DOES_NOT_MATCH}, when the value's schema problems, already recorded, say why.
+     */
+    public int containsAllOutcome(MockServerLogger mockServerLogger, MatchDifference context, NottableStringMultiMap subset) {
         // either side identifying itself as a header map is enough — the request side is always a
         // Headers instance for header matching, and the expectation side is built from one too
         boolean normalizeBinaryHeaders = this.binaryHeaderNormalization || subset.binaryHeaderNormalization;
         switch (subset.keyMatchStyle) {
             case SUB_SET: {
-                boolean isSubset = containsSubset(mockServerLogger, context, regexStringMatcher, subset.entryList(), entryList(), normalizeBinaryHeaders);
-                if (!isSubset && context != null) {
+                int subsetMatch = subsetMatch(mockServerLogger, context, regexStringMatcher, subset.entryList(), entryList(), normalizeBinaryHeaders);
+                // a value's schema problems, already recorded, say why; the whole maps would only repeat them
+                if (subsetMatch == DOES_NOT_MATCH && context != null) {
                     context.addDifference(mockServerLogger, "multimap subset match failed subset:{}was not a subset of:{}", subset.entryList(), entryList());
                 }
-                return isSubset;
+                return subsetMatch;
             }
             case MATCHING_KEY: {
                 for (NottableString matcherKey : subset.backingMap.keySet()) {
@@ -106,7 +118,7 @@ public class NottableStringMultiMap extends ObjectWithReflectiveEqualsHashCodeTo
                             if (context != null) {
                                 context.addDifference(mockServerLogger, "multimap matching key match failed for notted key:{}", matcherKey);
                             }
-                            return false;
+                            return DOES_NOT_MATCH;
                         }
                         continue;
                     }
@@ -120,7 +132,7 @@ public class NottableStringMultiMap extends ObjectWithReflectiveEqualsHashCodeTo
                         if (context != null) {
                             context.addDifference(mockServerLogger, "multimap subset match failed subset:{}did not have expected key:{}", subset, matcherKey);
                         }
-                        return false;
+                        return DOES_NOT_MATCH;
                     }
 
                     List<NottableString> matcherValuesForKey = subset.getAll(matcherKey);
@@ -131,37 +143,51 @@ public class NottableStringMultiMap extends ObjectWithReflectiveEqualsHashCodeTo
                         NottableString matchedValue = matchedValuesForKey.get(valueIndex);
                         NottableString matchedKey = matchedKeysForKey.get(valueIndex);
                         boolean matchesValue = false;
-                        for (int matcherIndex = 0; matcherIndex < matcherValuesForKey.size(); matcherIndex++) {
-                            NottableString matcherValue = matcherValuesForKey.get(matcherIndex);
-                            if (matcherValue instanceof NottableSchemaString && matchesAsList == null) {
-                                matchesAsList = new byte[matcherValuesForKey.size()];
-                            }
-                            if (matcherValue instanceof NottableSchemaString && matchesAsList[matcherIndex] == 0) {
-                                matchesAsList[matcherIndex] = ((NottableSchemaString) matcherValue).matches(mockServerLogger, context, matchedValuesForKey) ? (byte) 1 : (byte) 2;
-                            }
-                            // match first as list
-                            if (matcherValue instanceof NottableSchemaString && matchesAsList[matcherIndex] == 1) {
-                                matchesValue = true;
-                                break;
-                                // otherwise match item by item
-                            } else if (matchesValue(mockServerLogger, context, normalizeBinaryHeaders, matcherKey, matchedKey, matcherValue, matchedValue)) {
-                                matchesValue = true;
-                                break;
-                            } else {
-                                if (context != null) {
+                        boolean onlySchemaValues = true;
+                        boolean keySet = false;
+                        try {
+                            for (int matcherIndex = 0; matcherIndex < matcherValuesForKey.size(); matcherIndex++) {
+                                NottableString matcherValue = matcherValuesForKey.get(matcherIndex);
+                                boolean schemaValue = matcherValue instanceof NottableSchemaString;
+                                onlySchemaValues &= schemaValue;
+                                if (schemaValue && matchesAsList == null) {
+                                    matchesAsList = new byte[matcherValuesForKey.size()];
+                                }
+                                if (schemaValue && context != null && !keySet) {
+                                    // the schema's problems name the key, and hide its value when it is a credential
+                                    SubSetMatcher.schemaValueKey(matchedKey);
+                                    keySet = true;
+                                }
+                                if (matcherValue instanceof NottableSchemaString && matchesAsList[matcherIndex] == 0) {
+                                    matchesAsList[matcherIndex] = ((NottableSchemaString) matcherValue).matches(mockServerLogger, context, matchedValuesForKey) ? (byte) 1 : (byte) 2;
+                                }
+                                // match first as list
+                                if (matcherValue instanceof NottableSchemaString && matchesAsList[matcherIndex] == 1) {
+                                    matchesValue = true;
+                                    break;
+                                    // otherwise match item by item
+                                } else if (matchesValue(mockServerLogger, context, normalizeBinaryHeaders, matcherKey, matchedKey, matcherValue, matchedValue)) {
+                                    matchesValue = true;
+                                    break;
+                                } else if (!schemaValue && context != null) {
                                     context.addDifference(mockServerLogger, "multimap matching key match failed for key:{}", matcherKey);
                                 }
                             }
+                        } finally {
+                            if (keySet) {
+                                SubSetMatcher.schemaValueKey(null);
+                            }
                         }
                         if (!matchesValue) {
-                            return false;
+                            // a schema value's problems, already recorded under the key, say why
+                            return onlySchemaValues ? SCHEMA_VALUE_DOES_NOT_MATCH : DOES_NOT_MATCH;
                         }
                     }
                 }
-                return true;
+                return MATCHES;
             }
         }
-        return false;
+        return DOES_NOT_MATCH;
     }
 
     /**

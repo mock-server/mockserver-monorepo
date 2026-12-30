@@ -4,6 +4,7 @@ import com.google.common.annotations.VisibleForTesting;
 import org.apache.commons.lang3.StringUtils;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.SchemaProblem;
 import org.mockserver.validator.xmlschema.XmlSchemaValidator;
 import org.slf4j.event.Level;
 
@@ -52,7 +53,10 @@ public class XmlSchemaMatcher extends BodyMatcher<String> {
                 result = validation.isEmpty();
 
                 if (!result && context != null) {
-                    context.addValidationFailure(mockServerLogger, null, "xml schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation);
+                    SchemaProblem problem = context.keepsSchemaProblems()
+                        ? SchemaProblem.problem(UNDECIDED.equals(validation) ? SchemaProblem.Kind.UNDECIDED : SchemaProblem.Kind.OTHER, validation).schemaType(SchemaProblem.SchemaType.XML_SCHEMA).build()
+                        : null;
+                    context.addValidationFailure(mockServerLogger, null, "xml schema match failed expected:{}found:{}failed because:{}", this.matcher, matched, validation, problem);
                 }
             } catch (Throwable throwable) {
                 // a validation that fails decides nothing, so it is undecided, not invalid
@@ -65,8 +69,9 @@ public class XmlSchemaMatcher extends BodyMatcher<String> {
                             .setThrowable(throwable)
                     );
                 }
-                if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "xml schema match undecided expected:{}found:{}because:{}", this.matcher, matched, VALIDATION_FAILED + ": " + throwable);
+                if (context != null && context.recordsDifferences(mockServerLogger)) {
+                    SchemaProblem problem = SchemaProblem.problem(SchemaProblem.Kind.UNDECIDED, VALIDATION_FAILED).schemaType(SchemaProblem.SchemaType.XML_SCHEMA).build();
+                    context.addSchemaDifference(mockServerLogger, throwable, problem, "xml schema match undecided expected:{}found:{}because:{}", this.matcher, matched, VALIDATION_FAILED + ": " + throwable);
                 }
             }
         } else {

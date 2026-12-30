@@ -128,7 +128,7 @@ public class JsonSchemaExpectationValidatorTest {
         for (int statusCode : new int[]{-5, 0, 99, 1000}) {
             String result = jsonSchemaValidator.isValid(
                 "{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpResponse\" : { \"statusCode\" : " + statusCode + " } }");
-            assertThat(String.valueOf(statusCode), result, containsString("$.httpResponse.statusCode: must have a " + (statusCode < 100 ? "minimum value of 100" : "maximum value of 999")));
+            assertThat(String.valueOf(statusCode), result, containsString("$.httpResponse.statusCode: must be " + (statusCode < 100 ? "at least 100" : "at most 999") + ", found " + statusCode));
         }
     }
 
@@ -153,11 +153,11 @@ public class JsonSchemaExpectationValidatorTest {
     @Test
     public void shouldRejectAnOutOfRangeStatusCodeInAFallbackSequenceOrSseResponse() {
         assertThat(jsonSchemaValidator.isValid("{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpForwardWithFallback\" : { \"httpForward\" : { \"host\" : \"localhost\", \"port\" : 1 }, \"fallbackResponse\" : { \"statusCode\" : 0 } } }"),
-            containsString("$.httpForwardWithFallback.fallbackResponse.statusCode: must have a minimum value of 100"));
+            containsString("$.httpForwardWithFallback.fallbackResponse.statusCode: must be at least 100, found 0"));
         assertThat(jsonSchemaValidator.isValid("{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpResponses\" : [ { \"statusCode\" : 200 }, { \"statusCode\" : 1000 } ] }"),
-            containsString("$.httpResponses[1].statusCode: must have a maximum value of 999"));
+            containsString("$.httpResponses[1].statusCode: must be at most 999, found "));
         assertThat(jsonSchemaValidator.isValid("{ \"httpRequest\" : { \"path\" : \"/s\" }, \"httpSseResponse\" : { \"statusCode\" : 0, \"events\" : [ { \"data\" : \"x\" } ] } }"),
-            containsString("$.httpSseResponse.statusCode: must have a minimum value of 100"));
+            containsString("$.httpSseResponse.statusCode: must be at least 100, found "));
     }
 
     @Test
@@ -728,11 +728,11 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("7 error"));
-        assertThat(result, containsString("$.httpRequest.anyOf: is missing"));
-        assertThat(result, containsString("$.httpRequest.operationId: integer found, string expected"));
-        assertThat(result, containsString("$.httpRequest.binaryData: is missing, but is required"));
-        assertThat(result, containsString("$.httpRequest.dnsName: is missing, but is required"));
+        assertThat(result, startsWith("6 error"));
+        assertThat(result, containsString("$.httpRequest.anyOf: required field is missing"));
+        assertThat(result, containsString("$.httpRequest.operationId: expected a string, found"));
+        assertThat(result, containsString("$.httpRequest.binaryData: required field is missing"));
+        assertThat(result, containsString("$.httpRequest.dnsName: required field is missing"));
         assertThat(result, containsString("$.httpResponse.body: should match one of its valid types"));
     }
 
@@ -765,18 +765,18 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("14 error"));
-        assertThat(result, containsString("$.httpRequest.headers[0].name: integer found, string expected"));
-        assertThat(result, containsString("$.httpRequest.headers: array found, object expected"));
-        assertThat(result, containsString("$.httpResponse.headers[0].values[0]: integer found, string expected"));
-        assertThat(result, containsString("$.httpResponse.headers: array found, object expected"));
+        assertThat(result, startsWith("13 error"));
+        assertThat(result, containsString("$.httpRequest.headers[0].name: expected a string, found"));
+        assertThat(result, containsString("$.httpRequest.headers: expected an object, found"));
+        assertThat(result, containsString("$.httpResponse.headers[0].values[0]: expected a string, found"));
+        assertThat(result, containsString("$.httpResponse.headers: expected an object, found"));
         // The array branch's `name` and `values` are now `stringOrJsonSchema` (a oneOf) rather than
         // a bare string, so that they can carry the object form for a name/value whose first
         // character is a marker. An invalid entry therefore reports the failing branch AND the
         // enclosing oneOf — two lines instead of one, which is what raised this count from 11.
         // The map branch has always reported this way; the array branch now matches it.
-        assertThat(result, containsString("$.httpRequest.headers[0].name: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.httpResponse.headers[0].values[0]: should be valid to one and only one schema, but 0 are valid"));
+        assertThat(result, containsString("$.httpRequest.headers[0].name: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.httpResponse.headers[0].values[0]: must match exactly one of 2 alternatives, matched none"));
     }
 
     @Test
@@ -831,11 +831,11 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("12 error"));
-        assertThat(result, containsString("$.httpRequest.keepAlive: string found, boolean expected"));
-        assertThat(result, containsString("$.httpRequest.secure: string found, boolean expected"));
-        assertThat(result, containsString("$.httpRequest.socketAddress.port: string found, integer expected"));
-        assertThat(result, containsString("$.httpOverrideForwardedRequest.httpRequest.socketAddress.port: string found, integer expected"));
+        assertThat(result, startsWith("11 error"));
+        assertThat(result, containsString("$.httpRequest.keepAlive: expected a boolean, found"));
+        assertThat(result, containsString("$.httpRequest.secure: expected a boolean, found"));
+        assertThat(result, containsString("$.httpRequest.socketAddress.port: expected an integer, found"));
+        assertThat(result, containsString("$.httpOverrideForwardedRequest.httpRequest.socketAddress.port: expected an integer, found"));
     }
 
     @Test
@@ -862,17 +862,17 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("14 error"));
-        assertThat(result, containsString("$.httpRequest.cookies[0].name: integer found, string expected"));
-        assertThat(result, containsString("$.httpRequest.cookies: array found, object expected"));
-        assertThat(result, containsString("$.httpResponse.cookies[0].value: integer found, string expected"));
-        assertThat(result, containsString("$.httpResponse.cookies: array found, object expected"));
+        assertThat(result, startsWith("13 error"));
+        assertThat(result, containsString("$.httpRequest.cookies[0].name: expected a string, found"));
+        assertThat(result, containsString("$.httpRequest.cookies: expected an object, found"));
+        assertThat(result, containsString("$.httpResponse.cookies[0].value: expected a string, found"));
+        assertThat(result, containsString("$.httpResponse.cookies: expected an object, found"));
         // the array branch now types name/value as stringOrJsonSchema (a oneOf), so an invalid
         // entry reports the failing branch AND the enclosing oneOf — these are the lines that
         // raised the count above, asserted explicitly so an unintended extra error cannot hide
         // inside the number
-        assertThat(result, containsString("$.httpRequest.cookies[0].name: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.httpResponse.cookies[0].value: should be valid to one and only one schema, but 0 are valid"));
+        assertThat(result, containsString("$.httpRequest.cookies[0].name: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.httpResponse.cookies[0].value: must match exactly one of 2 alternatives, matched none"));
     }
 
     @Test
@@ -897,15 +897,15 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("11 error"));
-        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: integer found, string expected"));
-        assertThat(result, containsString("$.httpRequest.queryStringParameters: array found, object expected"));
+        assertThat(result, startsWith("10 error"));
+        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: expected a string, found"));
+        assertThat(result, containsString("$.httpRequest.queryStringParameters: expected an object, found"));
         assertThat(result, containsString("$.httpResponse.body: should match one of its valid types"));
         // the array branch now types name/value as stringOrJsonSchema (a oneOf), so an invalid
         // entry reports the failing branch AND the enclosing oneOf — these are the lines that
         // raised the count above, asserted explicitly so an unintended extra error cannot hide
         // inside the number
-        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: should be valid to one and only one schema, but 0 are valid"));
+        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: must match exactly one of 2 alternatives, matched none"));
     }
 
     @Test
@@ -937,17 +937,17 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("18 error"));
-        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: integer found, string expected"));
-        assertThat(result, containsString("$.httpRequest.headers[0].values[0]: integer found, string expected"));
-        assertThat(result, containsString("$.httpResponse.cookies[0].name: integer found, string expected"));
+        assertThat(result, startsWith("17 error"));
+        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: expected a string, found"));
+        assertThat(result, containsString("$.httpRequest.headers[0].values[0]: expected a string, found"));
+        assertThat(result, containsString("$.httpResponse.cookies[0].name: expected a string, found"));
         // the array branch now types name/value as stringOrJsonSchema (a oneOf), so an invalid
         // entry reports the failing branch AND the enclosing oneOf — these are the lines that
         // raised the count above, asserted explicitly so an unintended extra error cannot hide
         // inside the number
-        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.httpRequest.headers[0].values[0]: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.httpResponse.cookies[0].name: should be valid to one and only one schema, but 0 are valid"));
+        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.httpRequest.headers[0].values[0]: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.httpResponse.cookies[0].name: must match exactly one of 2 alternatives, matched none"));
     }
 
     @Test
@@ -1013,7 +1013,7 @@ public class JsonSchemaExpectationValidatorTest {
 
         // then
         assertThat(result, startsWith("23 error"));
-        assertThat(result, containsString("$.invalidField: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
         assertThat(result, containsString("oneOf of the following must be specified [httpError, httpForward"));
     }
 
@@ -1027,8 +1027,8 @@ public class JsonSchemaExpectationValidatorTest {
 
         // then
         assertThat(result, startsWith("2 error"));
-        assertThat(result, containsString("$.httpRequest: string found, object expected"));
-        assertThat(result, containsString("$.httpResponse: boolean found, object expected"));
+        assertThat(result, containsString("$.httpRequest: expected an object, found \"100\""));
+        assertThat(result, containsString("$.httpResponse: expected an object, found"));
     }
 
     @Test
@@ -1082,13 +1082,13 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("14 error"));
-        assertThat(result, containsString("$.httpRequest.headers: array found, object expected"));
-        assertThat(result, containsString("$.httpRequest.headers[0]: string found, object expected"));
-        assertThat(result, containsString("$.httpRequest.headers[1]: string found, object expected"));
-        assertThat(result, containsString("$.httpResponse.headers: array found, object expected"));
-        assertThat(result, containsString("$.httpResponse.headers[0]: string found, object expected"));
-        assertThat(result, containsString("$.httpResponse.headers[1]: string found, object expected"));
+        assertThat(result, startsWith("13 error"));
+        assertThat(result, containsString("$.httpRequest.headers: expected an object, found"));
+        assertThat(result, containsString("$.httpRequest.headers[0]: expected an object, found"));
+        assertThat(result, containsString("$.httpRequest.headers[1]: expected an object, found"));
+        assertThat(result, containsString("$.httpResponse.headers: expected an object, found"));
+        assertThat(result, containsString("$.httpResponse.headers[0]: expected an object, found"));
+        assertThat(result, containsString("$.httpResponse.headers[1]: expected an object, found"));
     }
 
     @Test

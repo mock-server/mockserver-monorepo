@@ -44,7 +44,7 @@ public class JsonSchemaExpectationIdValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.id: is missing but it is required"));
+        assertThat(result, containsString("$.id: required field is missing"));
     }
 
     @Test
@@ -56,7 +56,7 @@ public class JsonSchemaExpectationIdValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.id: integer found, string expected"));
+        assertThat(result, containsString("$.id: expected a string, found 123"));
     }
 
     @Test
@@ -69,7 +69,7 @@ public class JsonSchemaExpectationIdValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.extraField: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(result, containsString("$.extraField: field is not allowed, the schema does not allow additional properties"));
     }
 
     @Test
@@ -81,7 +81,7 @@ public class JsonSchemaExpectationIdValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.id: boolean found, string expected"));
+        assertThat(result, containsString("$.id: expected a string, found true"));
     }
 
     @Test
@@ -94,7 +94,7 @@ public class JsonSchemaExpectationIdValidatorTest {
     public void shouldValidateMalformedJson() {
         // when
         String result = jsonSchemaValidator.isValid("not json");
-        assertThat(result, containsString("JsonParseException"));
+        assertThat(result, containsString(" - not valid JSON at line "));
     }
 
 }

@@ -6901,7 +6901,12 @@ public class HttpRequestsPropertiesMatcherTest {
         assertThat(context.getDifferences(QUERY_PARAMETERS), nullValue());
         assertThat(context.getDifferences(COOKIES), nullValue());
         assertThat(context.getDifferences(HEADERS), nullValue());
-        String bodyError = "  json schema match failed expected:" + NEW_LINE +
+        String bodyError = "  json schema match failed because:" + NEW_LINE +
+            NEW_LINE +
+            "    1 error:" + NEW_LINE +
+            "     - $.id: expected an integer, found \"invalid_id_format\"" + NEW_LINE +
+            NEW_LINE +
+            "   schema:" + NEW_LINE +
             NEW_LINE +
             "    {" + NEW_LINE +
             "      \"properties\" : {" + NEW_LINE +
@@ -6916,22 +6921,7 @@ public class HttpRequestsPropertiesMatcherTest {
             "          \"type\" : \"string\"" + NEW_LINE +
             "        }" + NEW_LINE +
             "      }," + NEW_LINE +
-            "      \"required\" : [ \"id\", \"name\" ]," + NEW_LINE +
-            "      \"type\" : \"object\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            NEW_LINE +
-            "   found:" + NEW_LINE +
-            NEW_LINE +
-            "    {" + NEW_LINE +
-            "        \"id\": \"invalid_id_format\", " + NEW_LINE +
-            "        \"name\": \"scruffles\", " + NEW_LINE +
-            "        \"tag\": \"dog\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            NEW_LINE +
-            "   failed because:" + NEW_LINE +
-            NEW_LINE +
-            "    1 error:" + NEW_LINE +
-            "     - $.id: string found, integer expected" + NEW_LINE;
+            "      \"required\" ... (241 characters)" + NEW_LINE;
         assertThat(context.getDifferences(BODY).get(0), equalTo(bodyError));
         assertThat(context.getDifferences(BODY), containsInAnyOrder(bodyError, bodyError));
         assertThat(context.getDifferences(SECURE), nullValue());
@@ -6976,7 +6966,12 @@ public class HttpRequestsPropertiesMatcherTest {
         assertThat(context.getDifferences(QUERY_PARAMETERS), nullValue());
         assertThat(context.getDifferences(COOKIES), nullValue());
         assertThat(context.getDifferences(HEADERS), nullValue());
-        String bodyError = "  json schema match failed expected:" + NEW_LINE +
+        String bodyError = "  json schema match failed because:" + NEW_LINE +
+            NEW_LINE +
+            "    1 error:" + NEW_LINE +
+            "     - $.id: expected an integer, found \"invalid_id_format\"" + NEW_LINE +
+            NEW_LINE +
+            "   schema:" + NEW_LINE +
             NEW_LINE +
             "    {" + NEW_LINE +
             "      \"properties\" : {" + NEW_LINE +
@@ -6991,22 +6986,7 @@ public class HttpRequestsPropertiesMatcherTest {
             "          \"type\" : \"string\"" + NEW_LINE +
             "        }" + NEW_LINE +
             "      }," + NEW_LINE +
-            "      \"required\" : [ \"id\", \"name\" ]," + NEW_LINE +
-            "      \"type\" : \"object\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            NEW_LINE +
-            "   found:" + NEW_LINE +
-            NEW_LINE +
-            "    {" + NEW_LINE +
-            "        \"id\": \"invalid_id_format\", " + NEW_LINE +
-            "        \"name\": \"scruffles\", " + NEW_LINE +
-            "        \"tag\": \"dog\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            NEW_LINE +
-            "   failed because:" + NEW_LINE +
-            NEW_LINE +
-            "    1 error:" + NEW_LINE +
-            "     - $.id: string found, integer expected" + NEW_LINE;
+            "      \"required\" ... (241 characters)" + NEW_LINE;
         assertThat(context.getDifferences(BODY).get(0), equalTo(bodyError));
         assertThat(context.getDifferences(BODY), containsInAnyOrder(bodyError, bodyError));
         assertThat(context.getDifferences(SECURE), nullValue());
@@ -7044,7 +7024,12 @@ public class HttpRequestsPropertiesMatcherTest {
         assertThat(context.getDifferences(QUERY_PARAMETERS), nullValue());
         assertThat(context.getDifferences(COOKIES), nullValue());
         assertThat(context.getDifferences(HEADERS), nullValue());
-        String schemaValidationError = "  json schema match failed expected:" + NEW_LINE +
+        String schemaValidationError = "  json schema match failed because:" + NEW_LINE +
+            NEW_LINE +
+            "    1 error:" + NEW_LINE +
+            "     - $.id: expected an integer, found \"invalid_id_format\"" + NEW_LINE +
+            NEW_LINE +
+            "   schema:" + NEW_LINE +
             NEW_LINE +
             "    {" + NEW_LINE +
             "      \"properties\" : {" + NEW_LINE +
@@ -7059,22 +7044,7 @@ public class HttpRequestsPropertiesMatcherTest {
             "          \"type\" : \"string\"" + NEW_LINE +
             "        }" + NEW_LINE +
             "      }," + NEW_LINE +
-            "      \"required\" : [ \"id\", \"name\" ]," + NEW_LINE +
-            "      \"type\" : \"object\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            NEW_LINE +
-            "   found:" + NEW_LINE +
-            NEW_LINE +
-            "    {" + NEW_LINE +
-            "        \"id\": \"invalid_id_format\", " + NEW_LINE +
-            "        \"name\": \"scruffles\", " + NEW_LINE +
-            "        \"tag\": \"dog\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            NEW_LINE +
-            "   failed because:" + NEW_LINE +
-            NEW_LINE +
-            "    1 error:" + NEW_LINE +
-            "     - $.id: string found, integer expected" + NEW_LINE;
+            "      \"required\" ... (241 characters)" + NEW_LINE;
         assertThat(context.getDifferences(BODY).get(0), equalTo(schemaValidationError));
         assertThat(context.getDifferences(BODY), containsInAnyOrder(schemaValidationError, schemaValidationError));
         assertThat(context.getDifferences(SECURE), nullValue());

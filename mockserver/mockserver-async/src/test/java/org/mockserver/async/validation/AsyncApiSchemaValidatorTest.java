@@ -3,6 +3,8 @@ package org.mockserver.async.validation;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.matchesPattern;
+import static org.hamcrest.Matchers.startsWith;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
@@ -195,8 +197,38 @@ public class AsyncApiSchemaValidatorTest {
             assertThat(result.getErrors().length(), lessThanOrEqualTo(AsyncApiSchemaValidator.MAX_ERRORS_LENGTH + 20));
             retained += result.getErrors().length();
         }
-        // the first results keep their cut errors, the rest only "...(<N> chars)"
-        assertThat(results.get(0).getErrors(), endsWith(" chars)"));
+        // each error shows the const shortened, never its 20,000 characters
+        assertThat(results.get(0).getErrors(), endsWith("..., found \"x0\""));
+        assertThat(results.get(0).getErrors().length(), lessThan(200));
         assertThat(retained, lessThan(AsyncApiSchemaValidator.MAX_ERRORS_CHARACTERS + 1_000 * 20L));
+    }
+
+    @Test
+    public void shouldKeepOnlyTheLengthOfLaterErrorsOnceABatchHasKeptItsCharacterLimit() throws Exception {
+        // 30 long keys whose values fail a long pattern: each report is about 5,900 characters, over MAX_ERRORS_LENGTH
+        JsonNode schema = MAPPER.readTree("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\",\"pattern\":\"^"
+            + "k".repeat(100) + "$\"}}");
+        java.util.List<AsyncApiSchemaValidator.Request> requests = new java.util.ArrayList<>();
+        for (int j = 0; j < 400; j++) {
+            StringBuilder payload = new StringBuilder("{");
+            for (int key = 0; key < 30; key++) {
+                payload.append(key > 0 ? "," : "").append('"').append(key).append("k".repeat(100)).append("\":\"x").append(j).append('"');
+            }
+            requests.add(new AsyncApiSchemaValidator.Request(payload.append('}').toString(), schema));
+        }
+
+        java.util.List<AsyncApiSchemaValidator.ValidationResult> results = validator.validateAll(requests);
+
+        long retained = 0;
+        for (AsyncApiSchemaValidator.ValidationResult result : results) {
+            assertThat(result.isValid(), is(false));
+            assertThat(result.getErrors().length(), lessThanOrEqualTo(AsyncApiSchemaValidator.MAX_ERRORS_LENGTH + 20));
+            retained += result.getErrors().length();
+        }
+        // the first results keep their cut errors, the last only "...(<N> chars)"
+        assertThat(results.get(0).getErrors(), startsWith("30 errors:"));
+        assertThat(results.get(0).getErrors(), endsWith(" chars)"));
+        assertThat(results.get(results.size() - 1).getErrors(), matchesPattern("\\.\\.\\.\\(\\d+ chars\\)"));
+        assertThat(retained, lessThan(AsyncApiSchemaValidator.MAX_ERRORS_CHARACTERS + 400 * 20L));
     }
 }

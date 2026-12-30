@@ -11,8 +11,8 @@
  *   client sends exactly one action. It cannot prove the SERVER ACCEPTS the result,
  *   because the listener is not a server — it accepts payloads a real MockServer
  *   rejects outright. (Its per-action payload `{some: 'action'}` is one such: a real
- *   server 400s it with "is not defined in the schema and the schema does not allow
- *   additional properties".)
+ *   server 400s it with "field is not allowed, the schema does not allow additional
+ *   properties".)
  *
  * So this file closes the loop against a REAL MockServer: for every action key the
  * server's own expectation.json schema declares, create an expectation THROUGH THE

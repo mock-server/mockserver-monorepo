@@ -70,12 +70,17 @@ public class ExampleValidityCorpusTest {
     private static final String MESSAGE_BUNDLE = "jsv-messages.properties";
     private static final Set<String> TYPE_KEYWORDS = Set.of("type", "unionType");
     private static final List<MessageTemplate> MESSAGE_TEMPLATES = messageTemplates();
-    /** the phrases JsonSchemaValidator rewrites the validator's English messages into, with their keyword */
+    /** the phrases MockServer's schema problems start with, with their keyword */
     private static final Map<String, String> MOCKSERVER_REWORDINGS = Map.of(
-        "is missing but it is required", "required",
-        "is not defined in the schema and the schema does not allow additional properties", "additionalProperties",
-        "should be valid to one and only one schema", "oneOf"
+        "required field is missing", "required",
+        "field is not allowed, the schema does not allow additional properties", "additionalProperties",
+        "field is not allowed, the schema does not allow unevaluated properties", "unevaluatedProperties",
+        "must match exactly one of ", "oneOf",
+        "must match at least one of ", "anyOf",
+        "expected one of ", "enum"
     );
+    /** a type problem, such as {@code expected an integer, found "abc"}, kept as the type found and the one expected */
+    private static final Pattern MOCKSERVER_TYPE = Pattern.compile("expected (?:an? )?([a-z]+(?:(?:, | or )(?:an? )?[a-z]+)*), found (.*?)(?: \\((?:anyOf |oneOf )?alternative \\d+(?: of \\d+)?\\))?");
     private static final MockServerLogger LOGGER = new MockServerLogger(ExampleValidityCorpusTest.class);
     /** the validators log each exception they report, with its stack trace, and the test checks the reported error instead */
     private static final MockServerLogger QUIET_LOGGER = new MockServerLogger(Configuration.configuration(), ExampleValidityCorpusTest.class) {
@@ -414,15 +419,35 @@ public class ExampleValidityCorpusTest {
 
     private static String keyword(String message) {
         for (Map.Entry<String, String> rewording : MOCKSERVER_REWORDINGS.entrySet()) {
-            if (message.contains(rewording.getKey())) {
+            if (message.startsWith(rewording.getKey())) {
                 return rewording.getValue();
             }
+        }
+        Matcher type = MOCKSERVER_TYPE.matcher(message);
+        if (type.matches()) {
+            return "type " + foundType(type.group(2)) + "->" + type.group(1).replaceAll("(^|, | or )an? ", "$1").replace(", ", ",").replace(" or ", ",");
         }
         return MESSAGE_TEMPLATES.stream()
             .filter(template -> template.pattern().matcher(message).matches())
             .max(Comparator.comparingInt(MessageTemplate::literalLength).thenComparing(MessageTemplate::keyword, Comparator.reverseOrder()))
             .map(template -> template.describe(message))
             .orElse("unmatched: " + message.replaceAll("\\d+", "#"));
+    }
+
+    private static String foundType(String found) {
+        if (found.equals("null") || found.equals("true") || found.equals("false")) {
+            return found.equals("null") ? "null" : "boolean";
+        }
+        if (found.equals("an object")) {
+            return "object";
+        }
+        if (found.startsWith("an array")) {
+            return "array";
+        }
+        if (found.startsWith("\"") || found.startsWith("a string") || found.equals("a redacted value")) {
+            return "string";
+        }
+        return found.matches("-?\\d+") ? "integer" : "number";
     }
 
     record MessageTemplate(String keyword, Pattern pattern, int literalLength) {

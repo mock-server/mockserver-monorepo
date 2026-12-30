@@ -50,6 +50,7 @@ keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, m
     <tbody>
         <tr><td><a href="#verify_default_at_least_once">verify with no times now checks at least once</a></td><td>Anyone who sends <span class="inline_code">PUT /mockserver/verify</span> with no <span class="inline_code">times</span>, or calls verify with no count from any client, and relies on it failing when the request arrived more than once</td><td>Send <span class="inline_code">"times": {"atLeast": 1, "atMost": 1}</span> (or <span class="inline_code">VerificationTimes.once()</span>) to keep checking for exactly one</td></tr>
         <tr><td><a href="#graceful_shutdown_default">SIGTERM and Ctrl+C now always drain in-flight requests before stopping</a></td><td>Anyone running the command line or Docker image behind a load balancer or Kubernetes, or calling <span class="inline_code">PUT /mockserver/stop</span> or Java's <span class="inline_code">stop()</span>, who relied on <span class="inline_code">SIGTERM</span> exiting immediately, or on the old 15-second <span class="inline_code">stopDrainMillis</span> default</td><td>Nothing, if you can wait up to 5 seconds for in-flight requests to finish; set <span class="inline_code">stopDrainMillis=0</span> to exit at once, or <span class="inline_code">stopDrainMillis=15000</span> to keep the old drain period, with a stop grace period longer than 15 seconds</td></tr>
+        <tr><td><a href="#json_schema_error_wording">JSON Schema errors are reworded</a></td><td>Anyone whose test, script or tool matches on the text of a JSON Schema error: an expectation rejected with <span class="inline_code">400</span>, a match explanation, a verification failure, a template output error, or the <span class="inline_code">validationErrors</span> of an MCP result</td><td>Match on the location (such as <span class="inline_code">$.id</span>) or on the new wording, not on the number of errors (see below)</td></tr>
         <tr><td><a href="#node_expectation_times_unlimited">Node client: expectations with no times now match unlimited times</a></td><td>Anyone using the Node client whose test relies on a mock answering only the first matching request when no <span class="inline_code">times</span> is given</td><td>Pass <span class="inline_code">times</span>, for example <span class="inline_code">.withTimes(1)</span> or <span class="inline_code">{ remainingTimes: 1, unlimited: false }</span></td></tr>
         <tr><td><a href="#node_simple_response_body_and_fields">Node client: mockSimpleResponse returns a string body without added quotes, and sends only the fields you set</a></td><td>Anyone using the Node client's <span class="inline_code">mockSimpleResponse</span>, <span class="inline_code">when(...)</span>, <span class="inline_code">respondWith*</span> or class-callback methods given a path string</td><td>Pass the quoted text yourself, for example <span class="inline_code">JSON.stringify('hello')</span>; check any code that depends on the empty fields the Node client no longer sends</td></tr>
         <tr><td><a href="#node_mockservererror">Node client: a rejected control-plane call now rejects with MockServerError, not a string</a></td><td>Anyone using the Node or browser client whose code compares a rejection with <span class="inline_code">===</span>, <span class="inline_code">assert.strictEqual</span> or Jest <span class="inline_code">toBe</span>, or calls string methods such as <span class="inline_code">indexOf</span> on it</td><td>Compare <span class="inline_code">error.message</span> or <span class="inline_code">String(error)</span> instead of the rejection itself, or check <span class="inline_code">error.statusCode</span></td></tr>
@@ -96,6 +97,38 @@ keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, m
 <ul>
   <li>Set <span class="inline_code">stopDrainMillis=0</span> to exit immediately without draining.</li>
   <li>Set <span class="inline_code">stopDrainMillis=15000</span> to keep the previous 15-second drain window, and give the container longer than that to stop, or it is killed mid-drain: <span class="inline_code">docker stop -t 20</span>, Compose <span class="inline_code">stop_grace_period</span>, or Kubernetes <span class="inline_code">terminationGracePeriodSeconds</span> (the Helm chart's 45-second default already fits).</li>
+</ul>
+
+<a id="json_schema_error_wording" class="anchor" href="#json_schema_error_wording">&nbsp;</a>
+
+<h2>JSON Schema errors</h2>
+
+<h3>JSON Schema errors are reworded</h3>
+
+<p>Each JSON Schema error now says where the problem is, what the schema expects and what was found. The format is unchanged: an <span class="inline_code">N errors:</span> first line, then a <span class="inline_code"> - </span> line for each error. The count can change, though: repeated errors are listed once, each failed <span class="inline_code">anyOf</span> adds a summary line, and at most 25 errors are listed. Code that matches on the words of an error, or on the number of errors, must change; assert on the location of the error you expect (such as <span class="inline_code">$.id</span>) instead.</p>
+
+<table class="table-scroll">
+    <thead>
+        <tr><th>Before</th><th>Now</th></tr>
+    </thead>
+    <tbody>
+        <tr><td><span class="inline_code">$.id: string found, integer expected</span></td><td><span class="inline_code">$.id: expected an integer, found "abc"</span></td></tr>
+        <tr><td><span class="inline_code">$.name: is missing but it is required</span></td><td><span class="inline_code">$.name: required field is missing</span></td></tr>
+        <tr><td><span class="inline_code">$.paht: is not defined in the schema and the schema does not allow additional properties</span></td><td><span class="inline_code">$.paht: field is not allowed, the schema does not allow additional properties</span></td></tr>
+        <tr><td><span class="inline_code">$.status: does not have a value in the enumeration ["ACTIVE", "INACTIVE"]</span></td><td><span class="inline_code">$.status: expected one of "ACTIVE", "INACTIVE", found "DELETED"</span></td></tr>
+        <tr><td><span class="inline_code">$: should be valid to one and only one schema, but 0 are valid</span>, followed by the errors of every branch</td><td><span class="inline_code">$: must match exactly one of 2 alternatives, matched none</span>, and each branch error ends with, for example, <span class="inline_code">(alternative 1 of 2)</span></td></tr>
+        <tr><td>A Java exception, for example <span class="inline_code">com.networknt.schema.InvalidSchemaRefException: ...</span></td><td><span class="inline_code">the schema cannot be checked, because its $ref "#/definitions/missing" does not resolve to anything in the schema, so it never matches, even when negated; correct the $ref or add what it refers to</span></td></tr>
+    </tbody>
+</table>
+
+<p>Also:</p>
+<ul>
+  <li>A report lists at most 25 errors and ends with <span class="inline_code"> - N more errors not shown</span>.</li>
+  <li>A found value longer than 80 characters is described by its length. A cookie value is never shown, and neither is the value of a header or query parameter with a default credential name, such as <span class="inline_code">Authorization</span> or <span class="inline_code">api_key</span>. Only the default credential names are hidden. Other header and parameter values, such as <span class="inline_code">X-Auth-Token</span>, are shown as found, as before, except in OpenAPI parameter and response-header errors, which showed no value before. <span class="inline_code">redactSecretsInLog</span> masks the same default names and the body fields listed in <span class="inline_code">fixtureBodyRedactFields</span>.</li>
+  <li>OpenAPI request and response validation follows the same rules. A body error now shows the value it found, for example <span class="inline_code">$.id: expected an integer, found "abc"</span>; before, it showed no value. A header, query, path or cookie parameter error hides the value as above.</li>
+  <li>A body that is not JSON says where it stops being JSON, for example <span class="inline_code">not valid JSON at line 1, column 17: it ends before it is complete</span>.</li>
+  <li>A header, query parameter, path parameter or cookie whose value does not match its schema is reported once, under its name, for example <span class="inline_code">X-Count: expected an integer, found "zero"</span>.</li>
+  <li>A match explanation shows the schema shortened to 200 characters, and no longer repeats the whole request body.</li>
 </ul>
 
 <a id="node_client" class="anchor" href="#node_client">&nbsp;</a>

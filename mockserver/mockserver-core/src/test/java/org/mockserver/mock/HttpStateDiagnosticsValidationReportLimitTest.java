@@ -31,7 +31,8 @@ import static org.mockserver.validator.jsonschema.JsonSchemaValidator.DEFAULT_MA
  */
 public class HttpStateDiagnosticsValidationReportLimitTest {
 
-    private static final int EXPECTATIONS = 20;
+    // a report lists at most 25 problems, so it takes this many expectations' reports to reach the limit
+    private static final int EXPECTATIONS = 60;
     private HttpState httpState;
 
     @After
@@ -57,9 +58,9 @@ public class HttpStateDiagnosticsValidationReportLimitTest {
 
         assertThat(response.getStatusCode(), is(200));
         String report = response.getBodyAsString();
-        assertThat(report, containsString("does not have a value in the enumeration"));
+        assertThat(report, containsString("expected one of "));
         assertThat(report, containsString("3000 errors not shown, raise maxJsonSchemaErrorCharacters"));
-        // each expectation's report alone is about the limit, so without one shared limit the response is many times it
+        // without one shared limit the response would be about twice the limit
         assertThat((long) report.length(), lessThan(3 * DEFAULT_MAX_ERROR_CHARACTERS + EXPECTATIONS * 3L * (body.length() + schema.length())));
     }
 
@@ -102,7 +103,7 @@ public class HttpStateDiagnosticsValidationReportLimitTest {
     }
 
     private static void assertWithinOneLimit(String report, long bound) {
-        assertThat(report, containsString("does not have a value in the enumeration"));
+        assertThat(report, containsString("expected one of "));
         assertThat(report, containsString("errors not shown, raise maxJsonSchemaErrorCharacters"));
         assertThat((long) report.length(), lessThan(bound));
     }
@@ -121,7 +122,7 @@ public class HttpStateDiagnosticsValidationReportLimitTest {
     private static String schemaWithAllowedValues(int enumValues) {
         StringBuilder schema = new StringBuilder("{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[");
         for (int i = 0; i < enumValues; i++) {
-            schema.append(i == 0 ? "" : ",").append("\"e").append(i).append("xxxxxxxxxx\"");
+            schema.append(i == 0 ? "" : ",").append("\"e").append(i).append("x".repeat(70)).append('"');
         }
         return schema.append("]}}").toString();
     }

@@ -496,10 +496,10 @@ test('contract: a live contract test against the upstream reports per-operation 
   const getRow = rows.filter({ hasText: 'getPet' });
   await expect(listRow).toContainText('PASS');
   await expect(getRow).toContainText('FAIL');
-  await expect(getRow).toContainText('$.id: string found, integer expected');
-  await expect(getRow).toContainText('$.name: is missing but it is required');
+  await expect(getRow).toContainText('$.id: expected an integer, found');
+  await expect(getRow).toContainText('$.name: required field is missing');
   // A multi-line validation error keeps its line breaks (E2E-VERIFY-8).
-  const multiLine = getRow.locator('li').filter({ hasText: '$.name: is missing' });
+  const multiLine = getRow.locator('li').filter({ hasText: '$.name: required field is missing' });
   await expect(multiLine).toHaveCSS('white-space', 'pre-wrap');
   await expect(page.getByText('2 operations')).toBeVisible();
 
@@ -559,7 +559,7 @@ test('contract: Validate Recorded Traffic shows the empty state, then validates 
   }
   const rows = page.getByRole('row');
   await expect(rows.filter({ hasText: `${prefix}/pets/1` })).toContainText('FAIL');
-  await expect(rows.filter({ hasText: `${prefix}/pets/1` })).toContainText('$.id: string found, integer expected');
+  await expect(rows.filter({ hasText: `${prefix}/pets/1` })).toContainText('$.id: expected an integer, found');
   // The list row: "/pets" not followed by "/1".
   const listRow = rows.filter({ hasText: new RegExp(`${prefix}/pets(?!/1)`) });
   await expect(listRow).toContainText('PASS');

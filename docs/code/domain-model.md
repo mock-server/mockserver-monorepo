@@ -1000,6 +1000,35 @@ Collects per-field match failure details for debugging. Fields correspond to HTT
 
 The "matched X/Y fields" closest-match log uses the total field count. OpenAPI fields (`OPERATION`, `OPENAPI`) are unused by non-OpenAPI matchers but still counted, which is imprecise but consistent.
 
+### Schema problems
+
+A JSON Schema failure is a list of `SchemaProblem`s (`org.mockserver.validator`), not text. Each problem has a `Kind` (`TYPE`, `REQUIRED`, `ENUM`, `NOT_ALLOWED`, `ONE_OF`, `NOT_JSON`, `UNDECIDED` and so on), the schema type (JSON or XML), the keyword, a location (`$.a.b`) and JSON pointer, what was expected and found, the `oneOf`/`anyOf` alternative it belongs to, a message and an optional hint. `SchemaProblemReport` renders them in the unchanged envelope (`N errors:` then one ` - location: message` line each), listing each line once, sorted by location with a combinator's summary before its alternatives, at most `MAX_PROBLEMS_SHOWN` (25), and counting the rest.
+
+```mermaid
+flowchart LR
+    N["networknt Error
+(keyword, paths, arguments, nodes)"] --> P["NetworkntSchemaProblems"]
+    J["Jackson parse error"] --> S["SchemaProblems.notJson"]
+    U["exception while validating"] --> S2["SchemaProblems.undecided"]
+    P --> R["SchemaProblemReport"]
+    S --> R
+    S2 --> R
+    R --> T["text(): N errors: / - lines"]
+    R --> M["MatchDifference.getSchemaProblems"]
+    M --> H["MismatchRemediation hint by kind"]
+```
+
+| Producer | Builds from | Notes |
+|----------|-------------|-------|
+| `NetworkntSchemaProblems` | each `com.networknt.schema.Error`'s keyword, instance and evaluation paths, arguments and schema/instance nodes; never its message text | Wording per keyword; `oneOf` gives a summary, `anyOf` gets one synthesised; batch 4's `maxJsonSchemaErrorCharacters` and `CappedErrorsExecutionContext` bounds still apply |
+| `SchemaProblems.notJson` | the `JsonProcessingException` location and original message | Says where the document stops being JSON |
+| `SchemaProblems.undecided` | the exception the validator threw | Plain words for a `$ref` that resolves to nothing, a blocked remote `$ref`, a bad `pattern`, deep nesting, anything else; never a class name |
+| `ExpectationSchemaHints` | the problems for MockServer's own schemas only | The expectation hints (body shape, `specKey`, action types) that were substring rewrites of the message; a user's schema never gets them |
+
+Found values pass through a redactor: `SchemaProblems.redactorFor(name)` hides the value of a header or query parameter with a default credential name (the `FixtureRedactor` defaults), and a cookie value, or a header, query or path parameter value whose name is not known, is always hidden. Only the default credential names are hidden. Other header and parameter values, such as `X-Auth-Token`, are shown as found, as before, except in OpenAPI parameter and response-header errors, which showed no value before. `redactSecretsInLog` masks the same default names and the body fields listed in `fixtureBodyRedactFields`. The OpenAPI request and response validators pass `JsonSchemaValidator.isValid(json, foundValues)` the same redactor for each parameter or response header (`HIDE_VALUES` for a cookie and for `Set-Cookie`); body validation shows found values. A hidden value's length is hidden too, and a not-JSON problem for a hidden value gives only its line and column, because Jackson's message quotes the token. A value longer than 80 characters is described by its length, never cut, so the explain scrubber's exact-value replacement still finds a secret. Locations, messages and listed `enum` values are capped (200 characters, 10 values). A header, parameter or cookie schema mismatch records one problem list located under the key name (`X-Count: expected an integer, found "zero"`), so the multimap does not add its own "subset match failed" line. Match differences carry the schema shortened by `SchemaProblems.abbreviateSchema` (200 characters) and not the body.
+
+Nothing here runs on the success path: the matchers call `validateWithoutReport` unless the context records validation text, and problems are built only then.
+
 ## Codec Layer
 
 The codec package bridges Netty's HTTP objects and MockServer's domain model:
@@ -1111,7 +1140,7 @@ The round trip holds on Netty, which keeps the request path as received. Under t
 
 #### Example validity corpus
 
-`ExampleValidityCorpusTest` (mockserver-core) generates the example request and response of every operation of every OpenAPI document in the repository (module resources, `examples/`, `test-fixtures/`, MockServer's own spec, and the one-keyword-per-operation `openapi_example_validity_constraints.yaml`), in default and realistic mode, and validates each with `OpenAPIRequestValidator` and `OpenAPIResponseValidator`. A response with no body where the spec declares one counts as invalid, because the response validator accepts a blank body. A document with a `$ref` that is not local fails the test, so it never fetches anything. The ones known to be invalid are listed with a cause in `ExampleValidityCorpusTest.ledger`; the test fails on a new invalid example and on a ledger entry that is now valid, so a generator or validator fix must remove its entries. A listed example is only checked for still being invalid, so a new error in it goes unnoticed, except for the causes whose errors are stable schema messages (the `CONSTRAINT_*` causes, `VALIDATOR_READ_WRITE_ONLY`, `RESPONSE_BODY_MISSING`, `COMBINATOR_MEMBER_NOT_REQUIRED_ONLY` and `SPEC_EXAMPLE_INVALID`): their entries carry a fingerprint of each error's location and schema keyword, and any change to it fails the test. The keyword comes from matching the message against json-schema-validator's English `jsv-messages.properties` templates and `JsonSchemaValidator`'s English rewordings, and a `type` error keeps the type found and expected (`type string->integer`). The fingerprint therefore survives a reworded message or a changed number, assuming the English locale the surefire argLine sets (`-Duser.language=en`); the test fails fast in any other locale. The validators get a logger that drops events, because they log every expected exception, such as an unresolvable `$ref`, with its stack trace.
+`ExampleValidityCorpusTest` (mockserver-core) generates the example request and response of every operation of every OpenAPI document in the repository (module resources, `examples/`, `test-fixtures/`, MockServer's own spec, and the one-keyword-per-operation `openapi_example_validity_constraints.yaml`), in default and realistic mode, and validates each with `OpenAPIRequestValidator` and `OpenAPIResponseValidator`. A response with no body where the spec declares one counts as invalid, because the response validator accepts a blank body. A document with a `$ref` that is not local fails the test, so it never fetches anything. The ones known to be invalid are listed with a cause in `ExampleValidityCorpusTest.ledger`; the test fails on a new invalid example and on a ledger entry that is now valid, so a generator or validator fix must remove its entries. A listed example is only checked for still being invalid, so a new error in it goes unnoticed, except for the causes whose errors are stable schema messages (the `CONSTRAINT_*` causes, `VALIDATOR_READ_WRITE_ONLY`, `RESPONSE_BODY_MISSING`, `COMBINATOR_MEMBER_NOT_REQUIRED_ONLY` and `SPEC_EXAMPLE_INVALID`): their entries carry a fingerprint of each error's location and schema keyword, and any change to it fails the test. The keyword comes from MockServer's own schema-problem wording (`required field is missing`, `expected an integer, found ...` and so on), falling back to json-schema-validator's English `jsv-messages.properties` templates for the keywords whose message MockServer keeps, and a `type` error keeps the type found and expected (`type string->integer`). The fingerprint therefore survives a reworded message or a changed number, assuming the English locale the surefire argLine sets (`-Duser.language=en`); the test fails fast in any other locale. The validators get a logger that drops events, because they log every expected exception, such as an unresolvable `$ref`, with its stack trace.
 
 ### Load Problems
 

@@ -92,7 +92,7 @@ public class JsonSchemaVerificationValidatorTest {
 
         // then
         assertThat(result, startsWith("1 error:"));
-        assertThat(result, containsString("$.invalidField: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
     }
 
     @Test
@@ -105,10 +105,10 @@ public class JsonSchemaVerificationValidatorTest {
 
         // then
         assertThat(result, startsWith("4 error"));
-        assertThat(result, containsString("$.method: integer found, string expected"));
-        assertThat(result, containsString("$.method: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.path: boolean found, string expected"));
-        assertThat(result, containsString("$.path: should be valid to one and only one schema, but 0 are valid"));
+        assertThat(result, containsString("$.method: expected a string, found 100"));
+        assertThat(result, containsString("$.method: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.path: expected a string, found"));
+        assertThat(result, containsString("$.path: must match exactly one of 2 alternatives, matched none"));
     }
 
     @Test
@@ -120,10 +120,10 @@ public class JsonSchemaVerificationValidatorTest {
 
         // then
         assertThat(result, startsWith("4 error"));
-        assertThat(result, containsString("$.headers: array found, object expected"));
-        assertThat(result, containsString("$.headers: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.headers[0]: string found, object expected"));
-        assertThat(result, containsString("$.headers[1]: string found, object expected"));
+        assertThat(result, containsString("$.headers: expected an object, found an array of 2 items"));
+        assertThat(result, containsString("$.headers: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.headers[0]: expected an object, found"));
+        assertThat(result, containsString("$.headers[1]: expected an object, found"));
     }
 
     // --- Verification schema with httpResponse ---

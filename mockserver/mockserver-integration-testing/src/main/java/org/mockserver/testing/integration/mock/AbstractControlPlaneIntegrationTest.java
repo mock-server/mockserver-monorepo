@@ -779,8 +779,8 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
             "  23 errors:" + NEW_LINE +
-            "   - $.binaryResponse: is missing but it is required" + NEW_LINE +
-            "   - $.dnsResponse: is missing but it is required" + NEW_LINE +
+            "   - $.binaryResponse: required field is missing" + NEW_LINE +
+            "   - $.dnsResponse: required field is missing" + NEW_LINE +
             "   - $.grpcBidiResponse: is missing, but is required, if specifying action of type GrpcBidiResponse" + NEW_LINE +
             "   - $.grpcStreamResponse: is missing, but is required, if specifying action of type GrpcStreamResponse" + NEW_LINE +
             "   - $.httpError: is missing, but is required, if specifying action of type Error" + NEW_LINE +
@@ -799,8 +799,8 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
             "   - $.httpResponses: is missing, but is required, if specifying action of type Responses" + NEW_LINE +
             "   - $.httpSseResponse: is missing, but is required, if specifying action of type SseResponse" + NEW_LINE +
             "   - $.httpWebSocketResponse: is missing, but is required, if specifying action of type WebSocketResponse" + NEW_LINE +
-            "   - $.incorrectField: is not defined in the schema and the schema does not allow additional properties" + NEW_LINE +
-            "   - $.steps: is missing but it is required" + NEW_LINE +
+            "   - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
+            "   - $.steps: required field is missing" + NEW_LINE +
             "   - oneOf of the following must be specified [httpError, httpForward, httpForwardClassCallback, httpForwardObjectCallback, httpForwardTemplate, httpForwardValidateAction, httpForwardWithFallback, httpOverrideForwardedRequest, httpResponse, httpResponseClassCallback, httpResponseObjectCallback, httpResponseTemplate]" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
@@ -837,15 +837,15 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
             "  10 errors:" + NEW_LINE +
-            "   - $.anyOf: is missing but it is required" + NEW_LINE +
-            "   - $.binaryData: is missing but it is required" + NEW_LINE +
-            "   - $.dnsName: is missing but it is required" + NEW_LINE +
-            "   - $.if: is missing but it is required" + NEW_LINE +
-            "   - $.keepAlive: string found, boolean expected" + NEW_LINE +
-            "   - $.method: boolean found, string expected" + NEW_LINE +
-            "   - $.method: should be valid to one and only one schema, but 0 are valid" + NEW_LINE +
-            "   - $.path: integer found, string expected" + NEW_LINE +
-            "   - $.path: should be valid to one and only one schema, but 0 are valid" + NEW_LINE +
+            "   - $.anyOf: required field is missing" + NEW_LINE +
+            "   - $.binaryData: required field is missing" + NEW_LINE +
+            "   - $.dnsName: required field is missing" + NEW_LINE +
+            "   - $.if: required field is missing" + NEW_LINE +
+            "   - $.keepAlive: expected a boolean, found \"false\"" + NEW_LINE +
+            "   - $.method: must match exactly one of 2 alternatives, matched none" + NEW_LINE +
+            "   - $.method: expected a string, found true" + NEW_LINE +
+            "   - $.path: must match exactly one of 2 alternatives, matched none" + NEW_LINE +
+            "   - $.path: expected a string, found 500" + NEW_LINE +
             "   - $.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));

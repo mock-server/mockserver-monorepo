@@ -19,6 +19,7 @@ import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.core.IsEqual.equalTo;
 import static org.junit.Assert.assertArrayEquals;
@@ -256,10 +257,10 @@ public class ExpectationSerializerTest {
             String message = throwable.getMessage();
             assertThat(message, containsString("incorrect expectation json format for:"));
             assertThat(message, containsString("schema validation errors:"));
-            assertThat(message, containsString("8 errors:"));
-            assertThat(message, containsString("$.httpRequest.extra_field: is not defined in the schema and the schema does not allow additional properties"));
-            assertThat(message, containsString("$.httpResponse.extra_field: is not defined in the schema and the schema does not allow additional properties"));
-            assertThat(message, containsString("oneOf of the following must be specified"));
+            assertThat(message, containsString("7 errors:"));
+            assertThat(message, containsString("$.httpRequest.extra_field: field is not allowed, the schema does not allow additional properties"));
+            assertThat(message, containsString("$.httpResponse.extra_field: field is not allowed, the schema does not allow additional properties"));
+            assertThat(message, not(containsString("oneOf of the following must be specified")));
         }
     }
 
@@ -372,10 +373,10 @@ public class ExpectationSerializerTest {
             assertThat(message, containsString("incorrect expectation json format for:"));
             assertThat(message.split("incorrect expectation json format for:", -1).length - 1, is(3));
             assertThat(message, containsString("schema validation errors:"));
-            assertThat(message, containsString("8 errors:"));
-            assertThat(message, containsString("$.httpRequest.extra_field: is not defined in the schema and the schema does not allow additional properties"));
-            assertThat(message, containsString("$.httpResponse.extra_field: is not defined in the schema and the schema does not allow additional properties"));
-            assertThat(message, containsString("oneOf of the following must be specified"));
+            assertThat(message, containsString("7 errors:"));
+            assertThat(message, containsString("$.httpRequest.extra_field: field is not allowed, the schema does not allow additional properties"));
+            assertThat(message, containsString("$.httpResponse.extra_field: field is not allowed, the schema does not allow additional properties"));
+            assertThat(message, not(containsString("oneOf of the following must be specified")));
         }
     }
 

@@ -39,6 +39,7 @@ public class MultiValueSchemaValidationTextLimitTest {
     // a form body with more values than this is not matched at all, so it is never validated
     private static final int FORM_VALUES = ExpandedParameterDecoder.MAX_FORM_PARAMETERS;
     private static final String SCHEMA = enumSchema(1_000);
+    private static final String ALLOWED_VALUE = allowed(7);
     private static final Configuration CONFIGURATION = Configuration.configuration();
     private static final MockServerLogger LOGGER = new MockServerLogger();
 
@@ -47,7 +48,7 @@ public class MultiValueSchemaValidationTextLimitTest {
         assertWithinTheLimit(
             request("/p").withHeader(Header.header(string("x-h"), schemaString(SCHEMA))),
             request("/p").withHeader(Header.header("x-h", values("z", VALUES))),
-            request("/p").withHeader(Header.header("x-h", values("value7", VALUES))),
+            request("/p").withHeader(Header.header("x-h", values(ALLOWED_VALUE, VALUES))),
             VALUES,
             true
         );
@@ -58,7 +59,7 @@ public class MultiValueSchemaValidationTextLimitTest {
         assertWithinTheLimit(
             request("/p").withQueryStringParameter(Parameter.param(string("x-h"), schemaString(SCHEMA))),
             request("/p").withQueryStringParameter(Parameter.param("x-h", values("z", VALUES))),
-            request("/p").withQueryStringParameter(Parameter.param("x-h", values("value7", VALUES))),
+            request("/p").withQueryStringParameter(Parameter.param("x-h", values(ALLOWED_VALUE, VALUES))),
             VALUES,
             true
         );
@@ -69,7 +70,7 @@ public class MultiValueSchemaValidationTextLimitTest {
         assertWithinTheLimit(
             request("/p").withBody(params(Parameter.param(string("x-h"), schemaString(SCHEMA)))),
             request("/p").withBody(params(Parameter.param("x-h", values("z", FORM_VALUES)))),
-            request("/p").withBody(params(Parameter.param("x-h", values("value7", FORM_VALUES)))),
+            request("/p").withBody(params(Parameter.param("x-h", values(ALLOWED_VALUE, FORM_VALUES)))),
             FORM_VALUES,
             true
         );
@@ -83,7 +84,7 @@ public class MultiValueSchemaValidationTextLimitTest {
         assertWithinTheLimit(
             openAPI(spec),
             request("/p").withMethod("GET").withHeader(Header.header("x-h", values("z", VALUES))),
-            request("/p").withMethod("GET").withHeader(Header.header("x-h", "value7")),
+            request("/p").withMethod("GET").withHeader(Header.header("x-h", ALLOWED_VALUE)),
             VALUES,
             false
         );
@@ -134,7 +135,7 @@ public class MultiValueSchemaValidationTextLimitTest {
         long characters = characters(context);
         // each failing value would record the schema and a report listing its enumeration
         assertThat(characters, lessThan(DEFAULT_MAX_ERROR_CHARACTERS + 4L * SCHEMA.length() + 100L * valueCount));
-        assertThat(allText(context), containsString("does not have a value in the enumeration"));
+        assertThat(allText(context), containsString("expected one of "));
         if (everyValueValidated) {
             assertThat(characters, greaterThan((long) DEFAULT_MAX_ERROR_CHARACTERS / 2));
             assertThat(allText(context), containsString("1 error not shown, raise maxJsonSchemaErrorCharacters"));
@@ -171,10 +172,15 @@ public class MultiValueSchemaValidationTextLimitTest {
         return values;
     }
 
+    // long enough that a report listing the first allowed values keeps each failure's text near 1,000 characters
+    private static String allowed(int i) {
+        return "value" + i + "-" + "x".repeat(66);
+    }
+
     private static String enumSchema(int allowedValues) {
         StringBuilder schema = new StringBuilder("{\"type\":\"string\",\"enum\":[");
         for (int i = 0; i < allowedValues; i++) {
-            schema.append(i == 0 ? "" : ",").append("\"value").append(i).append('"');
+            schema.append(i == 0 ? "" : ",").append('"').append(allowed(i)).append('"');
         }
         return schema.append("]}").toString();
     }

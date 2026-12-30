@@ -2165,7 +2165,12 @@ public class HttpRequestPropertiesMatcherLogTest {
                     "  path matched" + NEW_LINE +
                     "  body didn't match: " + NEW_LINE +
                     "  " + NEW_LINE +
-                    "    json schema match failed expected:" + NEW_LINE +
+                    "    json schema match failed because:" + NEW_LINE +
+                    "  " + NEW_LINE +
+                    "      1 error:" + NEW_LINE +
+                    "       - $.tags: must have at least 1 item, found 0" + NEW_LINE +
+                    "  " + NEW_LINE +
+                    "     schema:" + NEW_LINE +
                     "  " + NEW_LINE +
                     "      {" + NEW_LINE +
                     "          \"$schema\": \"http://json-schema.org/draft-04/schema#\"," + NEW_LINE +
@@ -2174,43 +2179,7 @@ public class HttpRequestPropertiesMatcherLogTest {
                     "          \"type\": \"object\"," + NEW_LINE +
                     "          \"properties\": {" + NEW_LINE +
                     "              \"id\": {" + NEW_LINE +
-                    "                  \"description\": \"The unique identifier for a product\"," + NEW_LINE +
-                    "                  \"type\": \"integer\"" + NEW_LINE +
-                    "              }," + NEW_LINE +
-                    "              \"name\": {" + NEW_LINE +
-                    "                  \"description\": \"Name of the product\"," + NEW_LINE +
-                    "                  \"type\": \"string\"" + NEW_LINE +
-                    "              }," + NEW_LINE +
-                    "              \"price\": {" + NEW_LINE +
-                    "                  \"type\": \"number\"," + NEW_LINE +
-                    "                  \"minimum\": 0," + NEW_LINE +
-                    "                  \"exclusiveMinimum\": true" + NEW_LINE +
-                    "              }," + NEW_LINE +
-                    "              \"tags\": {" + NEW_LINE +
-                    "                  \"type\": \"array\"," + NEW_LINE +
-                    "                  \"items\": {" + NEW_LINE +
-                    "                      \"type\": \"string\"" + NEW_LINE +
-                    "                  }," + NEW_LINE +
-                    "                  \"minItems\": 1," + NEW_LINE +
-                    "                  \"uniqueItems\": true" + NEW_LINE +
-                    "              }" + NEW_LINE +
-                    "          }," + NEW_LINE +
-                    "          \"required\": [\"id\", \"name\", \"price\"]" + NEW_LINE +
-                    "      }" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "     found:" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "      {" + NEW_LINE +
-                    "          \"id\": 1," + NEW_LINE +
-                    "          \"name\": \"A green door\"," + NEW_LINE +
-                    "          \"price\": 12.50," + NEW_LINE +
-                    "          \"tags\": []" + NEW_LINE +
-                    "      }" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "     failed because:" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "      1 error:" + NEW_LINE +
-                    "       - $.tags: must have at least 1 items but found 0" + NEW_LINE +
+                    "            ... (767 characters)" + NEW_LINE +
                     NEW_LINE +
                     NEW_LINE
             ));

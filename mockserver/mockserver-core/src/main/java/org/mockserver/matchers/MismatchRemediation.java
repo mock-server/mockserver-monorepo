@@ -1,7 +1,11 @@
 package org.mockserver.matchers;
 
+import org.mockserver.validator.SchemaProblem;
+
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,8 +31,20 @@ public class MismatchRemediation {
      * or an empty string when no specific hint can be determined.
      */
     public static String hint(MatchDifference.Field field, List<String> differences) {
+        return hint(field, differences, Collections.emptyList());
+    }
+
+    /**
+     * As {@link #hint(MatchDifference.Field, List)}, reading the kind of the field's schema problems, when it has
+     * any, rather than its difference text.
+     */
+    public static String hint(MatchDifference.Field field, List<String> differences, List<SchemaProblem> schemaProblems) {
         if (field == null || differences == null || differences.isEmpty()) {
             return "";
+        }
+        String schemaHint = schemaHint(field, schemaProblems);
+        if (schemaHint != null) {
+            return schemaHint;
         }
 
         String combined = String.join(" ", differences);
@@ -68,17 +84,50 @@ public class MismatchRemediation {
      * Produces a map of field to hint string for all fields that have differences.
      */
     public static java.util.Map<MatchDifference.Field, String> allHints(Map<MatchDifference.Field, List<String>> differences) {
+        return allHints(differences, field -> Collections.emptyList());
+    }
+
+    /**
+     * As {@link #allHints(Map)}, reading each field's schema problems from {@code schemaProblems}.
+     */
+    public static java.util.Map<MatchDifference.Field, String> allHints(Map<MatchDifference.Field, List<String>> differences, Function<MatchDifference.Field, List<SchemaProblem>> schemaProblems) {
         java.util.Map<MatchDifference.Field, String> hints = new java.util.LinkedHashMap<>();
         if (differences == null) {
             return hints;
         }
         for (Map.Entry<MatchDifference.Field, List<String>> entry : differences.entrySet()) {
-            String h = hint(entry.getKey(), entry.getValue());
+            String h = hint(entry.getKey(), entry.getValue(), schemaProblems.apply(entry.getKey()));
             if (!h.isEmpty()) {
                 hints.put(entry.getKey(), h);
             }
         }
         return hints;
+    }
+
+    private static String schemaHint(MatchDifference.Field field, List<SchemaProblem> problems) {
+        if (problems == null || problems.isEmpty()) {
+            return null;
+        }
+        boolean xml = false;
+        boolean notJson = false;
+        for (SchemaProblem problem : problems) {
+            if (problem.getKind() == SchemaProblem.Kind.UNDECIDED) {
+                return (field == MatchDifference.Field.BODY ? "the expectation's body schema" : "the expectation's " + field.getName() + " schema")
+                    + " cannot be checked, so the expectation never matches: correct the schema";
+            }
+            xml |= problem.getSchemaType() == SchemaProblem.SchemaType.XML_SCHEMA;
+            notJson |= problem.getKind() == SchemaProblem.Kind.NOT_JSON;
+        }
+        if (field != MatchDifference.Field.BODY) {
+            return null;
+        }
+        if (xml) {
+            return "request body does not match the expected XML schema";
+        }
+        if (notJson) {
+            return "request body is not valid JSON, so it cannot match the expected JSON schema";
+        }
+        return "request body does not match the expected JSON schema";
     }
 
     // --- field-specific heuristics ---
@@ -178,8 +227,18 @@ public class MismatchRemediation {
         return "check request cookies";
     }
 
+    // for a caller that has only the difference text; one with the schema problems reads their kind instead
     private static String bodyHint(String combined) {
         String lower = combined.toLowerCase();
+        if (lower.contains("schema match undecided")) {
+            return "the expectation's body schema cannot be checked, so the expectation never matches: correct the schema";
+        }
+        if (lower.contains("xml schema match")) {
+            return "request body does not match the expected XML schema";
+        }
+        if (lower.contains("json") && lower.contains("schema") && lower.contains("not valid json")) {
+            return "request body is not valid JSON, so it cannot match the expected JSON schema";
+        }
         if (lower.contains("json") && lower.contains("schema")) {
             return "request body does not match the expected JSON schema";
         }

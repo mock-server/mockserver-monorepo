@@ -185,7 +185,7 @@ public class McpExpectationSchemaErrorsTest {
 
         assertThat(result.toString(), result.path("error").asBoolean(), is(true));
         List<String> errors = texts(result.path("validationErrors"));
-        assertThat(errors.toString(), errors, hasItem("$.httpRequest.extra_field: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(errors.toString(), errors, hasItem("$.httpRequest.extra_field: field is not allowed, the schema does not allow additional properties"));
         assertThat(errors.toString(), errors.stream().anyMatch(error -> error.startsWith("$.httpResponse.statusCode: ")), is(true));
         assertThat(result.path("message").asText(), containsString("validationErrors"));
         assertThat(result.toString(), not(containsString("Exception")));
@@ -205,7 +205,7 @@ public class McpExpectationSchemaErrorsTest {
         JsonNode result = toolRegistry.callTool("raw_expectation", objectMapper.createObjectNode().set("expectation", expectations));
 
         List<String> errors = texts(result.path("validationErrors"));
-        assertThat(errors.toString(), errors, hasItem("expectation 2: $.httpRequest.paht: is not defined in the schema and the schema does not allow additional properties"));
+        assertThat(errors.toString(), errors, hasItem("expectation 2: $.httpRequest.paht: field is not allowed, the schema does not allow additional properties"));
         assertThat(errors.toString(), errors.stream().noneMatch(error -> error.startsWith("expectation 1:")), is(true));
         assertThat(activeExpectationCount(), is(0));
     }

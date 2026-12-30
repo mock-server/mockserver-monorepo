@@ -216,12 +216,12 @@ public class JsonSchemaRequestDefinitionValidatorTest {
 
         // then
         assertThat(result, startsWith("6 error"));
-        assertThat(result, containsString("$.anyOf: is missing"));
-        assertThat(result, containsString("$.invalidField: is not defined in the schema and the schema does not allow additional properties"));
-        assertThat(result, containsString("$.binaryData: is missing but it is required"));
-        assertThat(result, containsString("$.dnsName: is missing but it is required"));
+        assertThat(result, containsString("$.anyOf: required field is missing"));
+        assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
+        assertThat(result, containsString("$.binaryData: required field is missing"));
+        assertThat(result, containsString("$.dnsName: required field is missing"));
         assertThat(result, containsString("$.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher"));
-        assertThat(result, containsString("$.if: is missing but it is required"));
+        assertThat(result, containsString("$.if: required field is missing"));
     }
 
     @Test
@@ -233,13 +233,13 @@ public class JsonSchemaRequestDefinitionValidatorTest {
 
         // then
         assertThat(result, startsWith("7 error"));
-        assertThat(result, containsString("$.anyOf: is missing"));
-        assertThat(result, containsString("$.method: integer found, string expected"));
-        assertThat(result, containsString("$.method: should be valid to one and only one schema, but 0 are valid"));
-        assertThat(result, containsString("$.binaryData: is missing but it is required"));
-        assertThat(result, containsString("$.dnsName: is missing but it is required"));
+        assertThat(result, containsString("$.anyOf: required field is missing"));
+        assertThat(result, containsString("$.method: expected a string, found"));
+        assertThat(result, containsString("$.method: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, containsString("$.binaryData: required field is missing"));
+        assertThat(result, containsString("$.dnsName: required field is missing"));
         assertThat(result, containsString("$.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher"));
-        assertThat(result, containsString("$.if: is missing but it is required"));
+        assertThat(result, containsString("$.if: required field is missing"));
     }
 
     @Test
@@ -252,7 +252,7 @@ public class JsonSchemaRequestDefinitionValidatorTest {
     public void shouldValidateMalformedJson() {
         // when
         String result = jsonSchemaValidator.isValid("not json");
-        assertThat(result, containsString("JsonParseException"));
+        assertThat(result, containsString(" - not valid JSON at line "));
     }
 
 }

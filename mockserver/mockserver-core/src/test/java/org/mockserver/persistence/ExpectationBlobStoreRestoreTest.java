@@ -318,7 +318,7 @@ public class ExpectationBlobStoreRestoreTest {
 
             assertThat(activeExpectationIds(), contains("good-one", "good-two"));
             assertThat(capturingLogger.messagesContaining("skipping invalid expectation 2 of 3 (id \"bad-zero\") for path \"/zero\""), is(not(empty())));
-            assertThat(capturingLogger.messagesContaining("$.httpResponse.statusCode: must have a minimum value of 100"), is(not(empty())));
+            assertThat(capturingLogger.messagesContaining("$.httpResponse.statusCode: must be at least 100, found "), is(not(empty())));
 
             // and - the first save, which drops the skipped entry, first copies the restored document once
             requestMatchers.add(new Expectation(org.mockserver.model.HttpRequest.request().withPath("/added")).withId("added"), org.mockserver.mock.listeners.MockServerMatcherNotifier.Cause.API);

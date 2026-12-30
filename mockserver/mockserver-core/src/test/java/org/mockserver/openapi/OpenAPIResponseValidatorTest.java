@@ -460,4 +460,30 @@ public class OpenAPIResponseValidatorTest {
         assertThat(errors.get(0), containsString("response body validation error"));
     }
 
+    @Test
+    public void shouldNotShowTheValueOfACredentialOrSetCookieHeaderThatFailsItsSchema() {
+        String spec = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/p\":{\"get\":{\"operationId\":\"g\",\"responses\":{\"200\":{\"description\":\"ok\",\"headers\":{"
+            + "\"Authorization\":{\"schema\":{\"type\":\"string\",\"pattern\":\"^Bearer .+$\"}},"
+            + "\"x-api-key\":{\"schema\":{\"type\":\"integer\"}},"
+            + "\"set-cookie\":{\"schema\":{\"type\":\"string\",\"maxLength\":5}},"
+            + "\"X-Count\":{\"schema\":{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}}"
+            + "}}}}}}}";
+
+        List<String> errors = OpenAPIResponseValidator.validate(spec, "g", response()
+            .withStatusCode(200)
+            .withHeader("Authorization", "Basic c2VjcmV0OnBhc3N3b3Jk")
+            .withHeader("x-api-key", "SECRETKEY123")
+            .withHeader("Set-Cookie", "session=SESSIONSECRET42")
+            .withHeader("X-Count", "zero"), mockServerLogger);
+
+        assertThat(errors, hasSize(4));
+        for (String secret : new String[]{"c2VjcmV0OnBhc3N3b3Jk", "SECRETKEY123", "SESSIONSECRET42"}) {
+            assertThat(errors.toString(), not(containsString(secret)));
+        }
+        assertThat(errors, hasItem(allOf(startsWith("response header Authorization validation error"), containsString("found a redacted value"))));
+        assertThat(errors, hasItem(allOf(startsWith("response header x-api-key validation error"), containsString("not valid JSON at line 1, column "))));
+        assertThat(errors, hasItem(allOf(startsWith("response header set-cookie validation error"), containsString("must be at most 5 characters"), not(containsString("characters, found")))));
+        // a value that is not a credential is shown as found
+        assertThat(errors, hasItem(allOf(startsWith("response header X-Count validation error"), containsString("found \"zero\""))));
+    }
 }

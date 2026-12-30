@@ -736,7 +736,7 @@ public class ExpectationInitializerLoaderTest {
         assertThat(String.valueOf(warnings), warnings.stream().anyMatch(message -> message.contains("skipping an invalid expectation")
             && message.contains("expectation 2 of 3 (id \"bad-zero\") for path \"/zero\"")
             && message.contains(file.getAbsolutePath())
-            && message.contains("$.httpResponse.statusCode: must have a minimum value of 100")), is(true));
+            && message.contains("$.httpResponse.statusCode: must be at least 100, found ")), is(true));
     }
 
     @Test

@@ -199,7 +199,7 @@ public class TemplateFailureIntegrationTest {
         assertThat(response.getStatusCode(), is(500));
         assertThat(response.getFirstHeader(TEMPLATE_ERROR_HEADER), is("true"));
         assertThat(response.getBodyAsString(), startsWith("VELOCITY response template rendered output that is not a valid response: "));
-        assertThat(response.getBodyAsString(), containsString("$.statusCode: string found, integer expected"));
+        assertThat(response.getBodyAsString(), containsString("$.statusCode: expected an integer, found \"two hundred\""));
     }
 
     @Test

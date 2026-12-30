@@ -61,7 +61,7 @@ public class EmbeddedDraft07MetaSchemaIdTest {
         String result = JsonSchemaExpectationValidator.jsonSchemaExpectationValidator(LOGGER).isValid(
             "{ \"httpRequest\" : { \"path\" : { \"schema\" : { \"allOf\" : [ { \"type\" : 12 } ] } } }, \"httpResponse\" : { } }"
         );
-        assertThat(result, containsString("$.httpRequest.path.schema.allOf[0].type: does not have a value in the enumeration"));
+        assertThat(result, containsString("$.httpRequest.path.schema.allOf[0].type: expected one of \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", \"string\", found 12"));
     }
 
     private static void collectMetaSchemaIds(String schemaName, String pointer, JsonNode node, List<String> offending) {

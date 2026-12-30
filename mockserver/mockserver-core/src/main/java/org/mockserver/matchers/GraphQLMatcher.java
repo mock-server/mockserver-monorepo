@@ -7,6 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.GraphQLBody;
 import org.mockserver.model.SelectionSetMatchType;
+import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
 import java.util.regex.Pattern;
@@ -16,7 +17,6 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
 public class GraphQLMatcher extends BodyMatcher<String> {
     private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "objectMapper", "paramsValidator", "compiledOperationNamePattern", "astMatcher"};
-    private static final String VALIDATION_FAILED = "schema validation failed without deciding, so it does not match even when negated";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final MockServerLogger mockServerLogger;
     private final String query;
@@ -154,7 +154,7 @@ public class GraphQLMatcher extends BodyMatcher<String> {
                 // a validation that fails decides nothing, so it is a non-match even when negated
                 MatchIndeterminacy.record();
                 if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "graphql variables schema validation undecided expected:{}found:{}because:{}", variablesSchema, variablesNode.toString(), VALIDATION_FAILED + ": " + throwable);
+                    context.addDifference(mockServerLogger, throwable, "graphql variables schema validation undecided expected:{}found:{}because:{}", variablesSchema, variablesNode.toString(), SchemaProblems.undecided(throwable).line());
                 }
                 return false;
             }
