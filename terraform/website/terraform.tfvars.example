@@ -1,25 +1,14 @@
-domain                      = "mock-server.com"
-main_bucket_name            = "REPLACE_WITH_MAIN_BUCKET_NAME"
-build_account_agent_role_arn = "arn:aws:iam::REPLACE_WITH_BUILD_ACCOUNT_ID:role/buildkite-agent"
-zone_id                     = "REPLACE_WITH_ROUTE53_ZONE_ID"
-acm_certificate_arn         = "arn:aws:acm:us-east-1:REPLACE_WITH_ACCOUNT_ID:certificate/REPLACE_WITH_CERT_ID"
+# Local, untracked terraform.tfvars for manual applies. Placeholder values only.
+# The same keys live in the Secrets Manager secret mockserver-release/website-tfvars,
+# which the release reads. latest_version and sites are in the committed
+# sites.auto.tfvars. See docs/operations/website.md -> "Terraform Variables".
+# website_role_arn and role_external_id are never set here: supply them as
+# TF_VAR_website_role_arn / TF_VAR_role_external_id at apply time.
 
-versioned_sites = {
-  "4-0"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "4-1"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-0"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-1"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-2"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-3"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-4"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-5"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-6"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-7"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-8"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-9"  = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-10" = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-11" = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-12" = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-13" = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-  "5-14" = { bucket_name = "REPLACE_WITH_BUCKET_NAME" }
-}
+zone_id             = "REPLACE_WITH_ROUTE53_ZONE_ID"
+acm_certificate_arn = "arn:aws:acm:us-east-1:REPLACE_WITH_WEBSITE_ACCOUNT_ID:certificate/REPLACE_WITH_CERT_ID"
+
+build_account_agent_role_arn   = "arn:aws:iam::REPLACE_WITH_BUILD_ACCOUNT_ID:role/REPLACE_WITH_RELEASE_AGENT_ROLE"
+build_account_default_role_arn = "arn:aws:iam::REPLACE_WITH_BUILD_ACCOUNT_ID:role/REPLACE_WITH_DEFAULT_AGENT_ROLE"
+
+mcp_dns_public_key = "REPLACE_WITH_BASE64_ED25519_PUBLIC_KEY"

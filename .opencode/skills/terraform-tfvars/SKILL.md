@@ -99,7 +99,16 @@ Minimal required change:
 # Token retrieved from AWS SSM: /buildkite/buildkite/agent-token (us-east-1)
 
 buildkite_agent_token = "<TOKEN_VALUE>"
+
+# AWS account ID of the mockserver-website account, from ~/mockserver-aws-ids.md.
+# Never commit it; never print it in a session transcript.
+website_account_id = "<WEBSITE_ACCOUNT_ID>"
 ```
+
+`website_account_id` is required (no default). Copy it from `~/mockserver-aws-ids.md`
+without echoing it; if that file is missing, ask the user (see
+`.opencode/rules/aws-ids-file.md`). It scopes the release agents' `sts:AssumeRole`
+grant on `mockserver-release-website` in `build-secrets.tf`.
 
 ### Variable Reference
 
@@ -111,6 +120,7 @@ buildkite_agent_token = "<TOKEN_VALUE>"
 | `min_size` | `variables.tf` / `terraform.tfvars` | **CRITICAL: MUST be `0`** for scale-to-zero cost control — NEVER set to non-zero |
 | `max_size` | `variables.tf` / `terraform.tfvars` | Maximum ASG size |
 | `on_demand_percentage` | `variables.tf` / `terraform.tfvars` | Spot/On-Demand mix |
+| `website_account_id` | `terraform.tfvars` (from `~/mockserver-aws-ids.md`) | mockserver-website account ID for the release role grant (required) |
 
 Read current defaults from `terraform/buildkite-agents/variables.tf` and current
 overrides from `terraform/buildkite-agents/terraform.tfvars.example`.

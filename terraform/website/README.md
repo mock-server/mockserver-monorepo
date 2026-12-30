@@ -42,7 +42,7 @@ Promoting a new release to a new versioned subdomain:
 
 ```bash
 # scripts/release/components/versioned-site.sh does both of these for you:
-#   1. Append to the `sites` map in terraform.tfvars (and bump `latest_version`)
+#   1. Append to the `sites` map in sites.auto.tfvars (and bump `latest_version`)
 #   2. terraform apply
 ```
 
@@ -59,7 +59,8 @@ terraform/website/
 ├── sites.tf                # S3 + CloudFront + Route 53 (per-version + main)
 ├── binaries.tf             # downloads.mock-server.com: S3 + CloudFront for SNAPSHOT bundles
 ├── cross-account-role.tf   # IAM role assumed by the build-account Buildkite agent
-├── terraform.tfvars        # Live values (committed; no secrets)
+├── sites.auto.tfvars       # latest_version + sites (committed; the release edits it)
+├── terraform.tfvars        # Account-specific values (local only, gitignored)
 └── terraform.tfvars.example
 ```
 
@@ -84,11 +85,14 @@ terraform apply
 
 ## Variables
 
+`latest_version` and `sites` are in the committed `sites.auto.tfvars`. The account-specific values are in the local, gitignored `terraform.tfvars` and, for the release, in the Secrets Manager secret `mockserver-release/website-tfvars`. Where each value comes from, and how to rebuild it, is in [docs/operations/website.md → Terraform Variables](../../docs/operations/website.md#terraform-variables-terraformwebsite).
+
 | Name | Type | Default | Purpose |
 |------|------|---------|---------|
 | `domain` | string | `"mock-server.com"` | Root domain |
 | `latest_version` | string | (required) | Key in `sites` map serving the apex and `www` |
 | `build_account_agent_role_arn` | string | (required) | IAM role in the build account that may assume `mockserver-release-website` |
+| `build_account_default_role_arn` | string | (required) | Default-queue agent role in the build account, granted write access to the binaries bucket |
 | `sites` | `map({bucket_name = string})` | (required) | Version key → S3 bucket name. One entry per supported versioned subdomain plus the latest. |
 | `zone_id` | string | (required) | Route 53 hosted-zone ID for the root domain |
 | `acm_certificate_arn` | string | (required) | ARN of an ACM cert in `us-east-1` covering the root + `*.<domain>` |
@@ -119,7 +123,7 @@ The build account's Buildkite agents need to push releases into the website acco
 >
 > The release role cannot make changes outside adding a site, such as editing its own policy or deleting resources. So **apply every change to this module by hand right after merging, before the next major/minor release**, and confirm that a final `terraform plan` reports "No changes". Otherwise the release's apply fails partway, and because `versioned-site.sh` repoints the main distribution before it copies content, www can be left serving 403.
 >
-> **Also plan the release path before merging.** Copy this directory, make the two `terraform.tfvars` edits `versioned-site.sh` makes (add a new `"X-Y"` site entry, set `latest_version` to it), and run a read-only `terraform plan` on the copy. Some mistakes only fail when a site is being added: for example, an attribute that is unknown until the new bucket exists.
+> **Also plan the release path before merging.** Copy this directory, make the two `sites.auto.tfvars` edits `versioned-site.sh` makes (add a new `"X-Y"` site entry, set `latest_version` to it), and run a read-only `terraform plan` on the copy. Some mistakes only fail when a site is being added: for example, an attribute that is unknown until the new bucket exists.
 
 The release pipeline (`scripts/release/components/website.sh`, `…/javadoc.sh`, `…/helm.sh`, `…/versioned-site.sh`) calls `sts:AssumeRole` against this role and uses the resulting credentials for the rest of the step.
 

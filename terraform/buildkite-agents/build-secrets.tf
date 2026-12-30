@@ -242,6 +242,14 @@ data "aws_secretsmanager_secret" "mcp_dns_key" {
   name = "mockserver-release/mcp-dns-key"
 }
 
+# Website Terraform account values (mockserver-release/website-tfvars, a JSON object
+# of string values such as zone_id and acm_certificate_arn) are created out of band.
+# versioned-site.sh (release queue) passes each key to terraform/website as TF_VAR_<key>.
+# Referenced as a data source purely for its ARN in the IAM grant below.
+data "aws_secretsmanager_secret" "website_tfvars" {
+  name = "mockserver-release/website-tfvars"
+}
+
 # NuGet publish token (mockserver-release/nuget, key: api_key) is created out of
 # band — it holds a publish credential we don't want in Terraform state — and is
 # read by scripts/release/components/client-dotnet.sh to push the MockServerClient
@@ -310,6 +318,7 @@ resource "aws_iam_policy" "read_release_secrets" {
           aws_secretsmanager_secret.npm_token.arn,
           aws_secretsmanager_secret.swaggerhub.arn,
           aws_secretsmanager_secret.website_role.arn,
+          data.aws_secretsmanager_secret.website_tfvars.arn,
           data.aws_secretsmanager_secret.nuget.arn,
           data.aws_secretsmanager_secret.crates.arn,
           data.aws_secretsmanager_secret.cosign.arn,
@@ -351,12 +360,12 @@ resource "aws_iam_policy" "read_release_secrets" {
       },
       {
         # Cross-account assume of the website-release role.
-        # Account ID is the mockserver-website account (014848309742). The
+        # The account is mockserver-website (var.website_account_id). The
         # target role's trust policy is already scoped to a specific build-account
         # role ARN, so this is defence-in-depth on the source side.
         Effect   = "Allow"
         Action   = "sts:AssumeRole"
-        Resource = "arn:aws:iam::014848309742:role/mockserver-release-website"
+        Resource = "arn:aws:iam::${var.website_account_id}:role/mockserver-release-website"
       }
     ]
   })

@@ -34,8 +34,9 @@ The ed25519 keypair was generated and the namespace verified end-to-end
    what `mcp-publisher login dns` prints: `v=MCPv1; k=ed25519; p=<base64-public-key>`.
 2. **DNS TXT record** — managed in Terraform: `terraform/website/mcp-dns.tf` manages the
    `mock-server.com` apex TXT record set with all its values: the existing Google Search Console
-   value, the MCP proof and SPF `v=spf1 -all` (`allow_overwrite = true` adopts the previously-unmanaged record). The public key is set
-   in `terraform/website/terraform.tfvars` as `mcp_dns_public_key`. Applied to Route 53.
+   value, the MCP proof and SPF `v=spf1 -all` (`allow_overwrite = true` adopts the previously-unmanaged record). The public key is the
+   `mcp_dns_public_key` key of the `mockserver-release/website-tfvars` secret and of the local
+   `terraform/website/terraform.tfvars` (see [website.md](website.md#terraform-variables-terraformwebsite)). Applied to Route 53.
    Verify: `dig +short TXT mock-server.com | grep MCPv1`.
 3. **Private key** stored in Secrets Manager: `mockserver-release/mcp-dns-key` (key `private_key`,
    build account, eu-west-2). The release-queue agent is granted `GetSecretValue` + `DescribeSecret`
@@ -44,7 +45,7 @@ The ed25519 keypair was generated and the namespace verified end-to-end
    `MCP_PUBLISHER_VERSION` / `MCP_PUBLISHER_SHA256` on the agent to pin+verify.
 
 The next release publishes automatically. **To rotate the key:** regenerate, update
-`mcp_dns_public_key` in tfvars + `terraform apply` (website), and overwrite the secret value.
+`mcp_dns_public_key` in the `mockserver-release/website-tfvars` secret and your local tfvars, `terraform apply` (website), and overwrite the `mcp-dns-key` secret value.
 
 ### What `mcp.sh` does each release
 1. Rewrites `server.json` → `version`, `packages[0].identifier`

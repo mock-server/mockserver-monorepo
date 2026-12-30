@@ -1,9 +1,9 @@
-domain                       = "mock-server.com"
-build_account_agent_role_arn = "arn:aws:iam::814548061024:role/buildkite-mockserver-release-95bef2c5-Role"
-build_account_default_role_arn = "arn:aws:iam::814548061024:role/buildkite-mockserver-e40b8a59-Role"
-zone_id                      = "Z1R2IC6XAWK4Y6"
-acm_certificate_arn          = "arn:aws:acm:us-east-1:014848309742:certificate/80ca7e79-1a03-406a-a0ef-d75317459232"
-latest_version              = "9-4"
+# The website's site list. scripts/release/components/versioned-site.sh
+# adds a line before the closing brace and repoints latest_version on each
+# major/minor release, so keep the closing brace alone on its line.
+# Account-specific values are not here: see docs/operations/website.md.
+
+latest_version = "9-4"
 
 sites = {
   "5-10" = { bucket_name = "aws-website-mockserver-5-10" }
@@ -28,5 +28,3 @@ sites = {
   "9-3" = { bucket_name = "aws-website-mockserver-9-3" }
   "9-4" = { bucket_name = "aws-website-mockserver-9-4" }
 }
-
-mcp_dns_public_key = "umXq2Fc19DKCTu8MHO9y9FsReiKju+xc6EUXBHNZBFY="

@@ -33,7 +33,7 @@ If you want to override the recommendation, fine — but be deliberate about it.
 ./scripts/release/test-all.sh --quick
 ```
 
-Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, and the offline schema publish test, `test-schema-publish.sh`, always run). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
+Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, the offline schema publish test, `test-schema-publish.sh`, and the website tfvars test, `test-website-tfvars.sh`, always run). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
 
 ### 3. Trigger a dry-run on Buildkite (recommended for major releases)
 
@@ -93,7 +93,7 @@ Versioned Site and Update Version References run first (sequentially), then the 
 | Packagist — mockserver-testcontainers (PHP, soft) | https://packagist.org/packages/mock-server/mockserver-testcontainers |
 | GitHub Release | https://github.com/mock-server/mockserver/releases |
 | Helm chart | https://www.mock-server.com/index.yaml — should list the new version |
-| Versioned docs site (major/minor only) | `https://<release-version-with-dash>.mock-server.com` — e.g. `7-6.mock-server.com`. Verify it serves the **new** version and that the **previous** version's subdomain still serves the **old** one; `latest_version` in `terraform/website/terraform.tfvars` decides which bucket `main` publishes into, so a missed versioned-site step overwrites the previous archive in place |
+| Versioned docs site (major/minor only) | `https://<release-version-with-dash>.mock-server.com` — e.g. `7-6.mock-server.com`. Verify it serves the **new** version and that the **previous** version's subdomain still serves the **old** one; `latest_version` in `terraform/website/sites.auto.tfvars` decides which bucket `main` publishes into, so a missed versioned-site step overwrites the previous archive in place |
 | Website | https://www.mock-server.com — version pin in the footer should match |
 | Expectation JSON Schema | https://www.mock-server.com/schema/expectation.json, `/schema/latest/expectation.json` and `/schema/<release-version>/expectation.json` (and `expectations.json`). `verify.sh` fails the release if any of them lacks a definition the committed copy has, has a dangling `$ref`, or has the wrong `$id` |
 | Homebrew/homebrew-core (a few hours later — bumped by BrewTestBot) | https://formulae.brew.sh/api/formula/mockserver.json → `.versions.stable` should equal `<release-version>` |
@@ -480,7 +480,7 @@ The release pipeline writes every version-bearing file in the repo, so contribut
 | `mockserver-client-rust/Cargo.toml` and `mockserver-client-rust/Cargo.lock` | `prepare.sh`; `components/client-rust.sh` re-bumps `Cargo.toml`, and its `cargo check` updates the lock, then it commits both | `Cargo.toml` `version = "…"`, and the `mockserver-client` package `version` in `Cargo.lock`. CI builds with `--locked`, so a stale lock fails the Rust pipeline |
 | `helm/mockserver/Chart.yaml` | `components/helm.sh` | `version:` and `appVersion:` (must match app version per Helm policy) |
 | All `*.html`, `*.md`, `*.yaml`, `*.yml`, `*.json`, `*.txt` outside `target/`, `node_modules/`, `helm/charts/`, `.tmp/`, and the changelog | `update-version-references.sh` (`version_refs.py rewrite`) | Every reference to the old version (or old API version) → the new one, except lines marked as history. See [Version references](#version-references) |
-| `terraform/website/terraform.tfvars` | `components/versioned-site.sh` | Append `"<MINOR>.<PATCH>" = { bucket_name = "…" }` and update `latest_version = "<SUBDOMAIN>"` |
+| `terraform/website/sites.auto.tfvars` | `components/versioned-site.sh` | Append `"<MAJOR>-<MINOR>" = { bucket_name = "…" }` and update `latest_version = "<SUBDOMAIN>"`. The account-specific variables come from the `mockserver-release/website-tfvars` secret, not from a committed file (see [website.md](website.md#terraform-variables-terraformwebsite)) |
 
 **Sanity check before promoting a dry-run**: `git diff` should show every file in the table above changed exactly once. If `git diff --name-only | wc -l` is wildly larger than this table suggests, something is rewriting more than expected; if smaller, a version-bearing file may have been added without wiring it into `update-version-references.sh` (or `prepare.sh` for OpenAPI / pom files).
 

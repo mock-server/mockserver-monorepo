@@ -478,6 +478,7 @@ The bootstrap (`terraform/buildkite-agents/bootstrap/`) uses `import` blocks, ma
 | `perf_xl_max_size` | `number` | `1` | Maximum perf-xl queue instances |
 | `alert_email` | `string` | `""` | Email address for infrastructure alerts |
 | `monthly_cost_budget_usd` | `number` | `1000` | Monthly AWS cost budget for the build account; `alert_email` is emailed at 80% actual and 100% forecasted spend |
+| `website_account_id` | `string` | *(required)* | 12-digit ID of the mockserver-website account, which scopes the release agents' `sts:AssumeRole` on `mockserver-release-website`. Set it in the untracked `terraform.tfvars` from `~/mockserver-aws-ids.md`; never commit it |
 
 #### Buildkite Agent Token Security
 

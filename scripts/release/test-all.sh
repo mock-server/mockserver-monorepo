@@ -259,6 +259,23 @@ if [[ -z "$ONLY" || "$ONLY" == *"schema-publish"* ]]; then
   fi
 fi
 
+# The website tfvars split versioned-site.sh relies on: the account-tfvars secret
+# conversion and the committed sites.auto.tfvars shape. No AWS.
+if [[ -z "$ONLY" || "$ONLY" == *"website-tfvars"* ]]; then
+  echo ""
+  echo "────────────────────────────────────────────────────────────"
+  echo "▶  website-tfvars"
+  echo "────────────────────────────────────────────────────────────"
+  if "$SCRIPT_DIR/test-website-tfvars.sh" > "$LOGS_DIR/website-tfvars.log" 2>&1; then
+    results_pass+=("website-tfvars")
+    echo "✓ PASS"
+  else
+    results_fail+=("website-tfvars")
+    echo "✗ FAIL — last lines:"
+    tail -15 "$LOGS_DIR/website-tfvars.log" | sed 's/^/  │ /'
+  fi
+fi
+
 if [[ -z "$ONLY" || "$ONLY" == *"input-validation"* ]]; then
   echo ""
   echo "────────────────────────────────────────────────────────────"

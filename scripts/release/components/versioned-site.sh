@@ -61,12 +61,37 @@ tf() {
   else
     env_args+=(-e "TF_VAR_role_external_id=")
   fi
+  env_args+=("${ACCOUNT_TFVARS_ENV[@]+"${ACCOUNT_TFVARS_ENV[@]}"}")
   in_docker "$TERRAFORM_IMAGE" -w /build --entrypoint /bin/terraform "${env_args[@]}" -- "$@"
 }
 
+# sites + latest_version are committed in sites.auto.tfvars, which this step edits
+# and commits. Account-specific values are not committed: they come from the
+# ACCOUNT_TFVARS_SECRET JSON object and reach terraform as TF_VAR_<key>.
 TF_DIR="$REPO_ROOT/terraform/website"
-TFVARS="$TF_DIR/terraform.tfvars"
-[[ -f "$TFVARS" ]] || { log_error "terraform.tfvars not found"; exit 1; }
+TFVARS="$TF_DIR/sites.auto.tfvars"
+ACCOUNT_TFVARS_SECRET="$WEBSITE_TFVARS_SECRET"
+ACCOUNT_TFVARS_ENV=()
+[[ -f "$TFVARS" ]] || { log_error "sites.auto.tfvars not found"; exit 1; }
+if ! grep -qE '^latest_version[[:space:]]*=' "$TFVARS" || ! grep -qE '^sites[[:space:]]*=[[:space:]]*\{' "$TFVARS"; then
+  log_error "sites.auto.tfvars must set latest_version and the sites map"; exit 1
+fi
+
+# Loads ACCOUNT_TFVARS_SECRET into ACCOUNT_TFVARS_ENV. Fails closed on a missing
+# secret or one with a missing, empty or unknown key (website_tfvars_problems).
+load_account_tfvars() {
+  local xtrace_state json
+  xtrace_state=$(shopt -po xtrace 2>/dev/null || true)
+  set +x
+  local -a aws_args=(--region "$REGION" --secret-id "$ACCOUNT_TFVARS_SECRET" --query SecretString --output text)
+  [[ -n "${AWS_PROFILE:-}" ]] && aws_args+=(--profile "$AWS_PROFILE")
+  json=$(aws secretsmanager get-secret-value "${aws_args[@]}") \
+    || { log_error "Failed to load $ACCOUNT_TFVARS_SECRET from Secrets Manager"; exit 1; }
+  website_tfvars_env_from_json "$json" \
+    || { log_error "$ACCOUNT_TFVARS_SECRET is not usable"; exit 1; }
+  ACCOUNT_TFVARS_ENV=("${TFVARS_SECRET_ENV[@]+"${TFVARS_SECRET_ENV[@]}"}")
+  eval "$xtrace_state"
+}
 
 if is_dry_run; then
   # We deliberately skip all terraform calls in dry-run:
@@ -78,9 +103,9 @@ if is_dry_run; then
   # upload steps, so they don't need WEBSITE_BUCKET/DISTRIBUTION_ID populated.
   if [[ "$CREATE_VERSIONED_SITE" == "yes" ]]; then
     SUBDOMAIN=$(version_to_subdomain "$RELEASE_VERSION")
-    log_dry "would: add ${SUBDOMAIN} entry to terraform.tfvars"
+    log_dry "would: add ${SUBDOMAIN} entry to sites.auto.tfvars"
     log_dry "would: set latest_version to ${SUBDOMAIN}"
-    log_dry "skip: terraform init+plan+apply + S3 mirror + commit"
+    log_dry "skip: load $ACCOUNT_TFVARS_SECRET + terraform init+plan+apply + S3 mirror + commit"
   else
     log_info "Dry-run (CREATE_VERSIONED_SITE=$CREATE_VERSIONED_SITE) — nothing to validate"
   fi
@@ -94,6 +119,7 @@ fi
 WEBSITE_ROLE_ARN=$(load_secret "mockserver-release/website-role" "role_arn") \
   || { log_error "Failed to load mockserver-release/website-role ARN from Secrets Manager"; exit 1; }
 ROLE_EXTERNAL_ID=$(load_secret "mockserver-release/website-role" "external_id" 2>/dev/null || true)
+load_account_tfvars
 
 # backend.tf hard-codes `profile = "mockserver-build"` for human use. The
 # container has no AWS profile configured (it uses env-var creds the
@@ -110,7 +136,7 @@ if [[ "$CREATE_VERSIONED_SITE" == "yes" ]]; then
 
   if ! grep -qE "\"${SUBDOMAIN}\"\\s*=" "$TFVARS"; then
     BUCKET_NAME="aws-website-mockserver-${SUBDOMAIN}"
-    log_info "Adding ${SUBDOMAIN} (bucket: $BUCKET_NAME) to terraform.tfvars"
+    log_info "Adding ${SUBDOMAIN} (bucket: $BUCKET_NAME) to sites.auto.tfvars"
     sed -i.bak "s/^}$/  \"${SUBDOMAIN}\" = { bucket_name = \"${BUCKET_NAME}\" }\n}/" "$TFVARS"
     rm -f "$TFVARS.bak"
   fi
@@ -160,7 +186,7 @@ set_release_output DISTRIBUTION_ID "$NEW_DISTRIBUTION_ID"
 
 if [[ "$CREATE_VERSIONED_SITE" == "yes" ]]; then
   git_commit_and_push "release: versioned site ${SUBDOMAIN}.mock-server.com" \
-    "terraform/website/terraform.tfvars"
+    "terraform/website/sites.auto.tfvars"
   log_info "Versioned site ${SUBDOMAIN}.mock-server.com created"
 else
   log_info "Versioned-site outputs published to release-outputs.env (no new site created for this release type)"

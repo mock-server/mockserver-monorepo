@@ -74,6 +74,7 @@ Validate each of these before declaring the release ready:
    - `mockserver-release/npm-token`
    - `mockserver-release/swaggerhub`
    - `mockserver-release/website-role`
+   - `mockserver-release/website-tfvars`
 
 ## Output Format
 

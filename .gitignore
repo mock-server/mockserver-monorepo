@@ -141,11 +141,12 @@ terraform/**/*.tfstate
 terraform/**/*.tfstate.backup
 terraform/**/*.tfvars
 !terraform/**/*.tfvars.example
-# Allow the website tfvars in git — it contains only public deployment
-# metadata (bucket names, hosted-zone ID, ACM ARN) and the release pipeline
-# expects to read + commit it. Other tfvars (e.g. terraform/buildkite-agents)
-# contain real tokens and stay ignored.
-!terraform/website/terraform.tfvars
+terraform/**/terraform.tfvars.*
+!terraform/**/terraform.tfvars.example
+# The website's site list, which the release edits and commits. Its
+# account-specific values stay in the ignored terraform.tfvars and in Secrets
+# Manager (docs/operations/website.md).
+!terraform/website/sites.auto.tfvars
 terraform/**/.terraform.lock.hcl
 terraform/**/tfplan
 terraform/**/*.tfplan

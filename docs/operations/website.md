@@ -236,11 +236,10 @@ or to `perf-website-publish.sh` routes; they also run the lint on the committed 
 > names.** The `versioned-site` release step (`scripts/release/components/versioned-site.sh`)
 > repoints the `mock-server.com` + `www.mock-server.com` CNAME aliases at the **newest
 > _versioned_ bucket and distribution** on every release. So "the current site" moves
-> with each release: as of 7.0.0 it is bucket `aws-website-mockserver-7-0` /
-> distribution `ED1HOMPC7011S`, and the previous current site (`nb9hq` /
-> `E3R1W2C7JJIMNR`) is now frozen as the `5-15.mock-server.com` **archive** — uploading
-> to it corrupts that archive. Older docs and `~/mockserver-aws-ids.md` may name the
-> wrong "current" bucket; always re-resolve before deploying:
+> with each release, and the previous current site (bucket `nb9hq`) is now frozen as the
+> `5-15.mock-server.com` **archive** — uploading to it corrupts that archive. The
+> distribution IDs for the live site and the archives are in `~/mockserver-aws-ids.md`,
+> which may lag a release, so always re-resolve before deploying:
 >
 > ```bash
 > # Live bucket + distribution serving www.mock-server.com:
@@ -276,10 +275,93 @@ or to `perf-website-publish.sh` routes; they also run the lint on the committed 
 > **includes** `versions/`, `apidocs/`, and the Helm repo.
 
 The `mockserver-website` profile authenticates directly into the website account
-(`014848309742`) as admin, so manual deploys do **not** need the cross-account
+(its ID is in `~/mockserver-aws-ids.md`) as admin, so manual deploys do **not** need the cross-account
 `assume_website_role` that CI (`scripts/release/`) uses.
 
 See [AWS Infrastructure](../infrastructure/aws-infrastructure.md) and [Release Process](release-process.md) for details.
+
+## Terraform Variables (terraform/website)
+
+The website's Terraform values live in three places. Nothing account-specific is committed:
+
+- **`terraform/website/sites.auto.tfvars` (committed):** `latest_version` and the `sites` map. The release step `versioned-site.sh` adds a site and moves `latest_version` on each major/minor release, then commits the file.
+- **Secrets Manager `mockserver-release/website-tfvars` (build account, `eu-west-2`):** the account-specific values, as a JSON object of strings. `versioned-site.sh` reads it at apply time and passes each key to Terraform as `TF_VAR_<key>`. The secret must be exactly one JSON object of non-empty strings, with every required key below and no other key (`domain` is the only optional one). Terraform ignores a misspelt `TF_VAR_` and `mcp_dns_public_key` defaults to empty, so a looser check could silently drop the MCP DNS proof. The release credential preflight (`check-release-credentials.sh`) runs the same check before anything is published, and `versioned-site.sh` repeats it.
+- **`terraform/website/terraform.tfvars` (ignored, local only):** the same account-specific values, for manual applies. Terraform loads it first and `sites.auto.tfvars` after it.
+
+Keep a copy of the secret's JSON in a secure vault or password manager. If that copy is lost too, [rebuild each value](#rebuilding-the-account-values-from-scratch).
+
+```mermaid
+flowchart LR
+  S["sites.auto.tfvars\n(committed)"] --> TF["terraform plan / apply\nterraform/website"]
+  SM["Secrets Manager\nmockserver-release/website-tfvars"] -->|"release: TF_VAR_*"| TF
+  L["terraform.tfvars\n(local, ignored)"] -->|"manual apply"| TF
+```
+
+| Variable | Set in | Where the value comes from |
+|----------|--------|----------------------------|
+| `latest_version` | `sites.auto.tfvars` | `versioned-site.sh` sets it to the new `X-Y` key on each major/minor release. It must be a key of `sites` |
+| `sites` | `sites.auto.tfvars` | One entry per site. `versioned-site.sh` adds `"X-Y" = { bucket_name = "aws-website-mockserver-X-Y" }` on each major/minor release; older and non-standard entries were added by hand |
+| `zone_id` | secret and local `terraform.tfvars` | Route 53 hosted zone for `mock-server.com` in the website account |
+| `acm_certificate_arn` | secret and local `terraform.tfvars` | ACM certificate in `us-east-1` for `mock-server.com` and `*.mock-server.com` |
+| `build_account_agent_role_arn` | secret and local `terraform.tfvars` | Instance role of the release-queue Buildkite agents in the build account, which `mockserver-release-website` trusts |
+| `build_account_default_role_arn` | secret and local `terraform.tfvars` | Instance role of the default-queue Buildkite agents in the build account, which write SNAPSHOT bundles to the binaries bucket |
+| `mcp_dns_public_key` (`mcp-dns.tf`) | secret and local `terraform.tfvars` | Public half of the MCP registry DNS key. Required and non-empty in the secret; an empty value would leave the MCP proof out of the apex TXT record |
+| `domain` | default (`mock-server.com`); optional in the secret | Fixed root domain. Leave it out of the secret unless it changes |
+| `cloudfront_price_class` | default (`PriceClass_100`) | Cost setting; see [Cost Controls](#cost-controls) |
+| `google_site_verification` (`mcp-dns.tf`) | default | Google Search Console verification value, kept in the apex TXT record |
+| `vscode_marketplace_verification` (`marketplace-verification.tf`) | default | VS Code Marketplace publisher verification code |
+| `website_role_arn` | `TF_VAR_website_role_arn` only | CI: `role_arn` key of the `mockserver-release/website-role` secret. Manual apply: leave empty |
+| `role_external_id` | `TF_VAR_role_external_id` only | `external_id` key of the same secret, for CI and manual applies. Never in a tfvars file or in `website-tfvars` (see [Cross-Account Role ExternalId](#cross-account-role-externalid)) |
+
+The secret's shape (placeholder values; `terraform.tfvars.example` shows the same keys as HCL):
+
+```json
+{
+  "zone_id": "REPLACE_WITH_ROUTE53_ZONE_ID",
+  "acm_certificate_arn": "arn:aws:acm:us-east-1:REPLACE_WITH_WEBSITE_ACCOUNT_ID:certificate/REPLACE_WITH_CERT_ID",
+  "build_account_agent_role_arn": "arn:aws:iam::REPLACE_WITH_BUILD_ACCOUNT_ID:role/REPLACE_WITH_RELEASE_AGENT_ROLE",
+  "build_account_default_role_arn": "arn:aws:iam::REPLACE_WITH_BUILD_ACCOUNT_ID:role/REPLACE_WITH_DEFAULT_AGENT_ROLE",
+  "mcp_dns_public_key": "REPLACE_WITH_BASE64_ED25519_PUBLIC_KEY"
+}
+```
+
+The release-queue agents may read it through the `buildkite-read-release-secrets` policy (`data.aws_secretsmanager_secret.website_tfvars` in `terraform/buildkite-agents/build-secrets.tf`). The secret is created out of band, so it must exist before that stack is planned.
+
+**Creating the local `terraform.tfvars` from the secret** (for example on a new machine). Run it from the repo root. It prints no value, and builds the file under the ignored `.tmp/` so an interrupted run never leaves account values where `git add` could pick them up:
+
+```bash
+( set -euo pipefail; umask 077
+  mkdir -p .tmp
+  tmp=$(mktemp .tmp/terraform.tfvars.XXXXXX)
+  trap 'rm -f "$tmp"' EXIT
+  aws secretsmanager get-secret-value --profile mockserver-build --region eu-west-2 \
+    --secret-id mockserver-release/website-tfvars --query SecretString --output text \
+  | jq -er 'to_entries[] | "\(.key) = \(.value | @json)"' > "$tmp"
+  [ -s "$tmp" ] && mv "$tmp" terraform/website/terraform.tfvars )
+```
+
+**Pulling the commit that untracked `terraform.tfvars` deletes your local copy.** The file used to be tracked, so `git pull` removes it from every checkout. Back it up first (to a secure vault or password manager), or re-create it from the secret afterwards with the command above.
+
+**Changing a value.** The secret is the source of truth, so change it first and derive everything else from it:
+
+1. Write the full new JSON to a `0600` file under `.tmp/`, then run `aws secretsmanager put-secret-value --profile mockserver-build --region eu-west-2 --secret-id mockserver-release/website-tfvars --secret-string file://<json-file>` and delete the file.
+2. Re-create the local `terraform.tfvars` from the secret with the command above. Do not edit the local file by hand.
+3. Run `terraform plan`. Check it changes only what you intended, then apply by hand and confirm a final plan reports "No changes".
+4. Update the vault copy.
+
+### Rebuilding the account values from scratch
+
+Use this when the vault copy is lost as well. Each value can be read back from AWS; run the commands with an authenticated SSO session and keep the output out of shared logs.
+
+| Variable | Where to retrieve it |
+|----------|----------------------|
+| `zone_id` | Route 53 console in the website account, **Hosted zones → mock-server.com → Hosted zone ID**; or `aws route53 list-hosted-zones-by-name --dns-name mock-server.com --profile mockserver-website --query 'HostedZones[0].Id' --output text`, dropping the `/hostedzone/` prefix |
+| `acm_certificate_arn` | ACM console in the website account, region `us-east-1`, the certificate for `mock-server.com` / `*.mock-server.com`; or `aws acm list-certificates --region us-east-1 --profile mockserver-website --query "CertificateSummaryList[?DomainName=='mock-server.com' \|\| DomainName=='*.mock-server.com'].CertificateArn" --output text` |
+| `build_account_agent_role_arn` | The principal that the `mockserver-release-website` role currently trusts: `aws iam get-role --role-name mockserver-release-website --profile mockserver-website --query 'Role.AssumeRolePolicyDocument.Statement[0].Principal.AWS' --output text`. Otherwise use IAM in the build account: the instance role of the release-queue agent stack (`module.buildkite_release_stack` in `terraform/buildkite-agents`) |
+| `build_account_default_role_arn` | `terraform -chdir=terraform/buildkite-agents output -raw default_instance_role_arn`; or the principal in the `aws-binaries-mockserver` bucket policy (`binaries.tf`) |
+| `mcp_dns_public_key` | The `p=` value of the live record: `dig +short TXT mock-server.com \| grep MCPv1`. If the record is gone too, derive it from the private key in `mockserver-release/mcp-dns-key`, or rotate the key (see [MCP Registry Publishing](mcp-registry-publishing.md)) |
+
+After rebuilding, write the JSON to a `0600` file, put it in the secret, create the local `terraform.tfvars` from the secret as above, and confirm `terraform plan` reports "No changes". A plan that wants to replace distributions, records or the trust policy means a value is wrong.
 
 ## Website Infrastructure Security
 
@@ -298,6 +380,8 @@ A shared `aws_cloudfront_response_headers_policy` (`mockserver-security-headers`
 | `Content-Security-Policy` | Conservative allow-list (self + Google Analytics) — may need tuning for third-party widgets |
 
 All headers have `override = true` so they cannot be suppressed by S3 object metadata.
+
+**Why the CSP still allows `'unsafe-inline'`.** The one policy serves every distribution, including the frozen archive sites, whose old pages still use inline scripts. The current site has none: the GA4 bootstrap is `/scripts/ga4.js` and the configuration-property filter is `/scripts/config_property_filter.js`. A stricter policy for the main and latest sites only, starting as `Content-Security-Policy-Report-Only`, is the next step. `style-src` keeps `'unsafe-inline'`: the pages use about 1,750 `style="…"` attributes, which only `'unsafe-hashes'` with one hash per value could allow. Nonces need a server that renders each response, and this site is static files on S3. Apply any policy change by hand, because the release role cannot create or update response-headers policies.
 
 ### CAA DNS Records
 

@@ -477,6 +477,20 @@ probe_website_role() {
   rm -f "$errf"; printf 'INDETERMINATE\tassume-role could not complete (AWS session/other)\n'
 }
 
+# Website Terraform account values — a value-free shape check (website_tfvars_problems
+# in _lib.sh): exactly one JSON object of non-empty strings with every required key
+# and no unknown key. versioned-site.sh applies the same check, but only after Maven
+# Central has published. The values themselves are not checked against AWS.
+probe_website_tfvars() {
+  local json="$1" problems
+  problems="$(website_tfvars_problems "$json")"
+  if [[ -n "$problems" ]]; then
+    printf 'MALFORMED\t%s\n' "$(paste -sd ';' - <<<"$problems" | sed 's/;/; /g')"
+  else
+    printf 'VALID(SHAPE)\tevery required key present and non-empty; values not checked against AWS\n'
+  fi
+}
+
 # --- Registries with NO read-only identity endpoint ---------------------------
 # For these we perform the closest safe check (a shape check) and say so plainly
 # rather than invent a probe that proves nothing. A well-formed but revoked
@@ -629,6 +643,7 @@ CREDENTIALS=(
   "mockserver-build/pypi|1|probe_pypi|PyPI (mockserver-client)"
   "mockserver-build/rubygems|1|probe_rubygems|RubyGems (mockserver-client)"
   "mockserver-release/website-role|1|probe_website_role|Website + versioned site (S3/CloudFront)"
+  "mockserver-release/website-tfvars|1|probe_website_tfvars|Versioned site Terraform account values"
   "mockserver-release/totp-seed|1|probe_totp|Release TOTP authorization gate"
   # --- optional: soft_fail channels, advisory only -------------------------
   # Same github-token secret, but a distinct CAPABILITY: non-blocking warning.
@@ -800,6 +815,23 @@ run_self_test() {
   nuget_case MALFORMED "api_key" "secret with no api_key"
   out="$(probe_nuget '{"api_key":"oy2deliberatelyinvalidkey0000000000000000000000000"}')"
   nuget_case REJECTED "HTTP 403" "corrupt key against live nuget.org"
+
+  # 9) Website tfvars: offline shape check. Each verdict must hold, and no value
+  #    (a sentinel here) may appear in the note.
+  local wt_ok='{"zone_id":"SENTINEL1","acm_certificate_arn":"SENTINEL2","build_account_agent_role_arn":"SENTINEL3","build_account_default_role_arn":"SENTINEL4","mcp_dns_public_key":"SENTINEL5"}'
+  wt_case() { # expected-status note-substring description json
+    out="$(probe_website_tfvars "$4")"; st="${out%%$'\t'*}"
+    if [[ "$st" == "$1" && "$out" == *"$2"* && "$out" != *SENTINEL* ]]; then
+      echo "  ✓ website tfvars $3 -> $st"
+    else
+      echo "  ✗ website tfvars $3 -> $st (expected $1 with '$2', and no value)"; fails=$((fails+1))
+    fi
+  }
+  wt_case "VALID(SHAPE)" "every required key" "all required keys" "$wt_ok"
+  wt_case MALFORMED "missing required key mcp_dns_public_key" "missing key" "$(jq -c 'del(.mcp_dns_public_key)' <<<"$wt_ok")"
+  wt_case MALFORMED "unknown key mcp_dns_publickey" "misspelt key" "$(jq -c '.mcp_dns_publickey = "SENTINEL6"' <<<"$wt_ok")"
+  wt_case MALFORMED "empty value for zone_id" "empty required key" "$(jq -c '.zone_id = ""' <<<"$wt_ok")"
+  wt_case MALFORMED "not exactly one JSON object" "two concatenated objects" "$wt_ok $wt_ok"
 
   if [[ $fails -eq 0 ]]; then
     log_info "Self-test PASSED — the probe distinguishes good, bad, and unrunnable"

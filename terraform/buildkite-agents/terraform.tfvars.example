@@ -33,6 +33,9 @@ perf_xl_instance_types = "c6i.32xlarge"
 perf_xl_min_size       = 0
 perf_xl_max_size       = 1
 
+# AWS account ID of the mockserver-website account (see ~/mockserver-aws-ids.md).
+website_account_id = "REPLACE_WITH_WEBSITE_ACCOUNT_ID"
+
 # Email address for infrastructure alerts (SNS notifications)
 # Leave empty ("") to skip email subscription
 alert_email = "your-email@example.com"

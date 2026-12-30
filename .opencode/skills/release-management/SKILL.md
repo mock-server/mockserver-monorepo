@@ -120,7 +120,8 @@ Validate each of these before declaring the release ready:
    copy — **not** `mockserver-build/dockerhub`, which is only the SNAPSHOT-push
    credential), `mockserver-release/ghcr-token`, `mockserver-release/cosign-key`,
    `mockserver-build/pypi`, `mockserver-build/rubygems`,
-   `mockserver-release/website-role`, `mockserver-release/totp-seed`.
+   `mockserver-release/website-role`, `mockserver-release/website-tfvars`,
+   `mockserver-release/totp-seed`.
 
    Advisory only (soft-fail channels — reported but never block the release):
    `mockserver-build/postman-api-key`, `mockserver-release/swaggerhub`,

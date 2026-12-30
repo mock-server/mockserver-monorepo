@@ -184,3 +184,13 @@ variable "monthly_cost_budget_usd" {
     error_message = "monthly_cost_budget_usd must be greater than 0."
   }
 }
+
+variable "website_account_id" {
+  type        = string
+  description = "AWS account ID of the mockserver-website account, whose mockserver-release-website role the release agents may assume. Kept out of the repo: set it in the untracked terraform.tfvars from ~/mockserver-aws-ids.md."
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.website_account_id))
+    error_message = "website_account_id must be a 12-digit AWS account ID."
+  }
+}

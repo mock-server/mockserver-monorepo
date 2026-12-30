@@ -926,6 +926,62 @@ load_secret() {
   eval "$xtrace_state"
 }
 
+# The account-specific terraform/website variables, read by versioned-site.sh and
+# probed by check-release-credentials.sh. Terraform ignores an undeclared TF_VAR_
+# and mcp_dns_public_key defaults to "", so the key set is checked exactly.
+# shellcheck disable=SC2034  # read by versioned-site.sh and check-release-credentials.sh
+WEBSITE_TFVARS_SECRET="mockserver-release/website-tfvars"
+WEBSITE_TFVARS_REQUIRED=(zone_id acm_certificate_arn build_account_agent_role_arn build_account_default_role_arn mcp_dns_public_key)
+WEBSITE_TFVARS_OPTIONAL=(domain)
+
+# Prints one line per problem with JSON as the website-tfvars secret (nothing when
+# usable). It must be exactly one JSON object of non-empty strings with every
+# required key and no key outside the required and optional lists. Lines name
+# keys only, never values.
+website_tfvars_problems() {
+  local json="$1" key k known
+  if ! jq -e -s 'length == 1 and (.[0] | type == "object" and length > 0 and all(.[]; type == "string"))' <<<"$json" >/dev/null 2>&1; then
+    echo "not exactly one JSON object of string values"
+    return
+  fi
+  for key in "${WEBSITE_TFVARS_REQUIRED[@]}"; do
+    jq -e --arg k "$key" 'has($k)' <<<"$json" >/dev/null || echo "missing required key $key"
+  done
+  while IFS= read -r key; do
+    if [[ ! "$key" =~ ^[a-z_][a-z0-9_]*$ ]]; then
+      echo "a key that is not a Terraform variable name"
+      continue
+    fi
+    known=false
+    for k in "${WEBSITE_TFVARS_REQUIRED[@]}" "${WEBSITE_TFVARS_OPTIONAL[@]}"; do
+      [[ "$key" == "$k" ]] && known=true
+    done
+    if [[ "$known" != true ]]; then
+      echo "unknown key $key"
+    elif jq -e --arg k "$key" '.[$k] == ""' <<<"$json" >/dev/null; then
+      echo "empty value for $key"
+    fi
+  done < <(jq -r 'keys[]' <<<"$json")
+}
+
+# Sets TFVARS_SECRET_ENV to `--secret-env TF_VAR_<key>=<value>` pairs (for in_docker)
+# from the website-tfvars secret JSON. Logs each problem (keys only) and returns 1
+# if website_tfvars_problems finds any.
+TFVARS_SECRET_ENV=()
+website_tfvars_env_from_json() {
+  local json="$1" key value problems line
+  TFVARS_SECRET_ENV=()
+  problems=$(website_tfvars_problems "$json")
+  if [[ -n "$problems" ]]; then
+    while IFS= read -r line; do log_error "website tfvars secret: $line"; done <<<"$problems"
+    return 1
+  fi
+  while IFS= read -r key; do
+    value=$(jq -r --arg k "$key" '.[$k]' <<<"$json")
+    TFVARS_SECRET_ENV+=(--secret-env "TF_VAR_${key}=${value}")
+  done < <(jq -r 'keys[]' <<<"$json")
+}
+
 assume_website_role() {
   # Note: NOT skipped in dry-run — terraform plan against the website account
   # needs these creds. Callers who only want write-side actions (S3 sync,
