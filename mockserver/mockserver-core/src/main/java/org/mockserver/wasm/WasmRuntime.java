@@ -41,6 +41,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
@@ -163,8 +164,9 @@ public class WasmRuntime {
 
     /**
      * One parse at a time, process-wide. A parse needs many times the module's size in heap while it runs,
-     * so concurrent parses of large modules could exhaust the heap. Cache hits never take it. The permit is
-     * held until the parse really ends, even when the caller has timed out and moved on.
+     * so concurrent parses of large modules could exhaust the heap. Cache hits never take it. The calling
+     * thread takes it before a worker is taken, and the permit is held until the parse really ends, even
+     * when the caller has timed out and moved on.
      */
     private static final Semaphore PARSE_PERMIT = new Semaphore(1);
 
@@ -373,6 +375,10 @@ public class WasmRuntime {
         int available() {
             return permits.availablePermits();
         }
+
+        int waiters() {
+            return permits.getQueueLength();
+        }
     }
 
     /** The budget for {@link #unshared} runtimes' parsed forms: as much again as {@link #MODULE_CACHE_MAX_WEIGHT}. */
@@ -415,7 +421,7 @@ public class WasmRuntime {
     public long validateWithinBudget() {
         AtomicInteger parse = new AtomicInteger(PARSE_NOT_STARTED);
         try {
-            return callWithinBudget(VALIDATE, () -> parseModule(parse)).weight;
+            return callWithinBudget(VALIDATE, admission -> admission.parsed(parse)).weight;
         } catch (TooHeavyException tooHeavy) {
             throw new WasmValidationException(WasmValidationException.Reason.TOO_LARGE, tooHeavy.getMessage());
         } catch (WasmModuleInspector.RejectedException rejected) {
@@ -505,7 +511,7 @@ public class WasmRuntime {
      */
     public boolean callMatch(WasmRequest request) {
         try {
-            return callWithinBudget(MATCH, () -> doMatch(request));
+            return callWithinBudget(MATCH, admission -> doMatch(admission, request));
         } catch (Throwable t) {
             // fail closed — see the class javadoc for why this catches Throwable and not just Exception
             logFailedClosed(MATCH, t);
@@ -516,8 +522,8 @@ public class WasmRuntime {
     /**
      * The actual guest invocation behind {@link #callMatch(WasmRequest)}, run under the execution budget.
      */
-    private boolean doMatch(WasmRequest request) throws InterruptedException {
-        Instance instance = buildInstance(parseModule(null));
+    private boolean doMatch(Admission admission, WasmRequest request) {
+        Instance instance = buildInstance(admission.parsed(null));
 
         byte[] input;
         ExportFunction matchFn = tryExport(instance, MATCH_REQUEST);
@@ -558,7 +564,7 @@ public class WasmRuntime {
      */
     public WasmResponse callShape(WasmRequest request, WasmResponse response) {
         try {
-            return callWithinBudget(SHAPE_RESPONSE, () -> doShape(request, response));
+            return callWithinBudget(SHAPE_RESPONSE, admission -> doShape(admission, request, response));
         } catch (WasmShapeException e) {
             // already the caller's expected failure type — propagate unchanged
             throw e;
@@ -572,11 +578,11 @@ public class WasmRuntime {
     /**
      * The actual guest invocation behind {@link #callShape}, run under the execution budget.
      */
-    private WasmResponse doShape(WasmRequest request, WasmResponse response) {
+    private WasmResponse doShape(Admission admission, WasmRequest request, WasmResponse response) {
         Instance instance;
         ExportFunction shapeFn;
         try {
-            instance = buildInstance(parseModule(null));
+            instance = buildInstance(admission.parsed(null));
             shapeFn = tryExport(instance, SHAPE_RESPONSE);
         } catch (Exception e) {
             throw new WasmShapeException("failed to instantiate WASM module for response shaping", e);
@@ -618,20 +624,50 @@ public class WasmRuntime {
      * uncached module therefore consumes more of the budget than subsequent ones (parsing is cached by
      * {@link #MODULE_CACHE}), which is why the budget is measured in seconds rather than milliseconds:
      * budgets near the cost of parse plus thread hand-off would fail legitimate modules closed.
+     * <p>
+     * A module that is not cached is {@link #admit admitted} on the calling thread first: its heap
+     * reservation and the parse permit are taken before a worker is, so a call waiting for them never
+     * holds a worker that other modules' calls need. That wait counts against the same budget.
      *
      * @throws WasmExecutionBudgetException if the budget expires, the pool is saturated, or the calling
      *                                      thread is interrupted while waiting
      */
-    private <T> T callWithinBudget(String operation, Callable<T> invocation) throws Exception {
-        if (executionTimeoutMillis <= 0) {
-            return invocation.call();
+    private <T> T callWithinBudget(String operation, Invocation<T> invocation) throws Exception {
+        boolean budgeted = executionTimeoutMillis > 0;
+        long deadline = budgeted ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(executionTimeoutMillis) : 0L;
+        Admission admission = admitWithinBudget(operation, deadline);
+        try {
+            return budgeted ? callOnWorker(operation, admission, invocation, deadline) : invocation.call(admission);
+        } finally {
+            admission.returnPermit();
         }
+    }
+
+    private Admission admitWithinBudget(String operation, long deadline) {
+        try {
+            return admit(deadline);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new WasmExecutionBudgetException("interrupted while awaiting WASM " + operation, e);
+        } catch (WasmExecutionBudgetException busy) {
+            if (RUNTIME_RELEASED.equals(busy.getMessage())) {
+                if (LOGGER.isDebugEnabled()) {
+                    LOGGER.debug("WASM module {} was released before its {} could start — failed closed", moduleIdentity(), operation);
+                }
+            } else if (executionTimeoutMillis > 0) {
+                LOGGER.warn("WASM module {} could not start its {} within the {}ms execution budget ({}) — failed closed; the parse permit or the heap reserved for checking modules was not free in time, so retry or raise mockserver.wasmExecutionTimeoutMillis", moduleIdentity(), operation, executionTimeoutMillis, busy.getMessage());
+            }
+            throw busy;
+        }
+    }
+
+    private <T> T callOnWorker(String operation, Admission admission, Invocation<T> invocation, long deadline) throws Exception {
         // Clear any interrupt flag left on a recycled worker by a previous timed-out invocation before
         // this one starts — otherwise chicory's interrupt polling would abort this (innocent) module
         // immediately, turning a prior module's timeout into a spurious non-match for an unrelated one.
         Callable<T> task = () -> {
             Thread.interrupted();
-            return invocation.call();
+            return invocation.call(admission);
         };
         final Future<T> future;
         try {
@@ -645,7 +681,7 @@ public class WasmRuntime {
             throw new WasmExecutionBudgetException("WASM execution pool saturated", e);
         }
         try {
-            return future.get(executionTimeoutMillis, TimeUnit.MILLISECONDS);
+            return future.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
             // interrupt the worker but do NOT wait for it to die — chicory's interpreter polls the
             // interrupt flag and unwinds, but the caller must be released regardless of whether it does
@@ -670,6 +706,12 @@ public class WasmRuntime {
             }
             throw e;
         }
+    }
+
+    /** A guest call, given the module {@link #admit admitted} for it. */
+    @FunctionalInterface
+    private interface Invocation<T> {
+        T call(Admission admission) throws Exception;
     }
 
     /**
@@ -707,6 +749,8 @@ public class WasmRuntime {
      * plumbing: {@link #callMatch(WasmRequest)} turns it into {@code false} and {@link #callShape} into a
      * {@link WasmShapeException}, so it never escapes this class.
      */
+    private static final String RUNTIME_RELEASED = "WASM runtime already released";
+
     private static final class WasmExecutionBudgetException extends RuntimeException {
         WasmExecutionBudgetException(String message, Throwable cause) {
             super(message, cause);
@@ -941,41 +985,99 @@ public class WasmRuntime {
     }
 
     /**
-     * Return the parsed {@link WasmModule}, from {@link #MODULE_CACHE} when present. A miss runs the
-     * {@link WasmModuleInspector} pre-check, then parses under {@link #PARSE_PERMIT} and caches the result;
-     * a failed parse caches nothing. Cache hits take no lock beyond the cache's own brief one.
+     * Get ready to run the module, on the calling thread: take it from {@link #MODULE_CACHE} when present,
+     * otherwise run the {@link WasmModuleInspector} pre-check, reserve an {@link #unshared} runtime's weight
+     * and take {@link #PARSE_PERMIT}, each wait ending at {@code deadline}. Cache hits take no lock beyond
+     * the cache's own brief one.
      *
-     * @param parse a validation's parse state, or {@code null} for an invocation: a validation abandoned by
-     *              its caller before the parse starts skips it, and one abandoned during it caches nothing
+     * @param deadline the {@link System#nanoTime()} the budget ends at; ignored when the budget is disabled
      */
-    private ParsedModule parseModule(AtomicInteger parse) throws InterruptedException {
+    private Admission admit(long deadline) throws InterruptedException {
         String key = shareParsed ? cacheKey(wasmBytes, maxMemoryPages) : null;
         ParsedModule cached = cached(key);
         if (cached != null) {
-            return cached;
+            return new Admission(cached);
         }
         long weight = preCheck();
         if (unsharedWeight != null) {
-            reserveUnsharedWeight(weight);
+            reserveUnsharedWeight(weight, deadline);
         }
-        acquireParsePermit();
+        acquireParsePermit(deadline);
         try {
             cached = cached(key);
+            if (cached == null) {
+                return new Admission(key, weight);
+            }
+        } catch (Throwable t) {
+            PARSE_PERMIT.release();
+            throw t;
+        }
+        // parsed by the call that held the permit while this one waited
+        PARSE_PERMIT.release();
+        return new Admission(cached);
+    }
+
+    /**
+     * A module {@link #admit admitted} for one call: either its cached parse, or the parse permit, which
+     * the calling thread hands to whichever thread parses. Exactly one of {@link #parsed} and
+     * {@link #returnPermit} gets the permit, so it is released once even when the caller gives up before
+     * the worker starts.
+     */
+    private final class Admission {
+        private final ParsedModule cached;
+        private final String key;
+        private final long weight;
+        private final AtomicBoolean permitHeld;
+
+        Admission(ParsedModule cached) {
+            this.cached = cached;
+            this.key = null;
+            this.weight = cached.weight;
+            this.permitHeld = null;
+        }
+
+        Admission(String key, long weight) {
+            this.cached = null;
+            this.key = key;
+            this.weight = weight;
+            this.permitHeld = new AtomicBoolean(true);
+        }
+
+        /**
+         * Return the parsed module, parsing it under the handed-over permit and caching the result; a failed
+         * parse caches nothing. Call at most once.
+         *
+         * @param parse a validation's parse state, or {@code null} for an invocation: a validation abandoned
+         *              by its caller before the parse starts skips it, and one abandoned during it caches nothing
+         */
+        ParsedModule parsed(AtomicInteger parse) {
             if (cached != null) {
                 return cached;
             }
-            if (parse != null && !parse.compareAndSet(PARSE_NOT_STARTED, PARSE_RUNNING)) {
-                throw new WasmExecutionBudgetException("WASM " + VALIDATE + " abandoned before the parse started", null);
+            if (!permitHeld.compareAndSet(true, false)) {
+                throw new WasmExecutionBudgetException("WASM call abandoned before the parse started", null);
             }
-            WasmModule module = parser.apply(wasmBytes);
-            ParsedModule parsed = new ParsedModule(module, BoundedInterpreterMachine.frameSlots(module), weight);
-            lastParsed = parsed;
-            if ((parse == null || parse.compareAndSet(PARSE_RUNNING, PARSE_DONE)) && key != null) {
-                MODULE_CACHE.put(key, parsed, weight);
+            try {
+                if (parse != null && !parse.compareAndSet(PARSE_NOT_STARTED, PARSE_RUNNING)) {
+                    throw new WasmExecutionBudgetException("WASM " + VALIDATE + " abandoned before the parse started", null);
+                }
+                WasmModule module = parser.apply(wasmBytes);
+                ParsedModule parsed = new ParsedModule(module, BoundedInterpreterMachine.frameSlots(module), weight);
+                lastParsed = parsed;
+                if ((parse == null || parse.compareAndSet(PARSE_RUNNING, PARSE_DONE)) && key != null) {
+                    MODULE_CACHE.put(key, parsed, weight);
+                }
+                return parsed;
+            } finally {
+                PARSE_PERMIT.release();
             }
-            return parsed;
-        } finally {
-            PARSE_PERMIT.release();
+        }
+
+        /** Release the permit if no parse has taken it; a no-op otherwise. */
+        void returnPermit() {
+            if (permitHeld != null && permitHeld.compareAndSet(true, false)) {
+                PARSE_PERMIT.release();
+            }
         }
     }
 
@@ -1026,34 +1128,47 @@ public class WasmRuntime {
         }
     }
 
-    private void reserveUnsharedWeight(long weight) throws InterruptedException {
+    private void reserveUnsharedWeight(long weight, long deadline) throws InterruptedException {
         if (reservedPermits.get() > 0) {
             return;
         }
         int permits = UnsharedWeight.permitsFor(weight);
         if (reservedPermits.get() < 0) {
-            throw new WasmExecutionBudgetException("WASM runtime already released", null);
+            throw new WasmExecutionBudgetException(RUNTIME_RELEASED, null);
         }
-        if (executionTimeoutMillis > 0) {
-            // the execution budget bounds this wait
-            unsharedWeight.permits.acquire(permits);
-        } else if (!unsharedWeight.permits.tryAcquire(permits, UNBUDGETED_PARSE_PERMIT_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+        if (!unsharedWeight.permits.tryAcquire(permits, waitNanos(deadline), TimeUnit.NANOSECONDS)) {
             throw new WasmExecutionBudgetException("not enough heap reserved for another WASM module", null);
         }
         if (!reservedPermits.compareAndSet(0, permits)) {
             // released while waiting
             unsharedWeight.permits.release(permits);
-            throw new WasmExecutionBudgetException("WASM runtime already released", null);
+            throw new WasmExecutionBudgetException(RUNTIME_RELEASED, null);
         }
     }
 
-    private void acquireParsePermit() throws InterruptedException {
-        if (executionTimeoutMillis > 0) {
-            // the execution budget bounds this wait
-            PARSE_PERMIT.acquire();
-        } else if (!PARSE_PERMIT.tryAcquire(UNBUDGETED_PARSE_PERMIT_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+    private void acquireParsePermit(long deadline) throws InterruptedException {
+        if (!PARSE_PERMIT.tryAcquire(waitNanos(deadline), TimeUnit.NANOSECONDS)) {
             throw new WasmExecutionBudgetException("another WASM module is being parsed", null);
         }
+    }
+
+    /** How long a wait for a permit may last: what is left of the budget, or a fixed bound without one. */
+    private long waitNanos(long deadline) {
+        return executionTimeoutMillis > 0
+            ? deadline - System.nanoTime()
+            : TimeUnit.MILLISECONDS.toNanos(UNBUDGETED_PARSE_PERMIT_WAIT_MILLIS);
+    }
+
+    /** Calls waiting for {@link #PARSE_PERMIT}. */
+    @VisibleForTesting
+    static int parsePermitWaiters() {
+        return PARSE_PERMIT.getQueueLength();
+    }
+
+    /** Whether no parse holds {@link #PARSE_PERMIT}. */
+    @VisibleForTesting
+    static boolean parsePermitFree() {
+        return PARSE_PERMIT.availablePermits() == 1;
     }
 
     /**

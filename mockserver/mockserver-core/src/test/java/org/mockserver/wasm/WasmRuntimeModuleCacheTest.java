@@ -14,12 +14,21 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.hamcrest.Matchers.startsWith;
@@ -716,6 +725,331 @@ public class WasmRuntimeModuleCacheTest {
         assertThat(refused.getReason(), is(WasmRuntime.WasmValidationException.Reason.INVALID));
         assertThat(refused.getMessage().length() <= "not a valid WASM module: ".length() + WasmRuntime.MAX_CLIENT_MESSAGE_CHARS + 3, is(true));
         assertThat(refused.getMessage(), org.hamcrest.Matchers.endsWith("..."));
+    }
+
+    // --- a call waiting for a permit holds no worker ---
+
+    private static ThreadPoolExecutor oneWorkerPool() {
+        return new ThreadPoolExecutor(0, 1, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(), new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    /**
+     * One worker, but a submit waits up to 10s for it: a worker that has just run a task is not yet back
+     * in {@code getTask()}, and {@link ThreadPoolExecutor.AbortPolicy} would refuse a submit in that gap.
+     */
+    private static ThreadPoolExecutor oneWorkerHandOffPool() {
+        return new ThreadPoolExecutor(0, 1, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(), (task, pool) -> {
+            try {
+                if (!pool.getQueue().offer(task, 10, TimeUnit.SECONDS)) {
+                    throw new RejectedExecutionException("no worker took the task within 10s");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RejectedExecutionException(e);
+            }
+        });
+    }
+
+    /** Wait until every task submitted so far has finished and its worker is idle; the test's timeout bounds it. */
+    private static void awaitIdle(ThreadPoolExecutor pool, long completed) {
+        while ((pool.getActiveCount() > 0 || pool.getCompletedTaskCount() < completed) && !Thread.currentThread().isInterrupted()) {
+            Thread.yield();
+        }
+    }
+
+    private static byte[] alwaysMatchModule() {
+        return WasmTestModules.matchModule(WasmTestModules.noLocals(), WasmTestModules.concat(WasmTestModules.i32Const(1), new byte[]{0x0b}));
+    }
+
+    /** Holds the parse permit, through an inline parse, until {@code release} is counted down. */
+    private static Thread holdParsePermit(CountDownLatch parsing, CountDownLatch release) throws IOException {
+        return holdParsePermit(requestModule(), parsing, release);
+    }
+
+    /** Holds the parse permit while parsing {@code held}, which it then caches, until {@code release} is counted down. */
+    private static Thread holdParsePermit(byte[] held, CountDownLatch parsing, CountDownLatch release) {
+        Thread holder = new Thread(() -> new WasmRuntime(held, 256, 0L, null, bytes -> {
+            parsing.countDown();
+            com.google.common.util.concurrent.Uninterruptibles.awaitUninterruptibly(release);
+            return Parser.parse(bytes);
+        }).callMatch("{}"));
+        holder.start();
+        return holder;
+    }
+
+    /** Wait, without a fixed delay, until a thread is queued on a semaphore; the test's timeout bounds it. */
+    private static void awaitQueued(IntSupplier waiters) {
+        while (waiters.getAsInt() < 1 && !Thread.currentThread().isInterrupted()) {
+            Thread.yield();
+        }
+    }
+
+    private static byte[] cachedModule() throws IOException {
+        byte[] cached = amountModule();
+        assertThat(new WasmRuntime(cached, 256, 0L).callMatch("{\"amount\": 5000}"), is(true));
+        return cached;
+    }
+
+    @Test(timeout = 30000)
+    public void shouldLeaveTheWorkersFreeWhileACallWaitsForTheParsePermit() throws Exception {
+        byte[] cached = cachedModule();
+        ThreadPoolExecutor pool = oneWorkerHandOffPool();
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = holdParsePermit(parsing, release);
+        AtomicBoolean waiterMatched = new AtomicBoolean();
+        Thread waiter = new Thread(() -> waiterMatched.set(new WasmRuntime(alwaysMatchModule(), 256, 20_000L, pool).callMatch("{}")));
+        try {
+            assertThat(parsing.await(10, TimeUnit.SECONDS), is(true));
+            waiter.start();
+            awaitQueued(WasmRuntime::parsePermitWaiters);
+
+            assertThat("a call waiting for the parse permit must not take a worker", pool.getTaskCount(), is(0L));
+            assertThat("another module's call still gets the only worker", new WasmRuntime(cached, 256, 20_000L, pool).callMatch("{\"amount\": 5000}"), is(true));
+        } finally {
+            release.countDown();
+            holder.join(10_000);
+            waiter.join(10_000);
+            pool.shutdownNow();
+        }
+        assertThat("the waiting call parses and runs once the permit is free", waiterMatched.get(), is(true));
+    }
+
+    @Test(timeout = 30000)
+    public void shouldLeaveTheWorkersFreeWhileACheckWaitsForHeap() throws Exception {
+        byte[] cached = cachedModule();
+        byte[] module = alwaysMatchModule();
+        long weight = WasmRuntime.parsedWeight(module.length, WasmModuleInspector.inspect(module, 256));
+        WasmRuntime.UnsharedWeight budget = new WasmRuntime.UnsharedWeight(weight);
+        ThreadPoolExecutor pool = oneWorkerHandOffPool();
+        WasmRuntime first = new WasmRuntime(module, 256, 5_000L, pool).markUnshared(budget);
+        WasmRuntime second = new WasmRuntime(module, 256, 20_000L, pool).markUnshared(budget);
+        AtomicLong secondWeight = new AtomicLong(-1);
+        Thread checker = new Thread(() -> secondWeight.set(second.validateWithinBudget()));
+        try {
+            first.validateWithinBudget();
+            assertThat("the first check holds the whole budget", budget.available(), is(0));
+            awaitIdle(pool, 1);
+            checker.start();
+            awaitQueued(budget::waiters);
+
+            assertThat("a check waiting for heap must not take a worker", pool.getTaskCount(), is(1L));
+            assertThat("another module's call still gets the only worker", new WasmRuntime(cached, 256, 20_000L, pool).callMatch("{\"amount\": 5000}"), is(true));
+
+            first.release();
+            checker.join(10_000);
+            assertThat("the waiting check runs once the heap is free", secondWeight.get(), is(weight));
+        } finally {
+            first.release();
+            second.release();
+            checker.join(10_000);
+            pool.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void shouldGiveBackTheParsePermitWhenTheModuleWasParsedWhileTheCallWaited() throws Exception {
+        byte[] module = alwaysMatchModule();
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = holdParsePermit(module, parsing, release);
+        ThreadPoolExecutor pool = oneWorkerHandOffPool();
+        AtomicInteger waiterParses = new AtomicInteger();
+        AtomicBoolean waiterMatched = new AtomicBoolean();
+        Thread waiter = new Thread(() -> waiterMatched.set(new WasmRuntime(module, 256, 20_000L, pool, bytes -> {
+            waiterParses.incrementAndGet();
+            return Parser.parse(bytes);
+        }).callMatch("{}")));
+        try {
+            assertThat(parsing.await(10, TimeUnit.SECONDS), is(true));
+            waiter.start();
+            awaitQueued(WasmRuntime::parsePermitWaiters);
+        } finally {
+            release.countDown();
+            holder.join(10_000);
+            waiter.join(10_000);
+            pool.shutdownNow();
+        }
+        assertThat("the waiting call matches", waiterMatched.get(), is(true));
+        assertThat("the waiting call used the parse made while it waited", waiterParses.get(), is(0));
+        assertThat("a call that found the module cached once it had the permit gives the permit back", WasmRuntime.parsePermitFree(), is(true));
+    }
+
+    @Test(timeout = 30000)
+    public void shouldFailWithoutTakingAWorkerWhenThePermitIsNotFreeInTime() throws Exception {
+        ThreadPoolExecutor pool = oneWorkerPool();
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = holdParsePermit(parsing, release);
+        try {
+            assertThat(parsing.await(10, TimeUnit.SECONDS), is(true));
+
+            WasmRuntime.WasmValidationException refused = validationFailure(new WasmRuntime(amountModule(), 256, 300L, pool));
+            boolean matched = new WasmRuntime(alwaysMatchModule(), 256, 300L, pool).callMatch("{}");
+
+            assertThat(refused.getReason(), is(WasmRuntime.WasmValidationException.Reason.BUSY));
+            assertThat("a call that cannot parse in time fails closed", matched, is(false));
+            assertThat("neither wait took a worker", pool.getTaskCount(), is(0L));
+        } finally {
+            release.countDown();
+            holder.join(10_000);
+            pool.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void shouldGiveBackTheParsePermitWhenNoWorkerStartsTheParse() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        // its only worker is busy, so a parse queued behind it never starts within the budget
+        ThreadPoolExecutor queueing = new ThreadPoolExecutor(1, 1, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        ThreadPoolExecutor saturated = oneWorkerPool();
+        try {
+            queueing.submit(() -> com.google.common.util.concurrent.Uninterruptibles.awaitUninterruptibly(release));
+            saturated.submit(() -> com.google.common.util.concurrent.Uninterruptibles.awaitUninterruptibly(release));
+
+            assertThat(new WasmRuntime(alwaysMatchModule(), 256, 300L, queueing).callMatch("{}"), is(false));
+            assertThat("a parse that timed out before it started gives the permit back", WasmRuntime.parsePermitFree(), is(true));
+
+            assertThat(new WasmRuntime(alwaysMatchModule(), 256, 20_000L, saturated).callMatch("{}"), is(false));
+            assertThat("a parse the saturated pool refused gives the permit back", WasmRuntime.parsePermitFree(), is(true));
+        } finally {
+            release.countDown();
+            queueing.shutdownNow();
+            saturated.shutdownNow();
+        }
+        assertThat(new WasmRuntime(alwaysMatchModule(), 256, 5_000L).callMatch("{}"), is(true));
+    }
+
+    // --- every wait ends at the one deadline the budget set ---
+
+    private static final long SHORT_BUDGET_MILLIS = 400L;
+    /** Most of {@link #SHORT_BUDGET_MILLIS}, leaving 100 ms for the next step to start before the deadline. */
+    private static final long MOST_OF_THE_BUDGET_MILLIS = 300L;
+    /** Well under the budget again, which is what a wait given a fresh budget would add. */
+    private static final long BUDGET_MARGIN_MILLIS = 200L;
+
+    /** Run {@code action} on another thread {@code millis} after now. */
+    private static Thread runAfter(long millis, Runnable action) {
+        Thread timer = new Thread(() -> {
+            com.google.common.util.concurrent.Uninterruptibles.sleepUninterruptibly(millis, TimeUnit.MILLISECONDS);
+            action.run();
+        });
+        timer.start();
+        return timer;
+    }
+
+    private static long millisSince(long startNanos) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+    }
+
+    @Test(timeout = 30000)
+    public void shouldEndAParseAtTheBudgetWhenTheWaitForThePermitTookMostOfIt() throws Exception {
+        ThreadPoolExecutor pool = oneWorkerPool();
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch parseStarted = new CountDownLatch(1);
+        CountDownLatch hang = new CountDownLatch(1);
+        Thread holder = holdParsePermit(parsing, release);
+        Thread timer = null;
+        try {
+            assertThat(parsing.await(10, TimeUnit.SECONDS), is(true));
+            WasmRuntime hangingParse = new WasmRuntime(alwaysMatchModule(), 256, SHORT_BUDGET_MILLIS, pool, bytes -> {
+                parseStarted.countDown();
+                com.google.common.util.concurrent.Uninterruptibles.awaitUninterruptibly(hang);
+                return Parser.parse(bytes);
+            });
+
+            long start = System.nanoTime();
+            timer = runAfter(MOST_OF_THE_BUDGET_MILLIS, release::countDown);
+            boolean matched = hangingParse.callMatch("{}");
+            long elapsedMillis = millisSince(start);
+
+            assertThat("a parse that hangs fails closed", matched, is(false));
+            assertThat("the permit came free within the budget, so the parse started", parseStarted.getCount(), is(0L));
+            assertThat("the parse gets only what the wait for the permit left of the budget", elapsedMillis, lessThan(SHORT_BUDGET_MILLIS + BUDGET_MARGIN_MILLIS));
+        } finally {
+            hang.countDown();
+            release.countDown();
+            holder.join(10_000);
+            if (timer != null) {
+                timer.join(10_000);
+            }
+            pool.shutdown();
+            assertThat(pool.awaitTermination(10, TimeUnit.SECONDS), is(true));
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void shouldEndTheWaitForThePermitAtTheBudgetWhenTheWaitForHeapTookMostOfIt() throws Exception {
+        byte[] module = alwaysMatchModule();
+        long weight = WasmRuntime.parsedWeight(module.length, WasmModuleInspector.inspect(module, 256));
+        WasmRuntime.UnsharedWeight budget = new WasmRuntime.UnsharedWeight(weight);
+        ThreadPoolExecutor pool = oneWorkerHandOffPool();
+        WasmRuntime first = new WasmRuntime(module, 256, 5_000L, pool).markUnshared(budget);
+        WasmRuntime second = new WasmRuntime(module, 256, SHORT_BUDGET_MILLIS, pool).markUnshared(budget);
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = null;
+        Thread timer = null;
+        try {
+            first.validateWithinBudget();
+            assertThat("the first check holds the whole budget", budget.available(), is(0));
+            holder = holdParsePermit(parsing, release);
+            assertThat(parsing.await(10, TimeUnit.SECONDS), is(true));
+
+            long start = System.nanoTime();
+            timer = runAfter(MOST_OF_THE_BUDGET_MILLIS, first::release);
+            boolean matched = second.callMatch("{}");
+            long elapsedMillis = millisSince(start);
+
+            assertThat("a call that cannot get the parse permit fails closed", matched, is(false));
+            assertThat("the heap came free within the budget, so the call went on to wait for the permit", budget.available(), is(0));
+            assertThat("the wait for the permit gets only what the wait for heap left of the budget", elapsedMillis, lessThan(SHORT_BUDGET_MILLIS + BUDGET_MARGIN_MILLIS));
+        } finally {
+            release.countDown();
+            if (holder != null) {
+                holder.join(10_000);
+            }
+            if (timer != null) {
+                timer.join(10_000);
+            }
+            first.release();
+            second.release();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void shouldKeepTheInterruptOfACallInterruptedWhileWaitingForThePermit() throws Exception {
+        ThreadPoolExecutor pool = oneWorkerPool();
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = holdParsePermit(parsing, release);
+        AtomicBoolean matched = new AtomicBoolean(true);
+        AtomicBoolean interruptKept = new AtomicBoolean();
+        Thread waiter = new Thread(() -> {
+            matched.set(new WasmRuntime(alwaysMatchModule(), 256, 20_000L, pool).callMatch("{}"));
+            interruptKept.set(Thread.currentThread().isInterrupted());
+        });
+        try {
+            assertThat(parsing.await(10, TimeUnit.SECONDS), is(true));
+            waiter.start();
+            awaitQueued(WasmRuntime::parsePermitWaiters);
+
+            waiter.interrupt();
+            waiter.join(10_000);
+
+            assertThat("the interrupted call returned", waiter.isAlive(), is(false));
+            assertThat("an interrupted call fails closed", matched.get(), is(false));
+            assertThat("the call keeps the caller's interrupt", interruptKept.get(), is(true));
+            assertThat("the call took no worker", pool.getTaskCount(), is(0L));
+        } finally {
+            waiter.interrupt();
+            release.countDown();
+            holder.join(10_000);
+            waiter.join(10_000);
+            pool.shutdownNow();
+        }
     }
 
     // --- weighted cache ---
