@@ -26,6 +26,10 @@ public class PerHostServerCertificateLookupCostTest {
     private static final int LOOKUPS = 200_000;
     // the least of several measurements: background work can only add bytes, never remove the code's own
     private static final int ATTEMPTS = 3;
+    // re-recording a known IPv4 host costs Guava's byte[4] (plus the host's String when a port is split off), about 24 and 72
+    // bytes; the bounds leave room for uncompressed oops while staying below the 152+ bytes of parsing it as IPv6
+    private static final long MAX_BYTES_TO_RERECORD_AN_IPV4_HOST = 64;
+    private static final long MAX_BYTES_TO_RERECORD_AN_IPV4_HOST_AND_PORT = 128;
     // where the lookups put their result, so the JIT cannot discard them
     private static volatile SslContext served;
     private static volatile Object allocated;
@@ -53,6 +57,20 @@ public class PerHostServerCertificateLookupCostTest {
 
         assertThat("bytes allocated per cached per-host lookup", perHostBytes, lessThan(MAX_BYTES_PER_LOOKUP));
         assertThat("bytes allocated per cached per-host lookup (shared lookup: " + sharedBytes + ")", perHostBytes, lessThanOrEqualTo(sharedBytes));
+    }
+
+    @Test
+    public void shouldAllocateNoMoreToReRecordAKnownIpv4Host() {
+        // an IPv4 Host header, with or without a port, is recorded on the shared certificate on every request
+        Configuration configuration = configuration();
+        configuration.addSubjectAlternativeName("10.1.2.3");
+        configuration.addSubjectAlternativeName("10.1.2.4:8443");
+
+        long hostBytes = bytesPerLookup(() -> configuration.addSubjectAlternativeName("10.1.2.3"));
+        long hostAndPortBytes = bytesPerLookup(() -> configuration.addSubjectAlternativeName("10.1.2.4:8443"));
+
+        assertThat("bytes allocated to re-record a known IPv4 host", hostBytes, lessThanOrEqualTo(MAX_BYTES_TO_RERECORD_AN_IPV4_HOST));
+        assertThat("bytes allocated to re-record a known IPv4 host and port", hostAndPortBytes, lessThanOrEqualTo(MAX_BYTES_TO_RERECORD_AN_IPV4_HOST_AND_PORT));
     }
 
     @Test

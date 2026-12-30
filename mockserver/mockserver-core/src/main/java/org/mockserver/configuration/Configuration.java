@@ -33,7 +33,6 @@ import java.util.function.Supplier;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
-import static org.apache.commons.lang3.StringUtils.substringBefore;
 import static org.mockserver.configuration.ConfigurationProperties.fileExists;
 
 /**
@@ -8647,7 +8646,7 @@ public class Configuration {
 
     public void addSubjectAlternativeName(String host) {
         if (isNotBlank(host)) {
-            String hostWithoutPort = substringBefore(host, ":");
+            String hostWithoutPort = subjectAlternativeNameHost(host);
             if (isNotBlank(hostWithoutPort)) {
                 // Lock-free read fast path (this runs on every request with a Host header): skip the shared
                 // monitor when the host is already registered, rather than serialising every event-loop
@@ -8677,6 +8676,35 @@ public class Configuration {
     }
 
     /**
+     * The host part of a {@code host}, {@code host:port}, {@code [ipv6]}, {@code [ipv6]:port} or bare IPv6 value. A bare
+     * IPv6 address has colons of its own, so a value with more than one colon and no brackets is never split at a port.
+     * An IP address is returned in canonical form without its zone ({@code %eth0}), which a certificate cannot name;
+     * any other bracketed value, or one with a colon left in it, is returned whole, for the domain check to reject.
+     */
+    static String subjectAlternativeNameHost(String host) {
+        String trimmed = host.trim();
+        if (trimmed.startsWith("[")) {
+            String address = trimmed.indexOf(']') > 0 ? ipLiteral(HttpRequest.splitHostPort(trimmed)[0]) : null;
+            return address != null ? address : trimmed;
+        }
+        int firstColon = trimmed.indexOf(':');
+        if (firstColon < 0) {
+            return trimmed;
+        }
+        if (firstColon == trimmed.lastIndexOf(':')) {
+            return trimmed.substring(0, firstColon);
+        }
+        String address = ipLiteral(trimmed);
+        return address != null ? address : trimmed;
+    }
+
+    private static String ipLiteral(String value) {
+        int zone = value.indexOf('%');
+        String address = zone >= 0 ? value.substring(0, zone) : value;
+        return InetAddresses.isInetAddress(address) ? InetAddresses.toAddrString(InetAddresses.forString(address)) : null;
+    }
+
+    /**
      * True when MockServer issues per-host server certificates: {@link #maxPerHostCertificates()} is positive,
      * {@link #preventCertificateDynamicUpdate()} is off, and MockServer generates its own leaf certificate
      * (no {@code privateKeyPath} / {@code x509CertificatePath}).
@@ -8700,13 +8728,7 @@ public class Configuration {
         if (isBlank(host) || !perHostCertificatesEnabled()) {
             return null;
         }
-        String trimmed = host.trim();
-        // a bare IPv6 address has colons of its own, so it is recognised before any port is split off
-        if (InetAddresses.isInetAddress(trimmed)) {
-            return null;
-        }
-        String[] hostAndPort = HttpRequest.splitHostPort(trimmed);
-        String hostWithoutPort = hostAndPort.length > 0 ? hostAndPort[0] : null;
+        String hostWithoutPort = subjectAlternativeNameHost(host);
         if (isBlank(hostWithoutPort) || InetAddresses.isInetAddress(hostWithoutPort)) {
             return null;
         }
