@@ -17,6 +17,7 @@
 #   .opencode/scripts/aggregate-telemetry.sh [DECISIONS_DIR] [--csv OUT.csv]
 # Defaults: DECISIONS_DIR=.tmp/decisions
 # Exits 0 even when no telemetry is found (prints a short notice).
+# --csv replaces OUT.csv by a rename and never writes through a symlink there.
 
 set -euo pipefail
 
@@ -25,7 +26,7 @@ CSV=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --csv) CSV="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
-    --help|-h) sed -n '2,21p' "$0"; exit 0 ;;
+    --help|-h) sed -n '2,20p' "$0"; exit 0 ;;
     *) DIR="$1"; shift ;;
   esac
 done
@@ -54,7 +55,7 @@ extract() {
   done
 }
 
-extract | awk -v csv="$CSV" '
+AWK_PROG='
   function flush_unit(   f, i, n, parts, cat) {
     if (!have_unit) return
     units++
@@ -99,6 +100,12 @@ extract | awk -v csv="$CSV" '
   }
   END {
     flush_unit()
+    if (mode=="csv") {
+      if (units==0) exit 0
+      print "unit,feature,model,elapsed_s,critical_path_s,tokens,cost_usd,review_iterations,rework_s"
+      for (i=1;i<=units;i++) { split(rec[i],r,"\t"); printf "%s,%s,%s,%d,%d,%d,%.2f,%d,%d\n", r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9] }
+      exit 0
+    }
     if (units==0) { print "No telemetry blocks found in decision logs — nothing to aggregate."; exit 0 }
 
     printf "AI-SDLC delivery telemetry — %d unit(s)\n", units
@@ -135,12 +142,37 @@ extract | awk -v csv="$CSV" '
     print ""
     printf "Duration analysis: total work (serial baseline)=%ds  on-critical-path stage time=%ds  measured duration tax (forced serialisation)=%ds\n", tot_elapsed, cp_stage_grand, serial_grand
     print  "  (theoretical-best across units needs the cross-unit dependency DAG, not in the per-unit schema — see spec §18.7 P6)"
-
-    if (csv!="") {
-      print "unit,feature,model,elapsed_s,critical_path_s,tokens,cost_usd,review_iterations,rework_s" > csv
-      for (i=1;i<=units;i++) { split(rec[i],r,"\t"); printf "%s,%s,%s,%d,%d,%d,%.2f,%d,%d\n", r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9] >> csv }
-    }
   }
 '
-[ -n "$CSV" ] && echo "Per-unit CSV written to $CSV"
+
+# Replaces the CSV by a rename relative to its folder, opened without following a
+# symlink, so a link planted in a sandbox-writable .tmp/ cannot redirect the write.
+write_csv() {
+  python3 -I -c '
+import os, sys
+data = sys.stdin.buffer.read()
+if not data:
+    sys.exit(0)
+folder, name = os.path.split(os.path.abspath(sys.argv[1]))
+try:
+    dfd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    tmp = ".%s.%s" % (name, os.urandom(6).hex())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    try:
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+    except OSError:
+        os.unlink(tmp, dir_fd=dfd)
+        raise
+except OSError as e:
+    sys.exit("CSV not written to %s: %s" % (sys.argv[1], e))
+print("Per-unit CSV written to %s" % sys.argv[1])
+' "$1"
+}
+
+extract | awk -v mode=report "$AWK_PROG"
+if [ -n "$CSV" ]; then
+  extract | awk -v mode=csv "$AWK_PROG" | write_csv "$CSV" || true
+fi
 exit 0

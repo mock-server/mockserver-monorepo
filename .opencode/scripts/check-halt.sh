@@ -33,11 +33,19 @@ for halt in "${sentinels[@]}"; do
   echo "user direction. Reason (if given):"
   echo "----"
   cat "$halt" 2>/dev/null || true
-  # auditable record (best-effort; never fail the check on logging error)
+  # auditable record (best-effort; never fail the check on logging error). A hook runs this
+  # unsandboxed, so it refuses a symlink at the log or its .tmp/, and a FIFO (no hang). The
+  # link-count check races; the sandbox refusing a hard link to a protected file is the control.
   mkdir -p "$main_root/.tmp" 2>/dev/null || true
   printf '%s halt detected (pid %s, cwd %s, sentinel %s)\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$(pwd)" "$halt" \
-    >> "$main_root/.tmp/halt-audit.log" 2>/dev/null || true
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$(pwd)" "$halt" | python3 -I -c '
+import os, stat, sys
+dfd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK)
+fd = os.open("halt-audit.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=dfd)
+st = os.fstat(fd)
+if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+    os.write(fd, sys.stdin.buffer.read())
+' "$main_root/.tmp" 2>/dev/null || true
   exit 1
 done
 exit 0

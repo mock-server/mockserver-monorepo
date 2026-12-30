@@ -1,4 +1,6 @@
 import type { Plugin } from "@opencode-ai/plugin"
+import { randomBytes } from "node:crypto"
+import { constants } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
 
@@ -6,9 +8,31 @@ const THROTTLE_FILE = ".tmp/.buildkite-status-last-run"
 const STATUS_FILE = ".tmp/.buildkite-status"
 const THROTTLE_HOURS = 1
 
+// .tmp/ is writable by sandboxed commands and this plugin is not sandboxed, so it never writes
+// through a link at the file's name: it writes a new file and renames it over the name. A link
+// swapped in for .tmp/ itself after the folder check can still move this fixed-name file elsewhere.
+async function replaceNoFollow(file: string, data: string): Promise<void> {
+  if (!(await fs.lstat(path.dirname(file))).isDirectory()) throw new Error(`not a folder: ${file}`)
+  const tmp = `${file}.${randomBytes(6).toString("hex")}`
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW
+  const handle = await fs.open(tmp, flags, 0o644)
+  try {
+    await handle.writeFile(data)
+  } finally {
+    await handle.close()
+  }
+  await fs.rename(tmp, file).catch(async (e) => {
+    await fs.unlink(tmp).catch(() => {})
+    throw e
+  })
+}
+
+// A refused write (a link at .tmp/, say) skips the record instead of failing the event.
+const record = (file: string, data: string) => replaceNoFollow(file, data).catch(() => {})
+
 async function shouldRun(worktree: string): Promise<boolean> {
   try {
-    const stat = await fs.stat(path.join(worktree, THROTTLE_FILE))
+    const stat = await fs.lstat(path.join(worktree, THROTTLE_FILE))
     return Date.now() - stat.mtimeMs > THROTTLE_HOURS * 3600 * 1000
   } catch {
     return true
@@ -30,7 +54,7 @@ export const BuildkiteStatus: Plugin = async ({ $, client, worktree }) => {
 
       const token = process.env.BUILDKITE_TOKEN
       if (!token) {
-        await fs.writeFile(
+        await record(
           path.join(worktree, THROTTLE_FILE),
           new Date().toISOString()
         )
@@ -51,7 +75,7 @@ export const BuildkiteStatus: Plugin = async ({ $, client, worktree }) => {
           { headers: { Authorization: `Bearer ${token}` } }
         )
         if (!response.ok) {
-          await fs.writeFile(
+          await record(
             path.join(worktree, THROTTLE_FILE),
             new Date().toISOString()
           )
@@ -59,7 +83,7 @@ export const BuildkiteStatus: Plugin = async ({ $, client, worktree }) => {
         }
         builds = await response.json()
       } catch {
-        await fs.writeFile(
+        await record(
           path.join(worktree, THROTTLE_FILE),
           new Date().toISOString()
         )
@@ -108,7 +132,7 @@ export const BuildkiteStatus: Plugin = async ({ $, client, worktree }) => {
       }
 
       if (problems.length > 0) {
-        await fs.writeFile(
+        await record(
           path.join(worktree, STATUS_FILE),
           `# Buildkite Status\n\nChecked at ${new Date().toISOString()}\n\n${problems.join("\n\n---\n\n")}\n`
         )
@@ -124,7 +148,7 @@ export const BuildkiteStatus: Plugin = async ({ $, client, worktree }) => {
         } catch {}
       }
 
-      await fs.writeFile(
+      await record(
         path.join(worktree, THROTTLE_FILE),
         new Date().toISOString()
       )

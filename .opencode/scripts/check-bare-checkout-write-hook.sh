@@ -40,7 +40,7 @@ payload="$(cat 2>/dev/null || true)"
 [ -n "$payload" ] || exit 0
 
 # Claude passes the tool input as JSON; the edit tools carry `file_path`.
-target="$(printf '%s' "$payload" | python3 -c '
+target="$(printf '%s' "$payload" | python3 -I -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -58,7 +58,7 @@ case "$target" in /*) ;; *) exit 0 ;; esac   # only reason about absolute paths
 # would match the .tmp/ allowlist as a literal string while actually resolving into
 # the main checkout. realpath does not require the file to exist, so this is safe
 # for a Write that creates a new file.
-canon="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$target" 2>/dev/null || true)"
+canon="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$target" 2>/dev/null || true)"
 [ -n "$canon" ] && target="$canon"
 
 # A Write may create a file that does not exist yet — ask about its directory.

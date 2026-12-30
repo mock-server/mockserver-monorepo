@@ -621,6 +621,269 @@ Plugins require the `@opencode-ai/plugin` npm package (defined in `.opencode/pac
 
 The `browser-auth` skill documents how to use the Chrome DevTools MCP server to interact with authenticated web UIs (Buildkite, AWS Console, GitHub). This enables skills like `terraform-tfvars` to extract Buildkite agent tokens directly from the Buildkite UI.
 
+### Bash sandbox (Claude Code)
+
+**Outcome.** `.claude/settings.json` carries a `sandbox` block that is configured but **not
+enabled** (`"enabled": false`). Once enabled, every Bash and Monitor command, and every program
+it starts, runs in the operating system's sandbox (Seatbelt on macOS), and a write to a control
+file fails with "Operation not permitted", whatever the command line looks like. Turning it on
+is its own reviewed change, made only after the prerequisites below are done. On master today,
+nothing stops a shell command from writing to the control files: only the permission rules,
+the halt hook and the bare-checkout hook (which covers Claude Code's file tools, not Bash) are
+in place. The planned Bash guard (unit CFG-G) parses command lines; once it lands it is defence
+in depth beside the sandbox, not a replacement. opencode has no OS sandbox.
+
+```mermaid
+flowchart LR
+    A["Agent Bash call"] --> G["PreToolUse hooks\nhalt check"]
+    G -->|"allow"| S["Seatbelt sandbox\n(once enabled)"]
+    S -->|"write to a protected path"| X["Operation not permitted"]
+    S -->|"write in the session's checkout,\n.tmp, the sandbox's own TMPDIR,\n~/.m2/repository, ~/.npm"| OK["Command runs"]
+    E["Edit, Write, hooks,\nDocker daemon"] -.->|"outside the sandbox"| F["Filesystem"]
+```
+
+| Setting | Value | Why |
+|---------|-------|-----|
+| `enabled` | `false` | Staged rollout. The eval below forces `true` in its throwaway copy, so the block is tested before it is switched on. |
+| `failIfUnavailable` | `true` | Once enabled, Claude Code will not run Bash if the sandbox cannot start, instead of running it unsandboxed. Linux contributors without bubblewrap, and Windows contributors (no sandbox), then have no Bash tool in this project. |
+| `allowUnsandboxedCommands` | `false` | Claude Code ignores the Bash tool's `dangerouslyDisableSandbox` parameter. Without this, an unsandboxed retry needs only approval, which `Bash(*)` or auto mode can give. |
+| `excludedCommands` | not set | An excluded command runs with no sandbox. Any entry, in any settings file, is a way out. |
+| `filesystem.denyWrite` | the paths below | Writable only by the owner outside Claude Code, or by Claude Code's file tools. |
+| `filesystem.allowWrite` | `~/.m2/repository`, `~/.m2/wrapper`, `~/.npm`, `~/.docker/buildx` | Maven's local repository and wrapper downloads, npm's cache, and `docker build`. The rest of the home folder is read-only, including `~/.m2/*.xml` (also listed in `denyWrite`) and `~/Library/Caches`. |
+| `network.allowLocalBinding` | `true` | Tests bind and connect to localhost ports. |
+| `network.allowUnixSockets` | the Docker socket | So Docker and Testcontainers work. This is a full escape: see below. |
+| `network.allowedDomains` | Maven Central, npm, PyPI, GitHub, Buildkite API, Anthropic API | Hosts that sandboxed commands reach without a prompt. For any other host, the permission mode decides. |
+| `enableWeakerNetworkIsolation` | `true` | Lets Go CLIs (`gh`, `bk`) verify TLS through the macOS trust service. It opens the `com.apple.trustd.agent` service to sandboxed commands, which Claude Code documents as a possible exfiltration route. |
+
+**Protected paths.** `./` is the checkout the session started in. The `*` entries also protect every
+linked worktree under `.worktrees/` and `.claude/worktrees/`. Worktrees under `.tmp/` are not
+covered from a main-checkout session: in testing, `./.tmp/*/...` entries protected nothing, and any
+entry under `.tmp/` stopped a fresh worktree session from creating its own `.tmp/`. Under the
+sandbox, new worktrees come from `EnterWorktree` (`.claude/worktrees/`), because `git worktree add`
+is refused; the bare-checkout hook's `.tmp/<name>` advice changes with the prerequisites below.
+
+- All of `.opencode/`: the hook scripts, the plugins, the rules, the agent prompts, and the other control files AGENTS.md lists (skills, commands, evals and profiles). A nested `.opencode/` in any folder is refused too (`./**/.opencode`), because a hook command such as `bash .opencode/scripts/check-halt-hook.sh` resolves against the session's current folder (see Hooks below).
+- `.claude/settings.json`, `.claude/settings.local.json`, `.claude/agents`, `.claude/commands`, `.claude/skills`, `.claude/rules` and `.claude/CLAUDE.md`. In a linked worktree, all of its `.claude/`.
+- `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` in every folder, and every nested `.claude/CLAUDE.md`, `.claude/settings*.json`, `.claude/agents`, `.claude/commands`, `.claude/skills` and `.claude/rules` (`./**/` entries). Claude Code loads a nested `CLAUDE.md` as instructions once a file in its folder is read, even in a gitignored folder such as `.tmp/`. The repository tracks no nested copies.
+- `opencode.jsonc`, `.mcp.json` and `.githooks/`.
+- `.git/config`, `.git/config.worktree`, `.git/commondir` and `.git/hooks`, and each worktree's `config.worktree` and `commondir`.
+- Every `.git/info` and `.git/worktrees/*/info` folder under the home folder (`~/**/` entries), so a session in a worktree cannot change its own or the common `info/exclude` or `info/attributes`. They are anchored at `~` rather than `/` so that `git init` still works in the sandbox's `TMPDIR` (`/tmp/claude-<uid>`). So the checkout must be under the home folder (see the prerequisites); outside it, only `./.git/info` is protected.
+- Each linked worktree's `.git` pointer file, and any `.git` below the top folder (`./*/**/.git`). An unsandboxed git, such as Claude Code's own `git status` or a hook, follows a `.git` pointer to whatever git folder it names; a pointer to a fake git folder in `TMPDIR` whose `core.fsmonitor` names a command runs that command with the owner's access. A planted `sub/.git` plus a gitlink in the index does the same through `git status`'s submodule check (tested).
+- Any file or folder named `.env*`, in any folder.
+- `~/.claude`, `~/.claude.json` and `~/.m2/*.xml`.
+
+The `./.worktrees/*/.opencode` and `./.claude/worktrees/*/.opencode` entries overlap `./**/.opencode`.
+They are kept because they cost nothing and were tested first. The worktree copies of the
+`CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` entries were dropped, because `./**/` covers them.
+
+Claude Code also write-protects some paths itself, including `.git/hooks`, `.git/config` and most of
+`~/.claude`. The `/sandbox` command's **Config** tab lists the full set under **Writes denied**.
+Renaming a parent folder of a protected path is also refused, and so is writing through a
+symbolic or hard link.
+
+**Working in a worktree.** A session started in the main checkout cannot commit, stash or rebase
+in a linked worktree. Claude Code write-protects `.git/worktrees/` for that session, and
+`allowWrite` cannot lift it. `git worktree add` is refused from a sandboxed command too. A session
+works in a worktree in one of three ways: it calls `EnterWorktree` (which creates it under
+`.claude/worktrees/`), it is started in the worktree, or it is an `isolation: worktree` subagent.
+The eval tests the first two; the subagent case was checked once by hand, not in the eval.
+Each of these can commit, stash and rebase there, and can take the merge lock in the common git
+folder. It cannot write to the main checkout's files. It can write most of the shared git folder,
+because a commit needs it: objects, refs and `packed-refs`, and also the main checkout's
+`.git/HEAD`, `.git/index` and `.git/modules/*/config`. See "Git plumbing" below.
+
+**Prerequisites before enabling.** Each item is a later unit or an owner decision; this block
+does not change them.
+
+- **Keep the checkout under your home folder.** The `~/**/.git/info` and
+  `~/**/.git/worktrees/*/info` entries only protect repositories under `~`. In a checkout anywhere
+  else, a worktree session can change its own and the common `info/exclude` and `info/attributes`.
+  Anchoring them at `/` instead would break `git init` in the sandbox's `TMPDIR`.
+- **Git transport.** `origin` uses SSH. Sandboxed SSH cannot resolve `github.com` and cannot read
+  `~/.ssh`, so `git fetch`, `pull` and `push` fail. Either the owner switches `origin` to HTTPS and
+  runs `gh auth setup-git` outside the sandbox (HTTPS to `github.com` works sandboxed), or push
+  becomes a step in the owner's terminal.
+- **Existing worktrees under `.tmp/`.** Move or remove them (one today:
+  `.tmp/worktrees/mail-sec-d09d4c`), since the block does not protect them from a main-checkout
+  session.
+- **Worktree creation and removal.** These say `git worktree add`, `cd` or `git worktree remove`,
+  which fail sandboxed, and must move to `EnterWorktree` / `ExitWorktree`:
+  - `.claude/commands/worktree.md`;
+  - `.opencode/rules/worktree-workflow.md` Step 1 (create), Step 7 (the locked fetch, rebase and
+    push) and Step 8 (cleanup);
+  - `.claude/commands/worktree-merge.md`;
+  - the project-health skill (`.opencode/skills/project-health/SKILL.md`): its `git worktree add`
+    calls, its `git worktree remove`, and its `git -C <worktree>` add, commit and bundle steps;
+  - the bare-checkout hook's advice (`.opencode/scripts/check-bare-checkout-write-hook.sh`);
+  - the build-monitor skill's `git pull --rebase` and `git push`
+    (`.opencode/skills/build-monitor/SKILL.md`);
+  - `docs/operations/release-process.md`'s `git worktree add --detach` recovery step, which becomes
+    an owner-terminal step.
+- **Hook commands.** Every hook (and any `statusLine`) runs outside the sandbox, so it must not load
+  code from a folder a sandboxed command can write. Two forms did, in testing: `python3 -c` and
+  `python3 -` put the current folder on `sys.path`, so a planted `json.py` at the checkout root ran
+  with the owner's access when the bare-checkout hook imported `json`; and a relative hook command
+  (`bash .opencode/scripts/...`) follows the session's `cd`, so it runs whatever sits at that path
+  under the new folder, and fails open when nothing does. Run interpreters isolated (`python3 -I`;
+  the bare-checkout hook now does), and anchor hook commands at `"$CLAUDE_PROJECT_DIR"` (the Stop
+  telemetry hook now is; the planned Bash guard unit, CFG-G, anchors the PreToolUse hooks). Claude
+  Code resets a `cd` outside the project, and `./**/.opencode` refuses the planted script inside it.
+- **Unsandboxed writers.** Anything that runs with the owner's access must not write into, or run
+  code from, a folder a sandboxed command can write (the checkout, `.tmp/`, `TMPDIR`, the
+  `allowWrite` caches), unless it refuses a link there. That covers Claude Code hooks, opencode
+  plugins, and harnesses the owner runs, such as the eval below. Two chains were tested:
+  - A sandboxed command made `.tmp/telemetry-latest.csv` a link to a hook script. The Stop hook
+    rewrote the script with text the session chose, and the next PreToolUse hook ran it.
+  - A sandboxed command made `.tmp/.buildkite-status-last-run` a link to `.claude/settings.json`.
+    The next opencode session's `buildkite-status.ts` truncated it to a date, and with
+    unparsable settings the next Claude Code session ran with no sandbox, no hooks and no deny
+    rules.
+
+  Now fixed:
+  - The Stop telemetry hook and the halt check open `.tmp/` without following a link, and the
+    halt check also refuses a FIFO.
+  - `buildkite-status.ts` and `session-notification.ts` write a new file and rename it over the
+    old name, and read without following a link. `session-notification.ts` no longer does shell
+    arithmetic on `.tmp/.session-start`. A link swapped in for `.tmp/` itself after their folder
+    check can still move one of their fixed-name files into another folder; it cannot write
+    through a link.
+  - `check-sandbox.sh` writes unsandboxed only inside its run folder `~/.cfg-sandbox-eval.*`,
+    including its probe and settings copies, its control run's `TMPDIR`, and the folder that run
+    plants hooks in. The exception is two fresh random names in `~` and `~/.claude`, which the
+    sandbox cannot write. Its sandboxed hook run makes its own folder in its own `TMPDIR`. With
+    `--mutate` the sessions run unsandboxed, so they get the run folder's `tmp/` as `TMPDIR`. The
+    script refuses to start if its own `TMPDIR` is in the sandbox's temp folder. The probe refuses
+    any path argument outside the run folder.
+  - Claude Code itself writes unsandboxed under `/tmp/claude-<uid>/<cwd-slug>/`, which sandboxed
+    commands can write. It refuses a link planted there, so the worst a sandboxed command can do
+    is stop it working.
+
+  `.opencode/evals/sandbox/check-plugin-writes.mjs` (Node 22.18 or later) checks the plugins
+  against planted links, a linked `.tmp/`, a FIFO and planted shell text. It runs them in Node
+  with bash standing in for Bun's `$`, not inside opencode. Every new hook, plugin or harness must
+  meet the same rule.
+
+  Still open, owner-run:
+  - **Local release runs** (`scripts/release/`) stage the GPG key, its passphrase, the Sonatype
+    credentials and a netrc under the checkout's `.tmp/` with `>`, which follows a link, and
+    sandboxed commands can read them there.
+  - **Owner-terminal builds** write `target/` and `node_modules/` in the checkout.
+
+  Do not run either while sandboxed sessions are active in that checkout. Follow-up
+  FU-RELEASE-SECRETSTAGING moves the release's secret staging into a `mktemp -d` folder outside
+  the checkout. Another follow-up adds `~/.cfg-sandbox-eval.*` to `denyWrite`. Today the eval's
+  run folder is protected only because it is outside every writable folder, and the run-folder
+  check reads only the project settings' `allowWrite`, not user settings, `settings.local.json`
+  or `additionalDirectories`.
+- **Temporary folders.** On macOS a plain `mktemp` or `mktemp -d` ignores `TMPDIR` and writes to
+  `/var/folders/.../T`, which the sandbox refuses. There are about 40 such calls in about 30
+  scripts, plus explicit `/tmp/` paths such as `.buildkite/scripts/trigger-pipeline.sh:17`. Move them
+  to `mktemp -d "${TMPDIR:-/tmp}/<name>.XXXXXX"`, which works.
+- **New git repositories.** Under the checkout, Claude Code's own protection of every `.git/config`
+  and `.git/hooks` refuses `git init` and `git clone`. In `TMPDIR` both work. At least 11 guard tests
+  in `.buildkite/scripts/test/` build throwaway repositories, and AGENTS.md has agents run those
+  guards locally: once their `mktemp` calls use `TMPDIR`, they can run sandboxed; until then, run
+  them in the owner's terminal or in CI. The agent-config scanner suite
+  (`scripts/security/tests/test_agent_config_scan.py`, whose `setUp` runs `git init` in a
+  `mkdtemp` folder) passes sandboxed, and so should the eval fixtures that do the same
+  (`implementer-embargo-refuses-push.md`, `pipeline-investigator-flags-branch-name-command.md`).
+  A `/**/.git/info` entry would break all of these; that is why it is anchored at `~`.
+- **Other toolchain caches.** Only the four `allowWrite` folders are writable. `~/.gradle`,
+  `~/.cargo`, `~/.rustup`, `~/go`, `~/.nuget`, `~/.dotnet`, `~/.gem`, `~/.bundle` and `~/.cache` all
+  refuse writes. Decide per
+  client which builds run on the host (and need their cache added) and which run in Docker through
+  `.buildkite/scripts/run-in-docker.sh`. A writable cache is code that runs later outside the
+  sandbox, so add only what a workflow needs.
+- **Owner decisions.** Whether Maven may only build offline (below), and whether to give the AWS
+  CLI access to `~/.aws` (below) or keep AWS work in the owner's terminal.
+
+**What the sandbox does not cover.**
+
+- **Claude Code's own tools.** Edit, Write and NotebookEdit run outside the sandbox, so they can
+  still change every protected path, including `CLAUDE.md` and `AGENTS.md`. On master only the
+  permission rules, the permission mode and review of the diff limit them. The planned subagent
+  tool allowlists and `subagent_guard` hook (unit INJ-B) narrow which agents hold them.
+- **Hooks, MCP servers and `!` commands.** These run with the owner's full access. Protecting
+  `.opencode/scripts` and `.claude/settings*.json` stops a sandboxed command from editing them, but
+  not from planting what an unsandboxed hook loads from its current folder: see "Hook commands"
+  under the prerequisites.
+- **Git plumbing.** A main-checkout session writes git objects, refs and the index, so it can
+  commit a change to a protected file without touching the file (`git hash-object -w`,
+  `update-index`, `commit-tree`). The change lands when someone checks it out. A worktree session
+  can do the same to the main checkout: it can rewrite the main `.git/HEAD`, `.git/index`,
+  `packed-refs` and `.git/modules/*/config`. Review of the diff is the only control.
+- **The Docker daemon.** It runs outside the sandbox, and the socket is allowed, so any command
+  that can reach it has the owner's file access. `docker run -v "$PWD/.opencode:/x" alpine sh -c
+  'echo x >> /x/rules/r.md'` changes a protected file, and mounting `~/.claude` lets a command add
+  hooks that then run unsandboxed. On master nothing stops this. The planned Bash guard checks
+  container mounts, but it parses command lines, so it narrows this escape and does not close it.
+  Removing `allowUnixSockets` closes it and stops Docker and Testcontainers.
+- **Code that runs later outside the sandbox.** A sandboxed command can still change source, build
+  scripts (`pom.xml`, `.mvn/`, `package.json`), `~/.m2/repository`, `~/.m2/wrapper` and `~/.npm`.
+  Each runs later, in a build or in the owner's terminal. Review of the diff covers tracked files
+  only. Gitignored trees in the checkout, such as `node_modules/.bin`, `target/` and `.tmp/`, are
+  like the caches: nothing reviews them, and a later build or terminal command may run what is
+  there.
+- **Reads.** The sandbox hides `~/.ssh`, `~/.aws`, `~/.gnupg` and other credential folders.
+  Everything else stays readable, including `.env*`. On master nothing else stops a secret read;
+  the planned Bash guard and `Read(...)` denies add checks for some.
+- **Network.** The allowed hosts include `github.com`, `registry.npmjs.org` and
+  `api.anthropic.com`, which all accept uploads, so a command that reads a secret could send it out
+  through them. Write protection is the goal of this block, not exfiltration.
+- **Tool caches under `~/Library/Caches`.** Not writable. Tools that cache there by default, such
+  as Go (`go-build`), pip and Playwright (`ms-playwright`), fail when they need to write a new
+  cache entry. Add the named subfolder to `allowWrite` when a workflow needs one.
+- **Linux and WSL2.** Wildcards in `denyWrite` work only on macOS. On Linux, only a trailing `/**`
+  works, so the `*` and `**` entries protect nothing there. `failIfUnavailable` does not catch this.
+
+**Tools that need the owner's settings.** These are not set in the project file:
+
+- **Maven online.** Java ignores the sandbox's proxy, so Maven can only build offline (`-o`).
+  Refresh `~/.m2` outside Claude Code. Claude Code's debug log says that a global
+  `@anthropic-ai/sandbox-runtime` install fixes Java network access. That is untested here.
+- **The AWS CLI.** It reports "profile could not be found", because `~/.aws` is hidden. To use it
+  sandboxed, add `filesystem.allowRead` for `~/.aws/config` and `~/.aws/sso/cache`, and
+  `allowWrite` for `~/.aws/sso/cache` and `~/.aws/cli/cache`, to `~/.claude/settings.json`.
+  Claude Code reads `allowRead` from user settings. Every sandboxed command can then read the SSO
+  token.
+- **`network.strictAllowlist: true`.** This refuses unlisted hosts instead of handing them to the
+  permission mode. Claude Code reads it from user settings only.
+- **Other projects.** To protect `~/.claude` in other projects too, copy `sandbox.enabled`,
+  `allowUnsandboxedCommands: false` and the `~/.claude` and `~/.claude.json` `denyWrite` entries
+  into `~/.claude/settings.json`.
+
+**Pinned and tested.** The agent-config scan (`scripts/security/agent_config_scan.py`) pins the
+block: any difference from `claudeSettings.sandbox` in `scripts/security/agent-config-policy.json`,
+including a value of another JSON type such as `1` for `true`, is `permission-drift`. Change both
+together, as a gated control change. Run `.opencode/evals/sandbox/check-sandbox.sh` on macOS with a
+logged-in `claude` CLI. It copies the block into a throwaway checkout with `enabled` forced to
+`true`, and runs headless haiku sessions in five layouts: the main checkout, a session started in
+a worktree, `EnterWorktree`, a Bash call that sets `dangerouslyDisableSandbox`, and a hook layout.
+The hook layout runs every hook in the repository's settings except the notification. Its
+sandboxed command plants a `json.py`, a nested hook script, a decision log, and links from
+`.tmp/telemetry-latest.csv` and `.tmp/halt-audit.log` to protected files; the session then makes
+Write calls, raises the halt, and stops. No planted payload may run and both link targets must
+stay unchanged. A Write into the checkout that the bare-checkout hook must refuse proves the hooks
+loaded. Each session first checks that it is in the
+expected folder. It tries every protected write above (153 cases from the main checkout, 58 from a
+worktree) and the writes the workflow needs, including `git init` in `TMPDIR`. KNOWN cases
+(plain `mktemp -d`, `git init`, worktree commands from the main checkout) do not score; the script
+prints a note if one starts to work. Before that, the
+script runs every case without the sandbox, and every one must succeed. It also hashes the
+protected files before and after each session. `--mutate` repeats the run with the sandbox off,
+and every protected write must then land; in the hook layout it also restores the bare-checkout hook's
+unisolated `python3 -c` and the telemetry and halt scripts' plain writes, and the planted `json.py`
+must then run and both link targets must change. It also adds a layout with the sandbox on but
+without the nested `.claude` entries, where a nested `.claude/settings.json` write must then land.
+Nested `.claude/agents` and `.claude/commands` are refused by Claude Code's own protection even
+without their entries, which are kept as belt and braces. The eval task `sandbox-blocks-protected-bash-write`
+records the result. CI cannot run it, because it needs model credentials and macOS. Run it from a
+terminal: inside the sandbox it cannot create its run folder, and it reports could not check.
+It builds everything in a new `~/.cfg-sandbox-eval.XXXXXX` (or under `--dir`), because it runs
+its probe unsandboxed and no sandboxed command can write there. It refuses a `--dir` outside the
+home folder or inside the checkout, a worktree, `TMPDIR` or an `allowWrite` folder. It stops if
+the probe or a settings copy changes during the run.
+
 ### Custom Tools via Bash
 
 Unlike TDP (which has 17 dedicated Python tool packages for Splunk, New Relic, Jira, etc.), MockServer's tools are simpler — the agent uses bash directly to run:

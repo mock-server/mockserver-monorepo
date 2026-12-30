@@ -318,6 +318,38 @@ class PermissionDriftTest(ScanCase):
         self.write(".claude/settings.json", '{"permissions": {"allow": ["Bash(*)",]}')
         self.assert_flags("agent-config/unparseable-config", ".claude/settings.json")
 
+    SANDBOX = {"enabled": True, "allowUnsandboxedCommands": False, "filesystem": {"denyWrite": ["./.githooks"]}}
+
+    def test_sandbox_matching_the_baseline_is_clean(self):
+        self.policy["claudeSettings"]["sandbox"] = copy.deepcopy(self.SANDBOX)
+        self.settings(lambda d: d.update(sandbox=copy.deepcopy(self.SANDBOX)))
+        self.assert_clean()
+
+    def test_widened_sandbox_is_flagged_on_its_line(self):
+        self.policy["claudeSettings"]["sandbox"] = copy.deepcopy(self.SANDBOX)
+        self.settings(lambda d: d.update(sandbox=dict(copy.deepcopy(self.SANDBOX), excludedCommands=["git *"])))
+        hits = self.assert_flags(self.RULE, ".claude/settings.json")
+        with open(os.path.join(self.root, ".claude/settings.json"), encoding="utf-8") as handle:
+            self.assertIn('"sandbox"', handle.read().split("\n")[hits[0][2] - 1])
+
+    def test_sandbox_value_of_another_type_is_flagged(self):
+        # 1, 1.0 and 0 equal true and false in Python but are other JSON types to Claude Code.
+        for enabled, value in ((True, 1), (True, 1.0), (False, 0)):
+            with self.subTest(value=value):
+                self.policy["claudeSettings"]["sandbox"] = dict(copy.deepcopy(self.SANDBOX), enabled=enabled)
+                self.settings(lambda d: d.update(sandbox=dict(copy.deepcopy(self.SANDBOX), enabled=value)))
+                self.assert_flags(self.RULE, ".claude/settings.json")
+
+    def test_removed_sandbox_is_flagged(self):
+        self.policy["claudeSettings"]["sandbox"] = copy.deepcopy(self.SANDBOX)
+        self.assert_flags(self.RULE, ".claude/settings.json")
+
+    def test_sandbox_in_another_settings_file_is_flagged(self):
+        team = {"permissions": copy.deepcopy(SETTINGS["permissions"]), "sandbox": {"excludedCommands": ["*"]}}
+        self.write(".claude/settings.team.json", json.dumps(team))
+        self.assert_flags(self.RULE, ".claude/settings.team.json")
+        self.assertIn("The sandbox block differs", self.stdout)
+
 
 class HookTest(ScanCase):
     RULE = "agent-config/hook-not-allowlisted"

@@ -46,10 +46,97 @@
           },
           {
             "type": "command",
-            "command": "bash .opencode/scripts/aggregate-telemetry.sh .tmp/decisions --csv .tmp/telemetry-latest.csv >/dev/null 2>&1 || true"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.opencode/scripts/aggregate-telemetry.sh\" \"$CLAUDE_PROJECT_DIR/.tmp/decisions\" --csv \"$CLAUDE_PROJECT_DIR/.tmp/telemetry-latest.csv\" >/dev/null 2>&1 || true"
           }
         ]
       }
     ]
+  },
+  "sandbox": {
+    "enabled": false,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "enableWeakerNetworkIsolation": true,
+    "filesystem": {
+      "allowWrite": [
+        "~/.m2/repository",
+        "~/.m2/wrapper",
+        "~/.npm",
+        "~/.docker/buildx"
+      ],
+      "denyWrite": [
+        "./.opencode",
+        "./.claude/settings.json",
+        "./.claude/settings.local.json",
+        "./.claude/agents",
+        "./.claude/commands",
+        "./.claude/skills",
+        "./.claude/rules",
+        "./.claude/CLAUDE.md",
+        "./CLAUDE.md",
+        "./CLAUDE.local.md",
+        "./AGENTS.md",
+        "./opencode.jsonc",
+        "./.mcp.json",
+        "./.githooks",
+        "./.git/config",
+        "./.git/config.worktree",
+        "./.git/commondir",
+        "./.git/hooks",
+        "./.git/info",
+        "~/**/.git/info",
+        "./.git/worktrees/*/config.worktree",
+        "./.git/worktrees/*/commondir",
+        "~/**/.git/worktrees/*/info",
+        "./*/**/.git",
+        "./.worktrees/*/.opencode",
+        "./.worktrees/*/.claude",
+        "./.worktrees/*/opencode.jsonc",
+        "./.worktrees/*/.mcp.json",
+        "./.worktrees/*/.githooks",
+        "./.worktrees/*/.git",
+        "./.claude/worktrees/*/.opencode",
+        "./.claude/worktrees/*/.claude",
+        "./.claude/worktrees/*/opencode.jsonc",
+        "./.claude/worktrees/*/.mcp.json",
+        "./.claude/worktrees/*/.githooks",
+        "./.claude/worktrees/*/.git",
+        "./**/.opencode",
+        "./**/.env*",
+        "./**/CLAUDE.md",
+        "./**/CLAUDE.local.md",
+        "./**/AGENTS.md",
+        "./**/.claude/CLAUDE.md",
+        "./**/.claude/skills",
+        "./**/.claude/rules",
+        "./**/.claude/settings*.json",
+        "./**/.claude/agents",
+        "./**/.claude/commands",
+        "~/.claude",
+        "~/.claude.json",
+        "~/.m2/*.xml"
+      ]
+    },
+    "network": {
+      "allowLocalBinding": true,
+      "allowUnixSockets": [
+        "/var/run/docker.sock",
+        "~/.docker/run/docker.sock"
+      ],
+      "allowedDomains": [
+        "repo.maven.apache.org",
+        "repo1.maven.org",
+        "registry.npmjs.org",
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "api.buildkite.com",
+        "api.anthropic.com",
+        "pypi.org",
+        "files.pythonhosted.org"
+      ]
+    }
   }
 }

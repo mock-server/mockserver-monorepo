@@ -148,7 +148,7 @@ OPENCODE_CODE_GLOBS = ["**/.opencode/plugin/*", "**/.opencode/plugins/*",
 CLAUDE_HANDLED_KEYS = {"permissions", "hooks", "env", "enabledPlugins", "extraKnownMarketplaces",
                        "enabledMcpjsonServers", "mcpServers", "apiKeyHelper", "awsAuthRefresh",
                        "awsCredentialExport", "otelHeadersHelper", "statusLine",
-                       "enableAllProjectMcpServers", "disableAllHooks"}
+                       "enableAllProjectMcpServers", "disableAllHooks", "sandbox"}
 DEFAULT_MAX_FILE_BYTES = 1048576
 OPENCODE_CODE_EXTENSIONS = (".ts", ".js", ".mjs", ".cjs", ".mts", ".cts")
 CLAUDE_COMMAND_KEYS = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport",
@@ -643,6 +643,13 @@ def check_claude_settings(path, text, data, policy, findings):
             findings.append(Finding("agent-config/permission-drift", path, line, column,
                                     "%s is set to %s, which the policy forbids."
                                     % (setting, json_token(value)), "setting" + SEP + setting))
+    expected_sandbox = claude.get("sandbox") if path == ".claude/settings.json" else None
+    if json.dumps(data.get("sandbox"), sort_keys=True) != json.dumps(expected_sandbox, sort_keys=True):
+        line, column = locate(text, '"sandbox"' if "sandbox" in data else None)
+        findings.append(Finding("agent-config/permission-drift", path, line, column,
+                                "The sandbox block differs from the policy baseline (claudeSettings.sandbox, "
+                                "for .claude/settings.json only). A change can let sandboxed commands write "
+                                "to more paths, reach more hosts or run outside the sandbox.", "sandbox"))
     env = data.get("env", {})
     baseline_env = claude.get("env", {})
     for name in sorted(env) if isinstance(env, dict) else [""]:
