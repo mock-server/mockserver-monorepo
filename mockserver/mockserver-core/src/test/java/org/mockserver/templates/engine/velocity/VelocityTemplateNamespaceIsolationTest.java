@@ -69,7 +69,7 @@ public class VelocityTemplateNamespaceIsolationTest {
     }
 
     private static File secretFile(String suffix, String content) throws Exception {
-        File file = File.createTempFile("namespace-isolation", suffix);
+        File file = Files.createTempFile("namespace-isolation", suffix).toFile();
         file.deleteOnExit();
         Files.writeString(file.toPath(), content, StandardCharsets.UTF_8);
         return file;
