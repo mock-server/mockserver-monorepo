@@ -673,7 +673,10 @@ group's entries holds a request the server can explain (`RECEIVED_REQUEST`, `EXP
 an **Explain** button. It opens `ExplainRequestDialog`, which calls
 `PUT /mockserver/explain?correlationId=` and shows what happened at arrival, what would happen now, and
 three sections: **Matched**, **Skipped** (reason chip, plain-language explanation, per-field
-differences and remediation hints) and **Shadowed**. `LogPanel` owns the dialog, not the row: a row
+differences and remediation hints) and **Shadowed**. Under a field that failed a schema, `SchemaProblemList` lists
+the server's `schemaProblems` for that field: the keyword as a chip, the location, the message and any
+hint. `ExplainUnmatchedDialog` and `DebugMismatchDialog` use the same component; it renders nothing for
+a field with no problems, and it only lays out what the server sent. `LogPanel` owns the dialog, not the row: a row
 unmounts as soon as it leaves the virtualized window, which would close a row-owned dialog mid-read.
 Like opening a row, Explain turns the panel's Follow off. The dialog keeps its state locally (no store
 fields) and shows the server's own reason for a `400`/`404` (an evicted or unknown correlation ID)

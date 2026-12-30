@@ -450,6 +450,23 @@ foreach ($result-&gt;results as $expectation) {
     <li><code>results</code> — per-expectation match analysis with field-level differences</li>
 </ul>
 
+<p>When a field failed a JSON Schema, such as a <code>jsonSchema</code> body or a header schema, its result also has <code>schemaProblems</code>: for that field, each problem with its <code>kind</code> (such as <code>TYPE</code>, <code>REQUIRED</code> or <code>UNDECIDED</code> for a schema that cannot be checked), <code>location</code> (such as <code>$.id</code>), <code>expected</code>, <code>found</code>, <code>message</code> and, when MockServer has one, a <code>hint</code>. <code>explain</code>, <code>explainUnmatched</code> and the 404 body that <code>attachMismatchDiagnosticToResponse</code> adds carry the same field. The <code>differences</code> text is still there beside it, so use whichever is easier:</p>
+
+<pre class="prettyprint lang-json code"><code class="code">"schemaProblems": {
+  "body": [
+    {
+      "kind": "TYPE",
+      "schemaType": "JSON_SCHEMA",
+      "keyword": "type",
+      "location": "$.id",
+      "pointer": "/id",
+      "expected": "integer",
+      "found": "\"abc\"",
+      "message": "expected an integer, found \"abc\""
+    }
+  ]
+}</code></pre>
+
 <pre class="prettyprint lang-json code"><code class="code">{
   "totalExpectations": 2,
   "closestMatch": {

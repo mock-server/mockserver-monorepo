@@ -6,6 +6,7 @@
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import type { JsonPatchOperation } from './jsonPatch';
+import type { SchemaProblemsByField } from './schemaProblems';
 
 /**
  * A suggested fix the server computed (only when asked with `suggestFixes`): a JSON patch of the expectation as
@@ -29,6 +30,8 @@ export interface ClosestExpectation {
   differingFieldCount: number;
   differences?: Record<string, string[]>;
   remediation?: Record<string, string>;
+  /** For each field whose difference is a schema failure, the problems the server found. */
+  schemaProblems?: SchemaProblemsByField;
   suggestedFix?: SuggestedFix;
 }
 

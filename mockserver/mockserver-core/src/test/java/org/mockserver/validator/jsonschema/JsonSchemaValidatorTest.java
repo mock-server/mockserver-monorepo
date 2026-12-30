@@ -5,6 +5,9 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.ExpectedException;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 
 import static org.hamcrest.core.Is.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -638,5 +641,16 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleEmptyTest() {
         // given
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid(""), is(""));
+    }
+
+    @Test
+    public void shouldReportAValidationThatCannotDecideAsAProblemWithoutThrowing() {
+        JsonSchemaValidator validator = new JsonSchemaValidator(mockServerLogger, "{\"$ref\":\"#/definitions/missing\"}");
+
+        SchemaProblemReport report = validator.reportWithoutThrowing("{\"a\":1}", SchemaProblems.SHOW_VALUES);
+
+        assertThat(report.isValid(), is(false));
+        assertThat(report.getProblems().size(), is(1));
+        assertThat(report.getProblems().get(0).getKind(), is(SchemaProblem.Kind.UNDECIDED));
     }
 }

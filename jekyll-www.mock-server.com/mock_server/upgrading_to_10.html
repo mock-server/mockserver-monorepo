@@ -59,6 +59,7 @@ keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, m
         <tr><td><a href="#rust_httprequest_new_fields">Rust client: HttpRequest gains new fields</a></td><td>Rust code that builds an <span class="inline_code">HttpRequest</span> as a struct literal without <span class="inline_code">..Default::default()</span></td><td>Add <span class="inline_code">..Default::default()</span>, or add the new fields to the literal</td></tr>
         <tr><td><a href="#go_module_path">Go module path moves to <span class="inline_code">/v10</span></a></td><td>Go users of <span class="inline_code">mockserver-client-go</span> or <span class="inline_code">mockserver-testcontainers</span>'s Go module</td><td>Update the import path and run <span class="inline_code">go get .../v10</span></td></tr>
         <tr><td><a href="#datafaker_3">Datafaker 3 removes some faker template methods</a></td><td>Anyone whose response template or <span class="inline_code">faker.expression(...)</span> calls a removed method, such as <span class="inline_code">faker.date</span>, <span class="inline_code">faker.currency</span> or a country-specific <span class="inline_code">faker.idNumber</span> method</td><td>Use the method's replacement (see below); re-record any fixture that pins seeded <span class="inline_code">faker</span> output</td></tr>
+        <tr><td><a href="#openapi_validation_error_wording">OpenAPI validation errors and verification summaries name where each schema problem is</a></td><td>Anyone whose test, script or tool matches on the text of an OpenAPI validation error (a validating forward, a contract test, a traffic validation, the MCP <span class="inline_code">verify_traffic_against_openapi</span> and <span class="inline_code">run_contract_test</span> tools, the <span class="inline_code">400</span> an OpenAPI-backed expectation returns under <span class="inline_code">validateRequestsAgainstOpenApiSpec</span>, the result and <span class="inline_code">502</span> of <span class="inline_code">openAPIResponseValidation</span> with <span class="inline_code">enforceResponseValidationForMocks</span>, and the validation proxy's <span class="inline_code">400</span> and <span class="inline_code">502</span> under <span class="inline_code">validateProxyOpenAPISpec</span>), or on the field list in a verification failure</td><td>Match on the part (such as <span class="inline_code">request body</span>) and location (such as <span class="inline_code">$.id</span>), not on <span class="inline_code">validation error</span> or the number of entries (see below)</td></tr>
     </tbody>
 </table>
 
@@ -293,6 +294,36 @@ let request = HttpRequest {
 </ul>
 
 <p>OpenAPI example values are unchanged by this upgrade.</p>
+
+<a id="openapi_validation_error_wording" class="anchor" href="#openapi_validation_error_wording">&nbsp;</a>
+
+<h2>OpenAPI validation errors and verification summaries</h2>
+
+<h3>OpenAPI validation errors name where each schema problem is</h3>
+
+<p>An OpenAPI validation error used to be one entry for each body, parameter or header that failed its schema, with that schema's whole report inside it. This applies wherever MockServer validates against an OpenAPI operation: a validating forward, a contract test, a traffic validation, the <span class="inline_code">400</span> body (<span class="inline_code">OpenAPI request validation failed: ...</span>) of an OpenAPI-backed expectation under <span class="inline_code">validateRequestsAgainstOpenApiSpec</span>, the logged result and <span class="inline_code">502</span> body of <span class="inline_code">openAPIResponseValidation</span>, and the validation proxy's <span class="inline_code">400</span> and <span class="inline_code">502</span> bodies under <span class="inline_code">validateProxyOpenAPISpec</span>, where the entries are joined with <span class="inline_code">; </span>. Each schema problem is now its own entry, which starts with the part of the request or response and the location of the problem in it:</p>
+
+<table class="table-scroll">
+    <thead>
+        <tr><th>Before</th><th>Now</th></tr>
+    </thead>
+    <tbody>
+        <tr><td><span class="inline_code">request body validation error: 2 errors:</span>, then a <span class="inline_code"> - </span> line for each error</td><td>One entry for each error: <span class="inline_code">request body $.id: expected an integer, found "abc"</span> and <span class="inline_code">request body $.name: required field is missing</span></td></tr>
+        <tr><td><span class="inline_code">query parameter 'page' validation error: ...</span></td><td><span class="inline_code">query parameter 'page': expected an integer, found "x"</span></td></tr>
+        <tr><td><span class="inline_code">header parameter 'X-Ids' validation error: ...</span></td><td><span class="inline_code">header parameter 'X-Ids' $[1]: expected an integer, found "bad"</span></td></tr>
+        <tr><td><span class="inline_code">response header X-Rate-Limit validation error: ...</span></td><td><span class="inline_code">response header 'X-Rate-Limit': expected an integer, found "many"</span></td></tr>
+    </tbody>
+</table>
+
+<p>A cookie's value is never shown, and neither is the value of a header or parameter with a credential name, such as <span class="inline_code">Authorization</span> or <span class="inline_code">api_key</span>. When a body has more problems than are listed, a last entry, such as <span class="inline_code">request body: 3 more errors not shown</span>, counts the rest. When the <span class="inline_code">maxJsonSchemaErrorCharacters</span> limit, not the number of problems, leaves errors out, the last entry says how many and to raise that limit instead.</p>
+
+<h3>JSON-RPC params and GraphQL variables schema failures are abbreviated</h3>
+
+<p>A JSON-RPC <span class="inline_code">params</span> or GraphQL <span class="inline_code">variables</span> schema failure in a match explanation or the event log used to repeat the whole schema and the params or variables. It now lists one problem per location, such as <span class="inline_code">$.id: expected an integer, found "abc"</span>, and shows the schema abbreviated to 200 characters, as a JSON Schema body failure does.</p>
+
+<h3>A verification failure names the kind and location of each schema problem</h3>
+
+<p>When a verification fails, its summary lists the fields in which each closest request differs. A field that failed a JSON Schema now also names each problem's kind and location, but never the value: <span class="inline_code">differs in: body (type@$.id, required@$.name)</span> instead of <span class="inline_code">differs in: body</span>. At most three problems are named, then how many more there are.</p>
 
 <a id="see_also" class="anchor" href="#see_also">&nbsp;</a>
 

@@ -1,3 +1,5 @@
+import type { SchemaProblemsByField } from './lib/schemaProblems';
+
 export interface RequestDefinitionDescription {
   json: false;
   first: string;
@@ -187,6 +189,8 @@ export interface DebugMismatchExpectationResult {
   matchedFieldCount: number;
   totalFieldCount: number;
   differences?: Record<string, string[]>;
+  /** For each field whose difference is a schema failure, the problems the server found. */
+  schemaProblems?: SchemaProblemsByField;
   /** An anyOf request matcher that does not match: which branch came closest; differences are that branch's. */
   anyOf?: {
     closestBranch: number;

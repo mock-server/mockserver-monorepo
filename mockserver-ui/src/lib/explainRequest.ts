@@ -6,6 +6,7 @@
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import type { LogGroup, LogEntryValue } from '../types';
+import type { SchemaProblemsByField } from './schemaProblems';
 
 export type ExplainReason =
   | 'NAMESPACE'
@@ -31,6 +32,8 @@ export interface ExplainedExpectation {
   differingFieldCount?: number;
   differences?: Record<string, string[]>;
   remediation?: Record<string, string>;
+  /** For each field whose difference is a schema failure, the problems the server found. */
+  schemaProblems?: SchemaProblemsByField;
 }
 
 export type ArrivalOutcome =

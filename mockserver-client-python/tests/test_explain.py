@@ -22,6 +22,7 @@ from mockserver import (
     HttpRequest,
     MockServerClient,
     RequestExplanation,
+    SchemaProblem,
     SuggestedFix,
     UnmatchedRequest,
 )
@@ -63,7 +64,12 @@ MISMATCH = {
     "closestMatch": {"expectationId": "e1", "matchedFields": 17, "totalFields": 18},
     "results": [{"expectationId": "e1", "expectationPath": "/api/users", "expectationMethod": "POST",
                  "matches": False, "matchedFieldCount": 17, "totalFieldCount": 18,
-                 "differences": {"method": ["expected POST found GET"]}}],
+                 "differences": {"method": ["expected POST found GET"]},
+                 "schemaProblems": {"body": [{"kind": "TYPE", "schemaType": "JSON_SCHEMA", "keyword": "type",
+                                              "location": "$.id", "pointer": "/id", "expected": "an integer",
+                                              "found": "\"abc\"", "branch": "alternative 1 of 2",
+                                              "message": "expected an integer, found \"abc\"",
+                                              "hint": "send an integer"}]}}],
 }
 
 UNMATCHED = {
@@ -156,6 +162,7 @@ class TestExplain:
         assert (skipped.matched_field_count, skipped.total_field_count, skipped.differing_field_count) == (17, 18, 1)
         assert skipped.differences == {"headers": ["X-Tenant differs"]}
         assert skipped.remediation == {"headers": "add X-Tenant"}
+        assert skipped.schema_problems == {}
         assert explanation.shadowed_expectations[0].reason == "LOWER_PRIORITY"
         assert explanation.closest_expectation_id is None
         assert (explanation.total_expectations, explanation.evaluated_expectations) == (3, 3)
@@ -225,6 +232,11 @@ class TestDebugMismatch:
         assert (result.closest_match.matched_fields, result.closest_match.total_fields) == (17, 18)
         assert result.results[0].differences == {"method": ["expected POST found GET"]}
         assert result.results[0].matched_field_count == 17
+        assert result.results[0].schema_problems == {"body": [SchemaProblem(
+            kind="TYPE", schema_type="JSON_SCHEMA", keyword="type", location="$.id", pointer="/id",
+            expected="an integer", found='"abc"', branch="alternative 1 of 2",
+            message='expected an integer, found "abc"', hint="send an integer",
+        )]}
 
     def test_accepts_a_dict_request(self, stub):
         answer(200, MISMATCH)
@@ -315,7 +327,7 @@ class TestModelsFollowTheSchema:
     @pytest.mark.parametrize(
         "model",
         [ExplainedExpectation, SuggestedFix, DebugMismatchResult, ClosestMatch, ExplainUnmatchedResult, UnmatchedRequest,
-         ExplanationNarration, AnyOfBranchComparison],
+         ExplanationNarration, AnyOfBranchComparison, SchemaProblem],
     )
     def test_diagnostic_model_models_every_schema_property(self, model):
         fields = {f.name for f in dataclasses.fields(model)}

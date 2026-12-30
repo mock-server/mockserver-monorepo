@@ -341,9 +341,10 @@ public class HttpStateExplainRequestTest {
         schema.assertDocuments(narrated("s1"));
 
         // explainUnmatched alone fills suggestedFix; HttpStateDiagnosticsOpenApiSchemaTest covers it
-        // HttpStateDiagnosticsOpenApiSchemaTest covers an anyOf expectation's branches
+        // HttpStateDiagnosticsOpenApiSchemaTest covers an anyOf expectation's branches and a schema failure's problems
         assertThat("documented but never returned", schema.documentedButNeverReturned(path -> path.startsWith("ExplainedExpectation/suggestedFix") || path.startsWith("SuggestedFix/")
-                || path.startsWith("ExplainedExpectation/anyOf") || path.startsWith("AnyOfBranchComparison/")),
+                || path.startsWith("ExplainedExpectation/anyOf") || path.startsWith("AnyOfBranchComparison/")
+                || path.startsWith("ExplainedExpectation/schemaProblems") || path.startsWith("SchemaProblem/")),
             is(java.util.Collections.emptyList()));
     }
 

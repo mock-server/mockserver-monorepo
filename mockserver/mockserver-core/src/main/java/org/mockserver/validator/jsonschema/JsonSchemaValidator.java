@@ -417,6 +417,14 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
     }
 
     /**
+     * As {@link #report(String, UnaryOperator)}, but a validation that fails without deciding gives an
+     * {@code UNDECIDED} problem, as {@link #isValid(String, boolean)} reports it, rather than throwing.
+     */
+    public SchemaProblemReport reportWithoutThrowing(String json, UnaryOperator<String> foundValues) {
+        return report(json, false, foundValues);
+    }
+
+    /**
      * As {@link #isValid(String, boolean)} with no OpenAPI message, except that an invalid {@code json} gives
      * {@link #ERRORS_NOT_REPORTED} rather than a report, so it is empty exactly when that report would be.
      */

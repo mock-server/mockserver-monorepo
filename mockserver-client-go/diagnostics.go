@@ -70,9 +70,28 @@ type ExplainedExpectation struct {
 	DifferingFieldCount *int                `json:"differingFieldCount,omitempty"`
 	Differences         map[string][]string `json:"differences,omitempty"`
 	Remediation         map[string]string   `json:"remediation,omitempty"`
+	// SchemaProblems is set only for a field that failed a JSON or XML schema:
+	// for each such field, the problems the schema check found.
+	SchemaProblems map[string][]SchemaProblem `json:"schemaProblems,omitempty"`
 	// AnyOf is set only for an anyOf request matcher that does not match: how
 	// each branch compared. Differences are then the closest branch's.
 	AnyOf *AnyOfBranchComparison `json:"anyOf,omitempty"`
+}
+
+// SchemaProblem is one reason a value failed a JSON or XML schema check, or
+// could not be checked (schema SchemaProblem). The server always sends Kind
+// and Message; a Kind or SchemaType this client does not know is kept as sent.
+type SchemaProblem struct {
+	Kind       string `json:"kind"`
+	SchemaType string `json:"schemaType,omitempty"`
+	Keyword    string `json:"keyword,omitempty"`
+	Location   string `json:"location,omitempty"`
+	Pointer    string `json:"pointer,omitempty"`
+	Expected   string `json:"expected,omitempty"`
+	Found      string `json:"found,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	Message    string `json:"message"`
+	Hint       string `json:"hint,omitempty"`
 }
 
 // AnyOfBranchComparison is which branch of an anyOf request matcher came

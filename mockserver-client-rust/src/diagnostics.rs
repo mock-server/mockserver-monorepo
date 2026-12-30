@@ -97,6 +97,49 @@ pub struct ExplainedExpectation {
     /// For each differing field, a hint on how to change the expectation.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub remediation: HashMap<String, String>,
+    /// For each differing field that failed a JSON or XML schema, the problems
+    /// the schema check found.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub schema_problems: HashMap<String, Vec<SchemaProblem>>,
+}
+
+/// One reason a value failed a JSON or XML schema check, or could not be
+/// checked (`SchemaProblem`). The server always sends `kind` and `message`; a
+/// `kind` or `schema_type` a newer server added is kept as sent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaProblem {
+    /// What failed, such as `TYPE`, `REQUIRED` or `PATTERN`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// `JSON_SCHEMA` or `XML_SCHEMA`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_type: Option<String>,
+    /// The schema keyword that failed, such as `type` or `required`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<String>,
+    /// Where in the value, such as `$.address.zip`, or the header, query
+    /// parameter or cookie name it is under; `None` for the whole value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    /// The same place as a JSON pointer, such as `/address/zip`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<String>,
+    /// What the schema expects there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    /// What the value holds there, quoted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
+    /// Which alternative of a oneOf or anyOf, such as "alternative 2 of 3".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// What is wrong, without the location.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// What to change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 /// The recorded request that [`explain`](crate::MockServerClient::explain) re-checked.

@@ -129,7 +129,8 @@ final class NetworkntSchemaProblems {
         Map<String, SchemaProblem> anyOfSummaries = new LinkedHashMap<>();
         List<SchemaProblem> problems = new ArrayList<>();
         Set<String> lines = new HashSet<>();
-        Set<String> unlabelledLines = new HashSet<>();
+        // only MockServer's own schemas label problems, so a user's schema never needs this set
+        Set<String> unlabelledLines = null;
         long characters = 0;
         int formatted = 0;
         for (int i = 0; i < errors.size(); i++) {
@@ -169,6 +170,9 @@ final class NetworkntSchemaProblems {
             }
             if (lines.add(labelled.line())) {
                 // a problem found in several alternatives is one line once refined, so its text counts once
+                if (labelled != problem && unlabelledLines == null) {
+                    unlabelledLines = new HashSet<>();
+                }
                 if (labelled == problem || unlabelledLines.add(problem.line())) {
                     characters += problem.line().length();
                 }

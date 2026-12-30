@@ -498,7 +498,7 @@ test('contract: a live contract test against the upstream reports per-operation 
   await expect(getRow).toContainText('FAIL');
   await expect(getRow).toContainText('$.id: expected an integer, found');
   await expect(getRow).toContainText('$.name: required field is missing');
-  // A multi-line validation error keeps its line breaks (E2E-VERIFY-8).
+  // Each validation error keeps any line breaks it has (E2E-VERIFY-8).
   const multiLine = getRow.locator('li').filter({ hasText: '$.name: required field is missing' });
   await expect(multiLine).toHaveCSS('white-space', 'pre-wrap');
   await expect(page.getByText('2 operations')).toBeVisible();

@@ -81,6 +81,8 @@ public class ExampleValidityCorpusTest {
     );
     /** a type problem, such as {@code expected an integer, found "abc"}, kept as the type found and the one expected */
     private static final Pattern MOCKSERVER_TYPE = Pattern.compile("expected (?:an? )?([a-z]+(?:(?:, | or )(?:an? )?[a-z]+)*), found (.*?)(?: \\((?:anyOf |oneOf )?alternative \\d+(?: of \\d+)?\\))?");
+    /** one schema problem as the OpenAPI validators report it: where, the location below it unless the root, the message */
+    private static final Pattern LOCATED_SCHEMA_ERROR = Pattern.compile("((?:request|response) body|response header '[^']*'|(?:path|query|header|cookie) parameter '[^']*')(?: (\\$.*?))?: (.*)", Pattern.DOTALL);
     private static final MockServerLogger LOGGER = new MockServerLogger(ExampleValidityCorpusTest.class);
     /** the validators log each exception they report, with its stack trace, and the test checks the reported error instead */
     private static final MockServerLogger QUIET_LOGGER = new MockServerLogger(Configuration.configuration(), ExampleValidityCorpusTest.class) {
@@ -396,6 +398,12 @@ public class ExampleValidityCorpusTest {
     static String fingerprint(List<String> errors) {
         SortedSet<String> parts = new TreeSet<>();
         for (String error : errors) {
+            Matcher located = LOCATED_SCHEMA_ERROR.matcher(error);
+            if (located.matches()) {
+                String location = located.group(2) == null ? "$" : located.group(2).replaceAll("\\[\\d+]", "[#]");
+                parts.add(located.group(1).replaceAll("\\d+", "#") + " " + location + " " + keyword(located.group(3)));
+                continue;
+            }
             String[] lines = error.split("\\R");
             String context = lines[0].contains(" validation error") ? lines[0].substring(0, lines[0].indexOf(" validation error")).trim() : lines[0].trim();
             boolean items = false;

@@ -229,7 +229,12 @@ const debugMismatchJSON = `{
   "results" : [ {
     "expectationId" : "gold-tenant", "expectationPath" : "/orders", "expectationMethod" : "GET",
     "matches" : false, "matchedFieldCount" : 17, "totalFieldCount" : 18,
-    "differences" : { "headers" : [ "expected gold found silver" ] }
+    "differences" : { "headers" : [ "expected gold found silver" ] },
+    "schemaProblems" : { "body" : [ {
+      "kind" : "TYPE", "schemaType" : "JSON_SCHEMA", "keyword" : "type", "location" : "$.id", "pointer" : "/id",
+      "expected" : "an integer", "found" : "\"abc\"", "branch" : "alternative 1 of 2",
+      "message" : "expected an integer, found \"abc\"", "hint" : "send an integer"
+    } ] }
   }, {
     "expectationId" : "catch-all", "expectationPath" : "/orders", "expectationMethod" : "GET",
     "matches" : true, "matchedFieldCount" : 18, "totalFieldCount" : 18
@@ -270,8 +275,16 @@ func TestClient_DebugMismatch_SendsRequestAndParsesReport(t *testing.T) {
 	if first.Matches == nil || *first.Matches || *first.MatchedFieldCount != 17 || first.Differences["headers"][0] != "expected gold found silver" {
 		t.Errorf("first = %+v", first)
 	}
-	if second.Matches == nil || !*second.Matches || second.Differences != nil {
+	if second.Matches == nil || !*second.Matches || second.Differences != nil || second.SchemaProblems != nil {
 		t.Errorf("second = %+v", second)
+	}
+	wantProblem := SchemaProblem{
+		Kind: "TYPE", SchemaType: "JSON_SCHEMA", Keyword: "type", Location: "$.id", Pointer: "/id",
+		Expected: "an integer", Found: `"abc"`, Branch: "alternative 1 of 2",
+		Message: `expected an integer, found "abc"`, Hint: "send an integer",
+	}
+	if len(first.SchemaProblems["body"]) != 1 || first.SchemaProblems["body"][0] != wantProblem {
+		t.Errorf("schemaProblems = %+v", first.SchemaProblems)
 	}
 }
 

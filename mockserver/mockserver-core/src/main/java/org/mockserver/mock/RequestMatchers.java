@@ -28,6 +28,7 @@ import org.mockserver.state.StateBackend;
 import org.mockserver.state.Versioned;
 import org.mockserver.time.EpochService;
 import org.mockserver.uuid.UUIDService;
+import org.mockserver.validator.SchemaProblem;
 import org.slf4j.event.Level;
 
 import java.util.*;
@@ -3019,6 +3020,19 @@ public class RequestMatchers extends MockServerMatcherNotifier {
 
         public boolean isTruncated() {
             return truncated;
+        }
+
+        /**
+         * The schema problems explaining the differences, by field name, read from the recorded differences only
+         * when asked for, so a hint that is never shown in full costs nothing more.
+         */
+        public Map<String, List<SchemaProblem>> getSchemaProblems() {
+            if (differences == null || differences.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            MatchDifference recorded = new MatchDifference(true, null);
+            recorded.addDifferences(differences);
+            return RequestMatchExplainer.schemaProblemsByField(recorded, differences.keySet());
         }
     }
 

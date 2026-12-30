@@ -741,6 +741,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
 <ul>
     <li><code>differences</code> &mdash; per-field mismatch details explaining what did not match</li>
     <li><code>remediation</code> &mdash; actionable hints for each mismatched field, such as "use method POST not GET" or "check the Content-Type header and body format"</li>
+    <li><code>schemaProblems</code> &mdash; only for a field that failed a JSON Schema, such as a <code>body</code> or a header schema: each problem, by field, with its <code>kind</code> (such as <code>TYPE</code> or <code>REQUIRED</code>), <code>location</code> (such as <code>$.id</code>), <code>expected</code>, <code>found</code>, <code>message</code> and, when MockServer can suggest a fix, <code>hint</code>, so your assistant can fix the exact field without reading the difference text</li>
     <li><code>matchedFieldCount</code> / <code>totalFieldCount</code> &mdash; numeric closeness ranking</li>
     <li><code>closestMatch</code> &mdash; the top-ranked result (at the root level) with its remediation hints</li>
 </ul>
@@ -2278,13 +2279,25 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
   }
 }</code></pre>
 
-<p><strong>Schema errors:</strong> <code>expectation</code> may also be an array of expectations. Before anything is created, each one is checked against the same expectation JSON schema the REST API uses. If any fails, nothing is created and the result lists every problem in <code>validationErrors</code>: a JSON path, then what is wrong there, prefixed with the expectation's position when an array was sent.</p>
+<p><strong>Schema errors:</strong> <code>expectation</code> may also be an array of expectations. Before anything is created, each one is checked against the same expectation JSON schema the REST API uses. If any fails, nothing is created and the result lists every problem in <code>validationErrors</code>: a JSON path, then what is wrong there, prefixed with the expectation's position when an array was sent. <code>schemaProblems</code> gives the same problems as structured entries, each with its <code>kind</code>, <code>location</code> and <code>message</code>, any <code>hint</code> (such as the field name an unknown field is closest to), and the <code>expectation</code> position when an array was sent.</p>
 
 <pre class="prettyprint code"><code class="code">{
   "error": true,
   "message": "The expectation does not match the MockServer expectation schema: correct each entry of 'validationErrors' (a JSON path, then what is wrong there) and call raw_expectation again",
   "validationErrors": [
     "expectation 2: $.httpRequest.paht: field is not allowed, the schema does not allow additional properties; did you mean \"path\"?"
+  ],
+  "schemaProblems": [
+    {
+      "kind": "NOT_ALLOWED",
+      "schemaType": "JSON_SCHEMA",
+      "keyword": "additionalProperties",
+      "location": "$.httpRequest.paht",
+      "pointer": "/httpRequest/paht",
+      "message": "field is not allowed, the schema does not allow additional properties",
+      "hint": "did you mean \"path\"?",
+      "expectation": 2
+    }
   ]
 }</code></pre>
 
@@ -2549,7 +2562,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
   }
 }</code></pre>
 
-<p><code>raw_expectation</code> and <code>raw_verify</code> list every schema problem in <code>validationErrors</code>, each a JSON path followed by what is wrong there. A failed <code>verify_request</code>, <code>verify_request_sequence</code> or <code>raw_verify</code> also returns a <code>hint</code> telling your assistant to look at the requests MockServer received rather than loosen the check. An unknown resource or prompt name is answered with a list of the names that exist.</p>
+<p><code>raw_expectation</code> and <code>raw_verify</code> list every schema problem in <code>validationErrors</code>, each a JSON path followed by what is wrong there, and again as structured entries in <code>schemaProblems</code>. A failed <code>verify_request</code>, <code>verify_request_sequence</code> or <code>raw_verify</code> also returns a <code>hint</code> telling your assistant to look at the requests MockServer received rather than loosen the check. An unknown resource or prompt name is answered with a list of the names that exist.</p>
 
 <p>Resources are read-only and are updated in real time. AI assistants can use these to understand the current state of MockServer before taking actions. For example, an assistant might read <code class="code inline">mockserver://expectations</code> to see what mocks are already configured before creating a new one.</p>
 

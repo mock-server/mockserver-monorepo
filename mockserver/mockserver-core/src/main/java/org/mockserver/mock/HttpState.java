@@ -58,6 +58,7 @@ import org.mockserver.state.StateBackend;
 import org.mockserver.state.StateBackendFactory;
 import org.mockserver.time.TimeService;
 import org.mockserver.uuid.UUIDService;
+import org.mockserver.validator.SchemaProblemJson;
 import org.mockserver.verify.Verification;
 import org.mockserver.verify.VerificationSequence;
 import org.slf4j.event.Level;
@@ -83,6 +84,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_TYPE;
@@ -1519,6 +1521,8 @@ public class HttpState {
                         }
                     }
                     matchResult.set("differences", differences);
+                    // the request is the caller's own, so nothing is scrubbed
+                    SchemaProblemJson.addTo(objectMapper, matchResult, RequestMatchExplainer.schemaProblemsByField(matchDifference, allDifferences.keySet()), UnaryOperator.identity());
                     RequestMatchExplainer.addAnyOfBranches(objectMapper, matchResult, matcher, clonedRequest, validationReports);
 
                     if (failures < closestMatchFailures && expectation != null) {

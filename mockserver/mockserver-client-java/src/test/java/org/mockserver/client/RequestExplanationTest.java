@@ -2,6 +2,7 @@ package org.mockserver.client;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
+import org.mockserver.validator.SchemaProblem;
 
 import java.util.Collections;
 import java.util.List;
@@ -66,6 +67,7 @@ public class RequestExplanationTest {
         assertThat(explanation.closestExpectationId(), is("near"));
         assertThat(explanation.skippedExpectations().get(0).reason(), is(RequestExplanation.Reason.UNKNOWN));
         assertThat(explanation.skippedExpectations().get(0).differences(), is(Collections.emptyMap()));
+        assertThat(explanation.skippedExpectations().get(0).schemaProblems(), is(Collections.emptyMap()));
         assertThat(explanation.shadowedExpectations(), is(Collections.emptyList()));
         assertThat(explanation.sameOutcomeAsAtArrival(), is(nullValue()));
         assertThat(explanation.maxExpectationsEvaluated(), is(nullValue()));
@@ -100,6 +102,37 @@ public class RequestExplanationTest {
         assertThat(failure.reasonTruncated(), is(false));
         assertThat(failure.forwardLoopSuspected(), is(nullValue()));
         assertThat(failure.hint(), is(nullValue()));
+    }
+
+    @Test
+    public void shouldReadTheSchemaProblemsBehindAFieldsDifferences() throws Exception {
+        RequestExplanation explanation = RequestExplanation.fromJson(objectMapper.readTree("{"
+            + "\"correlationId\":\"c5\",\"skippedExpectations\":[{\"expectationId\":\"orders\",\"reason\":\"FIELDS_DIFFER\","
+            + "\"differences\":{\"body\":[\"json schema match failed\"]},"
+            + "\"schemaProblems\":{\"body\":[{\"kind\":\"TYPE\",\"schemaType\":\"JSON_SCHEMA\",\"keyword\":\"type\",\"location\":\"$.id\","
+            + "\"pointer\":\"/id\",\"expected\":\"integer\",\"found\":\"\\\"abc\\\"\",\"message\":\"expected an integer, found \\\"abc\\\"\"},"
+            + "{\"kind\":\"A_NEW_KIND\",\"schemaType\":\"A_NEW_TYPE\",\"location\":\"$.next\",\"message\":\"from a newer server\"}]}}]}"));
+
+        List<SchemaProblem> problems = explanation.skippedExpectations().get(0).schemaProblems().get("body");
+        assertThat(problems.size(), is(2));
+        assertThat(problems.get(0).getKind(), is(SchemaProblem.Kind.TYPE));
+        assertThat(problems.get(0).getLocation(), is("$.id"));
+        assertThat(problems.get(0).getExpected(), is("integer"));
+        assertThat(problems.get(0).getFound(), is("\"abc\""));
+        assertThat(problems.get(0).getMessage(), is("expected an integer, found \"abc\""));
+        // a problem a newer server sends is kept as sent, with a kind this client does not know read as OTHER
+        assertThat(problems.get(1).getKind(), is(SchemaProblem.Kind.OTHER));
+        assertThat(problems.get(1).getSchemaType(), is(nullValue()));
+        assertThat(problems.get(1).getLocation(), is("$.next"));
+        assertThat(problems.get(1).getMessage(), is("from a newer server"));
+    }
+
+    @Test
+    public void shouldKeepTheElevenArgumentExplainedExpectationConstructor() {
+        RequestExplanation.ExplainedExpectation expectation = new RequestExplanation.ExplainedExpectation("e", null, null, 1, 0, null, null, true, 0,
+            Collections.emptyMap(), Collections.emptyMap());
+
+        assertThat(expectation.schemaProblems(), is(Collections.emptyMap()));
     }
 
     @Test

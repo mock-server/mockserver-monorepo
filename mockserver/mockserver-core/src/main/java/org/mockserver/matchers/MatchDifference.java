@@ -235,11 +235,23 @@ public class MatchDifference {
      */
     @SuppressWarnings("UnusedReturnValue")
     public MatchDifference addSchemaFailure(MockServerLogger mockServerLogger, String messageFormat, SchemaProblemReport report, String schema) {
+        return addSchemaFailure(mockServerLogger, null, messageFormat, report, schema);
+    }
+
+    /**
+     * As {@link #addSchemaFailure(MockServerLogger, String, SchemaProblemReport, String)}, limited by {@code otherwise}
+     * when this context has no limit on validation text of its own, as {@link #addValidationFailure} is.
+     */
+    @SuppressWarnings("UnusedReturnValue")
+    public MatchDifference addSchemaFailure(MockServerLogger mockServerLogger, BoundedValidationErrors.Budget otherwise, String messageFormat, SchemaProblemReport report, String schema) {
         if (recordsNothing(mockServerLogger)) {
             return this;
         }
         String text = report.text();
         BoundedValidationErrors.Budget budget = validationTextBudget();
+        if (budget == null) {
+            budget = otherwise;
+        }
         if (budget == null || budget.keeps(length(text) + length(schema))) {
             return addSchemaDifference(mockServerLogger, null, report.getProblems(), messageFormat, text, schema);
         }
@@ -532,9 +544,13 @@ public class MatchDifference {
         }
         for (Field field : differences.keySet()) {
             List<LazyMessage> target = this.differences.computeIfAbsent(field, key -> new ArrayList<>());
-            for (String difference : differences.get(field)) {
-                // The incoming strings are already materialised (they come from another
-                // MatchDifference's getAllDifferences() view), so wrap them as-is.
+            List<String> incoming = differences.get(field);
+            if (incoming instanceof LazyStringList) {
+                // another context's view: share its messages, so their schema problems come too
+                target.addAll(((LazyStringList) incoming).backing);
+                continue;
+            }
+            for (String difference : incoming) {
                 target.add(new LazyMessage(difference));
             }
         }

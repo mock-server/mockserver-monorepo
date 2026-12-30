@@ -27,6 +27,8 @@ import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.log.model.LogEntry.LogMessageType.RECEIVED_REQUEST;
 import static org.mockserver.model.HttpRequest.request;
+import static org.mockserver.model.JsonBody.json;
+import static org.mockserver.model.JsonSchemaBody.jsonSchema;
 import static org.mockserver.verify.Verification.verification;
 import static org.mockserver.verify.VerificationTimes.atLeast;
 import static org.mockserver.verify.VerificationTimes.exactly;
@@ -308,5 +310,22 @@ public class MockServerEventLogVerificationSummaryTest {
         assertThat(summary, containsString("    1. POST /other_" + (VerificationFailureSummary.MAX_REQUESTS_EVALUATED - 1) + " differs in: method, path, headers" + NEW_LINE));
         assertThat(summary, containsString("  closest requests ranked from the 500 most recent of 501 recorded requests" + NEW_LINE));
         assertThat(summary, not(containsString("/some_path differs in")));
+    }
+
+    @Test
+    public void shouldNameTheKindAndLocationOfEachSchemaProblemButNoValue() {
+        // given
+        received(request().withMethod("POST").withPath("/orders").withBody(json("{\"id\":\"value-not-in-summary\"}")));
+
+        // when
+        String result = verify(verification()
+            .withRequest(request().withMethod("POST").withPath("/orders")
+                .withBody(jsonSchema("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"name\"]}")))
+            .withTimes(once()));
+
+        // then
+        String summary = summaryOf(result);
+        assertThat(summary, containsString("    1. POST /orders differs in: body (type@$.id, required@$.name)" + NEW_LINE));
+        assertThat(summary, not(containsString("value-not-in-summary")));
     }
 }

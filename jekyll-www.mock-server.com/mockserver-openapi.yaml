@@ -8904,7 +8904,7 @@ components:
         explanation. PUT /mockserver/debugMismatch fills expectationId, expectationMethod, expectationPath,
         matches, matchedFieldCount, totalFieldCount and differences. PUT /mockserver/explainUnmatched fills
         those plus differingFieldCount and remediation, and suggestedFix when asked for. Each fills anyOf for an
-        anyOf request matcher that does not match.
+        anyOf request matcher that does not match, and schemaProblems for a field that failed a schema.
       type: object
       properties:
         expectationId:
@@ -8953,10 +8953,87 @@ components:
           description: for each differing field, a hint on how to change the expectation
           additionalProperties:
             type: string
+        schemaProblems:
+          type: object
+          description: >-
+            for each differing field whose difference is a JSON or XML schema failure, the problems the schema check
+            found, as structured data; the same problems are also in the field's differences text. Absent when no
+            field failed a schema. Values are redacted as in differences.
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/SchemaProblem'
         suggestedFix:
           $ref: '#/components/schemas/SuggestedFix'
         anyOf:
           $ref: '#/components/schemas/AnyOfBranchComparison'
+    SchemaProblem:
+      description: >-
+        one reason a value failed a JSON or XML schema check, or could not be checked. At most 25 are listed per
+        field. Only kind and message are always present.
+      type: object
+      required:
+        - kind
+        - message
+      properties:
+        kind:
+          type: string
+          description: >-
+            what failed: a type, a required field, an enum, a const, a pattern, a format, a length, a range, array
+            items, a field that is not allowed, a oneOf, anyOf or not combinator, a value that is not JSON or XML,
+            a schema that is itself invalid, a check that could not decide (UNDECIDED), or anything else (OTHER)
+          enum:
+            - TYPE
+            - REQUIRED
+            - ENUM
+            - CONST
+            - PATTERN
+            - FORMAT
+            - LENGTH
+            - RANGE
+            - ITEMS
+            - NOT_ALLOWED
+            - ONE_OF
+            - ANY_OF
+            - NOT
+            - NOT_JSON
+            - NOT_XML
+            - SCHEMA_INVALID
+            - UNDECIDED
+            - OTHER
+        schemaType:
+          type: string
+          enum:
+            - JSON_SCHEMA
+            - XML_SCHEMA
+        keyword:
+          type: string
+          description: the schema keyword that failed, such as type or required
+        location:
+          type: string
+          description: >-
+            where in the value the problem is, such as $.address.zip, or the header, query parameter or cookie
+            name it is under, such as X-Count; absent for the whole value
+        pointer:
+          type: string
+          description: the same place as a JSON pointer, such as /address/zip
+        expected:
+          type: string
+          description: what the schema expects there
+        found:
+          type: string
+          description: >-
+            what the value holds there, quoted; a value longer than 80 characters is described by its length, and the
+            value of a credential header, query parameter or cookie is never shown
+        branch:
+          type: string
+          description: which alternative of a oneOf or anyOf the problem belongs to, such as "alternative 2 of 3"
+        message:
+          type: string
+          description: what is wrong, without the location
+        hint:
+          type: string
+          description: what to change
     AnyOfBranchComparison:
       description: >-
         for an anyOf request matcher that does not match the request, which branch came closest and how each

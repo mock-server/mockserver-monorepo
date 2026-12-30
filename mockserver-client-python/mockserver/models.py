@@ -4405,6 +4405,40 @@ class AnyOfBranchComparison:
 
 
 @dataclass
+class SchemaProblem:
+    """One reason a value failed a JSON or XML schema check, or could not be
+    checked. The server always sends ``kind`` and ``message``."""
+
+    kind: str | None = None
+    schema_type: str | None = None
+    keyword: str | None = None
+    location: str | None = None
+    pointer: str | None = None
+    expected: str | None = None
+    found: str | None = None
+    branch: str | None = None
+    message: str | None = None
+    hint: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> SchemaProblem | None:
+        if data is None:
+            return None
+        return cls(
+            kind=data.get("kind"),
+            schema_type=data.get("schemaType"),
+            keyword=data.get("keyword"),
+            location=data.get("location"),
+            pointer=data.get("pointer"),
+            expected=data.get("expected"),
+            found=data.get("found"),
+            branch=data.get("branch"),
+            message=data.get("message"),
+            hint=data.get("hint"),
+        )
+
+
+@dataclass
 class ExplainedExpectation:
     """One expectation as explain, debug_mismatch or explain_unmatched
     evaluated it. The matched expectation has no ``reason``; a skipped or
@@ -4412,7 +4446,8 @@ class ExplainedExpectation:
     ``FIELDS_DIFFER``, ``NOT_OPERATOR``, ``CONVERSATION``, ``SCENARIO_STATE``,
     ``PERCENTAGE`` or ``LOWER_PRIORITY``) and an ``explanation``.
     ``suggested_fix`` is set only by explain_unmatched with ``suggest_fixes``;
-    ``any_of`` only for an anyOf request matcher that does not match."""
+    ``any_of`` only for an anyOf request matcher that does not match, and
+    ``schema_problems`` only for a field that failed a schema."""
 
     expectation_id: str | None = None
     expectation_method: str | None = None
@@ -4427,6 +4462,7 @@ class ExplainedExpectation:
     differing_field_count: int | None = None
     differences: dict[str, list[str]] = field(default_factory=dict)
     remediation: dict[str, str] = field(default_factory=dict)
+    schema_problems: dict[str, list[SchemaProblem]] = field(default_factory=dict)
     suggested_fix: SuggestedFix | None = None
     any_of: AnyOfBranchComparison | None = None
 
@@ -4448,6 +4484,7 @@ class ExplainedExpectation:
             differing_field_count=data.get("differingFieldCount"),
             differences={k: list(v) for k, v in (data.get("differences") or {}).items()},
             remediation=dict(data.get("remediation") or {}),
+            schema_problems={k: _from_list(SchemaProblem, v) for k, v in (data.get("schemaProblems") or {}).items()},
             suggested_fix=SuggestedFix.from_dict(data.get("suggestedFix")),
             any_of=AnyOfBranchComparison.from_dict(data.get("anyOf")),
         )

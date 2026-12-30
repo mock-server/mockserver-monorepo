@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -28,6 +30,8 @@ public class BoundedValidationErrors extends ArrayList<String> {
     private long notShown;
     private int notChecked;
     private boolean omissionAdded;
+    // the weight of each kept line added with add(String, long), by index, so a list that copies this one counts it alike
+    private Map<Integer, Long> weights;
 
     public BoundedValidationErrors() {
         this(new Budget());
@@ -55,13 +59,41 @@ public class BoundedValidationErrors extends ArrayList<String> {
 
     @Override
     public boolean add(String error) {
-        if (notShown == 0 && notChecked == 0 && budget.hasCharactersLeft()) {
-            budget.characters += error == null ? 0 : error.length();
-            return super.add(error);
+        if (keepsAnother()) {
+            return keep(error);
         }
         notShown += Budget.errorCount(error);
         updateOmission();
         return false;
+    }
+
+    /**
+     * As {@link #add(String)}, for an {@code error} that stands for {@code errors} errors, such as a line counting the
+     * errors a report left out: once this list, or a list that later copies it, is full it counts as that many. A line
+     * that stands for no errors is not counted.
+     */
+    public boolean add(String error, long errors) {
+        if (keepsAnother()) {
+            if (weights == null) {
+                weights = new HashMap<>();
+            }
+            weights.put(super.size(), errors);
+            return keep(error);
+        }
+        if (errors > 0) {
+            notShown += errors;
+            updateOmission();
+        }
+        return false;
+    }
+
+    private boolean keepsAnother() {
+        return notShown == 0 && notChecked == 0 && budget.hasCharactersLeft();
+    }
+
+    private boolean keep(String error) {
+        budget.characters += error == null ? 0 : error.length();
+        return super.add(error);
     }
 
     @Override
@@ -80,7 +112,8 @@ public class BoundedValidationErrors extends ArrayList<String> {
         boolean added = false;
         int kept = errors.size() - (errors.omissionAdded ? 1 : 0);
         for (int i = 0; i < kept; i++) {
-            added |= add(errors.get(i));
+            Long weight = errors.weights == null ? null : errors.weights.get(i);
+            added |= weight == null ? add(errors.get(i)) : add(errors.get(i), weight);
         }
         if (errors.notShown > 0 || errors.notChecked > 0) {
             notShown += errors.notShown;

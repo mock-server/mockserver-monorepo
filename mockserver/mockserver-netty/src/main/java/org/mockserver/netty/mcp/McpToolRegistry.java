@@ -61,6 +61,10 @@ import org.mockserver.verify.Verification;
 import org.mockserver.verify.VerificationSequence;
 import org.mockserver.verify.VerificationTimes;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemJson;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.slf4j.event.Level;
 
 import java.io.File;
@@ -72,6 +76,7 @@ import java.util.*;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
@@ -1751,7 +1756,8 @@ public class McpToolRegistry {
                                 for (JsonNode d : diffField.getValue()) {
                                     diffs.add(d.asText());
                                 }
-                                String hint = MismatchRemediation.hint(field, diffs);
+                                List<SchemaProblem> problems = SchemaProblemJson.fromJson(node.path(SchemaProblemJson.FIELD).path(diffField.getKey()));
+                                String hint = MismatchRemediation.hint(field, diffs, problems);
                                 if (!hint.isEmpty()) {
                                     remediationNode.put(diffField.getKey(), hint);
                                 }
@@ -2449,7 +2455,8 @@ public class McpToolRegistry {
                     "Pass the expectation as a JSON object, not as a string of JSON. The mockserver://examples resource has ready-made ones.",
                     RAW_EXPECTATION_EXAMPLE);
             }
-            List<String> validationErrors = expectationSchemaErrors(expectationNode);
+            ArrayNode schemaProblems = objectMapper.createArrayNode();
+            List<String> validationErrors = expectationSchemaErrors(expectationNode, schemaProblems);
             if (!validationErrors.isEmpty()) {
                 ObjectNode result = fixableError("The expectation does not match the MockServer expectation schema: correct each entry of " +
                         "'validationErrors' (a JSON path, then what is wrong there) and call raw_expectation again",
@@ -2458,6 +2465,9 @@ public class McpToolRegistry {
                     RAW_EXPECTATION_EXAMPLE);
                 ArrayNode errors = result.putArray("validationErrors");
                 validationErrors.forEach(errors::add);
+                if (!schemaProblems.isEmpty()) {
+                    result.set(SchemaProblemJson.FIELD, schemaProblems);
+                }
                 return result;
             }
             String expectationJson = objectMapper.writeValueAsString(expectationNode);
@@ -2486,9 +2496,11 @@ public class McpToolRegistry {
 
     /**
      * The expectation schema's errors for each entry of {@code expectationNode}, one per item, prefixed with the
-     * entry's position when there are several. Entries in the OpenAPI form are left to the deserializer.
+     * entry's position when there are several, and the problems behind them added to {@code schemaProblems}, each
+     * with an {@code expectation} position when there are several. Entries in the OpenAPI form are left to the
+     * deserializer.
      */
-    private List<String> expectationSchemaErrors(JsonNode expectationNode) throws JsonProcessingException {
+    private List<String> expectationSchemaErrors(JsonNode expectationNode, ArrayNode schemaProblems) throws JsonProcessingException {
         List<JsonNode> entries = new ArrayList<>();
         if (expectationNode.isArray()) {
             expectationNode.forEach(entries::add);
@@ -2510,28 +2522,50 @@ public class McpToolRegistry {
             if (entry.has("specUrlOrPayload")) {
                 continue;
             }
-            errors.addAll(schemaErrors(getExpectationValidator().isValid(objectMapper.writeValueAsString(entry), false), prefix, "expectation"));
+            SchemaProblemReport report = getExpectationValidator().reportWithoutThrowing(objectMapper.writeValueAsString(entry), SchemaProblems.SHOW_VALUES);
+            errors.addAll(schemaErrors(report, prefix, "expectation"));
+            ArrayNode entryProblems = SchemaProblemJson.toJson(objectMapper, report.getProblems(), UnaryOperator.identity());
+            if (entries.size() > 1) {
+                for (JsonNode problem : entryProblems) {
+                    ((ObjectNode) problem).put("expectation", i + 1);
+                }
+            }
+            schemaProblems.addAll(entryProblems);
         }
         return errors;
     }
 
-    /** One entry per error in a JSON schema validator's report, each prefixed with {@code prefix}; empty when valid. */
-    private static List<String> schemaErrors(String report, String prefix, String schemaName) {
+    /** One entry per problem in a JSON schema validator's report, each prefixed with {@code prefix}; empty when valid. */
+    private static List<String> schemaErrors(SchemaProblemReport report, String prefix, String schemaName) {
         List<String> errors = new ArrayList<>();
-        if (report == null || report.isEmpty()) {
+        if (report.isValid()) {
             return errors;
         }
-        for (String line : report.split("\\R")) {
-            if (line.startsWith(" - ")) {
-                errors.add(prefix + line.substring(3).trim());
-            } else if (!errors.isEmpty() && !line.isBlank()) {
-                errors.set(errors.size() - 1, errors.get(errors.size() - 1) + " " + line.trim());
-            }
+        for (SchemaProblem problem : report.getProblems()) {
+            errors.add(prefix + oneLine(problem.line()));
+        }
+        if (report.getErrorCount() > report.getProblems().size()) {
+            // the report's last line counts the problems it leaves out, and says how to show them when it can
+            String text = report.text();
+            errors.add(prefix + text.substring(text.lastIndexOf(" - ") + 3).trim());
         }
         if (errors.isEmpty()) {
             errors.add(prefix + "does not match the " + schemaName + " schema");
         }
         return errors;
+    }
+
+    private static String oneLine(String text) {
+        StringBuilder line = new StringBuilder();
+        for (String part : text.split("\\R")) {
+            if (!part.isBlank()) {
+                if (line.length() > 0) {
+                    line.append(' ');
+                }
+                line.append(part.trim());
+            }
+        }
+        return line.toString();
     }
 
     private JsonSchemaVerificationValidator getVerificationValidator() {
@@ -2666,7 +2700,8 @@ public class McpToolRegistry {
                     RAW_VERIFY_EXAMPLE);
             }
             String verificationJson = objectMapper.writeValueAsString(verificationNode);
-            List<String> validationErrors = schemaErrors(getVerificationValidator().isValid(verificationJson, false), "", "verification");
+            SchemaProblemReport verificationReport = getVerificationValidator().reportWithoutThrowing(verificationJson, SchemaProblems.SHOW_VALUES);
+            List<String> validationErrors = schemaErrors(verificationReport, "", "verification");
             if (!validationErrors.isEmpty()) {
                 ObjectNode result = fixableError("The verification does not match the MockServer verification schema: correct each " +
                         "entry of 'validationErrors' (a JSON path, then what is wrong there) and call raw_verify again",
@@ -2675,6 +2710,9 @@ public class McpToolRegistry {
                     RAW_VERIFY_EXAMPLE);
                 ArrayNode errors = result.putArray("validationErrors");
                 validationErrors.forEach(errors::add);
+                if (!verificationReport.getProblems().isEmpty()) {
+                    result.set(SchemaProblemJson.FIELD, SchemaProblemJson.toJson(objectMapper, verificationReport.getProblems(), UnaryOperator.identity()));
+                }
                 return result;
             }
 

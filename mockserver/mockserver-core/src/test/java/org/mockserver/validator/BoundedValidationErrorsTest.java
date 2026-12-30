@@ -95,6 +95,19 @@ public class BoundedValidationErrorsTest {
     }
 
     @Test
+    public void shouldCountALineThatStandsForSeveralErrorsAsThatManyOnceFull() {
+        ConfigurationProperties.maxJsonSchemaErrorCharacters(5);
+        BoundedValidationErrors errors = new BoundedValidationErrors();
+
+        errors.add("one", 1);
+        assertThat(errors.isFull(), is(false));
+        errors.add("two: 3 more errors not shown", 3);
+        errors.add("three: 4 more errors not shown", 4);
+
+        assertThat(errors, contains("one", "two: 3 more errors not shown", "4 more errors not shown, " + RAISE + "5 to show more"));
+    }
+
+    @Test
     public void shouldNotReadTheLimitWithoutErrors() {
         ConfigurationProperties.maxJsonSchemaErrorCharacters(5);
         BoundedValidationErrors errors = new BoundedValidationErrors();

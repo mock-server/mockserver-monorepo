@@ -206,6 +206,11 @@ public sealed class ExplainedExpectation
     /// <summary>For each differing field, a hint on how to change the expectation.</summary>
     public Dictionary<string, string> Remediation { get; set; } = new();
     /// <summary>
+    /// For each differing field that failed a JSON or XML schema, the problems the schema check found; empty
+    /// when no field did.
+    /// </summary>
+    public Dictionary<string, List<SchemaProblem>> SchemaProblems { get; set; } = new();
+    /// <summary>
     /// A JSON patch that would make the expectation match; only from
     /// <see cref="MockServerClient.ExplainUnmatched"/> with <c>suggestFixes</c>, otherwise null.
     /// </summary>
@@ -215,6 +220,37 @@ public sealed class ExplainedExpectation
     /// the closest branch's. Null otherwise.
     /// </summary>
     public AnyOfBranchComparison? AnyOf { get; set; }
+}
+
+/// <summary>
+/// One reason a value failed a JSON or XML schema check, or could not be checked. The server always sends
+/// <see cref="Kind"/> and <see cref="Message"/>; a kind or schema type a newer server added is kept as sent.
+/// </summary>
+public sealed class SchemaProblem
+{
+    /// <summary>What failed, such as <c>TYPE</c>, <c>REQUIRED</c> or <c>PATTERN</c>.</summary>
+    public string? Kind { get; set; }
+    /// <summary><c>JSON_SCHEMA</c> or <c>XML_SCHEMA</c>.</summary>
+    public string? SchemaType { get; set; }
+    /// <summary>The schema keyword that failed, such as <c>type</c> or <c>required</c>.</summary>
+    public string? Keyword { get; set; }
+    /// <summary>
+    /// Where in the value, such as <c>$.address.zip</c>, or the header, query parameter or cookie name it is
+    /// under; null for the whole value.
+    /// </summary>
+    public string? Location { get; set; }
+    /// <summary>The same place as a JSON pointer, such as <c>/address/zip</c>.</summary>
+    public string? Pointer { get; set; }
+    /// <summary>What the schema expects there.</summary>
+    public string? Expected { get; set; }
+    /// <summary>What the value holds there, quoted.</summary>
+    public string? Found { get; set; }
+    /// <summary>Which alternative of a oneOf or anyOf, such as "alternative 2 of 3".</summary>
+    public string? Branch { get; set; }
+    /// <summary>What is wrong, without the location.</summary>
+    public string? Message { get; set; }
+    /// <summary>What to change.</summary>
+    public string? Hint { get; set; }
 }
 
 /// <summary>

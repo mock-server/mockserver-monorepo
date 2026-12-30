@@ -1162,10 +1162,35 @@ export interface ExplainedExpectation {
   differences?: { [field: string]: string[] };
   /** for each differing field, a hint on how to change the expectation */
   remediation?: { [field: string]: string };
+  /** for each differing field that failed a JSON or XML schema, the problems found; absent when none did */
+  schemaProblems?: { [field: string]: SchemaProblem[] };
   /** explainUnmatched with suggestFixes only */
   suggestedFix?: SuggestedFix;
   /** an anyOf request matcher that does not match only: how each branch compared; differences are the closest branch's */
   anyOf?: AnyOfBranchComparison;
+}
+
+/** What failed in a JSON or XML schema check, or why it could not be checked. */
+export type SchemaProblemKind = 'TYPE' | 'REQUIRED' | 'ENUM' | 'CONST' | 'PATTERN' | 'FORMAT' | 'LENGTH' | 'RANGE' | 'ITEMS' | 'NOT_ALLOWED' | 'ONE_OF' | 'ANY_OF' | 'NOT' | 'NOT_JSON' | 'NOT_XML' | 'SCHEMA_INVALID' | 'UNDECIDED' | 'OTHER';
+
+/** One reason a value failed a JSON or XML schema check, or could not be checked (OpenAPI schema SchemaProblem). */
+export interface SchemaProblem {
+  kind: SchemaProblemKind;
+  schemaType?: 'JSON_SCHEMA' | 'XML_SCHEMA';
+  /** the schema keyword that failed, such as type or required */
+  keyword?: string;
+  /** where in the value, such as $.address.zip, or the header, query parameter or cookie name; absent for the whole value */
+  location?: string;
+  /** the same place as a JSON pointer, such as /address/zip */
+  pointer?: string;
+  expected?: string;
+  found?: string;
+  /** which alternative of a oneOf or anyOf, such as "alternative 2 of 3" */
+  branch?: string;
+  /** what is wrong, without the location */
+  message: string;
+  /** what to change */
+  hint?: string;
 }
 
 /** For an anyOf request matcher that does not match the request, which branch came closest and how each differed. */

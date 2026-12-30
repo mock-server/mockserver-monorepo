@@ -189,7 +189,12 @@ const DEBUG_MISMATCH: &str = r#"{
   "results" : [ {
     "expectationId" : "gold-tenant", "expectationPath" : "/orders", "expectationMethod" : "GET",
     "matches" : false, "matchedFieldCount" : 17, "totalFieldCount" : 18,
-    "differences" : { "headers" : [ "expected gold found silver" ] }
+    "differences" : { "headers" : [ "expected gold found silver" ] },
+    "schemaProblems" : { "body" : [ {
+      "kind" : "TYPE", "schemaType" : "JSON_SCHEMA", "keyword" : "type", "location" : "$.id", "pointer" : "/id",
+      "expected" : "an integer", "found" : "\"abc\"", "branch" : "alternative 1 of 2",
+      "message" : "expected an integer, found \"abc\"", "hint" : "send an integer"
+    } ] }
   }, {
     "expectationId" : "catch-all", "expectationPath" : "/orders", "expectationMethod" : "GET",
     "matches" : true, "matchedFieldCount" : 18, "totalFieldCount" : 18
@@ -231,8 +236,24 @@ fn debug_mismatch_sends_the_request_and_reads_the_report() {
         report.results[0].differences["headers"],
         vec!["expected gold found silver"]
     );
+    assert_eq!(
+        report.results[0].schema_problems["body"],
+        vec![SchemaProblem {
+            kind: Some("TYPE".into()),
+            schema_type: Some("JSON_SCHEMA".into()),
+            keyword: Some("type".into()),
+            location: Some("$.id".into()),
+            pointer: Some("/id".into()),
+            expected: Some("an integer".into()),
+            found: Some(r#""abc""#.into()),
+            branch: Some("alternative 1 of 2".into()),
+            message: Some(r#"expected an integer, found "abc""#.into()),
+            hint: Some("send an integer".into()),
+        }]
+    );
     assert_eq!(report.results[1].matches, Some(true));
     assert!(report.results[1].differences.is_empty());
+    assert!(report.results[1].schema_problems.is_empty());
 }
 
 #[test]

@@ -7,6 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.GraphQLBody;
 import org.mockserver.model.SelectionSetMatchType;
+import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
@@ -147,20 +148,20 @@ public class GraphQLMatcher extends BodyMatcher<String> {
             if (variablesNode == null) {
                 return false;
             }
-            String validation;
+            SchemaProblemReport validation;
             try {
-                validation = paramsValidator.validate(variablesNode.toString(), false);
+                validation = paramsValidator.report(variablesNode.toString(), SchemaProblems.SHOW_VALUES);
             } catch (Throwable throwable) {
                 // a validation that fails decides nothing, so it is a non-match even when negated
                 MatchIndeterminacy.record();
                 if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "graphql variables schema validation undecided expected:{}found:{}because:{}", variablesSchema, variablesNode.toString(), SchemaProblems.undecided(throwable).line());
+                    context.addSchemaUndecided(mockServerLogger, throwable, "graphql variables schema validation undecided because:{}schema:{}", SchemaProblems.undecided(throwable), SchemaProblems.abbreviateSchema(variablesSchema));
                 }
                 return false;
             }
-            if (!validation.isEmpty()) {
+            if (!validation.isValid()) {
                 if (context != null) {
-                    context.addValidationFailure(mockServerLogger, null, "graphql variables schema validation failed expected:{}found:{}failed because:{}", variablesSchema, variablesNode.toString(), validation);
+                    context.addSchemaFailure(mockServerLogger, "graphql variables schema validation failed because:{}schema:{}", validation, SchemaProblems.abbreviateSchema(variablesSchema));
                 }
                 return false;
             }

@@ -2,6 +2,14 @@ package org.mockserver.openapi;
 
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
+import org.mockserver.validator.jsonschema.JsonSchemaValidator;
+
+import java.util.List;
+import java.util.function.UnaryOperator;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
@@ -99,5 +107,42 @@ final class OpenAPIValidationErrors {
             return prefixWithoutSplittingSurrogatePair(collapsed, MAX_CAUSE_LENGTH) + "...";
         }
         return collapsed;
+    }
+
+    /**
+     * Adds one error per problem that checking {@code json} against {@code validator}'s schema finds, each naming
+     * {@code where} the value is, such as {@code query parameter 'limit'}, in place of the document root {@code $}:
+     * {@code query parameter 'limit': must be at most 10, found 50}. A check that cannot decide adds the reason.
+     *
+     * @param foundValues how the values the problems quote are shown; see {@link SchemaProblems#redactorFor}
+     */
+    static void addSchemaProblems(List<String> errors, String where, JsonSchemaValidator validator, String json, UnaryOperator<String> foundValues) {
+        SchemaProblemReport report;
+        try {
+            report = validator.report(json, foundValues);
+        } catch (Throwable throwable) {
+            report = SchemaProblemReport.of(SchemaProblems.undecided(throwable));
+        }
+        for (SchemaProblem problem : report.getProblems()) {
+            errors.add(located(where, problem));
+        }
+        long notShown = report.getErrorCount() - report.getProblems().size();
+        if (notShown > 0) {
+            String line = where + ": " + notShown + " more error" + (notShown > 1 ? "s" : "") + " not shown";
+            if (errors instanceof BoundedValidationErrors) {
+                ((BoundedValidationErrors) errors).add(line, notShown);
+            } else {
+                errors.add(line);
+            }
+        }
+    }
+
+    /**
+     * {@code problem}'s line with {@code where} in place of the document root, keeping any path below it.
+     */
+    static String located(String where, SchemaProblem problem) {
+        String location = problem.getLocation();
+        String below = location == null || "$".equals(location) ? "" : " " + location;
+        return where + below + ": " + problem.toBuilder().location(null).build().line();
     }
 }

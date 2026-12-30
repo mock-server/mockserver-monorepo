@@ -1,6 +1,8 @@
 package org.mockserver.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemJson;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -116,6 +118,7 @@ public record RequestExplanation(
      * @param differingFieldCount how many fields differ, or {@code null} when it was not compared field by field
      * @param differences         for each differing field, the differences found
      * @param remediation         for each differing field, a hint on how to change the expectation
+     * @param schemaProblems      for each field that failed a schema, the problems behind its differences
      */
     public record ExplainedExpectation(
         String expectationId,
@@ -128,8 +131,14 @@ public record RequestExplanation(
         Boolean matches,
         Integer differingFieldCount,
         Map<String, List<String>> differences,
-        Map<String, String> remediation
+        Map<String, String> remediation,
+        Map<String, List<SchemaProblem>> schemaProblems
     ) {
+
+        public ExplainedExpectation(String expectationId, String expectationMethod, String expectationPath, int position, int priority, Reason reason,
+                                    String explanation, Boolean matches, Integer differingFieldCount, Map<String, List<String>> differences, Map<String, String> remediation) {
+            this(expectationId, expectationMethod, expectationPath, position, priority, reason, explanation, matches, differingFieldCount, differences, remediation, Collections.emptyMap());
+        }
     }
 
     static RequestExplanation fromJson(JsonNode root) {
@@ -185,6 +194,8 @@ public record RequestExplanation(
         });
         Map<String, String> remediation = new LinkedHashMap<>();
         node.path("remediation").fields().forEachRemaining(field -> remediation.put(field.getKey(), field.getValue().asText()));
+        Map<String, List<SchemaProblem>> schemaProblems = new LinkedHashMap<>();
+        node.path(SchemaProblemJson.FIELD).fields().forEachRemaining(field -> schemaProblems.put(field.getKey(), Collections.unmodifiableList(SchemaProblemJson.fromJsonAsSent(field.getValue()))));
         String reason = text(node, "reason");
         return new ExplainedExpectation(
             text(node, "expectationId"),
@@ -197,7 +208,8 @@ public record RequestExplanation(
             bool(node, "matches"),
             node.hasNonNull("differingFieldCount") ? node.path("differingFieldCount").asInt() : null,
             Collections.unmodifiableMap(differences),
-            Collections.unmodifiableMap(remediation)
+            Collections.unmodifiableMap(remediation),
+            Collections.unmodifiableMap(schemaProblems)
         );
     }
 

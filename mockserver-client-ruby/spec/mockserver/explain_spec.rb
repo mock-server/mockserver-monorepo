@@ -73,6 +73,7 @@ RSpec.describe MockServer::Client do
       expect([skipped.matched_field_count, skipped.total_field_count, skipped.differing_field_count]).to eq([17, 18, 1])
       expect(skipped.differences).to eq('headers' => ['X-Tenant differs'])
       expect(skipped.remediation).to eq('headers' => 'add X-Tenant')
+      expect(skipped.schema_problems).to eq({})
       expect(result.shadowed_expectations.first.reason).to eq('LOWER_PRIORITY')
       expect(result.closest_expectation_id).to be_nil
       expect([result.total_expectations, result.evaluated_expectations]).to eq([3, 3])
@@ -143,7 +144,13 @@ RSpec.describe MockServer::Client do
         'closestMatch' => { 'expectationId' => 'e1', 'matchedFields' => 17, 'totalFields' => 18 },
         'results' => [{ 'expectationId' => 'e1', 'expectationPath' => '/api/users', 'expectationMethod' => 'POST',
                         'matches' => false, 'matchedFieldCount' => 17, 'totalFieldCount' => 18,
-                        'differences' => { 'method' => ['expected POST found GET'] } }]
+                        'differences' => { 'method' => ['expected POST found GET'] },
+                        'schemaProblems' => { 'body' => [{
+                          'kind' => 'TYPE', 'schemaType' => 'JSON_SCHEMA', 'keyword' => 'type', 'location' => '$.id',
+                          'pointer' => '/id', 'expected' => 'an integer', 'found' => '"abc"',
+                          'branch' => 'alternative 1 of 2', 'message' => 'expected an integer, found "abc"',
+                          'hint' => 'send an integer'
+                        }] } }]
       }
     end
 
@@ -160,6 +167,13 @@ RSpec.describe MockServer::Client do
       expect([result.closest_match.matched_fields, result.closest_match.total_fields]).to eq([17, 18])
       expect(result.results.first.differences).to eq('method' => ['expected POST found GET'])
       expect(result.results.first.matched_field_count).to eq(17)
+      problem = result.results.first.schema_problems.fetch('body').first
+      expect(problem).to be_a(MockServer::SchemaProblem)
+      expect([problem.kind, problem.schema_type, problem.keyword]).to eq(%w[TYPE JSON_SCHEMA type])
+      expect([problem.location, problem.pointer, problem.expected, problem.found])
+        .to eq(['$.id', '/id', 'an integer', '"abc"'])
+      expect([problem.branch, problem.message, problem.hint])
+        .to eq(['alternative 1 of 2', 'expected an integer, found "abc"', 'send an integer'])
     end
 
     it 'accepts a Hash request' do
@@ -263,7 +277,7 @@ RSpec.describe MockServer::Client do
     end
 
     %w[ExplainedExpectation SuggestedFix DebugMismatchResult ClosestMatch ExplainUnmatchedResult UnmatchedRequest
-       ExplanationNarration AnyOfBranchComparison].each do |name|
+       ExplanationNarration AnyOfBranchComparison SchemaProblem].each do |name|
       it "#{name} reads every schema property" do
         expect(readers(MockServer.const_get(name)))
           .to eq(schemas[name]['properties'].keys.map { |k| snake(k) }.sort)

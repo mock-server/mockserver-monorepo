@@ -4229,21 +4229,59 @@ module MockServer
     end
   end
 
+  # One reason a value failed a JSON or XML schema check, or could not be
+  # checked. The server always sends +kind+ and +message+.
+  class SchemaProblem
+    attr_reader :kind, :schema_type, :keyword, :location, :pointer, :expected, :found, :branch, :message, :hint
+
+    def initialize(kind: nil, schema_type: nil, keyword: nil, location: nil, pointer: nil, expected: nil,
+                   found: nil, branch: nil, message: nil, hint: nil)
+      @kind = kind
+      @schema_type = schema_type
+      @keyword = keyword
+      @location = location
+      @pointer = pointer
+      @expected = expected
+      @found = found
+      @branch = branch
+      @message = message
+      @hint = hint
+    end
+
+    def self.from_hash(data)
+      return nil if data.nil?
+
+      new(
+        kind:        data['kind'],
+        schema_type: data['schemaType'],
+        keyword:     data['keyword'],
+        location:    data['location'],
+        pointer:     data['pointer'],
+        expected:    data['expected'],
+        found:       data['found'],
+        branch:      data['branch'],
+        message:     data['message'],
+        hint:        data['hint']
+      )
+    end
+  end
+
   # One expectation as explain, debug_mismatch or explain_unmatched evaluated
   # it. The matched expectation has no +reason+; a skipped or shadowed one has
   # a +reason+ (NAMESPACE, INACTIVE, FIELDS_DIFFER, NOT_OPERATOR, CONVERSATION,
   # SCENARIO_STATE, PERCENTAGE or LOWER_PRIORITY) and an +explanation+.
   # +suggested_fix+ is set only by explain_unmatched with +suggest_fixes+;
-  # +any_of+ only for an anyOf request matcher that does not match.
+  # +any_of+ only for an anyOf request matcher that does not match, and
+  # +schema_problems+ only for a field that failed a schema.
   class ExplainedExpectation
     attr_reader :expectation_id, :expectation_method, :expectation_path, :position, :priority,
                 :reason, :explanation, :matches, :matched_field_count, :total_field_count,
-                :differing_field_count, :differences, :remediation, :suggested_fix, :any_of
+                :differing_field_count, :differences, :remediation, :schema_problems, :suggested_fix, :any_of
 
     def initialize(expectation_id: nil, expectation_method: nil, expectation_path: nil, position: nil,
                    priority: nil, reason: nil, explanation: nil, matches: nil, matched_field_count: nil,
                    total_field_count: nil, differing_field_count: nil, differences: {}, remediation: {},
-                   suggested_fix: nil, any_of: nil)
+                   schema_problems: {}, suggested_fix: nil, any_of: nil)
       @expectation_id = expectation_id
       @expectation_method = expectation_method
       @expectation_path = expectation_path
@@ -4257,6 +4295,7 @@ module MockServer
       @differing_field_count = differing_field_count
       @differences = differences
       @remediation = remediation
+      @schema_problems = schema_problems
       @suggested_fix = suggested_fix
       @any_of = any_of
     end
@@ -4278,6 +4317,8 @@ module MockServer
         differing_field_count: data['differingFieldCount'],
         differences:           data['differences'] || {},
         remediation:           data['remediation'] || {},
+        schema_problems:       (data['schemaProblems'] || {})
+          .transform_values { |items| items.map { |item| SchemaProblem.from_hash(item) } },
         suggested_fix:         SuggestedFix.from_hash(data['suggestedFix']),
         any_of:                AnyOfBranchComparison.from_hash(data['anyOf'])
       )

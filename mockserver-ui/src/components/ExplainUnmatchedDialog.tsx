@@ -18,6 +18,7 @@ import { monospaceFontFamily } from '../theme';
 import { humanizeError, type HumanError } from '../lib/errorMessage';
 import HumanErrorAlert from './HumanErrorAlert';
 import ExpectationFixDialog from './ExpectationFixDialog';
+import SchemaProblemList from './SchemaProblemList';
 
 interface SelectedFix {
   expectationId: string;
@@ -49,10 +50,13 @@ function ClosestRow({ exp, onPreviewFix }: { exp: ClosestExpectation; onPreviewF
       {exp.differences && Object.keys(exp.differences).length > 0 && (
         <Box sx={{ mt: 0.5 }}>
           {Object.entries(exp.differences).map(([field, diffs]) => (
-            <Typography key={field} variant="caption" component="div" color="text.secondary" sx={{ fontFamily: monospaceFontFamily, fontSize: '0.7rem' }}>
-              <b>{field}</b>: {diffs.join('; ')}
-              {exp.remediation?.[field] && <em> — {exp.remediation[field]}</em>}
-            </Typography>
+            <Box key={field}>
+              <Typography variant="caption" component="div" color="text.secondary" sx={{ fontFamily: monospaceFontFamily, fontSize: '0.7rem' }}>
+                <b>{field}</b>: {diffs.join('; ')}
+                {exp.remediation?.[field] && <em> — {exp.remediation[field]}</em>}
+              </Typography>
+              <SchemaProblemList field={field} problems={exp.schemaProblems?.[field]} />
+            </Box>
           ))}
         </Box>
       )}

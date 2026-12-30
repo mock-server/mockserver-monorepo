@@ -64,8 +64,7 @@ public class OpenAPIRequestValidatorTest {
                 .withBody("{\"id\": \"not_a_number\", \"name\": \"Fido\"}"),
             logger
         );
-        assertThat(errors, hasSize(1));
-        assertThat(errors.get(0), containsString("request body validation error"));
+        assertThat(errors, contains("request body $.id: expected an integer, found \"not_a_number\""));
     }
 
     @Test
@@ -224,7 +223,7 @@ public class OpenAPIRequestValidatorTest {
                 .withCookie("session", "abc123"),
             logger
         );
-        assertThat(errors, hasItem(allOf(containsString("path parameter"), containsString("itemId"), containsString("validation error"))));
+        assertThat(errors, hasItem("path parameter 'itemId': expected an integer, found \"not-a-number\""));
     }
 
     @Test
@@ -239,7 +238,7 @@ public class OpenAPIRequestValidatorTest {
                 .withCookie("session", "abc123"),
             logger
         );
-        assertThat(errors, hasItem(allOf(containsString("query parameter"), containsString("page"), containsString("validation error"))));
+        assertThat(errors, hasItem("query parameter 'page': expected an integer, found \"not-a-number\""));
     }
 
     @Test
@@ -326,7 +325,7 @@ public class OpenAPIRequestValidatorTest {
             request("/arr").withMethod("GET").withQueryStringParameter("ids", "1,not-a-number,3"),
             logger
         );
-        assertThat(errors, hasItem(allOf(containsString("query parameter"), containsString("ids"), containsString("validation error"))));
+        assertThat(errors, hasItem("query parameter 'ids' $[1]: expected an integer, found \"not-a-number\""));
     }
 
     @Test
@@ -353,7 +352,7 @@ public class OpenAPIRequestValidatorTest {
             request("/pathArr/1,foo,3").withMethod("GET"),
             logger
         );
-        assertThat(errors, hasItem(allOf(containsString("path parameter"), containsString("ids"), containsString("validation error"))));
+        assertThat(errors, hasItem("path parameter 'ids' $[1]: expected an integer, found \"foo\""));
     }
 
     @Test
@@ -362,7 +361,7 @@ public class OpenAPIRequestValidatorTest {
             request("/headerArr").withMethod("GET").withHeader("X-Ids", "1,bad,3"),
             logger
         );
-        assertThat(errors, hasItem(allOf(containsString("header parameter"), containsString("X-Ids"), containsString("validation error"))));
+        assertThat(errors, hasItem("header parameter 'X-Ids' $[1]: expected an integer, found \"bad\""));
     }
 
     @Test
@@ -384,7 +383,7 @@ public class OpenAPIRequestValidatorTest {
                 .withQueryStringParameter("filter[max]", "5"),
             logger
         );
-        assertThat(errors, hasItem(allOf(containsString("query parameter"), containsString("filter"), containsString("validation error"))));
+        assertThat(errors, hasItem("query parameter 'filter' $.min: expected an integer, found \"not-a-number\""));
     }
 
     @Test
@@ -429,13 +428,14 @@ public class OpenAPIRequestValidatorTest {
             .withCookie("ids", "1,COOKIESECRET7")
             .withHeader("X-Count", "zero"), logger);
 
-        assertThat(errors, hasSize(6));
+        // one entry per problem: x-api-key fails both minLength and enum
+        assertThat(errors, hasSize(7));
         for (String secret : new String[]{"c2VjcmV0OnBhc3N3b3Jk", "SECRETKEY123", "SECRETQUERY99", "SESSIONSECRET42", "COOKIESECRET7"}) {
             assertThat(errors.toString(), not(containsString(secret)));
         }
-        assertThat(errors, hasItem(allOf(startsWith("header parameter 'Authorization' validation error"), containsString("found a redacted value"))));
-        assertThat(errors, hasItem(allOf(startsWith("header parameter 'x-api-key' validation error"), containsString("must be at least 40 characters"), not(containsString("characters, found")))));
+        assertThat(errors, hasItem(allOf(startsWith("header parameter 'Authorization': "), containsString("found a redacted value"))));
+        assertThat(errors, hasItem(allOf(startsWith("header parameter 'x-api-key': "), containsString("must be at least 40 characters"), not(containsString("characters, found")))));
         // a value that is not a credential is shown as found
-        assertThat(errors, hasItem(allOf(startsWith("header parameter 'X-Count' validation error"), containsString("found \"zero\""))));
+        assertThat(errors, hasItem(allOf(startsWith("header parameter 'X-Count': "), containsString("found \"zero\""))));
     }
 }

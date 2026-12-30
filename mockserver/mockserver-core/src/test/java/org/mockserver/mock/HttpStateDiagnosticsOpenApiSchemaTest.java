@@ -25,9 +25,12 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.log.model.LogEntry.LogMessageType.NO_MATCH_RESPONSE;
+import static org.mockserver.log.model.LogEntry.LogMessageType.RECEIVED_REQUEST;
 import static org.mockserver.model.AnyOfRequestDefinition.requestAnyOf;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
+import static org.mockserver.model.JsonBody.json;
+import static org.mockserver.model.JsonSchemaBody.jsonSchema;
 
 /**
  * {@code PUT /mockserver/debugMismatch} and {@code PUT /mockserver/explainUnmatched} return exactly the fields their
@@ -65,9 +68,9 @@ public class HttpStateDiagnosticsOpenApiSchemaTest {
         assertThat(truncated.path("truncated").asBoolean(), is(true));
         schema.assertDocuments(truncated);
 
-        // anyOfBranchesAreDocumentedForEveryDiagnostic covers AnyOfBranchComparison
+        // anyOfBranchesAreDocumentedForEveryDiagnostic covers AnyOfBranchComparison, schemaProblemsAreDocumentedForEveryDiagnostic SchemaProblem
         assertThat("documented but never returned", schema.documentedButNeverReturned(path -> path.startsWith("ExplainedExpectation/") || path.startsWith("SuggestedFix/")
-                || path.startsWith("AnyOfBranchComparison/")),
+                || path.startsWith("AnyOfBranchComparison/") || path.startsWith("SchemaProblem/")),
             is(Collections.emptyList()));
         assertThat(explainedExpectationFields(schema), is(fields("expectationId", "expectationMethod", "expectationPath", "matches",
             "matchedFieldCount", "totalFieldCount", "differences", "differences{}")));
@@ -108,11 +111,48 @@ public class HttpStateDiagnosticsOpenApiSchemaTest {
         schema.assertDocuments(narratedExplainUnmatched());
 
         assertThat("documented but never returned", schema.documentedButNeverReturned(path -> path.startsWith("ExplainedExpectation/")
-                || path.startsWith("AnyOfBranchComparison/")),
+                || path.startsWith("AnyOfBranchComparison/") || path.startsWith("SchemaProblem/")),
             is(Collections.emptyList()));
         assertThat(explainedExpectationFields(schema), is(fields("expectationId", "expectationMethod", "expectationPath", "matches",
             "matchedFieldCount", "totalFieldCount", "differingFieldCount", "differences", "differences{}",
             "remediation", "remediation{}", "suggestedFix")));
+    }
+
+    @Test
+    public void schemaProblemsAreDocumentedForEveryDiagnostic() throws Exception {
+        start(configuration());
+        httpState.add(
+            new Expectation(request().withMethod("POST").withPath("/api/type")
+                .withBody(jsonSchema("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}"))).withId("type").thenRespond(response()),
+            new Expectation(request().withMethod("POST").withPath("/api/type")
+                .withBody(jsonSchema("{\"oneOf\":[{\"required\":[\"card\"]},{\"required\":[\"iban\"]}]}"))).withId("one-of").thenRespond(response()),
+            new Expectation(request().withMethod("POST").withPath("/api/type")
+                .withBody(jsonSchema("{\"$ref\":\"#/definitions/missing\"}"))).withId("undecided").thenRespond(response())
+        );
+        HttpRequest unmatched = request().withMethod("POST").withPath("/api/type").withBody(json("{\"id\":\"abc\"}"));
+        logUnmatched(unmatched);
+        httpState.log(new LogEntry().setType(RECEIVED_REQUEST).setLogLevel(org.slf4j.event.Level.INFO).setCorrelationId("schema-problems")
+            .setEpochTime(httpState.getRequestMatchers().lastModifiedEpochMillis() + 1).setHttpRequest(unmatched));
+
+        OpenApiResponseSchema debugMismatch = OpenApiResponseSchema.of("/mockserver/debugMismatch", "200");
+        HttpResponse mismatch = httpState.debugMismatch(request().withMethod("PUT")
+            .withBody("{\"method\":\"POST\",\"path\":\"/api/type\",\"body\":{\"type\":\"JSON\",\"json\":{\"id\":\"abc\"}}}"));
+        debugMismatch.assertDocuments(objectMapper.readTree(mismatch.getBodyAsString()));
+        OpenApiResponseSchema explainUnmatched = OpenApiResponseSchema.of("/mockserver/explainUnmatched", "200");
+        explainUnmatched.assertDocuments(explainUnmatched("{\"limit\":10}"));
+        OpenApiResponseSchema explain = OpenApiResponseSchema.of("/mockserver/explain", "200");
+        HttpRequest explainRequest = request().withMethod("PUT").withPath("/mockserver/explain").withQueryStringParameter("correlationId", "schema-problems");
+        HttpResponse explained = httpState.explain(explainRequest);
+        for (long deadline = System.currentTimeMillis() + 5000; explained.getStatusCode() == 404 && System.currentTimeMillis() < deadline; explained = httpState.explain(explainRequest)) {
+            Thread.sleep(20);
+        }
+        explain.assertDocuments(objectMapper.readTree(explained.getBodyAsString()));
+
+        for (OpenApiResponseSchema schema : new OpenApiResponseSchema[]{debugMismatch, explainUnmatched, explain}) {
+            assertThat("documented but never returned", schema.documentedButNeverReturned(path -> !path.startsWith("SchemaProblem/")),
+                is(Collections.emptyList()));
+            assertThat(explainedExpectationFields(schema).contains("schemaProblems"), is(true));
+        }
     }
 
     @Test

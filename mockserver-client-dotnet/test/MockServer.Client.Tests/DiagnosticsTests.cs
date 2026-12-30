@@ -235,7 +235,12 @@ public class DiagnosticsTests
           "results" : [ {
             "expectationId" : "abc-123", "expectationPath" : "/api/users", "expectationMethod" : "POST",
             "matches" : false, "matchedFieldCount" : 17, "totalFieldCount" : 18,
-            "differences" : { "method" : [ "string or regex match failed expected: POST found: GET" ] }
+            "differences" : { "method" : [ "string or regex match failed expected: POST found: GET" ] },
+            "schemaProblems" : { "body" : [ {
+              "kind" : "TYPE", "schemaType" : "JSON_SCHEMA", "keyword" : "type", "location" : "$.id", "pointer" : "/id",
+              "expected" : "an integer", "found" : "\"abc\"", "branch" : "alternative 1 of 2",
+              "message" : "expected an integer, found \"abc\"", "hint" : "send an integer"
+            } ] }
           }, {
             "expectationId" : "def-456", "expectationPath" : "/api/users", "expectationMethod" : "GET",
             "matches" : true, "matchedFieldCount" : 18, "totalFieldCount" : 18
@@ -279,8 +284,22 @@ public class DiagnosticsTests
         result.Results[0].MatchedFieldCount.Should().Be(17);
         result.Results[0].TotalFieldCount.Should().Be(18);
         result.Results[0].Differences["method"].Should().Equal("string or regex match failed expected: POST found: GET");
+        result.Results[0].SchemaProblems["body"].Should().ContainSingle().Which.Should().BeEquivalentTo(new SchemaProblem
+        {
+            Kind = "TYPE",
+            SchemaType = "JSON_SCHEMA",
+            Keyword = "type",
+            Location = "$.id",
+            Pointer = "/id",
+            Expected = "an integer",
+            Found = "\"abc\"",
+            Branch = "alternative 1 of 2",
+            Message = "expected an integer, found \"abc\"",
+            Hint = "send an integer",
+        });
         result.Results[1].Matches.Should().BeTrue();
         result.Results[1].Differences.Should().BeEmpty();
+        result.Results[1].SchemaProblems.Should().BeEmpty();
     }
 
     [Fact]

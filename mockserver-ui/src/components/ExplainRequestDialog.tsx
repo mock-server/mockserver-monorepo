@@ -24,6 +24,7 @@ import {
 import { monospaceFontFamily } from '../theme';
 import { humanizeError, type HumanError } from '../lib/errorMessage';
 import HumanErrorAlert from './HumanErrorAlert';
+import SchemaProblemList from './SchemaProblemList';
 
 const REASON_LABELS: Record<ExplainReason, string> = {
   NAMESPACE: 'Other Namespace',
@@ -79,16 +80,18 @@ function ExpectationRow({ exp }: { exp: ExplainedExpectation }) {
       {exp.differences && Object.keys(exp.differences).length > 0 && (
         <Box sx={{ mt: 0.5 }}>
           {Object.entries(exp.differences).map(([field, diffs]) => (
-            <Typography
-              key={field}
-              variant="caption"
-              component="div"
-              color="text.secondary"
-              sx={{ fontFamily: monospaceFontFamily, fontSize: '0.7rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-            >
-              <b>{field}</b>: {diffs.join('\n')}
-              {exp.remediation?.[field] && <em> — {exp.remediation[field]}</em>}
-            </Typography>
+            <Box key={field}>
+              <Typography
+                variant="caption"
+                component="div"
+                color="text.secondary"
+                sx={{ fontFamily: monospaceFontFamily, fontSize: '0.7rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+              >
+                <b>{field}</b>: {diffs.join('\n')}
+                {exp.remediation?.[field] && <em> — {exp.remediation[field]}</em>}
+              </Typography>
+              <SchemaProblemList field={field} problems={exp.schemaProblems?.[field]} />
+            </Box>
           ))}
         </Box>
       )}

@@ -14,7 +14,11 @@ import org.mockserver.matchers.ValidationReportLimitedMatchDifference;
 import org.mockserver.model.HttpLlmResponse;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemJson;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -68,6 +72,7 @@ final class RequestMatchExplainer {
                 }
             }
             result.set("differences", differences);
+            SchemaProblemJson.addTo(objectMapper, result, schemaProblemsByField(matchDifference, allDifferences.keySet()), sensitiveValues::scrub);
 
             Map<MatchDifference.Field, String> hints = MismatchRemediation.allHints(allDifferences, matchDifference::getSchemaProblems);
             if (!hints.isEmpty()) {
@@ -82,6 +87,21 @@ final class RequestMatchExplainer {
             addAnyOfBranches(objectMapper, result, matcher, clonedRequest, validationReports);
         }
         return result;
+    }
+
+    /**
+     * The schema problems that explain each of {@code fields}' differences, by field name, in {@code fields}' order;
+     * a field with none is left out.
+     */
+    static Map<String, List<SchemaProblem>> schemaProblemsByField(MatchDifference matchDifference, Collection<MatchDifference.Field> fields) {
+        Map<String, List<SchemaProblem>> problems = new LinkedHashMap<>();
+        for (MatchDifference.Field field : fields) {
+            List<SchemaProblem> fieldProblems = matchDifference.getSchemaProblems(field);
+            if (!fieldProblems.isEmpty()) {
+                problems.put(field.getName(), fieldProblems);
+            }
+        }
+        return problems;
     }
 
     /**

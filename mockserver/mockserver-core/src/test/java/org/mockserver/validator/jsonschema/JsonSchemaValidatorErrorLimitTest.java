@@ -10,14 +10,21 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.logging.MockServerLogger;
+import org.apache.commons.lang3.tuple.Pair;
+import org.mockserver.model.HttpRequest;
+import org.mockserver.model.HttpResponse;
+import org.mockserver.openapi.OpenAPIRequestValidator;
+import org.mockserver.openapi.OpenApiTrafficValidator;
 import org.mockserver.testing.AllocationMeasurement;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.is;
@@ -25,6 +32,8 @@ import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockserver.character.Character.NEW_LINE;
+import static org.mockserver.model.HttpRequest.request;
+import static org.mockserver.model.HttpResponse.response;
 import static org.mockserver.validator.jsonschema.JsonSchemaValidator.DEFAULT_MAX_ERROR_CHARACTERS;
 
 /**
@@ -106,6 +115,59 @@ public class JsonSchemaValidatorErrorLimitTest {
         assertThat(result, is("2 errors:" + NEW_LINE +
             " - $[0]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"" + NEW_LINE +
             " - 1 more error not shown, " + RAISE + "1" + TO_SHOW_MORE));
+    }
+
+    @Test
+    public void shouldSayHowToShowTheOpenApiErrorsALimitLeftOut() {
+        // the OpenAPI error list shares the limit and fills first, so its last entry says how to show the rest
+        ConfigurationProperties.maxJsonSchemaErrorCharacters(70);
+        String spec = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/p\":{\"post\":{\"operationId\":\"p\","
+            + "\"requestBody\":{\"content\":{\"application/json\":{\"schema\":" + schemaWithAllowedValues(3, "") + "}}},"
+            + "\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}";
+
+        List<String> errors = OpenAPIRequestValidator.validate(spec, request("/p").withMethod("POST")
+            .withHeader("Content-Type", "application/json").withBody(listOf(3)), mockServerLogger);
+
+        assertThat(errors, contains(
+            "request body $[0]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"",
+            "request body $[1]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"",
+            "1 more error not shown, " + RAISE + "70" + TO_SHOW_MORE));
+    }
+
+    @Test
+    public void shouldCountEveryOpenApiErrorALimitLeftOut() {
+        ConfigurationProperties.maxJsonSchemaErrorCharacters(70);
+        String spec = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/p\":{\"post\":{\"operationId\":\"p\","
+            + "\"requestBody\":{\"content\":{\"application/json\":{\"schema\":" + schemaWithAllowedValues(3, "") + "}}},"
+            + "\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}";
+
+        List<String> errors = OpenAPIRequestValidator.validate(spec, request("/p").withMethod("POST")
+            .withHeader("Content-Type", "application/json").withBody(listOf(6)), mockServerLogger);
+
+        assertThat(errors, contains(
+            "request body $[0]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"",
+            "request body $[1]: expected one of \"e0\", \"e1\", \"e2\", found \"z\"",
+            "4 more errors not shown, " + RAISE + "70" + TO_SHOW_MORE));
+    }
+
+    @Test
+    public void shouldCountEveryOpenApiErrorATrafficValidationsSharedLimitLeftOut() {
+        ConfigurationProperties.maxJsonSchemaErrorCharacters(2000);
+        String spec = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/p\":{\"post\":{\"operationId\":\"p\","
+            + "\"requestBody\":{\"content\":{\"application/json\":{\"schema\":" + schemaWithAllowedValues(3, "") + "}}},"
+            + "\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}";
+        List<Pair<HttpRequest, HttpResponse>> pairs = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            pairs.add(Pair.of(request("/p").withMethod("POST").withHeader("Content-Type", "application/json").withBody(listOf(30)), response().withStatusCode(200)));
+        }
+
+        List<OpenApiTrafficValidator.TrafficValidationResult> results = new OpenApiTrafficValidator(mockServerLogger).validate(spec, pairs);
+
+        // each body has 30 errors: 25 shown and a line counting the other 5, which the run's shared limit counts as 5
+        List<String> second = results.get(1).getRequestErrors();
+        assertThat(second.stream().filter(error -> error.startsWith("request body $[")).count(), is(7L));
+        assertThat(second.get(second.size() - 1), is("23 more errors not shown, " + RAISE + "2000" + TO_SHOW_MORE));
+        assertThat(results.get(2).getRequestErrors(), contains("30 errors not shown, " + RAISE + "2000" + TO_SHOW_MORE));
     }
 
     @Test

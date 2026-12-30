@@ -153,10 +153,7 @@ public class OpenAPIResponseValidator {
         try {
             String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
             JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
-            String validationResult = validator.isValid(bodyString, false);
-            if (isNotBlank(validationResult)) {
-                errors.add("response body validation error: " + validationResult);
-            }
+            OpenAPIValidationErrors.addSchemaProblems(errors, "response body", validator, bodyString, SchemaProblems.SHOW_VALUES);
         } catch (Throwable throwable) {
             errors.add(OpenAPIValidationErrors.unexpectedError("validating response body against schema for operation " + operationId, throwable, logger));
         }
@@ -208,10 +205,7 @@ public class OpenAPIResponseValidator {
                 } else {
                     jsonValue = OBJECT_MAPPER.writeValueAsString(headerValue);
                 }
-                String validationResult = validator.isValid(jsonValue, "Set-Cookie".equalsIgnoreCase(headerName) ? SchemaProblems.HIDE_VALUES : SchemaProblems.redactorFor(headerName));
-                if (isNotBlank(validationResult)) {
-                    errors.add("response header " + headerName + " validation error: " + validationResult);
-                }
+                OpenAPIValidationErrors.addSchemaProblems(errors, "response header '" + headerName + "'", validator, jsonValue, "Set-Cookie".equalsIgnoreCase(headerName) ? SchemaProblems.HIDE_VALUES : SchemaProblems.redactorFor(headerName));
             } catch (Throwable throwable) {
                 errors.add(OpenAPIValidationErrors.unexpectedError("validating response header " + headerName + " against schema for operation " + operationId, throwable, logger));
             }

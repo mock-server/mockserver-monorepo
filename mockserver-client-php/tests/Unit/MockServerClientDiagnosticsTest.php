@@ -13,6 +13,7 @@ use MockServer\Diagnostics\ArrivalForwardFailure;
 use MockServer\Diagnostics\ExplainArrival;
 use MockServer\Diagnostics\ExplainedExpectation;
 use MockServer\Diagnostics\ExplanationNarration;
+use MockServer\Diagnostics\SchemaProblem;
 use MockServer\Exception\InvalidRequestException;
 use MockServer\Exception\MockServerException;
 use MockServer\HttpRequest;
@@ -73,7 +74,12 @@ class MockServerClientDiagnosticsTest extends TestCase
           "results" : [ {
             "expectationId" : "abc-123", "expectationPath" : "/api/users", "expectationMethod" : "POST",
             "matches" : false, "matchedFieldCount" : 17, "totalFieldCount" : 18,
-            "differences" : { "method" : [ "string or regex match failed expected: POST found: GET" ] }
+            "differences" : { "method" : [ "string or regex match failed expected: POST found: GET" ] },
+            "schemaProblems" : { "body" : [ {
+              "kind" : "TYPE", "schemaType" : "JSON_SCHEMA", "keyword" : "type", "location" : "$.id", "pointer" : "/id",
+              "expected" : "an integer", "found" : "\"abc\"", "branch" : "alternative 1 of 2",
+              "message" : "expected an integer, found \"abc\"", "hint" : "send an integer"
+            } ] }
           }, {
             "expectationId" : "def-456", "expectationPath" : "/api/users", "expectationMethod" : "GET",
             "matches" : true, "matchedFieldCount" : 18, "totalFieldCount" : 18
@@ -334,8 +340,21 @@ class MockServerClientDiagnosticsTest extends TestCase
             ['method' => ['string or regex match failed expected: POST found: GET']],
             $result->results[0]->differences
         );
+        $this->assertEquals(['body' => [new SchemaProblem(
+            kind: 'TYPE',
+            schemaType: 'JSON_SCHEMA',
+            keyword: 'type',
+            location: '$.id',
+            pointer: '/id',
+            expected: 'an integer',
+            found: '"abc"',
+            branch: 'alternative 1 of 2',
+            message: 'expected an integer, found "abc"',
+            hint: 'send an integer',
+        )]], $result->results[0]->schemaProblems);
         $this->assertTrue($result->results[1]->matches);
         $this->assertSame([], $result->results[1]->differences);
+        $this->assertSame([], $result->results[1]->schemaProblems);
     }
 
     public function testDebugMismatchReportsTheServersReasonOnABadRequest(): void

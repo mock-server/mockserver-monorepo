@@ -7,6 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.SchemaProblems;
 
 import java.util.regex.Pattern;
@@ -119,20 +120,20 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
             if (paramsNode == null) {
                 return false;
             }
-            String validation;
+            SchemaProblemReport validation;
             try {
-                validation = paramsValidator.validate(paramsNode.toString(), false);
+                validation = paramsValidator.report(paramsNode.toString(), SchemaProblems.SHOW_VALUES);
             } catch (Throwable throwable) {
                 // a validation that fails decides nothing, so it is a non-match even when negated
                 MatchIndeterminacy.record();
                 if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "json-rpc params schema validation undecided expected:{}found:{}because:{}", paramsSchema, paramsNode.toString(), SchemaProblems.undecided(throwable).line());
+                    context.addSchemaUndecided(mockServerLogger, throwable, "json-rpc params schema validation undecided because:{}schema:{}", SchemaProblems.undecided(throwable), SchemaProblems.abbreviateSchema(paramsSchema));
                 }
                 return false;
             }
-            if (!validation.isEmpty()) {
+            if (!validation.isValid()) {
                 if (context != null) {
-                    context.addValidationFailure(mockServerLogger, batchReports, "json-rpc params schema validation failed expected:{}found:{}failed because:{}", paramsSchema, paramsNode.toString(), validation);
+                    context.addSchemaFailure(mockServerLogger, batchReports, "json-rpc params schema validation failed because:{}schema:{}", validation, SchemaProblems.abbreviateSchema(paramsSchema));
                 }
                 return false;
             }

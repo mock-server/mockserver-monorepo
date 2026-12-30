@@ -10,6 +10,9 @@ import org.mockserver.model.LogEventRequestAndResponse;
 import org.mockserver.model.NottableString;
 import org.mockserver.model.RequestDefinition;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.mockserver.verify.Disposition;
 import org.mockserver.verify.VerificationTimes;
 
@@ -17,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
@@ -32,7 +36,8 @@ import static org.mockserver.model.HttpRequest.request;
  * {@code detailedVerificationFailures} is on: the counts (or, for a sequence, the step that failed),
  * the closest non-matching recorded requests or responses, and how many arrived after the
  * verification started. The block is only ever appended after the existing message, which clients
- * parse by prefix, and it names only methods, paths, status codes and field names.
+ * parse by prefix, and it names only methods, paths, status codes, field names and the kind and location of
+ * each schema problem.
  */
 final class VerificationFailureSummary {
 
@@ -40,6 +45,8 @@ final class VerificationFailureSummary {
     static final int MAX_CLOSEST_REQUESTS = 3;
     static final int MAX_REQUESTS_EVALUATED = 500;
     private static final int MAX_DESCRIPTION_LENGTH = 200;
+    static final int MAX_SCHEMA_PROBLEMS_NAMED = 3;
+    private static final int MAX_SCHEMA_LOCATION_LENGTH = 80;
 
     record RecordedRequest(RequestDefinition request, long arrivedAtMillis) {
     }
@@ -309,7 +316,7 @@ final class VerificationFailureSummary {
         if (matcher.matches(difference, requestDefinition)) {
             return null;
         }
-        return fieldNames(difference.getAllDifferences());
+        return fieldNames(difference);
     }
 
     private static List<String> responseDifferences(HttpResponseMatcher matcher, LogEventRequestAndResponse exchange) {
@@ -320,7 +327,7 @@ final class VerificationFailureSummary {
         if (matcher.matches(difference, exchange.getHttpResponse())) {
             return null;
         }
-        return responseFieldNames(difference.getAllDifferences());
+        return responseFieldNames(difference);
     }
 
     private static List<String> exchangeDifferences(HttpRequestMatcher requestMatcher, HttpResponseMatcher responseMatcher, LogEventRequestAndResponse exchange) {
@@ -342,28 +349,57 @@ final class VerificationFailureSummary {
         return fields;
     }
 
-    private static List<String> fieldNames(Map<MatchDifference.Field, List<String>> differences) {
+    private static List<String> fieldNames(MatchDifference difference) {
+        Map<MatchDifference.Field, List<String>> differences = difference.getAllDifferences();
         List<String> fields = new ArrayList<>();
         for (MatchDifference.Field field : MatchDifference.Field.values()) {
             if (differences.containsKey(field)) {
-                fields.add(field.getName());
+                fields.add(withSchemaProblems(field.getName(), difference.getSchemaProblems(field)));
             }
         }
         return fields;
     }
 
     /**
+     * {@code name}, then the kind and location of each schema problem that explains it, such as
+     * {@code body (type@$.id, required@$.name)}: no value, so the summary stays free of request data.
+     */
+    static String withSchemaProblems(String name, List<SchemaProblem> problems) {
+        if (problems.isEmpty()) {
+            return name;
+        }
+        StringBuilder named = new StringBuilder(name).append(" (");
+        int shown = Math.min(problems.size(), MAX_SCHEMA_PROBLEMS_NAMED);
+        for (int i = 0; i < shown; i++) {
+            SchemaProblem problem = problems.get(i);
+            if (i > 0) {
+                named.append(", ");
+            }
+            named.append(problem.getKind().name().toLowerCase(Locale.ROOT));
+            if (problem.getLocation() != null) {
+                named.append('@').append(bounded(SchemaProblems.shorten(problem.getLocation(), MAX_SCHEMA_LOCATION_LENGTH)));
+            }
+        }
+        if (problems.size() > shown) {
+            // a field keeps at most MAX_PROBLEMS_SHOWN problems, so a full list may stand for more
+            named.append(", ").append(problems.size() - shown).append(problems.size() >= SchemaProblemReport.MAX_PROBLEMS_SHOWN ? "+" : "").append(" more");
+        }
+        return named.append(')').toString();
+    }
+
+    /**
      * A response's status code and reason phrase are both recorded under OPERATION, named "status"
      * and listed first, as a response is read.
      */
-    private static List<String> responseFieldNames(Map<MatchDifference.Field, List<String>> differences) {
+    private static List<String> responseFieldNames(MatchDifference difference) {
+        Map<MatchDifference.Field, List<String>> differences = difference.getAllDifferences();
         List<String> fields = new ArrayList<>();
         if (differences.containsKey(MatchDifference.Field.OPERATION)) {
             fields.add("response status");
         }
         for (MatchDifference.Field field : MatchDifference.Field.values()) {
             if (field != MatchDifference.Field.OPERATION && differences.containsKey(field)) {
-                fields.add("response " + field.getName());
+                fields.add(withSchemaProblems("response " + field.getName(), difference.getSchemaProblems(field)));
             }
         }
         return fields;

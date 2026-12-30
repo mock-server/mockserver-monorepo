@@ -173,10 +173,7 @@ public class OpenAPIRequestValidator {
                     try {
                         String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
                         JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
-                        String validationResult = validator.isValid(result.json, foundValues(in, name));
-                        if (isNotBlank(validationResult)) {
-                            errors.add(in + " parameter '" + name + "' validation error: " + validationResult);
-                        }
+                        OpenAPIValidationErrors.addSchemaProblems(errors, parameterLocation(in, name), validator, result.json, foundValues(in, name));
                     } catch (Throwable throwable) {
                         errors.add(OpenAPIValidationErrors.unexpectedError("validating " + in + " parameter '" + name + "' against schema", throwable, logger));
                     }
@@ -205,15 +202,19 @@ public class OpenAPIRequestValidator {
                 if (coercedValue != null) {
                     String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
                     JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
-                    String validationResult = validator.isValid(coercedValue, foundValues(in, name));
-                    if (isNotBlank(validationResult)) {
-                        errors.add(in + " parameter '" + name + "' validation error: " + validationResult);
-                    }
+                    OpenAPIValidationErrors.addSchemaProblems(errors, parameterLocation(in, name), validator, coercedValue, foundValues(in, name));
                 }
             } catch (Throwable throwable) {
                 errors.add(OpenAPIValidationErrors.unexpectedError("validating " + in + " parameter '" + name + "' against schema", throwable, logger));
             }
         }
+    }
+
+    /**
+     * Where a parameter is, as its errors name it: {@code query parameter 'limit'}.
+     */
+    static String parameterLocation(String in, String name) {
+        return in + " parameter '" + name + "'";
     }
 
     /**
@@ -378,10 +379,7 @@ public class OpenAPIRequestValidator {
         try {
             String schemaJson = OpenAPISchemaText.write(OBJECT_MAPPER, schema, loadedSpec);
             JsonSchemaValidator validator = JsonSchemaValidator.cachedJsonSchemaValidator(logger, schemaJson);
-            String validationResult = validator.isValid(bodyString, false);
-            if (isNotBlank(validationResult)) {
-                errors.add("request body validation error: " + validationResult);
-            }
+            OpenAPIValidationErrors.addSchemaProblems(errors, "request body", validator, bodyString, SchemaProblems.SHOW_VALUES);
         } catch (Throwable throwable) {
             errors.add(OpenAPIValidationErrors.unexpectedError("validating request body against schema", throwable, logger));
         }

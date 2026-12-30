@@ -56,6 +56,8 @@ final class ExplainedExpectation
      *        {@see \MockServer\MockServerClient::explainUnmatched()} with suggestFixes.
      * @param AnyOfBranchComparison|null $anyOf For an anyOf request matcher that does not match, how each
      *        branch compared; null otherwise.
+     * @param array<string, list<SchemaProblem>> $schemaProblems For each differing field that failed a JSON or
+     *        XML schema, the problems the schema check found; empty when no field did.
      */
     public function __construct(
         public readonly ?string $expectationId,
@@ -73,6 +75,7 @@ final class ExplainedExpectation
         public readonly array $remediation,
         public readonly ?SuggestedFix $suggestedFix,
         public readonly ?AnyOfBranchComparison $anyOf = null,
+        public readonly array $schemaProblems = [],
     ) {
     }
 
@@ -90,6 +93,15 @@ final class ExplainedExpectation
             if (is_string($hint)) {
                 $remediation[(string) $field] = $hint;
             }
+        }
+        $schemaProblems = [];
+        foreach (Fields::object($data, 'schemaProblems') ?? [] as $field => $problems) {
+            $schemaProblems[(string) $field] = is_array($problems)
+                ? array_values(array_map(
+                    static fn(array $item): SchemaProblem => SchemaProblem::fromArray($item),
+                    array_filter($problems, 'is_array'),
+                ))
+                : [];
         }
         $fix = Fields::object($data, 'suggestedFix');
         $anyOf = Fields::object($data, 'anyOf');
@@ -109,6 +121,7 @@ final class ExplainedExpectation
             $remediation,
             $fix !== null ? SuggestedFix::fromArray($fix) : null,
             $anyOf !== null ? AnyOfBranchComparison::fromArray($anyOf) : null,
+            $schemaProblems,
         );
     }
 }

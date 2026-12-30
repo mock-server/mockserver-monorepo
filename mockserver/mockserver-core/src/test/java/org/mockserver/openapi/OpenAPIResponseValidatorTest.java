@@ -57,9 +57,8 @@ public class OpenAPIResponseValidatorTest {
         // when
         List<String> errors = OpenAPIResponseValidator.validate(specUrlOrPayload, "showPetById", response, mockServerLogger);
 
-        // then
-        assertThat(errors, hasSize(1));
-        assertThat(errors.get(0), containsString("response body validation error"));
+        // then - one error per problem, each naming where it is
+        assertThat(errors, contains("response body $.id: required field is missing", "response body $.name: required field is missing"));
     }
 
     @Test
@@ -74,8 +73,7 @@ public class OpenAPIResponseValidatorTest {
         List<String> errors = OpenAPIResponseValidator.validate(specUrlOrPayload, "listPets", response, mockServerLogger);
 
         // then
-        assertThat(errors, hasSize(1));
-        assertThat(errors.get(0), containsString("response body validation error"));
+        assertThat(errors, contains("response body: expected an array, found an object"));
     }
 
     @Test
@@ -215,8 +213,7 @@ public class OpenAPIResponseValidatorTest {
         List<String> errors = OpenAPIResponseValidator.validate(specUrlOrPayload, "listPets", response, mockServerLogger);
 
         // then
-        assertThat(errors, hasSize(1));
-        assertThat(errors.get(0), containsString("response body validation error"));
+        assertThat(errors, contains("response body $.code: required field is missing", "response body $.message: required field is missing"));
     }
 
     @Test
@@ -456,8 +453,8 @@ public class OpenAPIResponseValidatorTest {
         List<String> errors = OpenAPIResponseValidator.validate(rangeSpec, "exactAndRange", response, mockServerLogger);
 
         // then - the exact "200" schema is selected (range precedence loses), so the body fails validation
-        assertThat(errors, hasSize(1));
-        assertThat(errors.get(0), containsString("response body validation error"));
+        assertThat(errors, contains("response body $.exact: required field is missing",
+            "response body $.range: field is not allowed, the schema does not allow additional properties"));
     }
 
     @Test
@@ -480,10 +477,10 @@ public class OpenAPIResponseValidatorTest {
         for (String secret : new String[]{"c2VjcmV0OnBhc3N3b3Jk", "SECRETKEY123", "SESSIONSECRET42"}) {
             assertThat(errors.toString(), not(containsString(secret)));
         }
-        assertThat(errors, hasItem(allOf(startsWith("response header Authorization validation error"), containsString("found a redacted value"))));
-        assertThat(errors, hasItem(allOf(startsWith("response header x-api-key validation error"), containsString("not valid JSON at line 1, column "))));
-        assertThat(errors, hasItem(allOf(startsWith("response header set-cookie validation error"), containsString("must be at most 5 characters"), not(containsString("characters, found")))));
+        assertThat(errors, hasItem(allOf(startsWith("response header 'Authorization': "), containsString("found a redacted value"))));
+        assertThat(errors, hasItem(allOf(startsWith("response header 'x-api-key': "), containsString("not valid JSON at line 1, column "))));
+        assertThat(errors, hasItem(allOf(startsWith("response header 'set-cookie': "), containsString("must be at most 5 characters"), not(containsString("characters, found")))));
         // a value that is not a credential is shown as found
-        assertThat(errors, hasItem(allOf(startsWith("response header X-Count validation error"), containsString("found \"zero\""))));
+        assertThat(errors, hasItem(allOf(startsWith("response header 'X-Count': "), containsString("found \"zero\""))));
     }
 }

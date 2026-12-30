@@ -98,6 +98,7 @@ from mockserver.models import (
     ExplainUnmatchedResult,
     ExplanationNarration,
     RequestExplanation,
+    SchemaProblem,
     SuggestedFix,
     UnmatchedRequest,
 )
@@ -332,6 +333,7 @@ __all__ = [
     "ExplainUnmatchedResult",
     "ExplanationNarration",
     "RequestExplanation",
+    "SchemaProblem",
     "SuggestedFix",
     "UnmatchedRequest",
     "MockServerProcess",

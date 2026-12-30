@@ -26,6 +26,7 @@ import { mismatchDifferencesToDiffResult } from '../lib/diff';
 import { monospaceFontFamily } from '../theme';
 import CaptureAsMockDialog from './CaptureAsMockDialog';
 import DiffPanel from './DiffPanel';
+import SchemaProblemList from './SchemaProblemList';
 
 // Client-derived remediation hints, mirroring the server's MismatchRemediation
 // defaults. The debug-mismatch endpoint (unlike explainUnmatched) does not return
@@ -157,6 +158,7 @@ function ExpectationResultRow({ result, isClosest }: { result: DebugMismatchExpe
                   {diff}
                 </Typography>
               ))}
+              <SchemaProblemList field={field} problems={result.schemaProblems?.[field]} />
               {hintForField(field) && (
                 <Typography
                   variant="caption"

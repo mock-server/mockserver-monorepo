@@ -56,6 +56,8 @@ import org.mockserver.telemetry.GenAiSpans;
 import org.mockserver.telemetry.RequestSpans;
 import org.mockserver.telemetry.TraceContextAttributes;
 import org.mockserver.telemetry.W3CTraceContext;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemJson;
 import org.slf4j.event.Level;
 
 import javax.net.ssl.SSLException;
@@ -4231,7 +4233,7 @@ public class HttpActionHandler {
                 logClosestMatchDiff(request, closestDiff, truncatedAt);
             }
             if (wantVerboseDiagnostic) {
-                attachMismatchDiagnostic(response, closestDiff, truncatedAt);
+                attachMismatchDiagnostic(response, closestDiff, closestMatchHint == null ? java.util.Collections.emptyMap() : closestMatchHint.getSchemaProblems(), truncatedAt);
             }
             if (wantHintHeader) {
                 attachClosestMatchHint(response, closestMatchHint);
@@ -4296,7 +4298,7 @@ public class HttpActionHandler {
         }
     }
 
-    private void attachMismatchDiagnostic(HttpResponse response, java.util.Map<org.mockserver.matchers.MatchDifference.Field, java.util.List<String>> closestDiff, int truncatedAt) {
+    private void attachMismatchDiagnostic(HttpResponse response, java.util.Map<org.mockserver.matchers.MatchDifference.Field, java.util.List<String>> closestDiff, java.util.Map<String, java.util.List<SchemaProblem>> schemaProblems, int truncatedAt) {
         try {
             if (closestDiff != null && !closestDiff.isEmpty()) {
                 String summary = org.mockserver.matchers.MatchDifferenceFormatter.formatDifferences(closestDiff);
@@ -4319,6 +4321,8 @@ public class HttpActionHandler {
                         }
                     }
                     diagnosticNode.set("differences", differencesNode);
+                    // the request is the caller's own, and each problem is already bounded
+                    SchemaProblemJson.addTo(objectMapper, diagnosticNode, schemaProblems, UnaryOperator.identity());
                     if (truncatedAt > 0) {
                         diagnosticNode.put("truncated", true);
                         diagnosticNode.put("expectationsChecked", truncatedAt);

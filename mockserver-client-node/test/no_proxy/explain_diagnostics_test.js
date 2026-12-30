@@ -229,7 +229,7 @@ describe('explain types follow the OpenAPI schemas', function () {
     });
 
     ['ExplainedExpectation', 'SuggestedFix', 'DebugMismatchResult', 'ExplainUnmatchedResult', 'UnmatchedRequest',
-        'ExplanationNarration', 'AnyOfBranchComparison'].forEach(function (name) {
+        'ExplanationNarration', 'AnyOfBranchComparison', 'SchemaProblem'].forEach(function (name) {
         it(name + ' declares every schema property', function () {
             assert.deepEqual(declaredMembers(name), Object.keys(spec.components.schemas[name].properties).sort());
         });
@@ -252,7 +252,7 @@ describe('explain types follow the OpenAPI schemas', function () {
         assert.deepEqual(inlineMembers('AnyOfBranchComparison', 'branches'), Object.keys(schemas.AnyOfBranchComparison.properties.branches.items.properties).sort());
     });
 
-    it('the reason and outcome unions list every schema enum value', function () {
+    it('the reason, outcome and schema problem kind unions list every schema enum value', function () {
         var reasons = /export type ExplainedExpectationReason =([^;]*);/.exec(dts)[1].match(/'(\w+)'/g).map(function (v) {
             return v.replace(/'/g, '');
         });
@@ -261,5 +261,9 @@ describe('explain types follow the OpenAPI schemas', function () {
             return v.replace(/'/g, '');
         });
         assert.deepEqual(outcomes.sort(), spec.components.schemas.RequestExplanation.properties.atArrival.properties.outcome.enum.slice().sort());
+        var kinds = /export type SchemaProblemKind =([^;]*);/.exec(dts)[1].match(/'(\w+)'/g).map(function (v) {
+            return v.replace(/'/g, '');
+        });
+        assert.deepEqual(kinds.sort(), spec.components.schemas.SchemaProblem.properties.kind.enum.slice().sort());
     });
 });
