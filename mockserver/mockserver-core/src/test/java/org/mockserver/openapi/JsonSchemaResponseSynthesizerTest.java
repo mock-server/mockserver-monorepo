@@ -213,10 +213,31 @@ public class JsonSchemaResponseSynthesizerTest {
     }
 
     @Test
-    public void shouldKeepTheOldBodyOfAnObjectThatAlreadyGeneratesEvenWhenItBreaksMinProperties() {
+    public void shouldKeepTheBodyOfAnObjectWithAdditionalPropertiesThatAlreadyMeetsItsBounds() {
         assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"integer\"}}"), is("{\"additionalProp1\":0,\"additionalProp2\":0,\"additionalProp3\":0}"));
-        // a known gap: an object with additionalProperties already gave {}, which breaks minProperties, and keeps it so existing bodies do not change
-        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"additionalProperties\":true,\"minProperties\":1}"), is("{}"));
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"integer\"},\"minProperties\":2}", "{\"additionalProp1\":0,\"additionalProp2\":0,\"additionalProp3\":0}");
+    }
+
+    @Test
+    public void shouldGiveAnObjectWithAdditionalPropertiesItsRequiredAndMinProperties() {
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"additionalProperties\":true,\"minProperties\":1}", "{\"additionalProp1\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"additionalProperties\":true,\"required\":[\"a\"]}", "{\"a\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"},\"required\":[\"id\"]}", "{\"id\":\"some_string_value\"}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"},\"required\":[\"id\"],\"maxProperties\":1}", "{\"id\":\"some_string_value\"}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"additionalProperties\":{},\"minProperties\":2}", "{\"additionalProp1\":{},\"additionalProp2\":{}}");
+        assertValidAgainstItsSchema("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"object\"},\"required\":[\"id\"]}", "{\"id\":{}}");
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAnObjectThatAllowsNoPropertyButNeedsOne() {
+        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"a\"]}"), is(nullValue()));
+        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"additionalProperties\":false,\"minProperties\":1}"), is(nullValue()));
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAMapWhoseValueSchemaWouldNeedItsOwnMinimalObject() {
+        // a known limit: {"a": {"b": {}}} is valid, but a map value is not made a minimal object itself
+        assertThat(synthesizer.synthesizeResponse("{\"type\":\"object\",\"additionalProperties\":{\"type\":\"object\",\"additionalProperties\":true,\"required\":[\"b\"]},\"required\":[\"a\"]}"), is(nullValue()));
     }
 
     @Test

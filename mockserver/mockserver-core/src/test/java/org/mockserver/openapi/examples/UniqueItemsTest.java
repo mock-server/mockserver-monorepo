@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
@@ -178,6 +179,27 @@ public class UniqueItemsTest {
         assertThat(variants("s", null, 1), contains("1", "2"));
         assertThat(UniqueItems.variant("s", null, 61, 1), is("Z"));
         assertThat(UniqueItems.variant("s", null, 62, 1), nullValue());
+    }
+
+    private static final String EMOJI = new String(Character.toChars(0x1F600));
+
+    @Test
+    public void shouldWriteDigitsOverTheEndOfAVariantWithoutSplittingASurrogatePair() {
+        assertThat(UniqueItems.variant("a" + EMOJI + "b", null, 1, 3), is("a" + EMOJI + "1"));
+        assertThat(UniqueItems.variant("ab" + EMOJI + "c@a.co", "email", 1, 9), is("ab" + EMOJI + "1@a.co"));
+        // the local part's 64 characters end inside the emoji
+        assertThat(UniqueItems.variant("a".repeat(62) + EMOJI + "b@a.co", "email", 1, null), is("a".repeat(62) + "1@a.co"));
+    }
+
+    @Test
+    public void shouldKeepItemsWithAnEmojiDistinctWithinTheirLengthInCodePoints() {
+        StringSchema items = new StringSchema();
+        items.setMinLength(3);
+        items.setMaxLength(3);
+        ArrayExample array = repeated(() -> new StringExample("a" + EMOJI + "b"), 3);
+        UniqueItems.makeUnique(array, items);
+        List<String> values = array.getItems().stream().map(item -> ((StringExample) item).getValue()).collect(Collectors.toList());
+        assertThat(values, contains("a" + EMOJI + "b", "a" + EMOJI + "1", "a" + EMOJI + "2"));
     }
 
     @Test

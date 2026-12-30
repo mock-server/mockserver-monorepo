@@ -192,7 +192,8 @@ public class OpenAPIConverter {
      */
     public List<Expectation> buildExpectations(String specUrlOrPayload, Map<String, Object> operationsAndResponses, String contextPathPrefix, String specKey, GenerationBudget importTotal) {
         OpenApiSyncPlanner.validateCallerSpecKey(specKey);
-        OpenAPI openAPI = buildOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
+        OpenAPIParser.LoadedSpec loadedSpec = OpenAPIParser.loadOpenAPI(specUrlOrPayload, mockServerLogger, configuration);
+        OpenAPI openAPI = loadedSpec.openAPI();
         String namespaceToken = OpenApiSyncPlanner.namespaceToken(specKey, openAPI.getInfo() != null ? openAPI.getInfo().getTitle() : null, specUrlOrPayload);
         // Optional per-run example-generation options (seed + per-field overrides) embedded under a
         // reserved namespaced key in operationsAndResponses; null when neither is supplied.
@@ -240,7 +241,7 @@ public class OpenAPIConverter {
                     openAPIDefinition.withContextPathPrefix(contextPathPrefix);
                 }
                 Expectation expectation = new Expectation(openAPIDefinition)
-                    .thenRespond(buildHttpResponse(openAPI, operation.getOperationId(), operation.getResponses(), apiResponseKey, exampleName, generationOptions));
+                    .thenRespond(buildHttpResponse(openAPI, loadedSpec.plainObjectBodies(), operation.getOperationId(), operation.getResponses(), apiResponseKey, exampleName, generationOptions));
                 List<AfterAction> afterActions = buildAfterActions(openAPI, operation, generationOptions);
                 if (!afterActions.isEmpty()) {
                     expectation.withAfterActions(afterActions);
@@ -350,7 +351,7 @@ public class OpenAPIConverter {
         return callbackUrl;
     }
 
-    private HttpResponse buildHttpResponse(OpenAPI openAPI, String operationId, ApiResponses apiResponses, String apiResponseKey, String exampleName, GenerationOptions generationOptions) {
+    private HttpResponse buildHttpResponse(OpenAPI openAPI, Set<MediaType> plainObjectBodies, String operationId, ApiResponses apiResponses, String apiResponseKey, String exampleName, GenerationOptions generationOptions) {
         HttpResponse response = response();
         Optional
             .ofNullable(apiResponses)
@@ -412,7 +413,7 @@ public class OpenAPIConverter {
                                         }
                                     } else {
                                         Map<String, Schema> definitions = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
-                                        org.mockserver.openapi.examples.models.Example generatedExample = isJsonContentType(contentType.getKey()) && OpenAPIParser.isPlainObjectBody(mediaType)
+                                        org.mockserver.openapi.examples.models.Example generatedExample = isJsonContentType(contentType.getKey()) && plainObjectBodies.contains(mediaType)
                                             ? ExampleBuilder.fromBodySchema(mediaType.getSchema(), definitions, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration)
                                             : ExampleBuilder.fromSchema(mediaType.getSchema(), definitions, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
                                         if (generatedExample instanceof StringExample stringExample) {

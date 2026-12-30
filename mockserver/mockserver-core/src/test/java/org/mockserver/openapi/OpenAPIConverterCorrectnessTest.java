@@ -9,7 +9,9 @@ import org.mockserver.model.HttpResponse;
 import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -334,6 +336,233 @@ public class OpenAPIConverterCorrectnessTest {
 
         List<Expectation> oneShort = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null, null, GenerationBudget.newImportTotal(configuration().maxOpenAPIImportExampleCharacters(29L)));
         assertThat(expectationFor(oneShort, "named").getHttpResponse().getBodyAsString(), is(nullValue()));
+    }
+
+    /** each object response schema that allows other properties, and the body it gets in OpenAPI 3.0 and 3.1 */
+    private static final String[][] OTHER_PROPERTY_RESPONSES = {
+        {"{type: object, additionalProperties: true, required: [a]}", "{\n  \"a\" : { }\n}"},
+        {"{type: object, additionalProperties: true, minProperties: 2}", "{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { }\n}"},
+        {"{type: object, additionalProperties: {type: string}, required: [id]}", "{\n  \"id\" : \"some_string_value\"\n}"},
+        {"{type: object, additionalProperties: {type: string}, required: [id], maxProperties: 1}", "{\n  \"id\" : \"some_string_value\"\n}"},
+        {"{type: object, additionalProperties: {}, minProperties: 2}", "{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { }\n}"},
+        {"{type: object, additionalProperties: {type: object}, required: [id]}", "{\n  \"id\" : { }\n}"},
+        {"{$ref: '#/components/schemas/Map'}", "{\n  \"id\" : 0\n}"},
+        {"{type: object, additionalProperties: {type: string}}", "{\n  \"additionalProp1\" : \"some_string_value\",\n  \"additionalProp2\" : \"some_string_value\",\n  \"additionalProp3\" : \"some_string_value\"\n}"},
+    };
+
+    @Test
+    public void shouldGiveAnObjectThatAllowsOtherPropertiesABodyWithItsRequiredAndMinProperties() {
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            String spec = objectResponses(version, OTHER_PROPERTY_RESPONSES) + "components:\n  schemas:\n    Map: {type: object, additionalProperties: {type: integer}, required: [id]}\n";
+
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+            for (int i = 0; i < OTHER_PROPERTY_RESPONSES.length; i++) {
+                HttpResponse response = expectationFor(expectations, "op" + i).getHttpResponse();
+                assertThat(version + " " + OTHER_PROPERTY_RESPONSES[i][0], response.getBodyAsString(), is(OTHER_PROPERTY_RESPONSES[i][1]));
+                assertThat(version + " " + OTHER_PROPERTY_RESPONSES[i][0], OpenAPIResponseValidator.validate(spec, "op" + i, response, mockServerLogger), is(empty()));
+            }
+        }
+    }
+
+    @Test
+    public void shouldGiveAnOpenAPI31ObjectItsRequiredAndMinProperties() {
+        String[][] responses = {
+            {"{type: object, required: [a]}", "{\n  \"a\" : { }\n}"},
+            {"{type: object, minProperties: 2}", "{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { }\n}"},
+            {"{type: object}", "{ }"},
+        };
+        String spec = objectResponses("3.1.0", responses);
+
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        for (int i = 0; i < responses.length; i++) {
+            HttpResponse response = expectationFor(expectations, "op" + i).getHttpResponse();
+            assertThat(responses[i][0], response.getBodyAsString(), is(responses[i][1]));
+            assertThat(responses[i][0], OpenAPIResponseValidator.validate(spec, "op" + i, response, mockServerLogger), is(empty()));
+        }
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAnObjectThatAllowsNoPropertyButNeedsOne() {
+        String[][] responses = {
+            {"{type: object, additionalProperties: false, required: [a]}"},
+            {"{type: object, additionalProperties: false, minProperties: 1}"},
+        };
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(objectResponses(version, responses), null);
+
+            for (int i = 0; i < responses.length; i++) {
+                assertThat(version + " " + responses[i][0], expectationFor(expectations, "op" + i).getHttpResponse().getBodyAsString(), is(nullValue()));
+            }
+        }
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAMapWhoseValueSchemaWouldNeedItsOwnMinimalObject() {
+        // a known limit: {"a": {"b": {}}} is valid, but a map value is not made a minimal object itself
+        String[][] responses = {{"{type: object, additionalProperties: {type: object, additionalProperties: true, required: [b]}, required: [a]}"}};
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(objectResponses(version, responses), null);
+
+            assertThat(version, expectationFor(expectations, "op0").getHttpResponse().getBodyAsString(), is(nullValue()));
+        }
+    }
+
+    /** each $ref with keywords beside it, which OpenAPI 3.0 ignores and 3.1 applies */
+    private static final String[][] SIBLING_REF_RESPONSES = {
+        {"{$ref: '#/components/schemas/Bag', required: [x]}"},
+        {"{$ref: '#/components/schemas/Bag', minProperties: 3}"},
+        {"{$ref: '#/components/schemas/Req', additionalProperties: false}"},
+    };
+
+    @Test
+    public void shouldGiveARefWithKeywordsBesideItABodyValidAgainstItsSpec() {
+        Map<String, String[]> bodies = Map.of(
+            "3.0.3", new String[]{"{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { }\n}", "{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { }\n}", "{\n  \"a\" : { }\n}"},
+            // 3.1 applies the keywords beside the $ref; the third allows no property but requires a, so has no valid body
+            "3.1.0", new String[]{"{\n  \"x\" : { },\n  \"additionalProp1\" : { }\n}", "{\n  \"additionalProp1\" : { },\n  \"additionalProp2\" : { },\n  \"additionalProp3\" : { }\n}", null}
+        );
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            String spec = objectResponses(version, SIBLING_REF_RESPONSES) + "components:\n  schemas:\n    Bag: {type: object, minProperties: 2}\n    Req: {type: object, required: [a]}\n";
+
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+            for (int i = 0; i < SIBLING_REF_RESPONSES.length; i++) {
+                HttpResponse response = expectationFor(expectations, "op" + i).getHttpResponse();
+                assertThat(version + " " + SIBLING_REF_RESPONSES[i][0], response.getBodyAsString(), is(bodies.get(version)[i]));
+                assertThat(version + " " + SIBLING_REF_RESPONSES[i][0], OpenAPIResponseValidator.validate(spec, "op" + i, response, mockServerLogger), is(empty()));
+            }
+        }
+    }
+
+    @Test
+    public void shouldGiveARefWithACombinedAdditionalPropertiesBesideItABodyValidAgainstItsSpec() {
+        String[][] responses = {
+            {"{$ref: '#/components/schemas/Req', additionalProperties: {allOf: [{type: object}, {required: [b]}]}}"},
+            {"{$ref: '#/components/schemas/Req', additionalProperties: {not: {type: object}}}"},
+            {"{$ref: '#/components/schemas/Req', additionalProperties: {anyOf: [{type: string}, {type: integer}]}}"},
+            {"{$ref: '#/components/schemas/Req', additionalProperties: {oneOf: [{type: object, required: [c]}]}}"},
+        };
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            String spec = objectResponses(version, responses) + "components:\n  schemas:\n    Req: {type: object, required: [a]}\n";
+
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+            for (int i = 0; i < responses.length; i++) {
+                HttpResponse response = expectationFor(expectations, "op" + i).getHttpResponse();
+                if ("3.0.3".equals(version)) {
+                    // 3.0 ignores the keywords beside a $ref
+                    assertThat(version + " " + responses[i][0], response.getBodyAsString(), is("{\n  \"a\" : { }\n}"));
+                }
+                assertThat(version + " " + responses[i][0], OpenAPIResponseValidator.validate(spec, "op" + i, response, mockServerLogger), is(empty()));
+            }
+        }
+    }
+
+    @Test
+    public void shouldLeaveTheBodyOfAnObjectWhoseValueSchemaIsCombined() {
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            String spec = objectResponses(version, new String[][]{{"{type: object, additionalProperties: {allOf: [{type: object}, {required: [b]}]}, required: [a]}"}});
+
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+            // not marked as a plain object, so no minimal object is made whose {} values the merged allOf would wrongly allow; the {} kept is a known gap
+            assertThat(version, expectationFor(expectations, "op0").getHttpResponse().getBodyAsString(), is("{ }"));
+        }
+    }
+
+    @Test
+    public void shouldGiveAnObjectInAReferencedResponseOrPathItemItsRequiredProperties() {
+        String body = "'200': {$ref: '#/components/responses/R'}";
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            StringBuilder spec = new StringBuilder("openapi: " + version + "\ninfo: {title: objects, version: '1'}\npaths:\n"
+                + "  /r:\n    get:\n      operationId: respRefOp\n      responses:\n        " + body + "\n");
+            Map<String, String> bodies = new LinkedHashMap<>(Map.of("respRefOp", "{\n  \"a\" : { }\n}"));
+            if ("3.1.0".equals(version)) {
+                spec.append("  /i:\n    $ref: '#/components/pathItems/I'\n")
+                    .append("webhooks:\n  hook:\n    post:\n      operationId: hookRespRefOp\n      responses:\n        ").append(body).append("\n");
+                bodies.put("pathItemRefOp", "{\n  \"b\" : { }\n}");
+                bodies.put("hookRespRefOp", "{\n  \"a\" : { }\n}");
+            }
+            spec.append("components:\n  responses:\n    R: {description: ok, content: {application/json: {schema: {type: object, required: [a]}}}}\n");
+            if ("3.1.0".equals(version)) {
+                // its own schema, so it is not resolved to the same media type as R
+                spec.append("  pathItems:\n    I:\n      get:\n        operationId: pathItemRefOp\n        responses:\n          '200': {description: ok, content: {application/json: {schema: {type: object, required: [b]}}}}\n");
+            }
+
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec.toString(), null);
+
+            for (Map.Entry<String, String> expected : bodies.entrySet()) {
+                HttpResponse response = expectationFor(expectations, expected.getKey()).getHttpResponse();
+                assertThat(version + " " + expected.getKey(), response.getBodyAsString(), is(expected.getValue()));
+                assertThat(version + " " + expected.getKey(), OpenAPIResponseValidator.validate(spec.toString(), expected.getKey(), response, mockServerLogger), is(empty()));
+            }
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldLoadASpecWhoseResponsePathItemOrSchemaRefsGoRoundInACycleOrEndAtNothing() {
+        String plainResponse = "{description: ok, content: {application/json: {schema: {type: object, required: [a]}}}}";
+        Map<String, String> components = new LinkedHashMap<>();
+        components.put("response self-reference", "  responses:\n    R: {$ref: '#/components/responses/R'}\n");
+        components.put("two-step response cycle", "  responses:\n    R: {$ref: '#/components/responses/B'}\n    B: {$ref: '#/components/responses/R'}\n");
+        components.put("response chain to a missing target", "  responses:\n    R: {$ref: '#/components/responses/Missing'}\n");
+        components.put("schema cycle", "  responses:\n    R: {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/S'}}}}\n"
+            + "  schemas:\n    S: {$ref: '#/components/schemas/T'}\n    T: {$ref: '#/components/schemas/S'}\n");
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            for (Map.Entry<String, String> shape : components.entrySet()) {
+                String spec = "openapi: " + version + "\ninfo: {title: cycles, version: '1'}\npaths:\n"
+                    + "  /r:\n    get:\n      operationId: refOp\n      responses:\n        '200': {$ref: '#/components/responses/R'}\n"
+                    + "components:\n" + shape.getValue();
+
+                List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+                assertThat(version + " " + shape.getKey(), expectationFor(expectations, "refOp").getHttpResponse().getBodyAsString(), is(nullValue()));
+            }
+        }
+        String pathItemCycle = "openapi: 3.1.0\ninfo: {title: cycles, version: '1'}\npaths:\n  /i:\n    $ref: '#/components/pathItems/P'\n"
+            + "  /r:\n    get:\n      operationId: plainOp\n      responses:\n        '200': " + plainResponse + "\n"
+            + "components:\n  pathItems:\n    P: {$ref: '#/components/pathItems/Q'}\n    Q: {$ref: '#/components/pathItems/P'}\n";
+
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(pathItemCycle, null);
+
+        assertThat(expectationFor(expectations, "plainOp").getHttpResponse().getBodyAsString(), is("{\n  \"a\" : { }\n}"));
+    }
+
+    @Test
+    public void shouldNotTreatACombinedResponseAsAPlainObjectBecauseAnotherMethodOfItsPathReturnsOne() {
+        for (String version : List.of("3.0.3", "3.1.0")) {
+            String spec = "openapi: " + version + "\ninfo: {title: objects, version: '1'}\npaths:\n  /m:\n"
+                + "    get:\n      operationId: getOp\n      responses:\n        '200': {description: ok, content: {application/json: {schema: {type: object, required: [a]}}}}\n"
+                + "    post:\n      operationId: postOp\n      responses:\n        '200': {description: ok, content: {application/json: {schema: {allOf: [{type: object, required: [b]}]}}}}\n";
+
+            List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+            assertThat(version, expectationFor(expectations, "getOp").getHttpResponse().getBodyAsString(), is("{\n  \"a\" : { }\n}"));
+            assertThat(version, expectationFor(expectations, "postOp").getHttpResponse().getBodyAsString(), is(nullValue()));
+        }
+    }
+
+    @Test
+    public void shouldGiveAnOpenAPI31WebhookObjectItsRequiredProperties() {
+        String spec = "openapi: 3.1.0\ninfo: {title: objects, version: '1'}\nwebhooks:\n  hook:\n    post:\n      operationId: hookOp\n"
+            + "      responses:\n        '200': {description: ok, content: {application/json: {schema: {type: object, required: [a]}}}}\n";
+
+        List<Expectation> expectations = new OpenAPIConverter(mockServerLogger).buildExpectations(spec, null);
+
+        HttpResponse response = expectationFor(expectations, "hookOp").getHttpResponse();
+        assertThat(response.getBodyAsString(), is("{\n  \"a\" : { }\n}"));
+        assertThat(OpenAPIResponseValidator.validate(spec, "hookOp", response, mockServerLogger), is(empty()));
+    }
+
+    private static String objectResponses(String version, String[][] schemas) {
+        StringBuilder spec = new StringBuilder("openapi: " + version + "\ninfo: {title: objects, version: '1'}\npaths:\n");
+        for (int i = 0; i < schemas.length; i++) {
+            spec.append("  /p").append(i).append(":\n    get:\n      operationId: op").append(i)
+                .append("\n      responses:\n        '200': {description: ok, content: {application/json: {schema: ").append(schemas[i][0]).append("}}}\n");
+        }
+        return spec.toString();
     }
 
     @Test

@@ -125,18 +125,7 @@ public class ExampleBuilder {
      * is still honoured either way.
      */
     public static Example fromSchema(Schema<?> property, Map<String, Schema> definitions, GenerationOptions generationOptions, Direction direction, Configuration configuration) {
-        // An explicit per-run choice on the options wins; otherwise defer to the configuration
-        // default. Reading the configuration only as a fallback (rather than unconditionally here) lets
-        // callers and tests drive realistic generation deterministically without mutating shared state.
-        boolean realisticValues = (generationOptions != null && generationOptions.getRealisticValues() != null)
-            ? generationOptions.getRealisticValues()
-            : (configuration != null ? configuration.generateRealisticExampleValues() : ConfigurationProperties.generateRealisticExampleValues());
-        SampleDataGenerator generator = null;
-        if (realisticValues) {
-            generator = (generationOptions != null && generationOptions.getSeed() != null)
-                ? new SampleDataGenerator(generationOptions.getSeed())
-                : new SampleDataGenerator();
-        }
+        SampleDataGenerator generator = generator(generationOptions, configuration);
         // a fresh budget per run bounds the generated example's size; see GenerationBudget. The run is
         // single-threaded and processedModels must accept null: a $ref whose model yields no example is
         // recorded as processed-with-no-example, which alreadyProcessedRefExample and the cycle guard rely on
@@ -153,16 +142,53 @@ public class ExampleBuilder {
      * no example, the {@link #minimalObject} of the schema, such as {@code {}} for a bare {@code type: object}.
      */
     public static Example fromBodySchema(Schema<?> schema, Map<String, Schema> definitions, GenerationOptions generationOptions, Direction direction, Configuration configuration) {
+        GenerationBudget importTotal = generationOptions != null ? generationOptions.getImportTotal() : null;
+        long importNodesBefore = importTotal != null ? importTotal.getNodes() : 0;
+        long importCharactersBefore = importTotal != null ? importTotal.getCharacters() : 0;
         Example example = fromSchema(schema, definitions, generationOptions, direction, configuration);
-        return example != null ? example : minimalObject(schema, definitions, generationOptions);
+        if (example == null) {
+            return minimalObject(schema, definitions, generationOptions, direction, configuration);
+        }
+        if (!breaksObjectBounds(schema, definitions, example)) {
+            return example;
+        }
+        if (importTotal != null) {
+            importTotal.release(importTotal.getNodes() - importNodesBefore, importTotal.getCharacters() - importCharactersBefore);
+        }
+        return minimalObject(schema, definitions, generationOptions, direction, configuration);
+    }
+
+    /**
+     * @return whether {@code example} is an object that lacks a {@code required} property, or has fewer properties
+     * than {@code minProperties}, of a schema {@link #minimalObject} applies to, so the minimal object, or no body
+     * when there is none, should replace it
+     */
+    public static boolean breaksObjectBounds(Schema<?> schema, Map<String, Schema> definitions, Example example) {
+        Schema<?> resolved = referencedSchema(schema, definitions);
+        if (!(example instanceof ObjectExample object) || !onlyAnObject(resolved)) {
+            return false;
+        }
+        return (resolved.getRequired() != null && !object.keySet().containsAll(resolved.getRequired()))
+            || (resolved.getMinProperties() != null && object.keySet().size() < resolved.getMinProperties());
+    }
+
+    /**
+     * As {@link #minimalObject(Schema, Map, GenerationOptions, Direction, Configuration)} with no {@code readOnly} or
+     * {@code writeOnly} filtering and the static default for realistic values.
+     */
+    public static ObjectExample minimalObject(Schema<?> schema, Map<String, Schema> definitions, GenerationOptions generationOptions) {
+        return minimalObject(schema, definitions, generationOptions, Direction.UNSPECIFIED, null);
     }
 
     /**
      * @return for a schema that is only an object, such as a bare {@code type: object}, the smallest object with its
-     * {@code required} properties and {@code minProperties}, each valued {@code {}}; {@code null} for any other
-     * schema, or when {@code maxProperties} or what is left of the run's budget has no room for them
+     * {@code required} properties and {@code minProperties}, each valued {@code {}}, or, when
+     * {@code additionalProperties} is a schema, a value generated from it, or {@code {}} when it generates none but
+     * allows an empty object; {@code null} for any other schema, when {@code additionalProperties: false} leaves no
+     * name to use, when a value cannot be made, or when {@code maxProperties} or what is left of the run's budget has
+     * no room for them
      */
-    public static ObjectExample minimalObject(Schema<?> schema, Map<String, Schema> definitions, GenerationOptions generationOptions) {
+    public static ObjectExample minimalObject(Schema<?> schema, Map<String, Schema> definitions, GenerationOptions generationOptions, Direction direction, Configuration configuration) {
         Schema<?> resolved = referencedSchema(schema, definitions);
         if (!onlyAnObject(resolved)) {
             return null;
@@ -172,6 +198,12 @@ public class ExampleBuilder {
         if (resolved.getMaxProperties() != null && size > resolved.getMaxProperties()) {
             return null;
         }
+        Object additionalProperties = additionalProperties(resolved);
+        if (size > 0 && Boolean.FALSE.equals(additionalProperties)) {
+            // no properties are declared, so no name is allowed
+            return null;
+        }
+        Schema<?> valueSchema = additionalProperties instanceof Schema<?> additional ? additional : null;
         GenerationOptions run = GenerationOptions.forRun(generationOptions);
         try {
             GenerationBudget budget = run.getBudget();
@@ -185,18 +217,61 @@ public class ExampleBuilder {
             for (int i = 1; names.size() < size; i++) {
                 names.add(ADDITIONAL_PROP + i);
             }
-            budget.countNodes(nodes);
+            // a generated value counts its own nodes
+            budget.countNodes(valueSchema == null ? nodes : 1);
             budget.countCharacters(characters);
+            SampleDataGenerator generator = valueSchema == null ? null : generator(generationOptions, configuration);
             ObjectExample object = new ObjectExample();
             for (String name : names) {
-                ObjectExample value = new ObjectExample();
-                value.setName(name);
+                Example value = valueSchema == null ? new ObjectExample() : additionalPropertyValue(name, valueSchema, definitions, generator, run, direction);
+                if (value == null) {
+                    budget.release(budget.getNodes(), budget.getCharacters());
+                    return null;
+                }
+                if (valueSchema == null) {
+                    value.setName(name);
+                }
                 object.put(name, value);
             }
             return object;
         } finally {
             run.endRun();
         }
+    }
+
+    /**
+     * @return a value for property {@code name} generated from the {@code additionalProperties} schema, {@code {}} when
+     * it generates none but allows an empty object, or {@code null} when neither gives a value the schema accepts
+     */
+    private static Example additionalPropertyValue(String name, Schema<?> valueSchema, Map<String, Schema> definitions, SampleDataGenerator generator, GenerationOptions run, Direction direction) {
+        Example value = fromProperty(name, valueSchema, definitions, new HashMap<>(), new HashSet<>(), new StringBuilder(), generator, run, direction);
+        if (value == null) {
+            if (!acceptsAnEmptyObject(referencedSchema(valueSchema, definitions))) {
+                return null;
+            }
+            value = new ObjectExample();
+            value.setName(name);
+        }
+        return breaksObjectBounds(valueSchema, definitions, value) ? null : value;
+    }
+
+    /** @return the schema's {@code additionalProperties}, with an OpenAPI 3.1 boolean schema read as its boolean */
+    private static Object additionalProperties(Schema<?> schema) {
+        Object additionalProperties = schema.getAdditionalProperties();
+        return additionalProperties instanceof Schema<?> additional && additional.getBooleanSchemaValue() != null ? additional.getBooleanSchemaValue() : additionalProperties;
+    }
+
+    private static SampleDataGenerator generator(GenerationOptions generationOptions, Configuration configuration) {
+        // An explicit per-run choice on the options wins; otherwise defer to the configuration
+        // default. Reading the configuration only as a fallback (rather than unconditionally here) lets
+        // callers and tests drive realistic generation deterministically without mutating shared state.
+        boolean realisticValues = (generationOptions != null && generationOptions.getRealisticValues() != null)
+            ? generationOptions.getRealisticValues()
+            : (configuration != null ? configuration.generateRealisticExampleValues() : ConfigurationProperties.generateRealisticExampleValues());
+        if (!realisticValues) {
+            return null;
+        }
+        return generationOptions != null && generationOptions.getSeed() != null ? new SampleDataGenerator(generationOptions.getSeed()) : new SampleDataGenerator();
     }
 
     private static final String ADDITIONAL_PROP = "additionalProp";
@@ -265,18 +340,33 @@ public class ExampleBuilder {
 
     /**
      * @return whether the schema is an object with no properties, no example and nothing else, such as a
-     * combinator, {@code not}, {@code enum}, {@code const} or a schema for other properties, that a minimal
-     * object with {@code {}} values could break
+     * combinator, {@code not}, {@code enum}, {@code const} or a pattern for other properties' names, that a minimal
+     * object could break; its {@code additionalProperties} may be anything, which decides the minimal object's values
      */
     private static boolean onlyAnObject(Schema<?> schema) {
-        if (schema == null || schema instanceof ComposedSchema || schema.getExample() != null || (schema.getProperties() != null && !schema.getProperties().isEmpty())
-            || (schema.getAdditionalProperties() != null && !Boolean.TRUE.equals(schema.getAdditionalProperties()))
-            || schema.getPatternProperties() != null || schema.getUnevaluatedProperties() != null) {
-            return false;
-        }
-        boolean object = schema instanceof ObjectSchema || schema instanceof MapSchema || "object".equals(schema.getType()) || (schema.getTypes() != null && schema.getTypes().contains("object"));
+        return schema != null && schema.getExample() == null && (schema.getProperties() == null || schema.getProperties().isEmpty())
+            && isObjectType(schema) && noKeywordAMinimalObjectCouldBreak(schema);
+    }
+
+    /**
+     * @return whether the empty object {@code {}} is valid against the schema: one of any type or of type object,
+     * with no {@code required}, {@code minProperties} or keyword {@link #onlyAnObject} cannot reason about
+     */
+    private static boolean acceptsAnEmptyObject(Schema<?> schema) {
+        boolean untyped = schema != null && schema.getType() == null && (schema.getTypes() == null || schema.getTypes().isEmpty());
+        return schema != null && (untyped || isObjectType(schema)) && noKeywordAMinimalObjectCouldBreak(schema)
+            && (schema.getRequired() == null || schema.getRequired().isEmpty()) && (schema.getMinProperties() == null || schema.getMinProperties() <= 0);
+    }
+
+    private static boolean isObjectType(Schema<?> schema) {
+        return schema instanceof ObjectSchema || schema instanceof MapSchema || "object".equals(schema.getType()) || (schema.getTypes() != null && schema.getTypes().contains("object"));
+    }
+
+    private static boolean noKeywordAMinimalObjectCouldBreak(Schema<?> schema) {
         List<?> enumMembers = enumMembers(schema);
-        return object && schema.getAllOf() == null && schema.getAnyOf() == null && schema.getOneOf() == null && schema.getNot() == null
+        return !(schema instanceof ComposedSchema) && schema.getBooleanSchemaValue() == null
+            && schema.getPatternProperties() == null && schema.getUnevaluatedProperties() == null
+            && schema.getAllOf() == null && schema.getAnyOf() == null && schema.getOneOf() == null && schema.getNot() == null
             && schema.getIf() == null && schema.getPropertyNames() == null && schema.getDependentRequired() == null && schema.getDependentSchemas() == null
             && (enumMembers == null || enumMembers.isEmpty()) && constValue(schema) == null;
     }

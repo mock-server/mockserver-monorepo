@@ -28,10 +28,15 @@ import org.slf4j.event.Level;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import static io.swagger.v3.parser.OpenAPIV3Parser.getExtensions;
@@ -51,7 +56,8 @@ public class OpenAPIParser {
 
     public static final String OPEN_API_LOAD_ERROR = "Unable to load API spec";
     private static final String SPEC_PROBLEMS = "loaded OpenAPI spec with problems that may stop parts of it working as expected, {}";
-    static final String PLAIN_OBJECT_BODY_EXTENSION = "x-mockserver-plain-object-body";
+    private static final String COMPONENT_RESPONSE_PREFIX = "#/components/responses/";
+    private static final String COMPONENT_PATH_ITEM_PREFIX = "#/components/pathItems/";
     private static final String COMPONENT_SCHEMA_PREFIX = "#/components/schemas/";
     private static final String INLINE_JSON_SCHEMA_PROBLEMS = "inline JSON Schema for a generated response body breaks OpenAPI 3.0 rules, so the body may ignore parts of it (the schema is read as #/components/schemas/" + JsonSchemaResponseSynthesizer.ROOT_SCHEMA_NAME + "), {}";
 
@@ -82,8 +88,12 @@ public class OpenAPIParser {
      *                                (compared by identity; usually empty)
      * @param matcherCharacters       the characters of schema text the request matchers built from it write together
      * @param specCharacters          its own size, which its limit is a multiple of
+     * @param plainObjectBodies       the response media types whose schema the spec wrote as a plain object, before
+     *                                resolution could merge an {@code allOf} into one (compared by identity); a 2.0
+     *                                spec converted to 3.0 has none. Only meaningful for a response: an equal request
+     *                                body can be the same instance
      */
-    public record LoadedSpec(OpenAPI openAPI, List<OpenAPILoadProblems.Problem> problems, long schemaCharacterLimit, Set<Schema<?>> schemasTooLargeToWrite, long matcherCharacters, long specCharacters) {
+    public record LoadedSpec(OpenAPI openAPI, List<OpenAPILoadProblems.Problem> problems, long schemaCharacterLimit, Set<Schema<?>> schemasTooLargeToWrite, long matcherCharacters, long specCharacters, Set<MediaType> plainObjectBodies) {
     }
 
     public static void clearCache(String specUrlOrPayload) {
@@ -168,61 +178,171 @@ public class OpenAPIParser {
         return openAPILRUCache.getOrCompute(cacheKey, key -> SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits()))));
     }
 
+    /** where an operation's response body is, which a spec's resolution keeps though it may replace the objects there */
+    record PlainObjectBodyLocation(boolean webhook, String path, String method, String status, String mediaType) {
+    }
+
     /**
-     * Marks, before the spec is resolved, each response media type whose schema is a plain {@code type: object} or a
-     * {@code $ref} chain to one, because full resolution merges an {@code allOf} into a schema that looks like a plain
-     * object but has lost its members' {@code required} and {@code not}; see {@link #isPlainObjectBody}.
+     * Finds, before the spec is resolved, each JSON-able response media type of a path or webhook operation, written
+     * inline or through a {@code #/components/responses} or {@code #/components/pathItems} {@code $ref}, whose schema is
+     * a plain {@code type: object} or a {@code $ref} chain to one, whose {@code additionalProperties}, when a schema, is
+     * not a combinator either, because full resolution merges an {@code allOf} into a schema that looks like a plain
+     * object but has lost its members' {@code required} and {@code not}. The model is not changed, because swagger-parser
+     * shares or copies media types by equality while it resolves; see {@link #plainObjectBodies}.
      */
-    static void markPlainObjectBodies(OpenAPI openAPI) {
-        Map<String, Schema> schemas = openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null;
-        List<ApiResponse> responses = new ArrayList<>();
-        if (openAPI.getComponents() != null && openAPI.getComponents().getResponses() != null) {
-            responses.addAll(openAPI.getComponents().getResponses().values());
-        }
-        if (openAPI.getPaths() != null) {
-            for (PathItem pathItem : openAPI.getPaths().values()) {
-                for (Pair<String, Operation> operation : mapOperations(pathItem)) {
+    static Set<PlainObjectBodyLocation> plainObjectBodyLocations(OpenAPI openAPI) {
+        SchemaChains schemas = new SchemaChains(openAPI.getComponents() != null ? openAPI.getComponents().getSchemas() : null);
+        ReferenceChains<ApiResponse> responses = new ReferenceChains<>(openAPI.getComponents() != null ? openAPI.getComponents().getResponses() : null, ApiResponse::get$ref, COMPONENT_RESPONSE_PREFIX);
+        ReferenceChains<PathItem> pathItemsReferenced = new ReferenceChains<>(openAPI.getComponents() != null ? openAPI.getComponents().getPathItems() : null, PathItem::get$ref, COMPONENT_PATH_ITEM_PREFIX);
+        Map<MediaType, Boolean> plainBodies = new IdentityHashMap<>();
+        Set<PlainObjectBodyLocation> locations = new HashSet<>();
+        for (boolean webhook : new boolean[]{false, true}) {
+            Map<String, PathItem> pathItems = webhook ? openAPI.getWebhooks() : openAPI.getPaths();
+            if (pathItems == null) {
+                continue;
+            }
+            pathItems.forEach((path, written) -> {
+                PathItem pathItem = written != null && mapOperations(written).isEmpty() ? pathItemsReferenced.resolve(written) : written;
+                for (Pair<String, Operation> operation : pathItem == null ? List.<Pair<String, Operation>>of() : mapOperations(pathItem)) {
                     if (operation.getRight().getResponses() != null) {
-                        responses.addAll(operation.getRight().getResponses().values());
+                        operation.getRight().getResponses().forEach((status, writtenResponse) -> {
+                            ApiResponse response = writtenResponse != null && writtenResponse.getContent() == null ? responses.resolve(writtenResponse) : writtenResponse;
+                            if (response != null && response.getContent() != null) {
+                                response.getContent().forEach((mediaType, body) -> {
+                                    if (body != null && plainBodies.computeIfAbsent(body, shared -> plainObject(shared.getSchema(), schemas))) {
+                                        locations.add(new PlainObjectBodyLocation(webhook, path, operation.getLeft(), status, mediaType));
+                                    }
+                                });
+                            }
+                        });
                     }
                 }
-            }
+            });
         }
-        for (ApiResponse response : responses) {
-            if (response != null && response.getContent() != null) {
-                for (MediaType mediaType : response.getContent().values()) {
-                    if (mediaType != null && plainObject(mediaType.getSchema(), schemas, new HashSet<>())) {
-                        mediaType.addExtension(PLAIN_OBJECT_BODY_EXTENSION, PlainObjectBody.MARK);
-                    }
+        return locations;
+    }
+
+    /** follows each local {@code $ref} chain of one kind of component once, however many places refer to it */
+    private static final class ReferenceChains<T> {
+        private static final Object NONE = new Object();
+        private final Map<String, T> components;
+        private final Function<T, String> refOf;
+        private final String prefix;
+        private final Map<String, Object> targets = new HashMap<>();
+
+        ReferenceChains(Map<String, T> components, Function<T, String> refOf, String prefix) {
+            this.components = components;
+            this.refOf = refOf;
+            this.prefix = prefix;
+        }
+
+        /** @return what {@code written} refers to, itself when it is no {@code $ref}, or null for a cycle, a missing or a non-local target */
+        @SuppressWarnings("unchecked")
+        T resolve(T written) {
+            String ref = refOf.apply(written);
+            if (ref == null) {
+                return written;
+            }
+            Set<String> chain = new LinkedHashSet<>();
+            Object target;
+            while (true) {
+                if (targets.containsKey(ref)) {
+                    target = targets.get(ref);
+                    break;
+                }
+                T next = ref.startsWith(prefix) && components != null && chain.add(ref) ? components.get(ref.substring(prefix.length())) : null;
+                if (next == null) {
+                    target = NONE;
+                    break;
+                }
+                ref = refOf.apply(next);
+                if (ref == null) {
+                    target = next;
+                    break;
                 }
             }
+            for (String link : chain) {
+                targets.put(link, target);
+            }
+            return target == NONE ? null : (T) target;
         }
     }
 
-    private static boolean plainObject(Schema<?> schema, Map<String, Schema> schemas, Set<String> refsFollowed) {
-        if (schema == null) {
+    /**
+     * @return the resolved spec's response media types at {@code locations}, compared by identity, so that equal media
+     * types elsewhere in the spec, such as a request body, are neither marked nor changed
+     */
+    static Set<MediaType> plainObjectBodies(OpenAPI openAPI, Set<PlainObjectBodyLocation> locations) {
+        Set<MediaType> bodies = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (PlainObjectBodyLocation location : locations) {
+            Map<String, PathItem> pathItems = location.webhook() ? openAPI.getWebhooks() : openAPI.getPaths();
+            PathItem pathItem = pathItems != null ? pathItems.get(location.path()) : null;
+            for (Pair<String, Operation> operation : pathItem == null ? List.<Pair<String, Operation>>of() : mapOperations(pathItem)) {
+                ApiResponse response = operation.getLeft().equals(location.method()) && operation.getRight().getResponses() != null ? operation.getRight().getResponses().get(location.status()) : null;
+                MediaType body = response != null && response.getContent() != null ? response.getContent().get(location.mediaType()) : null;
+                if (body != null) {
+                    bodies.add(body);
+                }
+            }
+        }
+        return Collections.unmodifiableSet(bodies);
+    }
+
+    private static boolean plainObject(Schema<?> schema, SchemaChains schemas) {
+        Schema<?> referenced = schemas.notCombined(schema);
+        if (referenced == null || !("object".equals(referenced.getType()) || Set.of("object").equals(referenced.getTypes()))) {
             return false;
         }
-        String ref = schema.get$ref();
-        if (ref != null) {
-            return ref.startsWith(COMPONENT_SCHEMA_PREFIX) && schemas != null && refsFollowed.add(ref)
-                && plainObject(schemas.get(ref.substring(COMPONENT_SCHEMA_PREFIX.length())), schemas, refsFollowed);
+        return !(referenced.getAdditionalProperties() instanceof Schema<?> additional) || schemas.notCombined(additional) != null;
+    }
+
+    /** follows each {@code #/components/schemas} {@code $ref} chain once, however many schemas refer to it */
+    private static final class SchemaChains {
+        private static final Schema<?> NONE = new Schema<>();
+        @SuppressWarnings("rawtypes")
+        private final Map<String, Schema> schemas;
+        private final Map<String, Schema<?>> ends = new HashMap<>();
+
+        @SuppressWarnings("rawtypes")
+        SchemaChains(Map<String, Schema> schemas) {
+            this.schemas = schemas;
         }
-        return !(schema instanceof ComposedSchema) && "object".equals(schema.getType())
-            && schema.getAllOf() == null && schema.getAnyOf() == null && schema.getOneOf() == null && schema.getNot() == null;
-    }
 
-    /**
-     * @return whether the spec, before it was resolved, gave this response media type a plain {@code type: object}
-     * schema or a {@code $ref} chain to one; only an OpenAPI 3.0 spec read from OpenAPI 3.0 is marked
-     */
-    static boolean isPlainObjectBody(MediaType mediaType) {
-        return mediaType.getExtensions() != null && mediaType.getExtensions().get(PLAIN_OBJECT_BODY_EXTENSION) == PlainObjectBody.MARK;
-    }
-
-    /** the mark's value, which no spec can hold, so an author's own {@code x-mockserver-plain-object-body} marks nothing */
-    private enum PlainObjectBody {
-        MARK
+        /**
+         * @return the schema at the end of {@code schema}'s {@code #/components/schemas} {@code $ref} chain when no
+         * schema on it is a combinator or {@code not}; else {@code null}, as for a cycle or a missing or non-local
+         * target. Keywords beside a {@code $ref}, which OpenAPI 3.1 merges and 3.0 ignores, are left to
+         * {@code ExampleBuilder} to judge on the resolved schema.
+         */
+        Schema<?> notCombined(Schema<?> schema) {
+            Set<String> chain = new LinkedHashSet<>();
+            Schema<?> current = schema;
+            Schema<?> end;
+            while (true) {
+                if (current == null || current instanceof ComposedSchema || current.getAllOf() != null || current.getAnyOf() != null || current.getOneOf() != null || current.getNot() != null) {
+                    end = NONE;
+                    break;
+                }
+                String ref = current.get$ref();
+                if (ref == null) {
+                    end = current;
+                    break;
+                }
+                if (ends.containsKey(ref)) {
+                    end = ends.get(ref);
+                    break;
+                }
+                if (!ref.startsWith(COMPONENT_SCHEMA_PREFIX) || schemas == null || !chain.add(ref)) {
+                    end = NONE;
+                    break;
+                }
+                current = schemas.get(ref.substring(COMPONENT_SCHEMA_PREFIX.length()));
+            }
+            for (String link : chain) {
+                ends.put(link, end);
+            }
+            return end == NONE ? null : end;
+        }
     }
 
     /**
@@ -287,7 +407,7 @@ public class OpenAPIParser {
         } catch (IllegalArgumentException tooLarge) {
             throw new IllegalArgumentException(OPEN_API_LOAD_ERROR + ", " + tooLarge.getMessage(), tooLarge);
         }
-        return new LoadedSpec(openAPI, problems, measured.limit(), measured.schemasTooLargeToWrite(), measured.matcherCharacters(), measured.specCharacters());
+        return new LoadedSpec(openAPI, problems, measured.limit(), measured.schemasTooLargeToWrite(), measured.matcherCharacters(), measured.specCharacters(), plainObjectBodies(openAPI, openAPIV3Parser.plainObjectBodyLocations()));
     }
 
     private static SwaggerParseResult readSpec(String specUrlOrPayload, List<String> errorMessage, CheckedOpenAPIV3Parser openAPIV3Parser) {

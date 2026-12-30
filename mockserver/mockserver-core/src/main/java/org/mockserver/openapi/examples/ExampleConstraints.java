@@ -15,6 +15,8 @@ import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Pattern;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Brings a generated value within the schema constraints its generator does not honour itself: length
  * bounds on placeholder and format values, {@code multipleOf}, a {@code pattern} beside a {@code format},
@@ -113,19 +115,27 @@ final class ExampleConstraints {
     }
 
     /**
-     * @return an address of exactly {@code length} characters whose local part starts as {@code localPart} does,
-     * cut or padded with {@code a}, at domain {@code a.co} or longer, such as {@code some_@a.co}; or {@code null}
+     * @return an address of exactly {@code length} code points whose local part starts as {@code localPart} does,
+     * cut or padded with {@code a}, at domain {@code a.co} or longer, such as {@code some_@a.co}; or {@code null}.
+     * The local part keeps at most 64 UTF-16 characters, as the validator counts them, and is never cut inside a
+     * surrogate pair; the domain makes up the rest of the length.
      */
     static String emailOfLength(int length, String localPart) {
-        int localLength = Math.min(MAX_EMAIL_LOCAL_PART, length - 5);
-        int domainLength = length - 1 - localLength;
-        if (length < 6 || domainLength > MAX_HOSTNAME) {
+        if (length < 6) {
             return null;
         }
-        String local = localPart.length() >= localLength ? localPart.substring(0, localLength) : StringUtils.rightPad(localPart, localLength, 'a');
+        int maxLocalCodePoints = length - 5;
+        String local = localPart.codePointCount(0, localPart.length()) > maxLocalCodePoints ? localPart.substring(0, localPart.offsetByCodePoints(0, maxLocalCodePoints)) : localPart;
+        local = prefixWithoutSplittingSurrogatePair(local, MAX_EMAIL_LOCAL_PART);
+        int localCodePoints = local.codePointCount(0, local.length());
+        local = StringUtils.rightPad(local, local.length() + Math.min(maxLocalCodePoints - localCodePoints, MAX_EMAIL_LOCAL_PART - local.length()), 'a');
         if (local.endsWith(".")) {
             // a local part cannot end with a dot
-            local = local.substring(0, localLength - 1) + "a";
+            local = local.substring(0, local.length() - 1) + "a";
+        }
+        int domainLength = length - 1 - local.codePointCount(0, local.length());
+        if (domainLength > MAX_HOSTNAME) {
+            return null;
         }
         return local + "@" + hostnameOfLength(domainLength - 3) + ".co";
     }

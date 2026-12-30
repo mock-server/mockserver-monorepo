@@ -1,0 +1,59 @@
+---
+# OpenAPI 3.1 objects with no properties whose example must still meet required and minProperties.
+# ExampleValidityCorpusTest generates and validates every operation here.
+openapi: 3.1.0
+info:
+  version: 1.0.0
+  title: Example Validity Objects
+paths:
+  /object/required:
+    get:
+      operationId: objectRequired
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+  /object/minProperties:
+    get:
+      operationId: objectMinProperties
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bag'
+  /object/additionalTrueRequired:
+    get:
+      operationId: objectAdditionalTrueRequired
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                required: [id]
+  /object/mapRequired:
+    get:
+      operationId: objectMapRequired
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                additionalProperties:
+                  type: integer
+components:
+  schemas:
+    Bag:
+      type: object
+      minProperties: 2

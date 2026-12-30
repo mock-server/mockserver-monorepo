@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 
+import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
+
 /**
  * Makes the items of a {@code uniqueItems} array distinct. The first repeated item seeds one sequence of
  * candidate values, and every repeated item takes the next candidate no item holds yet. The sequence never
@@ -314,7 +316,7 @@ final class UniqueItems {
             try {
                 candidate = variant(base, format, variant++, maxLength);
                 accepted = candidate != null
-                    && (minLength == null || candidate.length() >= minLength) && (maxLength == null || candidate.length() <= maxLength)
+                    && (minLength == null || codePoints(candidate) >= minLength) && (maxLength == null || codePoints(candidate) <= maxLength)
                     && !Boolean.FALSE.equals(ExampleConstraints.satisfiesFormat(format, candidate))
                     ? (pattern == null ? Boolean.TRUE : BoundedPattern.find(pattern, candidate, patternReads))
                     : Boolean.FALSE;
@@ -365,9 +367,9 @@ final class UniqueItems {
                     if (at <= 0) {
                         return null;
                     }
-                    int domainLength = value.length() - at;
-                    int maxLocal = maxLength == null ? MAX_EMAIL_LOCAL_PART : Math.min(MAX_EMAIL_LOCAL_PART, maxLength - domainLength);
-                    String local = textVariant(value.substring(0, at), n, maxLocal);
+                    // maxLength counts code points, and the validator counts the local part's limit in UTF-16 characters
+                    Integer maxLocal = maxLength == null ? null : maxLength - value.codePointCount(at, value.length());
+                    String local = textVariant(value.substring(0, at), n, maxLocal, MAX_EMAIL_LOCAL_PART);
                     return local != null ? local + value.substring(at) : null;
                 default:
                     if (ExampleConstraints.isFixedShape(format)) {
@@ -375,17 +377,28 @@ final class UniqueItems {
                     }
             }
         }
-        return textVariant(value, n, maxLength);
+        return textVariant(value, n, maxLength, Integer.MAX_VALUE);
     }
 
-    private static String textVariant(String value, long n, Integer maxLength) {
+    /**
+     * @return {@code value} with {@code n} appended, or written over its end, in at most {@code maxLength} code
+     * points and {@code maxCharacters} UTF-16 characters, never cutting a surrogate pair; or {@code null}
+     */
+    private static String textVariant(String value, long n, Integer maxLength, int maxCharacters) {
         String appended = value + n;
-        if (maxLength == null || appended.length() <= maxLength) {
+        if ((maxLength == null || codePoints(appended) <= maxLength) && appended.length() <= maxCharacters) {
             return appended;
         }
         String digits = digits(n);
-        int keep = Math.min(value.length(), maxLength) - digits.length();
-        return keep >= 0 ? value.substring(0, keep) + digits : null;
+        int keep = Math.min(codePoints(value), maxLength == null ? Integer.MAX_VALUE : maxLength) - digits.length();
+        if (keep < 0 || maxCharacters < digits.length()) {
+            return null;
+        }
+        return prefixWithoutSplittingSurrogatePair(value.substring(0, value.offsetByCodePoints(0, keep)), maxCharacters - digits.length()) + digits;
+    }
+
+    private static int codePoints(String value) {
+        return value.codePointCount(0, value.length());
     }
 
     private static String digits(long n) {

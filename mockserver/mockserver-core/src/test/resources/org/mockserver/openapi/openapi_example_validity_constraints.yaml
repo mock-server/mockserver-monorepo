@@ -214,6 +214,45 @@ paths:
                 minProperties: 2
                 additionalProperties:
                   type: string
+  /object/additionalTrueRequired:
+    get:
+      operationId: objectAdditionalTrueRequired
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                required: [id]
+                minProperties: 2
+  /object/mapRequired:
+    get:
+      operationId: objectMapRequired
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                maxProperties: 2
+                additionalProperties:
+                  type: string
+  /object/mapOfAnything:
+    get:
+      operationId: objectMapOfAnything
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                minProperties: 2
+                additionalProperties: {}
   /object/nullable:
     get:
       operationId: objectNullable

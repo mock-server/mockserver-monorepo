@@ -401,6 +401,77 @@ public class ExampleBuilderTest {
     }
 
     @Test
+    public void shouldGiveAnObjectThatAllowsOtherPropertiesItsRequiredAndMinPropertiesAsABody() throws Exception {
+        assertThat(json(body(new ObjectSchema().additionalProperties(true).required(List.of("a")))), is("{\"a\":{}}"));
+        assertThat(json(body(new ObjectSchema().additionalProperties(true).minProperties(2))), is("{\"additionalProp1\":{},\"additionalProp2\":{}}"));
+        JsonSchema openApi31 = new JsonSchema();
+        openApi31.addType("object");
+        openApi31.setRequired(List.of("a"));
+        openApi31.setMinProperties(2);
+        assertThat(json(body(openApi31)), is("{\"a\":{},\"additionalProp1\":{}}"));
+        // an object with nothing to meet keeps the {} it already gave
+        assertThat(json(body(new ObjectSchema().additionalProperties(true))), is("{}"));
+        assertThat(json(body(new ObjectSchema().additionalProperties(false))), is("{}"));
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAnObjectWithNoPropertiesThatAllowsNoOtherPropertyButNeedsSome() {
+        assertThat(body(new ObjectSchema().additionalProperties(false).required(List.of("a"))), is(nullValue()));
+        assertThat(body(new ObjectSchema().additionalProperties(false).minProperties(1)), is(nullValue()));
+        JsonSchema none = new JsonSchema();
+        none.setBooleanSchemaValue(false);
+        assertThat(body(new ObjectSchema().additionalProperties(none).required(List.of("a"))), is(nullValue()));
+    }
+
+    @Test
+    public void shouldValueTheRequiredAndMinPropertiesOfAMapFromItsValueSchema() throws Exception {
+        assertThat(json(body(new MapSchema().additionalProperties(new StringSchema()).required(List.of("id")))), is("{\"id\":\"some_string_value\"}"));
+        assertThat(json(body(new MapSchema().additionalProperties(new IntegerSchema()).required(List.of("id")).minProperties(2))), is("{\"id\":0,\"additionalProp1\":0}"));
+        assertThat(json(body(new MapSchema().additionalProperties(new StringSchema()).required(List.of("id")).maxProperties(1))), is("{\"id\":\"some_string_value\"}"));
+        // a value schema that generates nothing but allows {}
+        assertThat(json(body(new MapSchema().additionalProperties(new Schema<>()).minProperties(2))), is("{\"additionalProp1\":{},\"additionalProp2\":{}}"));
+        assertThat(json(body(new MapSchema().additionalProperties(new ObjectSchema()).required(List.of("id")))), is("{\"id\":{}}"));
+        // a map whose generated body already meets its bounds keeps it
+        assertThat(json(body(new MapSchema().additionalProperties(new IntegerSchema()).minProperties(2))), is("{\"additionalProp1\":0,\"additionalProp2\":0,\"additionalProp3\":0}"));
+    }
+
+    @Test
+    public void shouldGiveNoBodyForAMapWhoseValueSchemaGivesNoValidValue() {
+        Schema<?> requiredByValue = new ObjectSchema().additionalProperties(true).required(List.of("b"));
+        assertThat(body(new MapSchema().additionalProperties(requiredByValue).required(List.of("a"))), is(nullValue()));
+        assertThat(body(new MapSchema().additionalProperties(new ObjectSchema().not(new ObjectSchema())).required(List.of("a"))), is(nullValue()));
+        assertThat(body(new MapSchema().additionalProperties(new Schema<>().required(List.of("b"))).required(List.of("a"))), is(nullValue()));
+        assertThat(body(new MapSchema().additionalProperties(new Schema<>().minProperties(1)).required(List.of("a"))), is(nullValue()));
+    }
+
+    @Test
+    public void shouldChargeTheImportTotalOnlyForTheMinimalObjectThatReplacesAMapBody() throws Exception {
+        Schema<?> schema = new MapSchema().additionalProperties(new StringSchema()).required(List.of("id"));
+        GenerationOptions replaced = GenerationOptions.forImport(staticValues(), 1_000, 1_000);
+        assertThat(json(fromBodySchema(schema, NO_DEFINITIONS, replaced, Direction.RESPONSE, null)), is("{\"id\":\"some_string_value\"}"));
+        GenerationOptions minimalOnly = GenerationOptions.forImport(staticValues(), 1_000, 1_000);
+        minimalObject(schema, NO_DEFINITIONS, minimalOnly, Direction.RESPONSE, null);
+        assertThat(replaced.getImportTotal().getNodes(), is(minimalOnly.getImportTotal().getNodes()));
+        assertThat(replaced.getImportTotal().getCharacters(), is(minimalOnly.getImportTotal().getCharacters()));
+        // the object and its one value, and the name "id" with the value "some_string_value"
+        assertThat(minimalOnly.getImportTotal().getNodes(), is(2L));
+        assertThat(minimalOnly.getImportTotal().getCharacters(), is(19L));
+    }
+
+    @Test
+    public void shouldTakeBackWhatAMinimalObjectChargedWhenAValueCannotBeMade() {
+        GenerationOptions options = GenerationOptions.forImport(staticValues(), 1_000, 1_000);
+        Schema<?> requiredByValue = new ObjectSchema().additionalProperties(true).required(List.of("b"));
+        assertThat(minimalObject(new MapSchema().additionalProperties(requiredByValue).required(List.of("a")), NO_DEFINITIONS, options, Direction.RESPONSE, null), is(nullValue()));
+        assertThat(options.getImportTotal().getNodes(), is(0L));
+        assertThat(options.getImportTotal().getCharacters(), is(0L));
+    }
+
+    private static Example body(Schema<?> schema) {
+        return fromBodySchema(schema, NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null);
+    }
+
+    @Test
     public void shouldGiveNoBodyForAnObjectWithAConstraintTheMinimalObjectCouldBreak() {
         assertThat(fromBodySchema(new ObjectSchema().not(new ObjectSchema()), NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));
         assertThat(fromBodySchema(new ObjectSchema().minProperties(2).maxProperties(1), NO_DEFINITIONS, staticValues(), Direction.RESPONSE, null), is(nullValue()));

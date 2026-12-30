@@ -52,6 +52,28 @@ public class ExampleConstraintsTest {
         assertThat(ExampleConstraints.emailOfLength(319), nullValue());
     }
 
+    private static final String EMOJI = new String(Character.toChars(0x1F600));
+
+    @Test
+    public void shouldFitAnEmailLocalPartWithoutSplittingASurrogatePair() {
+        // the local part's 64 UTF-16 characters end inside the emoji
+        String cut = ExampleConstraints.fitLength("a".repeat(63) + EMOJI + "b@example.com", "email", 100, null, BUDGET);
+        assertThat(cut, is("a".repeat(64) + "@" + ExampleConstraints.hostnameOfLength(32) + ".co"));
+        assertThat(cut.codePointCount(0, cut.length()), is(100));
+        assertThat(cut, ExampleConstraints.satisfiesFormat("email", cut), is(true));
+    }
+
+    @Test
+    public void shouldFitAnEmailWithAnEmojiToItsLengthInCodePoints() {
+        String kept = ExampleConstraints.fitLength("abc" + EMOJI + "xmail@example.com", "email", null, 10, BUDGET);
+        assertThat(kept, is("abc" + EMOJI + "x@a.co"));
+        assertThat(kept.codePointCount(0, kept.length()), is(10));
+        String padded = ExampleConstraints.emailOfLength(70, "a".repeat(62) + EMOJI + "bc");
+        assertThat(padded, is("a".repeat(62) + EMOJI + "@" + ExampleConstraints.hostnameOfLength(3) + ".co"));
+        assertThat(padded.codePointCount(0, padded.length()), is(70));
+        assertThat(padded, ExampleConstraints.satisfiesFormat("email", padded), is(true));
+    }
+
     @Test
     public void shouldFailOnAMinLengthAboveTheBudget() {
         GenerationBudget small = GenerationOptions.forRun(new GenerationOptions(null, null, null, 100, 10)).getBudget();

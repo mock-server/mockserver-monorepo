@@ -137,8 +137,8 @@ public class JsonSchemaResponseSynthesizer {
             Schema<?> rootSchema = schemas.get(ROOT_SCHEMA_NAME);
             Example example = ExampleBuilder.fromSchema(rootSchema, schemas, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
             boolean minimalObject = false;
-            if (example == null) {
-                example = ExampleBuilder.minimalObject(rootSchema, schemas, generationOptions);
+            if (example == null || ExampleBuilder.breaksObjectBounds(rootSchema, schemas, example)) {
+                example = ExampleBuilder.minimalObject(rootSchema, schemas, generationOptions, ExampleBuilder.Direction.RESPONSE, configuration);
                 minimalObject = example != null;
             }
             if (example == null) {

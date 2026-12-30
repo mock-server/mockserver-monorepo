@@ -33,6 +33,7 @@ public class ExampleConstraintConformanceTest {
         }
     };
 
+    private static final String EMOJI = "\uD83D\uDE00";
     private static final Map<String, String> SCHEMAS = new LinkedHashMap<>();
 
     static {
@@ -42,6 +43,9 @@ public class ExampleConstraintConformanceTest {
         SCHEMAS.put("passwordMaxLength", "{\"type\":\"string\",\"format\":\"password\",\"maxLength\":4}");
         SCHEMAS.put("emailMaxLength", "{\"type\":\"string\",\"format\":\"email\",\"maxLength\":10}");
         SCHEMAS.put("emailMinLength", "{\"type\":\"string\",\"format\":\"email\",\"minLength\":90}");
+        // a pattern-made value whose length fit falls next to an emoji, which counts as one character
+        SCHEMAS.put("emailPatternEmojiMaxLength", "{\"type\":\"string\",\"format\":\"email\",\"pattern\":\"^abc" + EMOJI + "x\",\"maxLength\":10}");
+        SCHEMAS.put("emailPatternEmojiMinLength", "{\"type\":\"string\",\"format\":\"email\",\"pattern\":\"^abc" + EMOJI + "\",\"minLength\":90}");
         SCHEMAS.put("ipv4", "{\"type\":\"string\",\"format\":\"ipv4\"}");
         SCHEMAS.put("ipv6", "{\"type\":\"string\",\"format\":\"ipv6\"}");
         SCHEMAS.put("uri", "{\"type\":\"string\",\"format\":\"uri\"}");
@@ -90,6 +94,7 @@ public class ExampleConstraintConformanceTest {
         SCHEMAS.put("uniqueIpv6", "{\"type\":\"array\",\"minItems\":5,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"format\":\"ipv6\"}}");
         SCHEMAS.put("uniqueIpv4Past255", "{\"type\":\"array\",\"minItems\":300,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"format\":\"ipv4\"}}");
         SCHEMAS.put("uniqueEmailsMaxLength", "{\"type\":\"array\",\"minItems\":20,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"format\":\"email\",\"maxLength\":10}}");
+        SCHEMAS.put("uniqueEmojiLength", "{\"type\":\"array\",\"minItems\":3,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"^a" + EMOJI + "\",\"minLength\":3,\"maxLength\":3}}");
         SCHEMAS.put("uniqueMaxLengthOne", "{\"type\":\"array\",\"minItems\":40,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"maxLength\":1}}");
         SCHEMAS.put("uniqueDateTimesWithPattern", "{\"type\":\"array\",\"minItems\":3,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"format\":\"date-time\",\"pattern\":\"^2030-\"}}");
         SCHEMAS.put("maxProperties", "{\"type\":\"object\",\"maxProperties\":1,\"properties\":{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"string\"},\"c\":{\"type\":\"string\"}}}");

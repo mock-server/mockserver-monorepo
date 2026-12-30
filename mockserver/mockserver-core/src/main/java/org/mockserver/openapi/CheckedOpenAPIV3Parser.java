@@ -45,6 +45,7 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
     private final OpenAPIExpansionLimits limits;
     private RuntimeException refused;
     private long documentCharacters;
+    private Set<OpenAPIParser.PlainObjectBodyLocation> plainObjectBodyLocations;
     private long expandedCharacters;
     private long expandedCollections;
     // each document's characters counted, by length and hash: the Swagger 2 reader reads the spec the OpenAPI 3
@@ -88,6 +89,7 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
                 OpenAPI openAPI = result.getOpenAPI();
                 if (openAPI.getOpenapi() != null && openAPI.getOpenapi().startsWith("3.1")) {
                     if (isBlank(System.getenv("disableOas31Resolve"))) {
+                        recordPlainObjectBodies(openAPI);
                         OpenAPI31ResolutionBudget.countDocumentsWith(this);
                         DereferencerContext context = new DereferencerContext(result, auth, resolvedLocation, options, null, null, true);
                         List<OpenAPIDereferencer> dereferencers = DereferencersFactory.getInstance().getDereferencers();
@@ -101,7 +103,7 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
                         result.getMessages().add(disabled);
                     }
                 } else {
-                    OpenAPIParser.markPlainObjectBodies(openAPI);
+                    recordPlainObjectBodies(openAPI);
                     OpenAPIResolver resolver = new OpenAPIResolver(openAPI, auth != null ? auth : new ArrayList<>(), resolvedLocation, null, options);
                     checkReferencedDocuments(resolver.getCache(), REFERENCED_DOCUMENTS_FIELD, BUILT_REFERENCES_FIELD);
                     resolver.resolve(result);
@@ -251,6 +253,17 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
 
     OpenAPIExpansionLimits limits() {
         return limits;
+    }
+
+    /** only the root document's, which is resolved first */
+    private void recordPlainObjectBodies(OpenAPI openAPI) {
+        if (plainObjectBodyLocations == null) {
+            plainObjectBodyLocations = OpenAPIParser.plainObjectBodyLocations(openAPI);
+        }
+    }
+
+    Set<OpenAPIParser.PlainObjectBodyLocation> plainObjectBodyLocations() {
+        return plainObjectBodyLocations != null ? plainObjectBodyLocations : Set.of();
     }
 
     /**
