@@ -151,6 +151,30 @@ public class AsyncApiControlPlaneLiveBrokerIntegrationTest {
         assertThat(status.get("recordedMessages").size(), is(1));
     }
 
+    @Test(timeout = 120_000)
+    public void loadShouldSkipTheLaterOfTwoCollidingTopicsAndKeepConsumingTheRest() throws Exception {
+        // a broker cannot hold both topics; subscribing to both stops the subscriber, so nothing is recorded
+        String topic = "control.plane.live_collide";
+        String colliding = "control_plane.live.collide";
+        ObjectNode body = (ObjectNode) MAPPER.readTree(buildRequestBody(topic, kafka.getBootstrapServers()));
+        ObjectNode channels = (ObjectNode) body.get("spec").get("channels");
+        channels.set(colliding, channels.get(topic).deepCopy());
+
+        JsonNode loadResult = controlPlane.load(MAPPER.writeValueAsString(body));
+
+        JsonNode issues = loadResult.get("validationIssues");
+        assertThat(issues.size(), is(1));
+        assertThat(issues.get(0).get("channel").asText(), is(colliding));
+        assertThat(issues.get(0).get("context").asText(), is("kafka_topic"));
+        assertThat(issues.get(0).get("errors").asText(), containsString("collides with the channel '" + topic + "'"));
+        assertThat(consumeOne(topic, "collide-verify-group"), is("{\"orderId\":42,\"status\":\"created\"}"));
+        JsonNode status = awaitRecordedMessage(TimeUnit.SECONDS.toMillis(30));
+        assertThat(status.has("lastPublishFailure"), is(false));
+        assertThat("the subscriber kept consuming the topic that does not collide",
+            status.get("recordedMessages").size(), is(1));
+        assertThat(status.get("recordedMessages").get(0).get("channel").asText(), is(topic));
+    }
+
     private static String buildRequestBody(String topic, String bootstrapServers) throws Exception {
         ObjectNode payloadSchema = MAPPER.createObjectNode();
         payloadSchema.put("type", "object");

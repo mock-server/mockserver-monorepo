@@ -56,7 +56,8 @@ public class MockServerLogger {
                     "org.mockserver.logging.StandardOutConsoleHandler.level=ALL" + NEW_LINE +
                     "org.mockserver.logging.StandardOutConsoleHandler.formatter=org.mockserver.logging.MockServerLogFormatter" + NEW_LINE +
                     "org.mockserver.level=INFO" + NEW_LINE +
-                    "io.netty.level=WARNING").getBytes(UTF_8)));
+                    "io.netty.level=WARNING" + NEW_LINE +
+                    kafkaClientLevels("WARNING")).getBytes(UTF_8)));
             }
         } catch (Throwable throwable) {
             // Deliberate stderr fallback (NOT a logging-convention violation): this is the logging
@@ -70,18 +71,28 @@ public class MockServerLogger {
         }
     }
 
+    static String javaLoggingConfiguration(String javaLoggerLogLevel, boolean systemOut, boolean json) {
+        return (systemOut ? "handlers=org.mockserver.logging.StandardOutConsoleHandler" + NEW_LINE +
+            "org.mockserver.logging.StandardOutConsoleHandler.level=ALL" + NEW_LINE +
+            "org.mockserver.logging.StandardOutConsoleHandler.formatter=" + (json ? MockServerJsonLogFormatter.class : MockServerLogFormatter.class).getName() + NEW_LINE : "") +
+            "org.mockserver.level=" + javaLoggerLogLevel + NEW_LINE +
+            "io.netty.level=" + (Arrays.asList("TRACE", "FINEST").contains(javaLoggerLogLevel) ? "FINE" : "WARNING") + NEW_LINE +
+            kafkaClientLevels(Arrays.asList("FINE", "FINEST").contains(javaLoggerLogLevel) ? "INFO" : "WARNING");
+    }
+
+    // the Kafka client logs its whole configuration at INFO each time a client is created; the second line is the
+    // client relocated into the no-dependencies jar
+    private static String kafkaClientLevels(String level) {
+        return "org.apache.kafka.level=" + level + NEW_LINE + "shaded_package.org.apache.kafka.level=" + level;
+    }
+
     public static void configureLogger() {
         try {
             if (System.getProperty("java.util.logging.config.file") == null && System.getProperty("java.util.logging.config.class") == null) {
                 installDefaultJavaLoggingFormat();
                 boolean json = jsonLogFormat();
                 if (isNotBlank(ConfigurationProperties.javaLoggerLogLevel())) {
-                    String loggingConfiguration = "" +
-                        (!ConfigurationProperties.disableSystemOut() ? "handlers=org.mockserver.logging.StandardOutConsoleHandler" + NEW_LINE +
-                            "org.mockserver.logging.StandardOutConsoleHandler.level=ALL" + NEW_LINE +
-                            "org.mockserver.logging.StandardOutConsoleHandler.formatter=" + (json ? MockServerJsonLogFormatter.class : MockServerLogFormatter.class).getName() + NEW_LINE : "") +
-                        "org.mockserver.level=" + ConfigurationProperties.javaLoggerLogLevel() + NEW_LINE +
-                        "io.netty.level=" + (Arrays.asList("TRACE", "FINEST").contains(ConfigurationProperties.javaLoggerLogLevel()) ? "FINE" : "WARNING");
+                    String loggingConfiguration = javaLoggingConfiguration(ConfigurationProperties.javaLoggerLogLevel(), !ConfigurationProperties.disableSystemOut(), json);
                     LogManager.getLogManager().readConfiguration(new ByteArrayInputStream(loggingConfiguration.getBytes(UTF_8)));
                 }
                 JsonLogFields.formatterInstalled = json && !ConfigurationProperties.disableSystemOut() && isNotBlank(ConfigurationProperties.javaLoggerLogLevel());

@@ -375,6 +375,7 @@ fetches only if it has expired from the parser's cache since; that thread is the
 | Entry point | Off-loop mechanism |
 |-------------|--------------------|
 | `PUT /mockserver/openapi`, `PUT /mockserver/loadScenario/generateFromOpenAPI` | `HttpState.handle` dispatches the request on the scheduler's executor (`dispatchOffTheEventLoop`), which writes the response; `handle` returns `true` at once |
+| `PUT /mockserver/asyncapi` | The same dispatch (`loadsAsyncApiSpec`): a load can wait about 6 s for a Kafka broker's topic check, and for broker connections an earlier load left closing ([async-messaging.md](async-messaging.md)) |
 | `PUT /mockserver/expectation`, `/retrieve`, `/clear`, `/verify`, `/verifySequence`, `/breakpoint/matcher`, `/recordings/promote` whose body contains `specUrlOrPayload` (an OpenAPI request matcher) | The same dispatch; without that field these run inline as before |
 | `PUT /mockserver/contractTest`, `PUT /mockserver/trafficValidate` | Their own run is submitted to the executor (`runOffTheEventLoop`), and on Netty the calling thread is released at once rather than waiting for it; a servlet still waits for the run (`releaseCallerWhenOffloaded`) |
 | `httpForwardValidateAction` | The action is submitted to the scheduler before it is scheduled, since an undelayed `Scheduler.schedule` runs inline |

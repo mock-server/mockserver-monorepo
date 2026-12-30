@@ -40,4 +40,9 @@ public final class KafkaTopics {
             return "is not a topic name Kafka accepts";
         }
     }
+
+    /** Equal for two topic names Kafka cannot hold side by side, because it treats '.' and '_' as the same. */
+    public static String collisionKey(String topic) {
+        return Topic.unifyCollisionChars(topic);
+    }
 }

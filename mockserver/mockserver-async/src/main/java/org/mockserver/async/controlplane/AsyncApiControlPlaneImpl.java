@@ -16,6 +16,7 @@ import org.mockserver.async.asyncapi.AsyncApiSpec;
 import org.mockserver.async.publish.AmqpMessagePublisher;
 import org.mockserver.async.publish.KafkaAvroMessagePublisher;
 import org.mockserver.async.publish.KafkaMessagePublisher;
+import org.mockserver.async.publish.KafkaTopicCheck;
 import org.mockserver.async.publish.KafkaTopics;
 import org.mockserver.async.publish.MessagePublisher;
 import org.mockserver.async.publish.Mqtt5MessagePublisher;
@@ -44,6 +45,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -132,12 +134,16 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
     private final List<SchemaValidationRecord> validationIssues = new CopyOnWriteArrayList<>();
     // guarded by validationIssues
     private long validationIssueCharacters;
-    // guarded by this; lets a load that waited for earlier closes see that a reset or stop happened meanwhile
+    // guarded by this; lets a load that waited for the broker or for earlier closes see that a reset or stop happened meanwhile
     private long resets;
     // Paho falls back to the JVM's keystore for an ssl:// or wss:// broker
     private final Supplier<String> jvmKeyStore;
     // null unless a test records what is sent to Kafka
     private final MessagePublisher kafkaPublisher;
+    // null unless a test records what is subscribed to on Kafka
+    private final MessageSubscriber kafkaSubscriber;
+    // asks the broker which topics exist at load; null skips that check
+    private final KafkaTopicCheck.Connector kafkaTopicBroker;
 
     /**
      * Create a control-plane with no {@link Configuration} instance, falling back entirely
@@ -169,28 +175,44 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
     // lets a test see what a load validates
     static AsyncApiControlPlaneImpl withSchemaValidator(AsyncApiSchemaValidator schemaValidator) {
         return new AsyncApiControlPlaneImpl(null, CLOSE_WAIT, EARLIER_CLOSE_WAIT,
-            () -> System.getProperty(AsyncMqttSsl.JVM_KEY_STORE_PROPERTY), schemaValidator, null);
+            () -> System.getProperty(AsyncMqttSsl.JVM_KEY_STORE_PROPERTY), schemaValidator, null, null, KafkaTopicCheck::connect);
     }
 
     // lets a test see what is sent to Kafka: a brokerConfig with kafkaBootstrapServers publishes to this instead
     static AsyncApiControlPlaneImpl withKafkaPublisher(MessagePublisher kafkaPublisher) {
         return new AsyncApiControlPlaneImpl(null, CLOSE_WAIT, EARLIER_CLOSE_WAIT,
-            () -> System.getProperty(AsyncMqttSsl.JVM_KEY_STORE_PROPERTY), new AsyncApiSchemaValidator(), kafkaPublisher);
+            () -> System.getProperty(AsyncMqttSsl.JVM_KEY_STORE_PROPERTY), new AsyncApiSchemaValidator(), kafkaPublisher, null, null);
+    }
+
+    // as withKafkaPublisher, and the load asks kafkaTopicBroker which topics exist
+    static AsyncApiControlPlaneImpl withKafkaPublisher(MessagePublisher kafkaPublisher, KafkaTopicCheck.Connector kafkaTopicBroker) {
+        return withKafkaClients(kafkaPublisher, null, kafkaTopicBroker);
+    }
+
+    // as withKafkaPublisher, and a brokerConfig with consume subscribes on kafkaSubscriber
+    static AsyncApiControlPlaneImpl withKafkaClients(MessagePublisher kafkaPublisher, MessageSubscriber kafkaSubscriber,
+                                                     KafkaTopicCheck.Connector kafkaTopicBroker) {
+        return new AsyncApiControlPlaneImpl(null, CLOSE_WAIT, EARLIER_CLOSE_WAIT,
+            () -> System.getProperty(AsyncMqttSsl.JVM_KEY_STORE_PROPERTY), new AsyncApiSchemaValidator(), kafkaPublisher,
+            kafkaSubscriber, kafkaTopicBroker);
     }
 
     private AsyncApiControlPlaneImpl(Configuration configuration, Duration closeWait, Duration earlierCloseWait, Supplier<String> jvmKeyStore) {
-        this(configuration, closeWait, earlierCloseWait, jvmKeyStore, new AsyncApiSchemaValidator(), null);
+        this(configuration, closeWait, earlierCloseWait, jvmKeyStore, new AsyncApiSchemaValidator(), null, null, KafkaTopicCheck::connect);
     }
 
     private AsyncApiControlPlaneImpl(Configuration configuration, Duration closeWait, Duration earlierCloseWait,
                                      Supplier<String> jvmKeyStore, AsyncApiSchemaValidator schemaValidator,
-                                     MessagePublisher kafkaPublisher) {
+                                     MessagePublisher kafkaPublisher, MessageSubscriber kafkaSubscriber,
+                                     KafkaTopicCheck.Connector kafkaTopicBroker) {
         this.configuration = configuration;
         this.closeWait = closeWait;
         this.earlierCloseWait = earlierCloseWait;
         this.jvmKeyStore = jvmKeyStore;
         this.schemaValidator = schemaValidator;
         this.kafkaPublisher = kafkaPublisher;
+        this.kafkaSubscriber = kafkaSubscriber;
+        this.kafkaTopicBroker = kafkaTopicBroker;
     }
 
     /**
@@ -223,12 +245,22 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
      * close on daemon threads, and the load waits for them without holding the monitor, so a reset, stop, status or
      * verify meanwhile is not held up: a broker still closing can share the new brokers' client ids (MQTT disconnects
      * the older session of a client id). After {@link #EARLIER_CLOSE_WAIT} it logs a warning and connects anyway.
-     * A reset or stop while it waits cancels it.
+     * A reset or stop while it waits cancels it. The spec is parsed, and a Kafka broker asked which topics it has, before
+     * the load takes the monitor, so neither holds up the others either; a reset or stop during the broker check also
+     * cancels the load.
      */
     @Override
     public JsonNode load(String requestBody) {
-        long deadline = System.nanoTime() + earlierCloseWait.toNanos();
+        LoadRequest request = readLoadRequest(requestBody);
         Long resetsAtStart = null;
+        KafkaTopicCheck.Result onBroker = KafkaTopicCheck.Result.NOTHING_FOUND;
+        if (request.failure == null && asksBrokerAboutTopics(request.brokerConfig)) {
+            synchronized (this) {
+                resetsAtStart = resets;
+            }
+            onBroker = topicsOnBroker(withKafkaTopicChannels(request.spec, skipped -> { }), request.brokerConfig);
+        }
+        long deadline = System.nanoTime() + earlierCloseWait.toNanos();
         boolean gaveUp = false;
         try {
             while (true) {
@@ -237,12 +269,13 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
                     if (resetsAtStart == null) {
                         resetsAtStart = resets;
                     } else if (resets != resetsAtStart) {
-                        throw new IllegalStateException("a reset or stop happened while this load waited for earlier broker connections to close");
+                        throw new IllegalStateException("a reset or stop happened while this load waited for the Kafka broker"
+                            + " or for earlier broker connections to close");
                     }
                     replaced = detach().registerClosing();
                     if (gaveUp || (replaced.isEmpty() && CLOSING.isEmpty())) {
                         replaced.startClosing();
-                        return loadHoldingMonitor(requestBody);
+                        return loadHoldingMonitor(request, onBroker);
                     }
                 }
                 replaced.startClosing();
@@ -261,7 +294,21 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
         }
     }
 
-    private JsonNode loadHoldingMonitor(String requestBody) {
+    /** A load's spec and broker configuration, or why they could not be read. */
+    private static final class LoadRequest {
+        private final AsyncApiSpec spec;
+        private final BrokerConfig brokerConfig;
+        private final Exception failure;
+
+        private LoadRequest(AsyncApiSpec spec, BrokerConfig brokerConfig, Exception failure) {
+            this.spec = spec;
+            this.brokerConfig = brokerConfig;
+            this.failure = failure;
+        }
+    }
+
+    // touches no state of this control plane, so it runs without the monitor; a failure is thrown once the load holds it
+    private LoadRequest readLoadRequest(String requestBody) {
         try {
             // Parse the request body: either a plain spec or a wrapper
             String specContent;
@@ -278,8 +325,19 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
                 specContent = requestBody;
                 brokerConfig = BrokerConfig.defaultConfig();
             }
+            return new LoadRequest(parser.parse(specContent), brokerConfig, null);
+        } catch (Exception e) {
+            return new LoadRequest(null, null, e);
+        }
+    }
 
-            AsyncApiSpec spec = parser.parse(specContent);
+    private JsonNode loadHoldingMonitor(LoadRequest request, KafkaTopicCheck.Result onBroker) {
+        try {
+            if (request.failure != null) {
+                throw request.failure;
+            }
+            AsyncApiSpec spec = request.spec;
+            BrokerConfig brokerConfig = request.brokerConfig;
             this.loadedSpec = spec;
             this.activeBrokerConfig = brokerConfig;
 
@@ -298,7 +356,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             reportExampleChecks(checks);
 
             // Create broker connections based on config
-            createBrokerConnections(spec, brokerConfig, examples);
+            createBrokerConnections(spec, brokerConfig, examples, onBroker);
 
             // Build response
             return buildLoadResponse(spec);
@@ -329,11 +387,20 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
      * Create publisher/subscriber connections. Extracted so partial-failure cleanup
      * is handled by the caller's catch block, which takes them out and closes them.
      */
-    private void createBrokerConnections(AsyncApiSpec spec, BrokerConfig brokerConfig, Map<AsyncApiMessage, String> examples) {
+    private void createBrokerConnections(AsyncApiSpec spec, BrokerConfig brokerConfig, Map<AsyncApiMessage, String> examples,
+                                         KafkaTopicCheck.Result onBroker) {
         int maxRecordedMessages = recordedMessageMaxEntries();
 
         if (brokerConfig.kafkaBootstrapServers != null) {
-            AsyncApiSpec kafkaSpec = withKafkaTopicChannels(spec);
+            AsyncApiSpec usableSpec = withKafkaTopicChannels(spec, this::addValidationIssue);
+            if (usableSpec != spec) {
+                LOG.warn("{} of {} channels have names Kafka cannot use as topics, or that collide, and are not published to"
+                        + " or consumed from; the load response lists them under validationIssues",
+                    spec.getChannels().size() - usableSpec.getChannels().size(), spec.getChannels().size());
+            }
+            KafkaChannels channels = splitByBroker(usableSpec, onBroker, publishesToKafka(brokerConfig), brokerConfig.consume);
+            AsyncApiSpec kafkaSpec = channels.consumed;
+            AsyncApiSpec publishSpec = channels.published;
             boolean avro = "avro".equals(brokerConfig.kafkaValueFormat);
             SchemaRegistryClient registryClient = (avro && brokerConfig.kafkaSchemaRegistryUrl != null)
                 ? new SchemaRegistryClient(brokerConfig.kafkaSchemaRegistryUrl) : null;
@@ -344,7 +411,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
                 : new KafkaMessagePublisher(brokerConfig.kafkaBootstrapServers, brokerConfig.kafkaSecurity);
             activePublishers.add(publisher);
 
-            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(kafkaSpec, publisher, examples);
+            AsyncApiMockOrchestrator orchestrator = new AsyncApiMockOrchestrator(publishSpec, publisher, examples);
             activeOrchestrators.add(orchestrator);
 
             // One-shot publish
@@ -360,7 +427,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             if (brokerConfig.consume) {
                 String groupId = brokerConfig.kafkaGroupId != null
                     ? brokerConfig.kafkaGroupId : "mockserver-async-consumer";
-                MessageSubscriber subscriber = avro
+                MessageSubscriber subscriber = kafkaSubscriber != null ? kafkaSubscriber : avro
                     ? new KafkaAvroMessageSubscriber(brokerConfig.kafkaBootstrapServers, groupId,
                         maxRecordedMessages, brokerConfig.kafkaSecurity, registryClient,
                         brokerConfig.avroSchema, brokerConfig.avroSchemaId)
@@ -969,15 +1036,25 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
     /**
      * {@code spec} without the channels whose names Kafka cannot use as topics, each reported as a validation issue.
      * Nothing is published to or consumed from those channels: a send to such a topic cannot succeed.
+     * A channel whose topic collides with an earlier channel's, such as {@code a.b} and {@code a_b}, is dropped too: one
+     * broker cannot hold both, and subscribing to both stops the Kafka subscriber.
      */
-    private AsyncApiSpec withKafkaTopicChannels(AsyncApiSpec spec) {
+    private static AsyncApiSpec withKafkaTopicChannels(AsyncApiSpec spec, Consumer<SchemaValidationRecord> skipped) {
         List<AsyncApiChannel> usable = new ArrayList<>(spec.getChannels().size());
+        Map<String, String> usableByCollisionKey = new HashMap<>();
         for (AsyncApiChannel channel : spec.getChannels()) {
             String problem = KafkaTopics.problem(channel.getName());
-            if (problem == null) {
+            String clash = problem != null ? null
+                : usableByCollisionKey.putIfAbsent(KafkaTopics.collisionKey(channel.getName()), channel.getName());
+            if (clash != null && !clash.equals(channel.getName())) {
+                skipped.accept(new SchemaValidationRecord(channel.getName(), "kafka_topic",
+                    "not published to or consumed from Kafka: the channel name, used as the topic, collides with the"
+                        + " channel '" + ReportedText.name(clash) + "', because Kafka treats '.' and '_' in topic names"
+                        + " as the same character, and one broker cannot hold both topics"));
+            } else if (problem == null) {
                 usable.add(channel);
             } else {
-                addValidationIssue(new SchemaValidationRecord(channel.getName(), "kafka_topic",
+                skipped.accept(new SchemaValidationRecord(channel.getName(), "kafka_topic",
                     "not published to or consumed from Kafka: the channel name, used as the topic, " + problem
                         + "; Kafka topic names are 1 to " + KafkaTopics.MAX_TOPIC_LENGTH
                         + " characters of a-z, A-Z, 0-9, '.', '_' and '-', and not '.' or '..'"));
@@ -986,9 +1063,90 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
         if (usable.size() == spec.getChannels().size()) {
             return spec;
         }
-        LOG.warn("{} of {} channels have names Kafka cannot use as topics and are not published to or consumed from;"
-            + " the load response lists them under validationIssues", spec.getChannels().size() - usable.size(), spec.getChannels().size());
         return new AsyncApiSpec(spec.getAsyncApiVersion(), spec.getTitle(), usable);
+    }
+
+    private static boolean publishesToKafka(BrokerConfig brokerConfig) {
+        return brokerConfig.publishOnLoad || brokerConfig.publishIntervalMillis > 0;
+    }
+
+    // only a load that uses its Kafka topics asks the broker about them
+    private static boolean asksBrokerAboutTopics(BrokerConfig brokerConfig) {
+        return brokerConfig.kafkaBootstrapServers != null && (publishesToKafka(brokerConfig) || brokerConfig.consume);
+    }
+
+    /**
+     * What the broker says about {@code spec}'s topics. A send to a topic the broker neither has nor creates would
+     * otherwise wait for the producer's {@code max.block.ms} on every publish. Topics the bounded check cannot settle
+     * are used as before. Called without the monitor: it touches no state of this control plane.
+     */
+    private KafkaTopicCheck.Result topicsOnBroker(AsyncApiSpec spec, BrokerConfig brokerConfig) {
+        if (kafkaTopicBroker == null || spec.getChannels().isEmpty()) {
+            return KafkaTopicCheck.Result.NOTHING_FOUND;
+        }
+        List<String> topics = new ArrayList<>(spec.getChannels().size());
+        for (AsyncApiChannel channel : spec.getChannels()) {
+            topics.add(channel.getName());
+        }
+        KafkaTopicCheck.Result result;
+        try (KafkaTopicCheck.Broker broker = kafkaTopicBroker.connect(brokerConfig.kafkaBootstrapServers, brokerConfig.kafkaSecurity)) {
+            result = KafkaTopicCheck.check(topics, broker, KafkaTopicCheck.MAX_CHECK_TIME, System::nanoTime);
+        } catch (RuntimeException e) {
+            LOG.warn("Could not check which Kafka topics the broker has, so every channel is published to and consumed"
+                + " from as configured: {}", truncate(String.valueOf(e.getMessage())));
+            return KafkaTopicCheck.Result.NOTHING_FOUND;
+        }
+        if (result.getUnchecked() > 0) {
+            LOG.warn("Could not check {} of {} Kafka topics on the broker within {} ms, so they are published to and"
+                    + " consumed from as configured: {}", result.getUnchecked(), topics.size(),
+                KafkaTopicCheck.MAX_CHECK_TIME.toMillis(), result.getUncheckedReason());
+        }
+        return result;
+    }
+
+    /**
+     * The channels to consume from and to publish to, each skipped one reported in spec order: a topic in
+     * {@link KafkaTopicCheck.Result#getProblems()} is used for neither, and one in
+     * {@link KafkaTopicCheck.Result#getMissing()} is still consumed from, since an application may create it later.
+     */
+    private KafkaChannels splitByBroker(AsyncApiSpec spec, KafkaTopicCheck.Result onBroker, boolean publishing, boolean consume) {
+        if (onBroker.getProblems().isEmpty() && (!publishing || onBroker.getMissing().isEmpty())) {
+            return new KafkaChannels(spec, spec);
+        }
+        List<AsyncApiChannel> consumed = new ArrayList<>(spec.getChannels().size());
+        List<AsyncApiChannel> published = new ArrayList<>(spec.getChannels().size());
+        String prefix = " Kafka: the channel name, used as the topic, ";
+        for (AsyncApiChannel channel : spec.getChannels()) {
+            String problem = onBroker.getProblems().get(channel.getName());
+            String missing = publishing ? onBroker.getMissing().get(channel.getName()) : null;
+            if (problem != null) {
+                addValidationIssue(new SchemaValidationRecord(channel.getName(), "kafka_topic",
+                    "not published to or consumed from" + prefix + problem));
+                continue;
+            }
+            consumed.add(channel);
+            if (missing != null) {
+                addValidationIssue(new SchemaValidationRecord(channel.getName(), "kafka_topic", "not published to" + prefix
+                    + missing + (consume ? "; it is still consumed from, so its messages are recorded once the topic is created" : "")));
+            } else {
+                published.add(channel);
+            }
+        }
+        LOG.warn("{} of {} Kafka topics are not published to, and {} of them not consumed from either, because of what the"
+                + " broker said; the load response lists them under validationIssues", spec.getChannels().size() - published.size(),
+            spec.getChannels().size(), spec.getChannels().size() - consumed.size());
+        return new KafkaChannels(new AsyncApiSpec(spec.getAsyncApiVersion(), spec.getTitle(), consumed),
+            new AsyncApiSpec(spec.getAsyncApiVersion(), spec.getTitle(), published));
+    }
+
+    private static final class KafkaChannels {
+        private final AsyncApiSpec consumed;
+        private final AsyncApiSpec published;
+
+        private KafkaChannels(AsyncApiSpec consumed, AsyncApiSpec published) {
+            this.consumed = consumed;
+            this.published = published;
+        }
     }
 
     /**

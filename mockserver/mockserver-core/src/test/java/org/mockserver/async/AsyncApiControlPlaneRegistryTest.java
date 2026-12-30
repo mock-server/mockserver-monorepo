@@ -4,9 +4,25 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.After;
 import org.junit.Test;
+import org.mockserver.configuration.Configuration;
+import org.mockserver.logging.MockServerLogger;
+import org.mockserver.mock.HttpState;
+import org.mockserver.model.HttpRequest;
+import org.mockserver.model.HttpResponse;
+import org.mockserver.responsewriter.ResponseWriter;
+import org.mockserver.scheduler.Scheduler;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
+import static org.mockserver.configuration.Configuration.configuration;
+import static org.mockserver.model.HttpRequest.request;
 
 /**
  * Tests for {@link AsyncApiControlPlaneRegistry} — the SPI holder in core
@@ -129,6 +145,88 @@ public class AsyncApiControlPlaneRegistryTest {
             throw new AssertionError("expected IllegalStateException when no implementation registered");
         } catch (IllegalStateException e) {
             assertThat(e.getMessage(), is(expected));
+        }
+    }
+
+    /**
+     * A load can wait for its brokers, for example while a Kafka broker is asked which topics it has, so it must not
+     * hold the event-loop thread that received it: the next request on that thread is answered meanwhile.
+     */
+    @Test(timeout = 60_000)
+    public void shouldAnswerTheNextRequestOnTheSameEventLoopWhileAnAsyncApiLoadWaits() throws Exception {
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch finishLoad = new CountDownLatch(1);
+        AsyncApiControlPlaneRegistry.getInstance().register(new AsyncApiControlPlane() {
+            @Override
+            public JsonNode load(String requestBody) {
+                loading.countDown();
+                try {
+                    finishLoad.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return MAPPER.createObjectNode().put("loaded", true);
+            }
+
+            @Override
+            public JsonNode status() {
+                return MAPPER.createObjectNode().put("loaded", false);
+            }
+
+            @Override
+            public void reset() {
+            }
+
+            @Override
+            public String verify(String verificationJson) {
+                return null;
+            }
+
+            @Override
+            public String generateHttpExpectations(String requestBody) {
+                return "[]";
+            }
+        });
+        Configuration configuration = configuration();
+        MockServerLogger mockServerLogger = new MockServerLogger(configuration, AsyncApiControlPlaneRegistryTest.class);
+        Scheduler scheduler = new Scheduler(configuration, mockServerLogger);
+        HttpState httpState = new HttpState(configuration, mockServerLogger, scheduler);
+        ExecutorService eventLoop = Executors.newSingleThreadExecutor();
+        try {
+            RecordingResponseWriter loadResponse = new RecordingResponseWriter();
+            Future<Boolean> loadHandled = eventLoop.submit(() -> httpState.handle(
+                request("/mockserver/asyncapi").withMethod("PUT").withBody("{\"spec\":{}}"), loadResponse, false));
+            assertThat("the load reached the control plane", loading.await(10, TimeUnit.SECONDS), is(true));
+
+            RecordingResponseWriter statusResponse = new RecordingResponseWriter();
+            eventLoop.submit(() -> httpState.handle(request("/mockserver/asyncapi").withMethod("GET"), statusResponse, false));
+            HttpResponse status = statusResponse.response.get(5, TimeUnit.SECONDS);
+            assertThat(status.getStatusCode(), is(200));
+            assertThat("the load is still waiting", loadResponse.response.isDone(), is(false));
+            assertThat(loadHandled.get(5, TimeUnit.SECONDS), is(true));
+
+            finishLoad.countDown();
+            HttpResponse loaded = loadResponse.response.get(10, TimeUnit.SECONDS);
+            assertThat(loaded.getStatusCode(), is(201));
+            assertThat(MAPPER.readTree(loaded.getBodyAsString()).get("loaded").asBoolean(), is(true));
+        } finally {
+            finishLoad.countDown();
+            eventLoop.shutdownNow();
+            httpState.stop();
+            scheduler.shutdown();
+        }
+    }
+
+    private static class RecordingResponseWriter extends ResponseWriter {
+        final CompletableFuture<HttpResponse> response = new CompletableFuture<>();
+
+        RecordingResponseWriter() {
+            super(configuration(), new MockServerLogger());
+        }
+
+        @Override
+        public void sendResponse(HttpRequest request, HttpResponse response) {
+            this.response.complete(response);
         }
     }
 

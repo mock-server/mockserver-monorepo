@@ -3057,10 +3057,11 @@ public class HttpState {
 
         // Loading an OpenAPI spec may fetch a URL with blocking I/O. On an event-loop thread that fetch stalls
         // until it times out when the URL is served by this server on the same loop, and writing recorded bodies
-        // to files would stall the loop for the whole write, so these requests are dispatched on the scheduler,
-        // which writes the response. A servlet container, or a synchronous scheduler, has no event loop and needs
-        // the response written before handle() returns.
-        if (!warDeployment && scheduler.getExecutorService() != null && (mayLoadOpenAPISpec(request) || writesRecordedBodyFiles(request))) {
+        // to files would stall the loop for the whole write, and an AsyncAPI load may wait for its brokers, so these
+        // requests are dispatched on the scheduler, which writes the response. A servlet container, or a synchronous
+        // scheduler, has no event loop and needs the response written before handle() returns.
+        if (!warDeployment && scheduler.getExecutorService() != null
+            && (mayLoadOpenAPISpec(request) || writesRecordedBodyFiles(request) || loadsAsyncApiSpec(request))) {
             dispatchOffTheEventLoop(request, responseWriter);
             return true;
         }
@@ -9100,6 +9101,14 @@ public class HttpState {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether this request loads an AsyncAPI spec, which can wait for its brokers: up to about 6 seconds while a Kafka
+     * broker is asked which topics it has, and for broker connections an earlier load left closing.
+     */
+    private static boolean loadsAsyncApiSpec(HttpRequest request) {
+        return request.matches("PUT", PATH_PREFIX + "/asyncapi", "/asyncapi");
     }
 
     private void dispatchOffTheEventLoop(HttpRequest request, ResponseWriter responseWriter) {
