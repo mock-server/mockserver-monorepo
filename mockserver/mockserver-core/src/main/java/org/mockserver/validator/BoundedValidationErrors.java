@@ -10,8 +10,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static org.mockserver.validator.jsonschema.JsonSchemaValidator.raiseLimitToShowMore;
 
@@ -198,8 +196,6 @@ public class BoundedValidationErrors extends ArrayList<String> {
     public static final class Budget implements Serializable {
 
         private static final long serialVersionUID = 1L;
-        private static final Pattern ERROR_COUNT = Pattern.compile("(\\d+ errors?):");
-        private static final Pattern ERROR_COUNT_NUMBER = Pattern.compile("(\\d+) errors?:");
 
         private long maxCharacters = -1;
         private long characters;
@@ -236,8 +232,8 @@ public class BoundedValidationErrors extends ArrayList<String> {
          * A line saying the errors of {@code report} were not shown and how to show more.
          */
         public String notShown(String report) {
-            Matcher count = ERROR_COUNT.matcher(report == null ? "" : report);
-            return (count.lookingAt() ? count.group(1) : "validation errors") + " not shown, " + raiseLimitToShowMore(maxCharacters());
+            int length = errorCountLength(report);
+            return (length > 0 ? report.substring(0, length) : "validation errors") + " not shown, " + raiseLimitToShowMore(maxCharacters());
         }
 
         /**
@@ -262,15 +258,36 @@ public class BoundedValidationErrors extends ArrayList<String> {
         }
 
         static long errorCount(String error) {
-            Matcher count = ERROR_COUNT_NUMBER.matcher(error == null ? "" : error);
-            if (count.lookingAt()) {
+            if (errorCountLength(error) > 0) {
                 try {
-                    return Long.parseLong(count.group(1));
+                    return Long.parseLong(error.substring(0, error.indexOf(' ')));
                 } catch (NumberFormatException e) {
                     return 1;
                 }
             }
             return 1;
+        }
+
+        /**
+         * The length of a leading "N error" or "N errors" (N being ASCII digits) when a colon follows it, otherwise
+         * -1; parsed by hand rather than by regex, as reports can hold user data.
+         */
+        private static int errorCountLength(String text) {
+            if (text == null) {
+                return -1;
+            }
+            int digits = 0;
+            while (digits < text.length() && text.charAt(digits) >= '0' && text.charAt(digits) <= '9') {
+                digits++;
+            }
+            if (digits == 0 || !text.startsWith(" error", digits)) {
+                return -1;
+            }
+            int end = digits + " error".length();
+            if (end < text.length() && text.charAt(end) == 's') {
+                end++;
+            }
+            return end < text.length() && text.charAt(end) == ':' ? end : -1;
         }
 
         private boolean hasCharactersLeft() {
