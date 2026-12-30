@@ -728,11 +728,11 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("6 error"));
-        assertThat(result, containsString("$.httpRequest.anyOf: required field is missing"));
+        assertThat(result, startsWith("2 error"));
+        assertThat(result, not(containsString("$.httpRequest.anyOf: required field is missing")));
         assertThat(result, containsString("$.httpRequest.operationId: expected a string, found"));
-        assertThat(result, containsString("$.httpRequest.binaryData: required field is missing"));
-        assertThat(result, containsString("$.httpRequest.dnsName: required field is missing"));
+        assertThat(result, not(containsString("$.httpRequest.binaryData: required field is missing")));
+        assertThat(result, not(containsString("$.httpRequest.dnsName: required field is missing")));
         assertThat(result, containsString("$.httpResponse.body: should match one of its valid types"));
     }
 
@@ -765,18 +765,14 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("13 error"));
+        assertThat(result, startsWith("2 error"));
         assertThat(result, containsString("$.httpRequest.headers[0].name: expected a string, found"));
-        assertThat(result, containsString("$.httpRequest.headers: expected an object, found"));
+        assertThat(result, not(containsString("$.httpRequest.headers: expected an object, found")));
         assertThat(result, containsString("$.httpResponse.headers[0].values[0]: expected a string, found"));
-        assertThat(result, containsString("$.httpResponse.headers: expected an object, found"));
-        // The array branch's `name` and `values` are now `stringOrJsonSchema` (a oneOf) rather than
-        // a bare string, so that they can carry the object form for a name/value whose first
-        // character is a marker. An invalid entry therefore reports the failing branch AND the
-        // enclosing oneOf — two lines instead of one, which is what raised this count from 11.
-        // The map branch has always reported this way; the array branch now matches it.
-        assertThat(result, containsString("$.httpRequest.headers[0].name: must match exactly one of 2 alternatives, matched none"));
-        assertThat(result, containsString("$.httpResponse.headers[0].values[0]: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, not(containsString("$.httpResponse.headers: expected an object, found")));
+        // only the closest alternative is reported, so neither the other form nor the oneOf summary is listed
+        assertThat(result, not(containsString("$.httpRequest.headers[0].name: must match exactly one of 2 alternatives, matched none")));
+        assertThat(result, not(containsString("$.httpResponse.headers[0].values[0]: must match exactly one of 2 alternatives, matched none")));
     }
 
     @Test
@@ -831,7 +827,7 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("11 error"));
+        assertThat(result, startsWith("4 error"));
         assertThat(result, containsString("$.httpRequest.keepAlive: expected a boolean, found"));
         assertThat(result, containsString("$.httpRequest.secure: expected a boolean, found"));
         assertThat(result, containsString("$.httpRequest.socketAddress.port: expected an integer, found"));
@@ -862,17 +858,14 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("13 error"));
+        assertThat(result, startsWith("2 error"));
         assertThat(result, containsString("$.httpRequest.cookies[0].name: expected a string, found"));
-        assertThat(result, containsString("$.httpRequest.cookies: expected an object, found"));
+        assertThat(result, not(containsString("$.httpRequest.cookies: expected an object, found")));
         assertThat(result, containsString("$.httpResponse.cookies[0].value: expected a string, found"));
-        assertThat(result, containsString("$.httpResponse.cookies: expected an object, found"));
-        // the array branch now types name/value as stringOrJsonSchema (a oneOf), so an invalid
-        // entry reports the failing branch AND the enclosing oneOf — these are the lines that
-        // raised the count above, asserted explicitly so an unintended extra error cannot hide
-        // inside the number
-        assertThat(result, containsString("$.httpRequest.cookies[0].name: must match exactly one of 2 alternatives, matched none"));
-        assertThat(result, containsString("$.httpResponse.cookies[0].value: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, not(containsString("$.httpResponse.cookies: expected an object, found")));
+        // only the closest alternative is reported, so neither the other form nor the oneOf summary is listed
+        assertThat(result, not(containsString("$.httpRequest.cookies[0].name: must match exactly one of 2 alternatives, matched none")));
+        assertThat(result, not(containsString("$.httpResponse.cookies[0].value: must match exactly one of 2 alternatives, matched none")));
     }
 
     @Test
@@ -897,15 +890,12 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("10 error"));
+        assertThat(result, startsWith("2 error"));
         assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: expected a string, found"));
-        assertThat(result, containsString("$.httpRequest.queryStringParameters: expected an object, found"));
+        assertThat(result, not(containsString("$.httpRequest.queryStringParameters: expected an object, found")));
         assertThat(result, containsString("$.httpResponse.body: should match one of its valid types"));
-        // the array branch now types name/value as stringOrJsonSchema (a oneOf), so an invalid
-        // entry reports the failing branch AND the enclosing oneOf — these are the lines that
-        // raised the count above, asserted explicitly so an unintended extra error cannot hide
-        // inside the number
-        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: must match exactly one of 2 alternatives, matched none"));
+        // only the closest alternative is reported, so neither the other form nor the oneOf summary is listed
+        assertThat(result, not(containsString("$.httpRequest.queryStringParameters[0].name: must match exactly one of 2 alternatives, matched none")));
     }
 
     @Test
@@ -937,17 +927,14 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("17 error"));
+        assertThat(result, startsWith("3 error"));
         assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: expected a string, found"));
         assertThat(result, containsString("$.httpRequest.headers[0].values[0]: expected a string, found"));
         assertThat(result, containsString("$.httpResponse.cookies[0].name: expected a string, found"));
-        // the array branch now types name/value as stringOrJsonSchema (a oneOf), so an invalid
-        // entry reports the failing branch AND the enclosing oneOf — these are the lines that
-        // raised the count above, asserted explicitly so an unintended extra error cannot hide
-        // inside the number
-        assertThat(result, containsString("$.httpRequest.queryStringParameters[0].name: must match exactly one of 2 alternatives, matched none"));
-        assertThat(result, containsString("$.httpRequest.headers[0].values[0]: must match exactly one of 2 alternatives, matched none"));
-        assertThat(result, containsString("$.httpResponse.cookies[0].name: must match exactly one of 2 alternatives, matched none"));
+        // only the closest alternative is reported, so neither the other form nor the oneOf summary is listed
+        assertThat(result, not(containsString("$.httpRequest.queryStringParameters[0].name: must match exactly one of 2 alternatives, matched none")));
+        assertThat(result, not(containsString("$.httpRequest.headers[0].values[0]: must match exactly one of 2 alternatives, matched none")));
+        assertThat(result, not(containsString("$.httpResponse.cookies[0].name: must match exactly one of 2 alternatives, matched none")));
     }
 
     @Test
@@ -984,10 +971,11 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("22 error"));
-        assertThat(result, containsString("$.httpResponse: is missing, but is required, if specifying action of type Response"));
-        assertThat(result, containsString("$.httpError: is missing, but is required, if specifying action of type Error"));
-        assertThat(result, containsString("oneOf of the following must be specified [httpError, httpForward"));
+        assertThat(result, startsWith("1 error"));
+        assertThat(result, containsString("$: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps"));
+        assertThat(result, not(containsString("$.httpResponse: is missing, but is required, if specifying action of type Response")));
+        assertThat(result, not(containsString("$.httpError: is missing, but is required, if specifying action of type Error")));
+        assertThat(result, not(containsString("oneOf of the following must be specified [httpError, httpForward")));
     }
 
     @Test
@@ -1012,9 +1000,10 @@ public class JsonSchemaExpectationValidatorTest {
             "  }");
 
         // then
-        assertThat(result, startsWith("23 error"));
+        assertThat(result, startsWith("2 error"));
+        assertThat(result, containsString("$: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps"));
         assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
-        assertThat(result, containsString("oneOf of the following must be specified [httpError, httpForward"));
+        assertThat(result, not(containsString("oneOf of the following must be specified [httpError, httpForward")));
     }
 
     @Test
@@ -1082,11 +1071,11 @@ public class JsonSchemaExpectationValidatorTest {
             "}");
 
         // then
-        assertThat(result, startsWith("13 error"));
-        assertThat(result, containsString("$.httpRequest.headers: expected an object, found"));
+        assertThat(result, startsWith("4 error"));
+        assertThat(result, not(containsString("$.httpRequest.headers: expected an object, found")));
         assertThat(result, containsString("$.httpRequest.headers[0]: expected an object, found"));
         assertThat(result, containsString("$.httpRequest.headers[1]: expected an object, found"));
-        assertThat(result, containsString("$.httpResponse.headers: expected an object, found"));
+        assertThat(result, not(containsString("$.httpResponse.headers: expected an object, found")));
         assertThat(result, containsString("$.httpResponse.headers[0]: expected an object, found"));
         assertThat(result, containsString("$.httpResponse.headers[1]: expected an object, found"));
     }

@@ -205,7 +205,7 @@ public class McpExpectationSchemaErrorsTest {
         JsonNode result = toolRegistry.callTool("raw_expectation", objectMapper.createObjectNode().set("expectation", expectations));
 
         List<String> errors = texts(result.path("validationErrors"));
-        assertThat(errors.toString(), errors, hasItem("expectation 2: $.httpRequest.paht: field is not allowed, the schema does not allow additional properties"));
+        assertThat(errors.toString(), errors, hasItem("expectation 2: $.httpRequest.paht: field is not allowed, the schema does not allow additional properties; did you mean \"path\"?"));
         assertThat(errors.toString(), errors.stream().noneMatch(error -> error.startsWith("expectation 1:")), is(true));
         assertThat(activeExpectationCount(), is(0));
     }

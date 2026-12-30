@@ -5,6 +5,7 @@ import org.mockserver.logging.MockServerLogger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.character.Character.NEW_LINE;
@@ -215,13 +216,13 @@ public class JsonSchemaRequestDefinitionValidatorTest {
             "  }");
 
         // then
-        assertThat(result, startsWith("6 error"));
-        assertThat(result, containsString("$.anyOf: required field is missing"));
+        assertThat(result, startsWith("1 error"));
+        assertThat(result, not(containsString("$.anyOf: required field is missing")));
         assertThat(result, containsString("$.invalidField: field is not allowed, the schema does not allow additional properties"));
-        assertThat(result, containsString("$.binaryData: required field is missing"));
-        assertThat(result, containsString("$.dnsName: required field is missing"));
-        assertThat(result, containsString("$.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher"));
-        assertThat(result, containsString("$.if: required field is missing"));
+        assertThat(result, not(containsString("$.binaryData: required field is missing")));
+        assertThat(result, not(containsString("$.dnsName: required field is missing")));
+        assertThat(result, not(containsString("$.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher")));
+        assertThat(result, not(containsString("$.if: required field is missing")));
     }
 
     @Test
@@ -232,14 +233,14 @@ public class JsonSchemaRequestDefinitionValidatorTest {
             "  }");
 
         // then
-        assertThat(result, startsWith("7 error"));
-        assertThat(result, containsString("$.anyOf: required field is missing"));
+        assertThat(result, startsWith("1 error"));
+        assertThat(result, not(containsString("$.anyOf: required field is missing")));
         assertThat(result, containsString("$.method: expected a string, found"));
-        assertThat(result, containsString("$.method: must match exactly one of 2 alternatives, matched none"));
-        assertThat(result, containsString("$.binaryData: required field is missing"));
-        assertThat(result, containsString("$.dnsName: required field is missing"));
-        assertThat(result, containsString("$.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher"));
-        assertThat(result, containsString("$.if: required field is missing"));
+        assertThat(result, not(containsString("$.method: must match exactly one of 2 alternatives, matched none")));
+        assertThat(result, not(containsString("$.binaryData: required field is missing")));
+        assertThat(result, not(containsString("$.dnsName: required field is missing")));
+        assertThat(result, not(containsString("$.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher")));
+        assertThat(result, not(containsString("$.if: required field is missing")));
     }
 
     @Test

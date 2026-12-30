@@ -5,6 +5,7 @@ import org.mockserver.logging.MockServerLogger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.character.Character.NEW_LINE;
@@ -104,11 +105,11 @@ public class JsonSchemaVerificationValidatorTest {
             "  }");
 
         // then
-        assertThat(result, startsWith("4 error"));
+        assertThat(result, startsWith("2 error"));
         assertThat(result, containsString("$.method: expected a string, found 100"));
-        assertThat(result, containsString("$.method: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, not(containsString("$.method: must match exactly one of 2 alternatives, matched none")));
         assertThat(result, containsString("$.path: expected a string, found"));
-        assertThat(result, containsString("$.path: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, not(containsString("$.path: must match exactly one of 2 alternatives, matched none")));
     }
 
     @Test
@@ -119,9 +120,9 @@ public class JsonSchemaVerificationValidatorTest {
             "  }");
 
         // then
-        assertThat(result, startsWith("4 error"));
-        assertThat(result, containsString("$.headers: expected an object, found an array of 2 items"));
-        assertThat(result, containsString("$.headers: must match exactly one of 2 alternatives, matched none"));
+        assertThat(result, startsWith("2 error"));
+        assertThat(result, not(containsString("$.headers: expected an object, found an array of 2 items")));
+        assertThat(result, not(containsString("$.headers: must match exactly one of 2 alternatives, matched none")));
         assertThat(result, containsString("$.headers[0]: expected an object, found"));
         assertThat(result, containsString("$.headers[1]: expected an object, found"));
     }

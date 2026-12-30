@@ -1259,17 +1259,10 @@ public abstract class AbstractProxyIntegrationTest {
             "" + NEW_LINE +
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
-            "  10 errors:\n" +
-            "   - $.anyOf: required field is missing\n" +
-            "   - $.binaryData: required field is missing\n" +
-            "   - $.dnsName: required field is missing\n" +
-            "   - $.if: required field is missing\n" +
+            "  3 errors:\n" +
             "   - $.keepAlive: expected a boolean, found \"false\"\n" +
-            "   - $.method: must match exactly one of 2 alternatives, matched none\n" +
             "   - $.method: expected a string, found true\n" +
-            "   - $.path: must match exactly one of 2 alternatives, matched none\n" +
-            "   - $.path: expected a string, found 500\n" +
-            "   - $.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher" + NEW_LINE +
+            "   - $.path: expected a string, found 500" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
     }
@@ -1342,13 +1335,8 @@ public abstract class AbstractProxyIntegrationTest {
             "" + NEW_LINE +
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
-            "  6 errors:\n" +
-            "   - $: must match exactly one of 3 alternatives, matched none\n" +
-            "   - $.expectationIds: required field is missing\n" +
-            "   - $.httpRequest: field is not allowed, the schema does not allow additional properties\n" +
-            "   - $.httpRequests: is missing, but is required, if specifying action of type Requests\n" +
-            "   - $.httpResponses: is missing, but is required, if specifying action of type Responses\n" +
-            "   - oneOf of the following must be specified [httpError, httpForward, httpForwardClassCallback, httpForwardObjectCallback, httpForwardTemplate, httpForwardValidateAction, httpForwardWithFallback, httpOverrideForwardedRequest, httpResponse, httpResponseClassCallback, httpResponseObjectCallback, httpResponseTemplate]" + NEW_LINE +
+            "  1 error:\n" +
+            "   - $.httpRequest: field is not allowed, the schema does not allow additional properties; did you mean \"httpRequests\"?" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
     }

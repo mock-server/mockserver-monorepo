@@ -80,6 +80,32 @@ final class NetworkntSchemaProblems {
         if (errors.isEmpty()) {
             return SchemaProblemReport.valid();
         }
+        return report(errors, redactor, maxCharacters, mockServerSchema, root, problems -> problems);
+    }
+
+    /**
+     * Changes MockServer's own schemas make to every problem built, before the report orders and limits them.
+     */
+    interface Refinement {
+
+        /**
+         * The problems as reported; if this leaves none, the problems built are reported unchanged.
+         */
+        List<SchemaProblem> refine(List<SchemaProblem> problems);
+
+        /**
+         * {@code problem}, built from {@code error}, saying which alternative it belongs to when the report must say.
+         */
+        default SchemaProblem labelled(Error error, SchemaProblem problem) {
+            return problem;
+        }
+    }
+
+    /**
+     * As {@link #report(List, UnaryOperator, long, Class, Schema)}, with {@code refinement} applied to every problem
+     * built, so that the counts and the problems shown are those it gives.
+     */
+    static SchemaProblemReport report(List<Error> errors, UnaryOperator<String> redactor, long maxCharacters, Class<?> mockServerSchema, Schema root, Refinement refinement) {
         // first, how many alternatives each failed oneOf and anyOf has, so every problem can say which one it is in
         Combinator[] combinators = new Combinator[errors.size()];
         Map<String, Integer> oneOfAlternatives = new HashMap<>();
@@ -101,9 +127,9 @@ final class NetworkntSchemaProblems {
             }
         }
         Map<String, SchemaProblem> anyOfSummaries = new LinkedHashMap<>();
-        List<SchemaProblem> extras = new ArrayList<>();
         List<SchemaProblem> problems = new ArrayList<>();
         Set<String> lines = new HashSet<>();
+        Set<String> unlabelledLines = new HashSet<>();
         long characters = 0;
         int formatted = 0;
         for (int i = 0; i < errors.size(); i++) {
@@ -136,12 +162,17 @@ final class NetworkntSchemaProblems {
                 }
             }
             SchemaProblem problem = built.build();
+            SchemaProblem labelled = problem;
             if (mockServerSchema != null) {
-                problem = ExpectationSchemaHints.apply(problem, mockServerSchema, extras);
+                problem = ExpectationSchemaHints.apply(problem);
+                labelled = refinement.labelled(error, problem);
             }
-            if (problem != null && lines.add(problem.line())) {
-                characters += problem.line().length();
-                problems.add(problem);
+            if (lines.add(labelled.line())) {
+                // a problem found in several alternatives is one line once refined, so its text counts once
+                if (labelled == problem || unlabelledLines.add(problem.line())) {
+                    characters += problem.line().length();
+                }
+                problems.add(labelled);
             }
         }
         if (mockServerSchema == null) {
@@ -149,8 +180,8 @@ final class NetworkntSchemaProblems {
         } else {
             problems = ExpectationSchemaHints.withoutObjectWhereStringAlsoFails(problems);
         }
-        problems.addAll(extras);
-        return SchemaProblemReport.of(problems, errors.size() - formatted, maxCharacters);
+        List<SchemaProblem> refined = refinement.refine(problems);
+        return SchemaProblemReport.of(refined.isEmpty() ? problems : refined, errors.size() - formatted, maxCharacters);
     }
 
     private static SchemaProblem.Builder describe(Error error, UnaryOperator<String> redactor) {
@@ -353,7 +384,7 @@ final class NetworkntSchemaProblems {
         return SchemaProblems.quote(shorten(name, MAX_VALUE_CHARACTERS));
     }
 
-    private static String withArticle(String type) {
+    static String withArticle(String type) {
         switch (type) {
             case "null":
                 return "null";
@@ -468,24 +499,44 @@ final class NetworkntSchemaProblems {
      * How many levels into the instance the evaluation path elements {@code [from, to)} descend.
      */
     private static int instanceSteps(NodePath evaluation, int from, int to) {
+        return instanceLevels(elements(evaluation), from, to)[to - from];
+    }
+
+    /**
+     * {@code path}'s elements, root first, read in one walk up the path.
+     */
+    static Object[] elements(NodePath path) {
+        Object[] elements = new Object[path.getNameCount()];
+        for (int i = elements.length - 1; i >= 0; i--, path = path.getParent()) {
+            elements[i] = path.getElement(-1);
+        }
+        return elements;
+    }
+
+    /**
+     * For each {@code i} in {@code [from, to]}, how many levels into the instance the evaluation path elements
+     * {@code [from, i)} descend, or -1 where element {@code i} is the name or index the element before it takes.
+     */
+    static int[] instanceLevels(Object[] elements, int from, int to) {
+        int[] levels = new int[to - from + 1];
         int steps = 0;
         for (int i = from; i < to; i++) {
-            Object element = evaluation.getElement(i);
+            levels[i - from] = steps;
+            Object element = elements[i];
             if (!(element instanceof String)) {
                 continue;
             }
+            boolean named = false;
             switch ((String) element) {
                 case "properties":
                 case "patternProperties":
                 case "prefixItems":
                     steps++;
-                    i++;
+                    named = true;
                     break;
                 case "items":
                     steps++;
-                    if (i + 1 < to && evaluation.getElement(i + 1) instanceof Integer) {
-                        i++;
-                    }
+                    named = i + 1 < to && elements[i + 1] instanceof Integer;
                     break;
                 case "additionalProperties":
                 case "additionalItems":
@@ -501,13 +552,18 @@ final class NetworkntSchemaProblems {
                 case "dependentSchemas":
                 case "definitions":
                 case "$defs":
-                    i++;
+                    named = true;
                     break;
                 default:
                     break;
             }
+            if (named && i + 1 < to) {
+                i++;
+                levels[i - from] = -1;
+            }
         }
-        return steps;
+        levels[to - from] = steps;
+        return levels;
     }
 
     private static final class Combinator {

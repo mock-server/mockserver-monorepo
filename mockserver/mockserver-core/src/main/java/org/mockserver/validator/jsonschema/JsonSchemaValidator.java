@@ -431,7 +431,10 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
                 undecidedOrNotJson(throwable, throwUndecided);
                 return SchemaProblemReport.of(throwable instanceof JsonProcessingException ? SchemaProblems.notJson((JsonProcessingException) throwable, foundValues) : SchemaProblems.undecided(throwable));
             }
-            return NetworkntSchemaProblems.report(errors, foundValues, ConfigurationProperties.maxJsonSchemaErrorCharacters(), type, validator);
+            if (type != null) {
+                return ExpectationSchemaHints.report(errors, foundValues, ConfigurationProperties.maxJsonSchemaErrorCharacters(), type, validator);
+            }
+            return NetworkntSchemaProblems.report(errors, foundValues, ConfigurationProperties.maxJsonSchemaErrorCharacters(), null, validator);
         }
         return SchemaProblemReport.valid();
     }

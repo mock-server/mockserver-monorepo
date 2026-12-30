@@ -52,10 +52,8 @@ public class HttpRequestSerializerSchemaValidationTest {
 
         // then
         throwCorrectError(requestBytes,
-            "3 errors:",
-            "$.headers['someHea derName']: field is not allowed, the schema does not allow additional properties",
-            "$.headers: invalid header format",
-            "$.headers: must match exactly one of 2 alternatives, matched none");
+            "1 error:",
+            "$.headers['someHea derName']: field is not allowed, the schema does not allow additional properties");
     }
 
     @Test
@@ -69,10 +67,8 @@ public class HttpRequestSerializerSchemaValidationTest {
 
         // then
         throwCorrectError(requestBytes,
-            "3 errors:",
-            "$.pathParameters['path_somePara meterName']: field is not allowed, the schema does not allow additional properties",
-            "$.pathParameters: invalid parameter format",
-            "$.pathParameters: must match exactly one of 2 alternatives, matched none");
+            "1 error:",
+            "$.pathParameters['path_somePara meterName']: field is not allowed, the schema does not allow additional properties");
     }
 
     @Test
@@ -86,10 +82,8 @@ public class HttpRequestSerializerSchemaValidationTest {
 
         // then
         throwCorrectError(requestBytes,
-            "3 errors:",
-            "$.queryStringParameters['somePara meterName']: field is not allowed, the schema does not allow additional properties",
-            "$.queryStringParameters: invalid parameter format",
-            "$.queryStringParameters: must match exactly one of 2 alternatives, matched none");
+            "1 error:",
+            "$.queryStringParameters['somePara meterName']: field is not allowed, the schema does not allow additional properties");
     }
 
     @Test
@@ -103,10 +97,8 @@ public class HttpRequestSerializerSchemaValidationTest {
 
         // then
         throwCorrectError(requestBytes,
-            "3 errors:",
-            "$.cookies['someCoo kieName']: field is not allowed, the schema does not allow additional properties",
-            "$.cookies: invalid cookie format",
-            "$.cookies: must match exactly one of 2 alternatives, matched none");
+            "1 error:",
+            "$.cookies['someCoo kieName']: field is not allowed, the schema does not allow additional properties");
     }
 
     @Test

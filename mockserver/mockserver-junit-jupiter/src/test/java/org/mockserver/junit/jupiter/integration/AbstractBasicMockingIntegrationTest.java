@@ -1603,30 +1603,9 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
             "" + NEW_LINE +
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
-            "  23 errors:\n" +
-            "   - $.binaryResponse: required field is missing\n" +
-            "   - $.dnsResponse: required field is missing\n" +
-            "   - $.grpcBidiResponse: is missing, but is required, if specifying action of type GrpcBidiResponse\n" +
-            "   - $.grpcStreamResponse: is missing, but is required, if specifying action of type GrpcStreamResponse\n" +
-            "   - $.httpError: is missing, but is required, if specifying action of type Error\n" +
-            "   - $.httpForward: is missing, but is required, if specifying action of type Forward\n" +
-            "   - $.httpForwardClassCallback: is missing, but is required, if specifying action of type ForwardClassCallback\n" +
-            "   - $.httpForwardObjectCallback: is missing, but is required, if specifying action of type ForwardObjectCallback\n" +
-            "   - $.httpForwardTemplate: is missing, but is required, if specifying action of type ForwardTemplate\n" +
-            "   - $.httpForwardValidateAction: is missing, but is required, if specifying action of type ForwardValidateAction\n" +
-            "   - $.httpForwardWithFallback: is missing, but is required, if specifying action of type ForwardWithFallback\n" +
-            "   - $.httpLlmResponse: is missing, but is required, if specifying action of type LlmResponse\n" +
-            "   - $.httpOverrideForwardedRequest: is missing, but is required, if specifying action of type OverrideForwardedRequest\n" +
-            "   - $.httpResponse: is missing, but is required, if specifying action of type Response\n" +
-            "   - $.httpResponseClassCallback: is missing, but is required, if specifying action of type ResponseClassCallback\n" +
-            "   - $.httpResponseObjectCallback: is missing, but is required, if specifying action of type ResponseObjectCallback\n" +
-            "   - $.httpResponseTemplate: is missing, but is required, if specifying action of type ResponseTemplate\n" +
-            "   - $.httpResponses: is missing, but is required, if specifying action of type Responses\n" +
-            "   - $.httpSseResponse: is missing, but is required, if specifying action of type SseResponse\n" +
-            "   - $.httpWebSocketResponse: is missing, but is required, if specifying action of type WebSocketResponse\n" +
-            "   - $.incorrectField: field is not allowed, the schema does not allow additional properties\n" +
-            "   - $.steps: required field is missing\n" +
-            "   - oneOf of the following must be specified [httpError, httpForward, httpForwardClassCallback, httpForwardObjectCallback, httpForwardTemplate, httpForwardValidateAction, httpForwardWithFallback, httpOverrideForwardedRequest, httpResponse, httpResponseClassCallback, httpResponseObjectCallback, httpResponseTemplate]" + NEW_LINE +
+            "  2 errors:\n" +
+            "   - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps\n" +
+            "   - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
     }
@@ -1658,17 +1637,10 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
             "" + NEW_LINE +
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
-            "  10 errors:\n" +
-            "   - $.anyOf: required field is missing\n" +
-            "   - $.binaryData: required field is missing\n" +
-            "   - $.dnsName: required field is missing\n" +
-            "   - $.if: required field is missing\n" +
+            "  3 errors:\n" +
             "   - $.keepAlive: expected a boolean, found \"false\"\n" +
-            "   - $.method: must match exactly one of 2 alternatives, matched none\n" +
             "   - $.method: expected a string, found true\n" +
-            "   - $.path: must match exactly one of 2 alternatives, matched none\n" +
-            "   - $.path: expected a string, found 500\n" +
-            "   - $.specUrlOrPayload: is missing, but is required, if specifying OpenAPI request matcher" + NEW_LINE +
+            "   - $.path: expected a string, found 500" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
     }

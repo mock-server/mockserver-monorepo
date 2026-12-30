@@ -340,30 +340,9 @@ public class ControlPlaneWARSmokeTest extends AbstractMockingIntegrationTestBase
             "" + NEW_LINE +
             " schema validation errors:" + NEW_LINE +
             "" + NEW_LINE +
-            "  23 errors:" + NEW_LINE +
-            "   - $.binaryResponse: required field is missing" + NEW_LINE +
-            "   - $.dnsResponse: required field is missing" + NEW_LINE +
-            "   - $.grpcBidiResponse: is missing, but is required, if specifying action of type GrpcBidiResponse" + NEW_LINE +
-            "   - $.grpcStreamResponse: is missing, but is required, if specifying action of type GrpcStreamResponse" + NEW_LINE +
-            "   - $.httpError: is missing, but is required, if specifying action of type Error" + NEW_LINE +
-            "   - $.httpForward: is missing, but is required, if specifying action of type Forward" + NEW_LINE +
-            "   - $.httpForwardClassCallback: is missing, but is required, if specifying action of type ForwardClassCallback" + NEW_LINE +
-            "   - $.httpForwardObjectCallback: is missing, but is required, if specifying action of type ForwardObjectCallback" + NEW_LINE +
-            "   - $.httpForwardTemplate: is missing, but is required, if specifying action of type ForwardTemplate" + NEW_LINE +
-            "   - $.httpForwardValidateAction: is missing, but is required, if specifying action of type ForwardValidateAction" + NEW_LINE +
-            "   - $.httpForwardWithFallback: is missing, but is required, if specifying action of type ForwardWithFallback" + NEW_LINE +
-            "   - $.httpLlmResponse: is missing, but is required, if specifying action of type LlmResponse" + NEW_LINE +
-            "   - $.httpOverrideForwardedRequest: is missing, but is required, if specifying action of type OverrideForwardedRequest" + NEW_LINE +
-            "   - $.httpResponse: is missing, but is required, if specifying action of type Response" + NEW_LINE +
-            "   - $.httpResponseClassCallback: is missing, but is required, if specifying action of type ResponseClassCallback" + NEW_LINE +
-            "   - $.httpResponseObjectCallback: is missing, but is required, if specifying action of type ResponseObjectCallback" + NEW_LINE +
-            "   - $.httpResponseTemplate: is missing, but is required, if specifying action of type ResponseTemplate" + NEW_LINE +
-            "   - $.httpResponses: is missing, but is required, if specifying action of type Responses" + NEW_LINE +
-            "   - $.httpSseResponse: is missing, but is required, if specifying action of type SseResponse" + NEW_LINE +
-            "   - $.httpWebSocketResponse: is missing, but is required, if specifying action of type WebSocketResponse" + NEW_LINE +
+            "  2 errors:" + NEW_LINE +
+            "   - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps" + NEW_LINE +
             "   - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
-            "   - $.steps: required field is missing" + NEW_LINE +
-            "   - oneOf of the following must be specified [httpError, httpForward, httpForwardClassCallback, httpForwardObjectCallback, httpForwardTemplate, httpForwardValidateAction, httpForwardWithFallback, httpOverrideForwardedRequest, httpResponse, httpResponseClassCallback, httpResponseObjectCallback, httpResponseTemplate]" + NEW_LINE +
             "  " + NEW_LINE +
             "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
     }
