@@ -195,6 +195,11 @@ final class WireMockTemplateTranslator {
             return total;
         }
 
+        // the least jsonLength for any stub: a path-segment reference may translate to nothing
+        long leastJsonLength() {
+            return Math.min(withPathTemplate, withoutPathTemplate);
+        }
+
         int segmentNumbers() {
             return segmentReferences.size();
         }

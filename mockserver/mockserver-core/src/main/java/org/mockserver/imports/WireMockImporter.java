@@ -60,6 +60,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.mockserver.formatting.StringFormatter.escapeControlCharactersForLog;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
@@ -775,7 +776,7 @@ public class WireMockImporter {
         boolean hasTags = false;
         HttpResponse templated = httpResponse.shallowClone();
         String translatedBody = null;
-        InlineBudget.Growth growth = inlineBudget.growth();
+        InlineBudget.Growth growth = inlineBudget.growth(bodyCharged);
         if (templateBody != null) {
             WireMockTemplateTranslator.Result result = bodyCharged
                 ? WireMockTemplateTranslator.toMustache(templateBody, pathContext)
@@ -908,7 +909,7 @@ public class WireMockImporter {
     private static Path resolveBodyFile(String bodyFileName, Path filesRoot, String locator, List<ImportWarning> warnings) {
         if (filesRoot == null) {
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
-                "bodyFileName '" + bodyFileName + "' is not resolved because no files directory was given; pass the WireMock __files directory as filesDirectory, or inline the body"));
+                "bodyFileName '" + escapeControlCharactersForLog(bodyFileName) + "' is not resolved because no files directory was given; pass the WireMock __files directory as filesDirectory, or inline the body"));
             return null;
         }
         Path file;
@@ -921,7 +922,7 @@ public class WireMockImporter {
         }
         if (!file.startsWith(filesRoot)) {
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
-                "bodyFileName '" + bodyFileName + "' resolves outside the files directory — response body omitted"));
+                "bodyFileName '" + escapeControlCharactersForLog(bodyFileName) + "' resolves outside the files directory — response body omitted"));
             return null;
         }
         Path canonicalFile;
@@ -932,13 +933,13 @@ public class WireMockImporter {
         }
         if (canonicalFile == null) {
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
-                "bodyFileName '" + bodyFileName + "' was not found in " + filesRoot + " — response body omitted"));
+                "bodyFileName '" + escapeControlCharactersForLog(bodyFileName) + "' was not found in " + escapeControlCharactersForLog(filesRoot.toString()) + " — response body omitted"));
             return null;
         }
         // a symbolic link inside the directory must not lead outside it
         if (!canonicalFile.startsWith(canonicalRoot(filesRoot))) {
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
-                "bodyFileName '" + bodyFileName + "' resolves outside the files directory — response body omitted"));
+                "bodyFileName '" + escapeControlCharactersForLog(bodyFileName) + "' resolves outside the files directory — response body omitted"));
             return null;
         }
         return canonicalFile;
@@ -995,7 +996,7 @@ public class WireMockImporter {
     private void warnOversize(Path file, String bodyFileName, String locator, List<ImportWarning> warnings) {
         long size = fileSize(file);
         warnings.add(new ImportWarning(locator, "response.bodyFileName",
-            "bodyFileName '" + bodyFileName + "' is " + (size > maxInlinedTemplateFileBytes ? size + " bytes" : "more than " + maxInlinedTemplateFileBytes + " bytes")
+            "bodyFileName '" + escapeControlCharactersForLog(bodyFileName) + "' is " + (size > maxInlinedTemplateFileBytes ? size + " bytes" : "more than " + maxInlinedTemplateFileBytes + " bytes")
                 + ", larger than the " + maxInlinedTemplateFileBytes + "-byte maxRequestBodySize limit for a body file inlined as a response template;"
                 + " it is served from disk without rendering its template references. To render them, raise maxRequestBodySize"));
     }
@@ -1014,8 +1015,8 @@ public class WireMockImporter {
             warnOversize(file, bodyFileName, locator, warnings);
             return null;
         }
-        InlineBudget.FileText fileText = inlineBudget.refusedFiles.contains(file) ? null : inlineBudget.fileTexts.get(file);
-        if (fileText == null && !inlineBudget.refusedFiles.contains(file)) {
+        InlineBudget.FileText fileText = inlineBudget.refusedFiles.containsKey(file) ? null : inlineBudget.fileTexts.get(file);
+        if (fileText == null && !inlineBudget.refusedFiles.containsKey(file)) {
             String text = readTemplatedFile(file, bodyFileName, inlineBudget, locator, warnings);
             if (text == null) {
                 return null;
@@ -1024,14 +1025,20 @@ public class WireMockImporter {
         }
         String content = fileText == null ? null : fileText.text;
         if (fileText == null || !inlineBudget.spend(fileText, pathContext)) {
+            // a refused file's text is gone, so only the least template it can make for any stub is known
+            long templateSize = fileText == null ? inlineBudget.refusedFiles.get(file) : fileText.templateSize(pathContext);
             // a file too long for what is left can never fit; one the cache cannot hold could only be measured again by reading it
             if (content != null && (content.length() > inlineBudget.remaining || !inlineBudget.fileTexts.containsKey(file))) {
-                inlineBudget.refuse(file);
+                inlineBudget.refuse(file, fileText);
             }
+            // smaller batches only help when the file's template fits the limit by itself
+            String advice = templateSize > maxInlinedTemplateFileBytes
+                ? ": the response template made from it is " + (fileText == null ? "at least " : "") + templateSize + " characters by itself."
+                + " To render them, raise maxRequestBodySize to at least " + templateSize + "; importing the stubs in smaller batches does not help"
+                : ". To render them, raise maxRequestBodySize or import the stubs in smaller batches";
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
-                "bodyFileName '" + bodyFileName + "' is served from disk without rendering its template references, because inlining it would take this import past"
-                    + " the " + maxInlinedTemplateFileBytes + "-character limit (maxRequestBodySize) on the response templates one import may hold."
-                    + " To render them, raise maxRequestBodySize or import the stubs in smaller batches"));
+                "bodyFileName '" + escapeControlCharactersForLog(bodyFileName) + "' is served from disk without rendering its template references, because inlining it would take this import past"
+                    + " the " + maxInlinedTemplateFileBytes + "-character limit (maxRequestBodySize) on the response templates one import may hold" + advice));
             return null;
         }
         return content;
@@ -1046,19 +1053,22 @@ public class WireMockImporter {
     private static final class InlineBudget {
         private final Map<Path, FileText> fileTexts = new HashMap<>();
         private long fileTextCharacters;
-        private final Set<Path> refusedFiles = new HashSet<>();
+        // refused file -> the least response template it makes for any stub
+        private final Map<Path, Long> refusedFiles = new HashMap<>();
         private final Set<Path> oversizeFiles = new HashSet<>();
         private final Set<Path> unrenderedFiles = new HashSet<>();
         private final long total;
         private long remaining;
+        // what the latest spend charged: the stub being built, when its body file was just inlined
+        private long lastSpend;
 
         private InlineBudget(long total) {
             this.total = total;
             this.remaining = total;
         }
 
-        private Growth growth() {
-            return new Growth();
+        private Growth growth(boolean bodyCharged) {
+            return new Growth(bodyCharged ? lastSpend : 0);
         }
 
         /**
@@ -1076,6 +1086,14 @@ public class WireMockImporter {
             private long size() {
                 return text.length() + 96L * profile.segmentNumbers();
             }
+
+            private long templateSize(WireMockTemplateTranslator.PathContext pathContext) {
+                return Math.max(text.length(), profile.jsonLength(pathContext));
+            }
+
+            private long leastTemplateSize() {
+                return Math.max(text.length(), profile.leastJsonLength());
+            }
         }
 
         private FileText remember(Path file, String text) {
@@ -1088,8 +1106,8 @@ public class WireMockImporter {
         }
 
         // the budget only shrinks, so a file longer than what is left can never be inlined in this import
-        private void refuse(Path file) {
-            refusedFiles.add(file);
+        private void refuse(Path file, FileText refused) {
+            refusedFiles.put(file, refused.leastTemplateSize());
             FileText fileText = fileTexts.remove(file);
             if (fileText != null) {
                 fileTextCharacters -= fileText.size();
@@ -1101,12 +1119,19 @@ public class WireMockImporter {
          * body and header values is charged too. Text that does not grow costs nothing, so other imports are unchanged.
          */
         private final class Growth {
+            // what the stub's own body file was charged, so the stub's share of the limit is known
+            private final long stubCharge;
             private long growth;
+
+            private Growth(long stubCharge) {
+                this.stubCharge = stubCharge;
+            }
 
             private WireMockTemplateTranslator.Result translate(String text, WireMockTemplateTranslator.PathContext pathContext) {
                 if (text != null) {
                     long sourceLength = WireMockTemplateTranslator.jsonStringLength(text, 0, text.length());
-                    long translatedLength = WireMockTemplateTranslator.mustacheJsonLength(text, pathContext, sourceLength + remaining - growth);
+                    // measured up to the whole limit, not just what is left, so a refusal can tell whether the stub alone is too large
+                    long translatedLength = WireMockTemplateTranslator.mustacheJsonLength(text, pathContext, sourceLength + total - stubCharge - growth);
                     growth += Math.max(0, translatedLength - sourceLength);
                     if (growth > remaining) {
                         return null;
@@ -1116,8 +1141,11 @@ public class WireMockImporter {
             }
 
             private HttpTemplate refuse(String locator, List<ImportWarning> warnings) {
-                warnings.add(new ImportWarning(locator, "response.transformers.response-template",
-                    "the template's references translate to more text than this import may still hold: the growth of its response templates may total at most "
+                warnings.add(new ImportWarning(locator, "response.transformers.response-template", stubCharge + growth > total
+                    ? "the template's references translate to more text than the limit allows: this stub's response template alone takes more than the "
+                        + total + "-character limit (maxRequestBodySize) on the response template text one import may hold; the response is served verbatim."
+                        + " To render it, raise maxRequestBodySize; importing the stubs in smaller batches does not help"
+                    : "the template's references translate to more text than this import may still hold: the growth of its response templates may total at most "
                         + total + " characters (maxRequestBodySize); the response is served verbatim. To render it, raise maxRequestBodySize or import the stubs in smaller batches"));
                 return null;
             }
@@ -1131,11 +1159,12 @@ public class WireMockImporter {
             if (fileText.text.length() > remaining) {
                 return false;
             }
-            long cost = Math.max(fileText.text.length(), fileText.profile.jsonLength(pathContext));
+            long cost = fileText.templateSize(pathContext);
             if (cost > remaining) {
                 return false;
             }
             remaining -= cost;
+            lastSpend = cost;
             return true;
         }
     }
