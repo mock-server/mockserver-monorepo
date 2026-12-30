@@ -652,7 +652,8 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
      * @param descending capture the snapshot newest-first (for the reverse-order UI / unmatched queries)
      * @param scan       the O(n) body to run off the consumer thread against the snapshot
      */
-    private void querySnapshot(boolean descending, Consumer<List<LogEntry>> scan) {
+    @com.google.common.annotations.VisibleForTesting
+    void querySnapshot(boolean descending, Consumer<List<LogEntry>> scan) {
         publishControl(new LogEntry()
             .setType(RUNNABLE)
             .setConsumer(() -> {
@@ -1025,15 +1026,10 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             // task does not outlive the log — the synchronous notifyListeners above already
             // flushed the final state to every listener.
             stopNotifications();
-            eventLog.clear();
             waitStrategy.wakeConsumer();
             disruptor.shutdown(2, SECONDS);
             // shutdown's halt signal does not wake a polling consumer; wake it so the thread exits now
             waitStrategy.wakeConsumer();
-            // Shut down the query pool AFTER draining the disruptor: any query RUNNABLE still in the ring
-            // gets to submit its scan, and once the pool is shut down a late submit falls back to running
-            // inline (see runOffConsumer). Daemon threads, so this never blocks JVM shutdown.
-            logQueryExecutor.shutdown();
         } catch (Throwable throwable) {
             if (!(throwable instanceof com.lmax.disruptor.TimeoutException)) {
                 if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
@@ -1044,6 +1040,18 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                     );
                 }
             }
+        } finally {
+            // Shut down the query pool AFTER draining the disruptor: any query RUNNABLE still in the ring
+            // gets to submit its scan, and once the pool is shut down a late submit falls back to running
+            // inline (see runOffConsumer). Then clear, but only once the scans already running, which hold
+            // references to retained entries, have finished (bounded): clear() empties every entry.
+            logQueryExecutor.shutdown();
+            try {
+                logQueryExecutor.awaitTermination(2, SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            eventLog.clear();
         }
     }
 

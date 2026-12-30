@@ -102,12 +102,21 @@ public class RecordedExpectationFileSystemPersistence implements MockServerLogLi
 
     @Override
     public void updated(MockServerEventLog mockServerLog) {
+        persist(mockServerLog, false);
+    }
+
+    private void persist(MockServerEventLog mockServerLog, boolean finalWrite) {
         if (mockServerEventLog == null) {
             return;
         }
         // held from the read to the write, so a write from an older read cannot land after one from a newer read
         writeOrderLock.lock();
         try {
+            // checked under the lock: a coalesced notification already waiting here when stop() writes would
+            // otherwise rewrite the file afterwards, from an event log that stop is clearing
+            if (stopped.get() && !finalWrite) {
+                return;
+            }
             CompletableFuture<List<Expectation>> future = new CompletableFuture<>();
             mockServerLog.retrieveRecordedExpectations(null, future::complete);
             List<Expectation> expectations = future.get(30, TimeUnit.SECONDS);
@@ -198,11 +207,12 @@ public class RecordedExpectationFileSystemPersistence implements MockServerLogLi
     /**
      * Writes the file once more, so a recording made in the last moments before the stop (which the event log's
      * coalesced notification would write up to 250 ms later, after this listener is gone) is not lost, then stops
-     * listening. Returns once the file is written. Only the first call writes, as the event log stops after it.
+     * listening. Returns once the file is written. Only the first call writes, as the event log stops after it, and
+     * no {@link #updated(MockServerEventLog)} writes once this has begun.
      */
     public void stop() {
         if (mockServerEventLog != null && stopped.compareAndSet(false, true)) {
-            updated(mockServerEventLog);
+            persist(mockServerEventLog, true);
             mockServerEventLog.unregisterListener(this);
         }
     }

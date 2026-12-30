@@ -957,7 +957,11 @@ coalesced task so it cannot leak past shutdown. `HttpState.stop()` stops `Record
 before the log, so that final notification never reaches it: its `stop()` therefore writes the file once more
 itself, synchronously, before unregistering, so a recording made inside the last 250 ms window is written before
 the stop returns. `updated()` holds its write lock from the read of the log to the write, so a write from an older
-read cannot land after one from a newer read.
+read cannot land after one from a newer read. It checks the stopped flag under that lock, so a coalesced notification
+already dispatched, and waiting on the lock while the final write runs, does nothing afterwards rather than rewrite the
+file from a log the stop is clearing. The log itself clears its entries last: after the ring drains it shuts down the
+`EventLog-Query` pool and waits (up to 2 seconds) for scans still reading its entries, because `clear()` empties each
+`LogEntry` they hold.
 
 ## Scheduler
 
