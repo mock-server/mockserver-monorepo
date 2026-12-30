@@ -261,6 +261,36 @@ public class MainCliTest {
         }
     }
 
+    @Test
+    public void shouldStartWithALowerCaseJavaLoggerLogLevel() {
+        MockServerClient mockServerClient = null;
+        Level originalLogLevel = ConfigurationProperties.logLevel();
+
+        try {
+            final int freePort = startServerOnEphemeralPort("run", "--port", "0", "--log-level", "warning");
+            mockServerClient = new MockServerClient("127.0.0.1", freePort);
+            assertThat("mockServerClient.hasStarted", mockServerClient.hasStarted(), is(true));
+            assertThat("ConfigurationProperties.logLevel", ConfigurationProperties.logLevel().toString(), is("WARN"));
+        } finally {
+            ConfigurationProperties.logLevel(originalLogLevel.toString());
+            stopQuietly(mockServerClient);
+        }
+    }
+
+    @Test
+    public void shouldAcceptEveryLogLevelThePropertyAcceptsInAnyCase() {
+        for (String level : List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF", "FINEST", "FINE", "WARNING", "SEVERE")) {
+            for (String spelling : List.of(level, level.toLowerCase(java.util.Locale.ROOT), level.charAt(0) + level.substring(1).toLowerCase(java.util.Locale.ROOT))) {
+                assertThat("log level " + spelling, Main.validateArguments(null, null, null, spelling), is(List.of()));
+            }
+        }
+    }
+
+    @Test
+    public void shouldRejectAnUnknownLogLevelWithThePropertysMessage() {
+        assertThat(Main.validateArguments(null, null, null, "verbose"), is(List.of(ConfigurationProperties.invalidLogLevelMessage("verbose"))));
+    }
+
     // ---- Version subcommand ----
 
     @Test

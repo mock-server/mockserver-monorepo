@@ -595,7 +595,7 @@ public class Main {
         @Option(names = "--persist", description = "Enable expectation persistence and set the file path.")
         String persist;
 
-        @Option(names = {"-l", "--log-level"}, description = "Log level: TRACE, DEBUG, INFO, WARN, ERROR, OFF (or Java Logger equivalents).")
+        @Option(names = {"-l", "--log-level"}, description = "Log level, in any case: TRACE, DEBUG, INFO, WARN, ERROR, OFF (or Java Logger equivalents).")
         String logLevel;
 
         @Option(names = "--dev", description = "Enable developer-friendly defaults: reduced memory caps (maxLogEntries=1000, maxExpectations=1000) for laptop/test-suite use. Explicit config (system property, env var, or properties file) overrides dev-mode defaults.")
@@ -1231,8 +1231,8 @@ public class Main {
 
     // ---- Validation (the logLevel error is the one ConfigurationProperties gives) ----
 
-    private static List<String> validateArguments(String serverPortValue, String proxyRemotePortValue,
-                                                  String proxyRemoteHostValue, String logLevelValue) {
+    static List<String> validateArguments(String serverPortValue, String proxyRemotePortValue,
+                                          String proxyRemoteHostValue, String logLevelValue) {
         List<String> errorMessages = new ArrayList<>();
 
         if (isNotBlank(serverPortValue) && !serverPortValue.matches("^\\d+(,\\d+)*$")) {
@@ -1248,8 +1248,12 @@ public class Main {
                 errorMessages.add("proxyRemoteHost value \"" + proxyRemoteHostValue + "\" is invalid, please specify a host name i.e. \"localhost\" or \"127.0.0.1\"");
             }
         }
-        if (isNotBlank(logLevelValue) && !Arrays.asList("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF", "FINEST", "FINE", "WARNING", "SEVERE").contains(logLevelValue)) {
-            errorMessages.add(ConfigurationProperties.invalidLogLevelMessage(logLevelValue));
+        if (isNotBlank(logLevelValue)) {
+            try {
+                ConfigurationProperties.slf4jLevel(logLevelValue);
+            } catch (IllegalArgumentException invalidLogLevel) {
+                errorMessages.add(invalidLogLevel.getMessage());
+            }
         }
 
         return errorMessages;

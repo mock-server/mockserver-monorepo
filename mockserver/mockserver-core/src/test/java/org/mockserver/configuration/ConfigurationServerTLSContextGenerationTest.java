@@ -44,12 +44,13 @@ public class ConfigurationServerTLSContextGenerationTest {
     public void shouldNotAdvanceWhenAKnownSubjectAlternativeNameIsAddedAgain() {
         Configuration configuration = configuration();
         configuration.addSubjectAlternativeName("known.generation.test");
-        long before = configuration.serverTLSContextGeneration();
+        long before = configuration.serverTLSContextInstanceGeneration();
 
         configuration.addSubjectAlternativeName("known.generation.test");
         configuration.addSubjectAlternativeName("KNOWN.generation.test:443");
 
-        assertThat(configuration.serverTLSContextGeneration(), is(before));
+        // the instance's own count: the global property count also moves whenever a test running in parallel sets a property
+        assertThat(configuration.serverTLSContextInstanceGeneration(), is(before));
     }
 
     @Test
@@ -57,17 +58,19 @@ public class ConfigurationServerTLSContextGenerationTest {
         Configuration configuration = configuration().maxSubjectAlternativeNames(1);
         configuration.sslSubjectAlternativeNameDomains(new java.util.HashSet<>());
         configuration.addSubjectAlternativeName("first.generation.test");
-        long before = configuration.serverTLSContextGeneration();
+        long before = configuration.serverTLSContextInstanceGeneration();
 
         configuration.addSubjectAlternativeName("second.generation.test");
 
-        assertThat(configuration.serverTLSContextGeneration(), greaterThan(before));
+        assertThat(configuration.serverTLSContextInstanceGeneration(), greaterThan(before));
     }
 
     private static void assertAdvances(String input, Consumer<Configuration> change) {
         Configuration configuration = configuration();
-        long before = configuration.serverTLSContextGeneration();
+        long before = configuration.serverTLSContextInstanceGeneration();
+        long generationBefore = configuration.serverTLSContextGeneration();
         change.accept(configuration);
-        assertThat(input + " must advance the server TLS context generation", configuration.serverTLSContextGeneration(), greaterThan(before));
+        assertThat(input + " must advance the server TLS context generation", configuration.serverTLSContextInstanceGeneration(), greaterThan(before));
+        assertThat(input + " must advance the server TLS context generation", configuration.serverTLSContextGeneration(), greaterThan(generationBefore));
     }
 }

@@ -236,7 +236,7 @@ Accepted forms:
 - `serverPort` must match `^\d+(,\d+)*$`
 - `proxyRemotePort` must be a single integer
 - `proxyRemoteHost` must match either a valid IPv4 or hostname regex
-- `logLevel` must be one of: `TRACE DEBUG INFO WARN ERROR OFF FINEST FINE WARNING SEVERE`
+- `logLevel` is checked with `ConfigurationProperties.slf4jLevel`, so it accepts the same names as the `mockserver.logLevel` property and `PUT /mockserver/configuration`: `TRACE DEBUG INFO WARN ERROR OFF FINEST FINE WARNING SEVERE` in any case
 
 If validation fails, the errors are printed and `showUsage()` is called. The `showUsage()` method prints the legacy `USAGE` string (retained for backward compatibility with legacy flag paths) and is guarded by a `usageShown` flag to prevent double-printing. For picocli-era error paths (parse errors, `--proxy-to` validation), picocli's concise subcommand usage is shown instead of the legacy blob.
 

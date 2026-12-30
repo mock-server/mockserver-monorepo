@@ -8,7 +8,9 @@ import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
+import org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.configuration.ControlPlaneAuthenticationSettings;
 import org.mockserver.cors.CORSOriginPolicy;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -99,7 +101,8 @@ public final class ControlPlaneWebSocketUpgradeGate {
     }
 
     private static Admission authenticated(ChannelHandlerContext ctx, FullHttpRequest httpRequest, HttpState httpState, MockServerLogger mockServerLogger, boolean sslEnabledUpstream, String description) {
-        if (httpState.getControlPlaneAuthenticationHandler() == null && !httpState.controlPlaneNamespaceBindingConfigured()) {
+        ControlPlaneAuthenticationSettings settings = httpState.controlPlaneAuthenticationSettings();
+        if (httpState.getControlPlaneAuthenticationHandler(settings) == null && !ControlPlaneNamespaceBinding.configured(settings)) {
             return Admission.UNAUTHENTICATED;
         }
         HttpRequest mockServerRequest = new FullHttpRequestToMockServerHttpRequest(

@@ -29,6 +29,8 @@ public class WireMockImporterRetainedHeapTest {
         File files = temporaryFolder.newFolder("__files");
         Files.writeString(new File(files, "large.txt").toPath(), "x".repeat(FILE_CHARACTERS - 16) + "{{request.path}}");
         String mappings = WireMockImporterInlineBudgetTest.stubsNaming("large.txt", STUBS);
+        // loads the classes and static state the first import initialises, so they are not counted
+        new WireMockImporter(BUDGET).importExpectations(mappings, ImportRedaction.Options.enabled(), files.getAbsolutePath());
 
         long bounded = RetainedHeap.measurePerInstance(i ->
             new WireMockImporter(BUDGET).importExpectations(mappings, ImportRedaction.Options.enabled(), files.getAbsolutePath()), 4);
@@ -52,6 +54,8 @@ public class WireMockImporterRetainedHeapTest {
                 .append("\", \"transformers\": [ \"response-template\" ] } }");
         }
         String stubs = mappings.append("]").toString();
+        // loads the classes and static state the first import initialises, so they are not counted
+        new WireMockImporter(BUDGET).importExpectations(stubs);
 
         long bounded = RetainedHeap.measurePerInstance(i -> new WireMockImporter(BUDGET).importExpectations(stubs), 4);
         long unbounded = RetainedHeap.measurePerInstance(i -> new WireMockImporter(Long.MAX_VALUE / 2).importExpectations(stubs), 2);

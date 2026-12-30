@@ -6697,6 +6697,14 @@ public class Configuration {
     }
 
     /**
+     * The part of {@link #serverTLSContextGeneration()} this instance's own changes moved, without the global
+     * {@link ConfigurationProperties} count that any other code setting a property moves too.
+     */
+    long serverTLSContextInstanceGeneration() {
+        return serverTLSContextInputChanges.get();
+    }
+
+    /**
      * Runs {@code update} under this instance's lock, deferring replacement of the security snapshots
      * until the outermost update finishes (normally or not), so readers see all of its changes or none.
      */
