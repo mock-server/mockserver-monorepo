@@ -9936,16 +9936,7 @@ public class HttpState {
      * The body field names {@code fixtureBodyRedactFields} names for this instance, trimmed, with empty entries dropped.
      */
     private List<String> recordedExpectationBodyRedactFields() {
-        String configured = configuration.fixtureBodyRedactFields();
-        List<String> fields = new java.util.ArrayList<>();
-        if (configured != null) {
-            for (String field : configured.split(",")) {
-                if (!field.trim().isEmpty()) {
-                    fields.add(field.trim());
-                }
-            }
-        }
-        return fields;
+        return org.mockserver.fixture.FixtureRedactor.parseBodyRedactFields(configuration.fixtureBodyRedactFields());
     }
 
     /**

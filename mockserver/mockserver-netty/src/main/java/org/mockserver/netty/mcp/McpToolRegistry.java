@@ -3572,7 +3572,7 @@ public class McpToolRegistry {
 
             // Redact sensitive headers, plus any configured/requested JSON body fields
             org.mockserver.configuration.Configuration recordConfiguration = httpState.getConfiguration();
-            List<String> bodyFields = new ArrayList<>(splitCsv(recordConfiguration != null
+            List<String> bodyFields = new ArrayList<>(FixtureRedactor.parseBodyRedactFields(recordConfiguration != null
                 ? recordConfiguration.fixtureBodyRedactFields()
                 : ConfigurationProperties.fixtureBodyRedactFields()));
             JsonNode redactBodyFieldsNode = params.path("redactBodyFields");
@@ -5470,19 +5470,6 @@ public class McpToolRegistry {
 
     private static String emptyToNull(String value) {
         return value == null || value.isEmpty() ? null : value;
-    }
-
-    private static List<String> splitCsv(String csv) {
-        List<String> result = new ArrayList<>();
-        if (csv != null && !csv.trim().isEmpty()) {
-            for (String part : csv.split(",")) {
-                String trimmed = part.trim();
-                if (!trimmed.isEmpty()) {
-                    result.add(trimmed);
-                }
-            }
-        }
-        return result;
     }
 
     /**

@@ -1778,10 +1778,7 @@ public class LogEntry implements EventTranslator<LogEntry> {
         if (redactionKey == null) {
             return null;
         }
-        List<String> bodyFieldList = isBlank(redactionKey)
-            ? Collections.emptyList()
-            : Arrays.asList(redactionKey.split(","));
-        return new EventLogRedactor(bodyFieldList);
+        return new EventLogRedactor(org.mockserver.fixture.FixtureRedactor.parseBodyRedactFields(redactionKey));
     }
 
     /**

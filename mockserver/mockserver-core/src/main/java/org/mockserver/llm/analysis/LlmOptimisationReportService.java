@@ -221,19 +221,9 @@ public class LlmOptimisationReportService {
     }
 
     private List<String> bodyFields() {
-        String configured = configuration != null
+        return FixtureRedactor.parseBodyRedactFields(configuration != null
             ? configuration.fixtureBodyRedactFields()
-            : ConfigurationProperties.fixtureBodyRedactFields();
-        List<String> result = new ArrayList<>();
-        if (configured != null && !configured.trim().isEmpty()) {
-            for (String field : configured.split(",")) {
-                String trimmed = field.trim();
-                if (!trimmed.isEmpty()) {
-                    result.add(trimmed);
-                }
-            }
-        }
-        return result;
+            : ConfigurationProperties.fixtureBodyRedactFields());
     }
 
     private static String upstreamHost(HttpRequest request) {

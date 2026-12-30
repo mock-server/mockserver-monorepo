@@ -779,7 +779,9 @@ public class WireMockImporterTest {
         // expressions and fragments redaction cannot reach keep their value, with a warning naming the field
         assertThat(warningFor(result, "stub[1]"), containsString("mentions the sensitive field 'password' but is kept as written"));
         assertThat(warningFor(result, "stub[2]"), containsString("mentions the sensitive field 'password' but is kept as written"));
-        assertThat(warningFor(result, "stub[3]"), containsString("mentions the sensitive field 'api_key' but is kept as written"));
+        // a fragment that starts with a JSON string and goes on is text redaction cannot parse, so it is replaced whole
+        assertThat(((HttpRequest) result.getExpectations().get(3).getHttpRequest()).getBody().getValue().toString(), not(containsString("FRAGSECRET")));
+        assertThat(warningFor(result, "stub[3]"), containsString("replaced by the redaction placeholder"));
         // matchers whose secrets were masked report that they now match only the placeholder
         assertThat(warningFor(result, "stub[4]"), containsString("replaced by the redaction placeholder"));
         assertThat(warningFor(result, "stub[5]"), containsString("replaced by the redaction placeholder"));

@@ -99,6 +99,24 @@ public class FixtureRedactor {
         return Collections.unmodifiableSet(DEFAULT_SENSITIVE_QUERY_PARAMS);
     }
 
+    /**
+     * The body field names in a comma-separated {@code fixtureBodyRedactFields} value, each trimmed, with empty entries
+     * dropped; an empty list for {@code null} or a blank value. Every reader of the property parses it here, so
+     * {@code "password, token"} masks {@code token} too and a trailing comma adds no empty field name.
+     */
+    public static List<String> parseBodyRedactFields(String configured) {
+        List<String> fields = new ArrayList<>();
+        if (configured != null) {
+            for (String field : configured.split(",")) {
+                String trimmed = field.trim();
+                if (!trimmed.isEmpty()) {
+                    fields.add(trimmed);
+                }
+            }
+        }
+        return fields;
+    }
+
     private final Set<String> sensitiveHeaders;
     private final Set<String> sensitiveBodyFields;
     private final Set<String> sensitiveQueryParams;
@@ -166,7 +184,12 @@ public class FixtureRedactor {
         }
         this.sensitiveBodyFields = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         if (sensitiveBodyFields != null) {
-            this.sensitiveBodyFields.addAll(sensitiveBodyFields);
+            // an empty name would make every body "mention" a field and so be replaced whole
+            for (String field : sensitiveBodyFields) {
+                if (field != null && !field.trim().isEmpty()) {
+                    this.sensitiveBodyFields.add(field.trim());
+                }
+            }
         }
         this.bodyFieldScanner = new SensitiveFieldByteScanner(this.sensitiveBodyFields);
         this.sensitiveQueryParams = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -575,22 +598,36 @@ public class FixtureRedactor {
             return;
         }
         List<String> documents = new ArrayList<>();
+        documents.add(bodyString);
         if (isServerSentEventStream(bodyString)) {
-            for (String line : bodyString.split("\n")) {
-                String trimmed = line.trim();
-                if (trimmed.startsWith("data:")) {
-                    documents.add(trimmed.substring("data:".length()).trim());
+            documents.clear();
+            String[] lines = bodyString.split("\n", -1);
+            for (int eventStart = 0, at = 0; at <= lines.length; at++) {
+                if (at == lines.length || withoutCarriageReturn(lines[at]).isEmpty()) {
+                    List<Integer> dataLines = dataLinesOf(lines, eventStart, at);
+                    for (int dataLine : dataLines) {
+                        documents.add(dataPayload(lines[dataLine]));
+                    }
+                    if (dataLines.size() > 1) {
+                        // a client joins an event's data lines with \n, so one document can span them
+                        documents.add(joinedData(lines, dataLines));
+                    }
+                    eventStart = at + 1;
                 }
             }
-        } else {
-            documents.add(bodyString);
         }
         for (String document : documents) {
-            try {
-                collectSensitiveFieldValues(OBJECT_MAPPER.readTree(document), false, values);
-            } catch (Exception notJson) {
-                // an unparseable body is replaced whole by redactBodyIfNeeded; there are no field values to find
-            }
+            collectSensitiveFieldValues(document, 0, values);
+        }
+    }
+
+    private void collectSensitiveFieldValues(String document, int embeddedDepth, Set<String> values) {
+        try {
+            // JSON inside a string value is redacted only when it is a complete document, so only that is read here
+            JsonNode root = embeddedDepth > 0 ? completeJsonDocument(document) : OBJECT_MAPPER.readTree(document);
+            collectSensitiveFieldValues(root, false, embeddedDepth, values);
+        } catch (Exception notJson) {
+            // an unparseable body is replaced whole by redactBodyIfNeeded; there are no field values to find
         }
     }
 
@@ -612,15 +649,22 @@ public class FixtureRedactor {
         }
     }
 
-    private void collectSensitiveFieldValues(JsonNode node, boolean insideSensitiveField, Set<String> values) {
+    private void collectSensitiveFieldValues(JsonNode node, boolean insideSensitiveField, int embeddedDepth, Set<String> values) {
         if (node == null) {
+            return;
+        }
+        if (node.isTextual() && !insideSensitiveField) {
+            String text = node.textValue();
+            if (embeddedDepth < MAX_EMBEDDED_JSON_DEPTH && looksLikeEmbeddedJson(text) && mayNameSensitiveField(text)) {
+                collectSensitiveFieldValues(text, embeddedDepth + 1, values);
+            }
             return;
         }
         if (node.isObject()) {
             Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> field = fields.next();
-                boolean sensitive = insideSensitiveField || sensitiveBodyFields.contains(field.getKey());
+                boolean sensitive = insideSensitiveField || isSensitiveKey(field.getKey());
                 if (sensitive && !insideSensitiveField && !field.getValue().isValueNode()) {
                     // the whole sensitive object or array as text, once: its leaves are collected below, so the text of
                     // every nested level would only repeat them (depth x size)
@@ -629,11 +673,11 @@ public class FixtureRedactor {
                         values.add(text);
                     }
                 }
-                collectSensitiveFieldValues(field.getValue(), sensitive, values);
+                collectSensitiveFieldValues(field.getValue(), sensitive, embeddedDepth, values);
             }
         } else if (node.isArray()) {
             for (JsonNode child : node) {
-                collectSensitiveFieldValues(child, insideSensitiveField, values);
+                collectSensitiveFieldValues(child, insideSensitiveField, embeddedDepth, values);
             }
         } else if (insideSensitiveField && !node.isNull()) {
             values.add(node.asText());
@@ -709,14 +753,17 @@ public class FixtureRedactor {
      * Resolution order:
      * <ol>
      *   <li>A single JSON document (object or array) — redact configured fields at
-     *       any depth and re-emit. A document that is complete (no comment, trailing
-     *       content or repeated key) and has none of the fields is left exactly as
-     *       written. A scalar JSON value cannot carry a named field, so it is left
-     *       unchanged.</li>
+     *       any depth, including JSON written inside a string value (see
+     *       {@link #MAX_EMBEDDED_JSON_DEPTH}), and re-emit. A document that is complete
+     *       (no comment, trailing content or repeated key) and has none of the fields
+     *       is left exactly as written. A JSON scalar, with or without content after
+     *       it, has no named field, so it gets the unstructured-body rule below.</li>
      *   <li>An SSE / streamed body (one or more {@code data:} lines) — redact the
-     *       configured fields inside each {@code data:} JSON payload individually
-     *       and re-emit the SSE structure; a stream with nothing to redact is left as
-     *       written. Non-JSON {@code data:} markers such as {@code [DONE]} are left intact.</li>
+     *       configured fields inside each event's data, read as a client reads it:
+     *       an event's {@code data:} lines joined with {@code \n}; and re-emit the SSE
+     *       structure. A stream with nothing to redact is left as written. Non-JSON
+     *       {@code data:} markers such as {@code [DONE]} are left intact; any other line
+     *       that names a configured field and cannot be parsed is replaced.</li>
      *   <li>A binary body — see {@link #redactBinaryBodyIfNeeded}.</li>
      *   <li>An unstructured body (plain text, HTML, …) — left
      *       unchanged, because there are no named fields to redact. The single
@@ -752,22 +799,14 @@ public class FixtureRedactor {
         if (bodyString == null || bodyString.isEmpty()) {
             return;
         }
-        try {
-            JsonNode root = completeJsonDocument(bodyString);
-            boolean complete = root != null;
-            if (!complete) {
-                root = OBJECT_MAPPER.readTree(bodyString);
+        String redactedJson = redactJsonText(bodyString, 0);
+        if (redactedJson != null) {
+            if (redactedJson != bodyString) {
+                setter.accept(redactedJson);
             }
-            // a complete document with no configured field is kept as written; any other is re-emitted from its tree
-            if (root != null && (root.isObject() || root.isArray()) && (redactJsonNode(root) || !complete)) {
-                setter.accept(OBJECT_MAPPER.writeValueAsString(root));
-            }
-            // a scalar JSON value (string / number / boolean / null) parsed cleanly
-            // and cannot contain a named field — nothing to redact, leave unchanged
             return;
-        } catch (Exception notSingleJsonDocument) {
-            // fall through: an SSE stream or a genuinely unparseable body
         }
+        // a scalar, followed by more content or not, has no field to mask, so it falls through to the fail-closed check
         if (isServerSentEventStream(bodyString)) {
             String sse = redactSseBody(bodyString);
             if (!sse.equals(bodyString)) {
@@ -825,18 +864,15 @@ public class FixtureRedactor {
         String text = strictText != null ? strictText : new String(bytes, StandardCharsets.UTF_8);
         String redactedText = null;
         boolean parsed = false;
-        try {
-            JsonNode root = SINGLE_DOCUMENT_READER.readValue(text);
+        JsonNode root = completeJsonDocument(text);
+        String redactedJson = root != null ? redactParsedJson(root, text, true, 0) : null;
+        if (redactedJson != null) {
             parsed = true;
-            if (root != null && (root.isObject() || root.isArray()) && redactJsonNode(root)) {
-                redactedText = OBJECT_MAPPER.writeValueAsString(root);
-            }
-        } catch (Exception notSingleJsonDocument) {
-            if (isServerSentEventStream(text)) {
-                parsed = true;
-                String sse = redactSseBody(text);
-                redactedText = sse.equals(text) ? null : sse;
-            }
+            redactedText = redactedJson == text ? null : redactedJson;
+        } else if (root == null && isServerSentEventStream(text)) {
+            parsed = true;
+            String sse = redactSseBody(text);
+            redactedText = sse.equals(text) ? null : sse;
         }
         if (redactedText == null && !parsed) {
             redactedText = UNPARSEABLE_BODY_PLACEHOLDER;
@@ -983,13 +1019,27 @@ public class FixtureRedactor {
      * appears, there is nothing to fail closed over and the body is left intact.
      */
     private boolean mentionsSensitiveBodyField(String body) {
-        String lower = body.toLowerCase();
+        if (containsSensitiveBodyFieldName(body)) {
+            return true;
+        }
+        // a JSON unicode escape can spell a field name, and a lenient reader decodes it in a key
+        return body.contains("\\u") && containsSensitiveBodyFieldName(withJsonUnicodeEscapesDecoded(body));
+    }
+
+    private boolean containsSensitiveBodyFieldName(String body) {
+        String lower = body.toLowerCase(Locale.ROOT);
         for (String field : sensitiveBodyFields) {
-            if (lower.contains(field.toLowerCase())) {
+            if (lower.contains(field.toLowerCase(Locale.ROOT))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** {@code text} with each JSON unicode escape written as the character it stands for. */
+    private static String withJsonUnicodeEscapesDecoded(String text) {
+        byte[] decoded = withJsonUnicodeEscapesDecoded(text.getBytes(StandardCharsets.UTF_8));
+        return decoded == null ? text : new String(decoded, StandardCharsets.UTF_8);
     }
 
     /**
@@ -1010,51 +1060,174 @@ public class FixtureRedactor {
     }
 
     /**
-     * Redact configured fields within each {@code data:} JSON payload of an SSE
-     * body, preserving the line / event structure (including {@code \r\n}
-     * separators and non-{@code data:} lines such as {@code event:} / {@code id:}).
+     * Redact configured fields within each event's data in an SSE body, preserving the line / event structure
+     * (including {@code \r\n} separators and {@code event:} / {@code id:} / {@code retry:} lines). An event with one
+     * {@code data:} line is redacted on that line. An event whose {@code data:} lines are each a complete JSON object or
+     * array is redacted line by line; any other multi-line event is read as a client reads it, its lines joined with
+     * {@code \n}, and if that changes it is written back as a single {@code data:} line. A comment or a line that is not
+     * an SSE field, and which names a configured field, is replaced by the placeholder.
      */
     private String redactSseBody(String body) {
-        String[] segments = body.split("\n", -1);
-        for (int i = 0; i < segments.length; i++) {
-            String segment = segments[i];
-            boolean trailingCr = segment.endsWith("\r");
-            String line = trailingCr ? segment.substring(0, segment.length() - 1) : segment;
-            if (line.startsWith("data:")) {
-                String afterPrefix = line.substring("data:".length());
-                String space = afterPrefix.startsWith(" ") ? " " : "";
-                String payload = afterPrefix.substring(space.length());
-                line = "data:" + space + redactJsonPayloadOrSelf(payload);
+        String[] lines = body.split("\n", -1);
+        for (int eventStart = 0, at = 0; at <= lines.length; at++) {
+            if (at == lines.length || withoutCarriageReturn(lines[at]).isEmpty()) {
+                redactSseEvent(lines, eventStart, at);
+                eventStart = at + 1;
             }
-            segments[i] = trailingCr ? line + "\r" : line;
         }
-        return String.join("\n", segments);
+        StringJoiner joined = new StringJoiner("\n");
+        for (String line : lines) {
+            if (line != null) {
+                joined.add(line);
+            }
+        }
+        return joined.toString();
+    }
+
+    /** Redacts the event in {@code lines[from, to)} in place; a line set to {@code null} is dropped. */
+    private void redactSseEvent(String[] lines, int from, int to) {
+        List<Integer> dataLines = dataLinesOf(lines, from, to);
+        for (int at = from; at < to; at++) {
+            if (!withoutCarriageReturn(lines[at]).startsWith("data:")) {
+                lines[at] = redactSseNonDataLine(lines[at]);
+            }
+        }
+        if (dataLines.size() < 2 || eachPayloadIsAJsonContainer(lines, dataLines)) {
+            for (int dataLine : dataLines) {
+                lines[dataLine] = withDataPayload(lines[dataLine], redactJsonPayloadOrSelf(dataPayload(lines[dataLine])));
+            }
+            return;
+        }
+        String data = joinedData(lines, dataLines);
+        String redacted = redactEventData(data);
+        if (redacted != data) {
+            lines[dataLines.get(0)] = withDataPayload(lines[dataLines.get(0)], redacted);
+            for (int at = 1; at < dataLines.size(); at++) {
+                lines[dataLines.get(at)] = null;
+            }
+        }
+    }
+
+    private static boolean eachPayloadIsAJsonContainer(String[] lines, List<Integer> dataLines) {
+        for (int dataLine : dataLines) {
+            JsonNode payload = completeJsonDocument(dataPayload(lines[dataLine]));
+            if (payload == null || !payload.isContainerNode()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<Integer> dataLinesOf(String[] lines, int from, int to) {
+        List<Integer> dataLines = new ArrayList<>();
+        for (int at = from; at < to; at++) {
+            if (lines[at] != null && withoutCarriageReturn(lines[at]).startsWith("data:")) {
+                dataLines.add(at);
+            }
+        }
+        return dataLines;
+    }
+
+    /** The data of an event as a client sees it: the payload of each of its {@code data:} lines, joined with {@code \n}. */
+    private static String joinedData(String[] lines, List<Integer> dataLines) {
+        StringJoiner data = new StringJoiner("\n");
+        for (int dataLine : dataLines) {
+            data.add(dataPayload(lines[dataLine]));
+        }
+        return data.toString();
+    }
+
+    private static String withoutCarriageReturn(String line) {
+        return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
+    }
+
+    /** The value of a {@code data:} line: what follows the field name, without one leading space or the trailing CR. */
+    private static String dataPayload(String line) {
+        String value = withoutCarriageReturn(line).substring("data:".length());
+        return value.startsWith(" ") ? value.substring(1) : value;
+    }
+
+    private static String withDataPayload(String line, String payload) {
+        String value = withoutCarriageReturn(line).substring("data:".length());
+        return "data:" + (value.startsWith(" ") ? " " : "") + payload + (line.endsWith("\r") ? "\r" : "");
+    }
+
+    /**
+     * An {@code event:}, {@code id:} or {@code retry:} line as written, so an event name such as {@code token_count} is
+     * not clobbered; but an {@code event:} or {@code id:} value holding a configured field as a quoted JSON key
+     * ({@code "api_key":}) has its value replaced. A comment or any other line is replaced if it names a configured
+     * field: a client ignores it, but the fixture file would still show it.
+     */
+    private String redactSseNonDataLine(String line) {
+        String text = withoutCarriageReturn(line);
+        String cr = line.endsWith("\r") ? "\r" : "";
+        if (text.startsWith("event:") || text.startsWith("id:")) {
+            String name = text.substring(0, text.indexOf(':'));
+            return hasQuotedSensitiveKey(text) ? name + ": " + UNPARSEABLE_BODY_PLACEHOLDER + cr : line;
+        }
+        if (text.isEmpty() || text.startsWith("retry:") || !mentionsSensitiveBodyField(text)) {
+            return line;
+        }
+        return (text.startsWith(":") ? ": " : "") + UNPARSEABLE_BODY_PLACEHOLDER + cr;
+    }
+
+    /** True if {@code text} holds a configured field name in double quotes followed, after any spaces, by a colon. */
+    private boolean hasQuotedSensitiveKey(String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        for (String field : sensitiveBodyFields) {
+            String quoted = "\"" + field.toLowerCase(Locale.ROOT) + "\"";
+            for (int at = lower.indexOf(quoted); at >= 0; at = lower.indexOf(quoted, at + 1)) {
+                int after = at + quoted.length();
+                while (after < lower.length() && Character.isWhitespace(lower.charAt(after))) {
+                    after++;
+                }
+                if (after < lower.length() && lower.charAt(after) == ':') {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * An event's data, which may span lines, redacted as {@link #redactJsonPayloadOrSelf} does. Data that names a
+     * configured field only once its line breaks are removed is replaced whole: a client that joins the lines without a
+     * break reads that name, and a key split this way is matched by {@link #isSensitiveKey} too.
+     */
+    private String redactEventData(String data) {
+        if (data.indexOf('\n') >= 0 && !mentionsSensitiveBodyField(data) && mentionsSensitiveBodyField(withoutLineBreaks(data))) {
+            return UNPARSEABLE_BODY_PLACEHOLDER;
+        }
+        return redactJsonPayloadOrSelf(data);
+    }
+
+    private static String withoutLineBreaks(String text) {
+        return text.replace("\r", "").replace("\n", "");
+    }
+
+    /** A configured field name, also when a line break has been written inside it (which a lenient reader accepts). */
+    private boolean isSensitiveKey(String key) {
+        return sensitiveBodyFields.contains(key)
+            || ((key.indexOf('\n') >= 0 || key.indexOf('\r') >= 0) && sensitiveBodyFields.contains(withoutLineBreaks(key)));
     }
 
     /**
      * Redact configured fields in a single SSE {@code data:} payload when it is a
-     * JSON object or array. A payload we cannot parse as a JSON object/array but
-     * which still mentions a configured field name (e.g. a truncated event, or one
-     * JSON event split across multiple {@code data:} lines) is <b>failed closed</b>
-     * to the placeholder — the same rationale as the non-SSE body path — rather than
-     * emitted raw. Any other non-JSON marker ({@code [DONE]}, empty) is left intact.
+     * JSON object or array, or a JSON string holding one. A payload we cannot parse
+     * as one but which still mentions a configured field name (e.g. a truncated event,
+     * or a scalar followed by more text) is <b>failed closed</b> to the placeholder —
+     * the same rationale as the non-SSE body path — rather than emitted raw. Any other
+     * non-JSON marker ({@code [DONE]}, empty) is left intact. Returns {@code payload}
+     * itself when nothing changes.
      */
     private String redactJsonPayloadOrSelf(String payload) {
         String trimmed = payload.trim();
         if (trimmed.isEmpty()) {
             return payload;
         }
-        try {
-            JsonNode node = completeJsonDocument(trimmed);
-            boolean complete = node != null;
-            if (!complete) {
-                node = OBJECT_MAPPER.readTree(trimmed);
-            }
-            if (node != null && (node.isObject() || node.isArray())) {
-                return redactJsonNode(node) || !complete ? OBJECT_MAPPER.writeValueAsString(node) : payload;
-            }
-        } catch (Exception notJson) {
-            // fall through: a non-JSON data marker or an unparseable chunk
+        String redactedJson = redactJsonText(trimmed, 0);
+        if (redactedJson != null) {
+            return redactedJson == trimmed ? payload : redactedJson;
         }
         if (mentionsSensitiveBodyField(payload)) {
             return UNPARSEABLE_BODY_PLACEHOLDER;
@@ -1063,32 +1236,236 @@ public class FixtureRedactor {
     }
 
     /**
-     * Recursively replace the value of any field whose name is in
-     * {@link #sensitiveBodyFields} with the placeholder.
-     *
-     * @return true if any field was redacted
+     * How many levels of JSON written inside a JSON string value (an LLM tool call's {@code arguments}, a logged
+     * request body) are searched for configured fields. A JSON-looking string nested deeper than this that names a
+     * configured field is replaced by the placeholder rather than parsed, which bounds the work to this many re-parses.
      */
-    private boolean redactJsonNode(JsonNode node) {
+    static final int MAX_EMBEDDED_JSON_DEPTH = 3;
+
+    /**
+     * {@code text} with its configured fields redacted, if it is a JSON object or array, or a JSON string holding one:
+     * {@code text} itself (the same instance) when it is a complete document with nothing to redact, a re-emitted
+     * document when a field was redacted or the document was only readable leniently (comments, trailing content), or
+     * {@code null} when it is not one, which includes a scalar with or without content after it, so the caller applies
+     * its fail-closed rule.
+     */
+    private String redactJsonText(String text, int embeddedDepth) {
+        JsonNode root = completeJsonDocument(text);
+        if (root != null) {
+            return redactParsedJson(root, text, true, embeddedDepth);
+        }
+        try {
+            root = OBJECT_MAPPER.readTree(text);
+        } catch (Exception notJson) {
+            return null;
+        }
+        return root != null && root.isContainerNode() ? redactParsedJson(root, text, false, embeddedDepth) : null;
+    }
+
+    /** As {@link #redactJsonText}, for {@code text} already parsed as {@code root}. */
+    private String redactParsedJson(JsonNode root, String text, boolean complete, int embeddedDepth) {
+        try {
+            if (root.isContainerNode()) {
+                return redactJsonNode(root, embeddedDepth) || !complete ? OBJECT_MAPPER.writeValueAsString(root) : text;
+            }
+            if (root.isTextual() && complete) {
+                String embedded = redactEmbeddedJson(root.textValue(), embeddedDepth + 1);
+                if (embedded == null) {
+                    return null;
+                }
+                return embedded == root.textValue() ? text : OBJECT_MAPPER.writeValueAsString(embedded);
+            }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException cannotWrite) {
+            // treated as unparseable, so the caller fails closed
+        }
+        return null;
+    }
+
+    /**
+     * A string value holding JSON, with its configured fields redacted: {@code value} itself (the same instance) when
+     * it holds JSON with nothing to redact, the redacted JSON, the placeholder, or {@code null} to keep it as written.
+     * Only a complete JSON document is redacted; a string readable only leniently (JSON followed by prose, such as
+     * {@code [1] Paris}) is never replaced by its tree, so it is kept as written unless it opens with {@code {} or
+     * {@code [} and names a configured field as a key ({@link #namesSensitiveKey}), when it becomes the placeholder. Past {@link #MAX_EMBEDDED_JSON_DEPTH} a
+     * string is not parsed and becomes the placeholder only if it names a configured field.
+     */
+    private String redactEmbeddedJson(String value, int embeddedDepth) {
+        if (!looksLikeEmbeddedJson(value) || !mayNameSensitiveField(value)) {
+            return null;
+        }
+        if (embeddedDepth > MAX_EMBEDDED_JSON_DEPTH) {
+            return namesSensitiveKey(value) ? UNPARSEABLE_BODY_PLACEHOLDER : null;
+        }
+        JsonNode root = completeJsonDocument(value);
+        String redacted = root != null ? redactParsedJson(root, value, true, embeddedDepth) : null;
+        if (redacted == null) {
+            // prose that happens to start with a quote is left alone; a broken object or array is not
+            boolean structured = value.trim().charAt(0) != '"';
+            return structured && namesSensitiveKey(value) ? UNPARSEABLE_BODY_PLACEHOLDER : null;
+        }
+        return redacted == value ? value : redacted;
+    }
+
+    /**
+     * True if {@code text} names a configured field the way a key is written, quoted or not, followed by a colon:
+     * {@code "api_key":}, {@code \"api_key\"\n:}, {@code 'api_key':} or {@code api_key:}; a comment ({@code /*},
+     * {@code //} or {@code #}) after the name also counts. The text is read as a nested layer would be: a backslash
+     * before anything but {@code u} is dropped, an escaped {@code \n} or {@code \r} is a line break and {@code \t} a
+     * space, a line break inside the name or after its last letter is skipped, JSON unicode escapes are decoded, and letters fold as {@link String#CASE_INSENSITIVE_ORDER}
+     * folds them. Prose that only mentions a name, such as {@code 4096 token limit}, does not count.
+     */
+    private boolean namesSensitiveKey(String text) {
+        String unescaped = withBackslashEscapesRead(text);
+        return containsSensitiveKey(unescaped) || (unescaped.contains("\\u") && containsSensitiveKey(withJsonUnicodeEscapesDecoded(unescaped)));
+    }
+
+    /** {@code text} with {@code \n} and {@code \r} read as a line break, {@code \t} as a space, and any other backslash but one before {@code u} dropped. */
+    private static String withBackslashEscapesRead(String text) {
+        if (text.indexOf('\\') < 0) {
+            return text;
+        }
+        StringBuilder read = new StringBuilder(text.length());
+        for (int at = 0; at < text.length(); at++) {
+            char character = text.charAt(at);
+            char next = at + 1 < text.length() ? text.charAt(at + 1) : 0;
+            if (character != '\\' || next == 'u') {
+                read.append(character);
+            } else if (next == 'n' || next == 'r') {
+                // a line break, so nameEndAt skips it inside a name as it skips a raw one
+                read.append('\n');
+                at++;
+            } else if (next == 't') {
+                read.append(' ');
+                at++;
+            }
+        }
+        return read.toString();
+    }
+
+    private boolean containsSensitiveKey(String text) {
+        for (String field : sensitiveBodyFields) {
+            for (int at = 0; at < text.length(); at++) {
+                int end = nameEndAt(text, at, field);
+                if (end < 0) {
+                    continue;
+                }
+                char before = at > 0 ? text.charAt(at - 1) : ' ';
+                boolean quoted = before == '"' || before == '\'';
+                if (!quoted && (Character.isLetterOrDigit(before) || before == '_')) {
+                    continue;
+                }
+                int after = end;
+                while (after < text.length() && (text.charAt(after) == '\n' || text.charAt(after) == '\r')) {
+                    after++;
+                }
+                if (after < text.length() && (text.charAt(after) == '"' || text.charAt(after) == '\'')) {
+                    after++;
+                } else if (quoted) {
+                    continue;
+                }
+                while (after < text.length() && Character.isWhitespace(text.charAt(after))) {
+                    after++;
+                }
+                if (after < text.length() && (text.charAt(after) == ':' || text.charAt(after) == '#' || startsComment(text, after))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** A {@code /*} or {@code //} comment at {@code at}; a lone slash, as in a URL path, is not one. */
+    private static boolean startsComment(String text, int at) {
+        return text.charAt(at) == '/' && at + 1 < text.length() && (text.charAt(at + 1) == '*' || text.charAt(at + 1) == '/');
+    }
+
+    /** Where {@code name} ends if it is written at {@code at}, skipping a line break inside it, or {@code -1}. */
+    private static int nameEndAt(String text, int at, String name) {
+        int position = at;
+        for (int letter = 0; letter < name.length(); letter++) {
+            while (letter > 0 && position < text.length() && (text.charAt(position) == '\n' || text.charAt(position) == '\r')) {
+                position++;
+            }
+            if (position >= text.length() || !text.regionMatches(true, position, name, letter, 1)) {
+                return -1;
+            }
+            position++;
+        }
+        return position;
+    }
+
+    /** A string whose first non-blank character opens a JSON object, array or string. */
+    private static boolean looksLikeEmbeddedJson(String value) {
+        for (int at = 0; at < value.length(); at++) {
+            char character = value.charAt(at);
+            if (!Character.isWhitespace(character)) {
+                return character == '{' || character == '[' || character == '"';
+            }
+        }
+        return false;
+    }
+
+    /**
+     * False only if {@code value} cannot hold a configured field as a JSON key: it is plain ASCII with no escape or
+     * line break and does not contain any configured name. A backslash, a line break (which a lenient reader allows
+     * inside a key) or a non-ASCII character could spell or case-fold to one.
+     */
+    private boolean mayNameSensitiveField(String value) {
+        for (int at = 0; at < value.length(); at++) {
+            char character = value.charAt(at);
+            if (character == '\\' || character == '\n' || character == '\r' || character >= 0x80) {
+                return true;
+            }
+        }
+        return mentionsSensitiveBodyField(value);
+    }
+
+    /**
+     * Recursively replace the value of any field whose name is in
+     * {@link #sensitiveBodyFields} with the placeholder, and redact JSON written
+     * inside string values ({@link #redactEmbeddedJson}).
+     *
+     * @return true if anything was redacted
+     */
+    private boolean redactJsonNode(JsonNode node, int embeddedDepth) {
         boolean redacted = false;
         if (node.isObject()) {
             ObjectNode object = (ObjectNode) node;
-            Iterator<String> names = object.fieldNames();
+            Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
             List<String> toRedact = new ArrayList<>();
-            while (names.hasNext()) {
-                String name = names.next();
-                if (sensitiveBodyFields.contains(name)) {
-                    toRedact.add(name);
+            Map<String, String> embedded = new LinkedHashMap<>();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                if (isSensitiveKey(field.getKey())) {
+                    toRedact.add(field.getKey());
+                } else if (field.getValue().isTextual()) {
+                    String value = field.getValue().textValue();
+                    String redactedValue = redactEmbeddedJson(value, embeddedDepth + 1);
+                    if (redactedValue != null && redactedValue != value) {
+                        embedded.put(field.getKey(), redactedValue);
+                    }
                 } else {
-                    redacted |= redactJsonNode(object.get(name));
+                    redacted |= redactJsonNode(field.getValue(), embeddedDepth);
                 }
             }
             for (String name : toRedact) {
                 object.put(name, REDACTED_PLACEHOLDER);
             }
-            redacted |= !toRedact.isEmpty();
+            embedded.forEach(object::put);
+            redacted |= !toRedact.isEmpty() || !embedded.isEmpty();
         } else if (node.isArray()) {
-            for (JsonNode child : node) {
-                redacted |= redactJsonNode(child);
+            com.fasterxml.jackson.databind.node.ArrayNode array = (com.fasterxml.jackson.databind.node.ArrayNode) node;
+            for (int index = 0; index < array.size(); index++) {
+                JsonNode child = array.get(index);
+                if (child.isTextual()) {
+                    String redactedValue = redactEmbeddedJson(child.textValue(), embeddedDepth + 1);
+                    if (redactedValue != null && redactedValue != child.textValue()) {
+                        array.set(index, com.fasterxml.jackson.databind.node.TextNode.valueOf(redactedValue));
+                        redacted = true;
+                    }
+                } else {
+                    redacted |= redactJsonNode(child, embeddedDepth);
+                }
             }
         }
         return redacted;
@@ -1135,7 +1512,7 @@ public class FixtureRedactor {
                 String comment = event.getComment();
                 redactedEvents.add(SseEvent.sseEvent()
                     .withEvent(event.getEvent())
-                    .withData(event.getData() != null ? redactJsonPayloadOrSelf(event.getData()) : null)
+                    .withData(event.getData() != null ? redactEventData(event.getData()) : null)
                     .withId(event.getId())
                     .withRetry(event.getRetry())
                     .withComment(comment != null && mentionsSensitiveBodyField(comment) ? UNPARSEABLE_BODY_PLACEHOLDER : comment)
