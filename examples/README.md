@@ -12,7 +12,7 @@ topic** folders (`chaos/`, `wasm/`) that apply regardless of client:
 |--------|----------------|
 | [`java/`](java/) | Java client + proxy examples (a buildable, CI-tested Maven module) |
 | [`node/`](node/) | Node.js / TypeScript client examples |
-| [`python/`](python/) | Python client examples |
+| [`python/`](python/) | Python client examples, including an [AI agent eval](python/agent_eval/) (scripted model, mock MCP tools, pass rate) |
 | [`ruby/`](ruby/) | Ruby client examples |
 | [`go/`](go/) | Go client examples (including interactive breakpoints) |
 | [`dotnet/`](dotnet/) | .NET / C# client examples (including interactive breakpoints) |

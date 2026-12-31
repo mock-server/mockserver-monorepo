@@ -11,7 +11,7 @@ MOCKSERVER_NAME="mockserver-python-server-$$"
 source "$SCRIPT_DIR/../build-local-mockserver-image.sh"
 
 cleanup() {
-  docker rm -f "$MOCKSERVER_NAME" "${MOCKSERVER_NAME}-tls" "${MOCKSERVER_NAME}-mtls" 2>/dev/null || true
+  docker rm -f "$MOCKSERVER_NAME" "${MOCKSERVER_NAME}-tls" "${MOCKSERVER_NAME}-mtls" "${MOCKSERVER_NAME}-model" 2>/dev/null || true
   docker network rm "$NETWORK_NAME" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -38,3 +38,15 @@ source "$SCRIPT_DIR/../with-tls-mockservers.sh" "$NETWORK_NAME" "$MOCKSERVER_NAM
   -e "MOCKSERVER_REQUIRE_SERVER=true" \
   --network "$NETWORK_NAME" \
   -- bash -c 'pip install -e ".[dev]" && python -m pytest -m integration -v --junitxml=test-reports/integration.xml'
+
+# The agent eval example resets the server, so it runs after the tests. A second
+# MockServer stands in for a live model to test the example's --model-url mode.
+docker run -d --name "${MOCKSERVER_NAME}-model" --network "$NETWORK_NAME" "$MOCKSERVER_IMAGE"
+"$SCRIPT_DIR/../run-in-docker.sh" \
+  -i python:3.12 \
+  -w /build/examples/python/agent_eval \
+  --cache pip \
+  -e "MOCKSERVER_HOST=$MOCKSERVER_NAME" \
+  -e "MOCKSERVER_PORT=1080" \
+  --network "$NETWORK_NAME" \
+  -- bash -c "pip install -q -e /build/mockserver-client-python && python check_example.py --reset-server --standin-host ${MOCKSERVER_NAME}-model"

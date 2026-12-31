@@ -186,6 +186,30 @@ mock_server/_includes/creating_expectations.html#tabs-1:
   status: not_compared
   digest: 8f1312ac6aba
   reason: These language tabs have no REST API tab to compare with.
+mock_server/ai_agent_evals.html#loose-079653f5102f:
+  status: not_compared
+  digest: 079653f5102f
+  reason: A fragment of examples/python/agent_eval/eval_agent.py that needs the
+    example's imports, helpers and a running eval, so it cannot run alone.
+    check_example.py --snippets keeps it identical to the tested example.
+mock_server/ai_agent_evals.html#loose-53db57101889:
+  status: not_compared
+  digest: 53db57101889
+  reason: A fragment of examples/python/agent_eval/eval_agent.py that needs the
+    example's imports, helpers and a running eval, so it cannot run alone.
+    check_example.py --snippets keeps it identical to the tested example.
+mock_server/ai_agent_evals.html#loose-cd39f9bf754c:
+  status: not_compared
+  digest: cd39f9bf754c
+  reason: A fragment of examples/python/agent_eval/eval_agent.py that needs the
+    example's imports, helpers and a running eval, so it cannot run alone.
+    check_example.py --snippets keeps it identical to the tested example.
+mock_server/ai_agent_evals.html#loose-e112500812eb:
+  status: not_compared
+  digest: e112500812eb
+  reason: A fragment of examples/python/agent_eval/eval_agent.py that needs the
+    example's imports, helpers and a running eval, so it cannot run alone.
+    check_example.py --snippets keeps it identical to the tested example.
 mock_server/ai_mcp_setup.html#loose-337a597b4c1e:
   status: not_compared
   digest: 337a597b4c1e

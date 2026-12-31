@@ -1,0 +1,334 @@
+---
+title: "Evaluating AI Agents"
+shortTitle: Evaluating AI Agents
+description: "Test what an AI agent does — which tools it calls, with what arguments, in what order, and how it handles a tool that times out or fails — with repeatable, offline runs that need no API key and give CI a pass rate."
+layout: page
+pageOrder: 5.5
+section: 'AI & MCP'
+extraSections: ['Verify & Test']
+subsection: true
+sitemap:
+  priority: 0.8
+  changefreq: 'monthly'
+  lastmod: 2026-12-31T00:00:00+00:00
+keywords: "ai agent evaluation, agent evals, test ai agent, llm agent testing, mock llm for evals, mock mcp server for testing, tool call verification, agent pass rate, offline agent tests"
+schema_faq:
+  - question: "Can I test an AI agent without calling a real LLM?"
+    answer: "Yes. MockServer can play the model: it answers your agent's chat completion requests with scripted replies in the provider's own format, including tool calls. It can also play the tools, as mock MCP servers. Runs are offline, repeatable and need no API key. With a scripted model you test the agent's code, tool use and error handling, not the quality of the model."
+  - question: "How do I check which tools my agent called, and in what order?"
+    answer: "Point the agent's tools at mock MCP servers in MockServer, then use MockServer's verification. verifySequence checks that the agent sent initialize, tools/list and tools/call in that order, and a JSONPath body matcher checks the tool name and arguments. Give each run its own header, such as x-eval-run, and add it to the request you verify so each run is checked on its own."
+  - question: "How do I evaluate a real model with MockServer?"
+    answer: "Keep the model live and mock only its tools. The tool mocks and the tool-side checks stay the same, so you can see whether the model chooses the right tools with the right arguments, and how it reacts when a tool fails. Because a live model can answer differently each time, run each case many times and look at the pass rate."
+---
+
+<p>
+    An AI agent is code that calls a model and tools in a loop. MockServer can play both the model and the tools,
+    so you can test that code the way you test any other code: <strong>repeatable</strong> runs that give the same
+    result each time, <strong>offline</strong> runs that need no network or API key, and runs that cost
+    <strong>nothing</strong> per call. You can then check exactly what the agent did &mdash; which tools it called,
+    with what arguments, in what order, what it told the model, and what it did when a tool timed out or returned an
+    error &mdash; and turn those checks into a pass or fail that CI can use.
+</p>
+
+<p>
+    <strong>Know the limit.</strong> With a scripted model, you evaluate the agent's code, tool use and error
+    handling. You do not evaluate the model: its replies are the ones you wrote. To evaluate a real model,
+    keep the model live and mock only its tools (see <a href="#live_model">Evaluating a Real Model</a>).
+</p>
+
+<a id="two_setups" class="anchor" href="#two_setups">&nbsp;</a>
+<h2>Two Setups</h2>
+
+<table class="comparison_table">
+    <thead>
+        <tr>
+            <th>Setup</th>
+            <th>What MockServer plays</th>
+            <th>What you evaluate</th>
+            <th>Runs</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><strong>Scripted model</strong></td>
+            <td>The model (an OpenAI, Anthropic, Gemini, Bedrock or other provider API) and the tools (MCP servers or HTTP APIs)</td>
+            <td>The agent's code: does it call the tools the model asks for, pass the right arguments, send the results back, handle timeouts and errors, stop when it should?</td>
+            <td>Same result every time, offline, no API key</td>
+        </tr>
+        <tr>
+            <td><strong>Live model</strong></td>
+            <td>The tools only</td>
+            <td>The model and agent together: does the model choose the right tools, with the right arguments, and recover when a tool fails?</td>
+            <td>Results can vary, so repeat each case and look at the pass rate</td>
+        </tr>
+    </tbody>
+</table>
+
+<a id="run_the_example" class="anchor" href="#run_the_example">&nbsp;</a>
+<h2>Run the Example</h2>
+
+<p>
+    The <a href="https://github.com/mock-server/mockserver-monorepo/tree/master/examples/python/agent_eval" target="_blank" rel="noopener noreferrer">agent eval example</a>
+    is a small weather agent (<span class="inline_code">agent.py</span>, written with the Python standard library) and a
+    script that evaluates it (<span class="inline_code">eval_agent.py</span>). It needs Docker, <span class="inline_code">curl</span>
+    and Python 3.9 or later, and no API key. <span class="inline_code">run.sh</span> starts its own MockServer in Docker,
+    installs the pinned <a href="/mock_server/mockserver_clients.html">Python client</a>, runs the eval, and removes the
+    container:
+</p>
+
+<pre class="prettyprint lang-bash code"><code class="code">git clone https://github.com/mock-server/mockserver-monorepo.git
+cd mockserver-monorepo/examples/python/agent_eval
+./run.sh                              # 5 runs of each case
+./run.sh --runs 20                    # more runs
+./run.sh --agent no-timeout           # a broken agent: waits for a slow tool, retries errors
+./run.sh --agent drops-tool-result    # a broken agent: sends the model an empty tool result</code></pre>
+
+<p>Output:</p>
+
+<pre class="code"><code class="code">waiting for MockServer on port 58202
+agent: good, model: scripted, 5 runs per case
+happy-path    5/5 runs passed
+tool-timeout  5/5 runs passed
+tool-error    5/5 runs passed
+pass rate: 15/15 (100%), required 100%</code></pre>
+
+<p>
+    The eval starts by resetting MockServer, which deletes every expectation and recorded request on it. That is why
+    <span class="inline_code">run.sh</span> starts a MockServer of its own. To point the eval at a MockServer you already
+    run, it asks you to confirm with <span class="inline_code">--reset-server</span>; never use a shared one.
+</p>
+
+<p>The rest of this page walks through the parts of the example. Every snippet is copied from it, and CI checks that they still match.</p>
+
+<a id="script_the_model" class="anchor" href="#script_the_model">&nbsp;</a>
+<h2>1. Script the Model</h2>
+
+<p>
+    Each scripted reply is an expectation with an <span class="inline_code">httpLlmResponse</span> action. MockServer
+    writes the reply in the provider's own wire format, so the agent's SDK or HTTP code parses it as it would a reply
+    from the real API. The <span class="inline_code">conversationPredicates</span> choose a reply by what the
+    conversation holds, so the same three expectations serve every run, in any order, with no shared state:
+</p>
+
+<pre class="prettyprint lang-python code"><code class="code">def llm_turn(priority, reply, **predicates):
+    """One scripted model reply, chosen by what the conversation contains."""
+    return Expectation(
+        priority=priority,
+        http_request=HttpRequest(method="POST", path="/v1/chat/completions"),
+        http_llm_response=HttpLlmResponse(
+            provider=Provider.OPENAI,
+            model="gpt-4o-mini",
+            completion=reply,
+            conversation_predicates=ConversationPredicates(**predicates) if predicates else None,
+        ),
+    )
+
+
+def mock_model(client):
+    client.upsert(
+        # The tool failed: the model apologises.
+        llm_turn(20, completion(text="Sorry, I could not get the weather right now.",
+                                usage=usage(input_tokens=60, output_tokens=12)),
+                 contains_tool_result_for="get_weather", latest_message_contains="ERROR"),
+        # The tool's real result arrived: the model uses it.
+        llm_turn(10, completion(text="It is sunny and 21C in Paris.",
+                                usage=usage(input_tokens=60, output_tokens=10)),
+                 contains_tool_result_for="get_weather", latest_message_contains=TOOL_REPLY),
+        # Anything else: the model asks for the weather tool.
+        llm_turn(0, completion(tool_calls=[tool_use("get_weather", '{"city": "Paris"}', "call_1")],
+                               stop_reason="tool_calls",
+                               usage=usage(input_tokens=40, output_tokens=8))),
+    )</code></pre>
+
+<p>
+    MockServer tries the highest <span class="inline_code">priority</span> first. The second reply needs the tool's
+    actual result, <span class="inline_code">Sunny, 21C</span>, so an agent that loses or changes it fails. For
+    turn-by-turn scripts with per-run state, other providers and streaming, see
+    <a href="/mock_server/llm_response_mocking.html#conversations">LLM Response Mocking</a>.
+</p>
+
+<a id="mock_the_tools" class="anchor" href="#mock_the_tools">&nbsp;</a>
+<h2>2. Mock the Tools, Including Faults</h2>
+
+<p>
+    The tools are mock MCP servers built with <span class="inline_code">mcp_mock(...)</span>, which answers
+    <span class="inline_code">initialize</span>, <span class="inline_code">tools/list</span> and
+    <span class="inline_code">tools/call</span>. The example makes three: one that works, one that returns an error
+    (<span class="inline_code">isError: true</span>), and one that waits 10 seconds before it answers. The agent gives
+    up on a tool after 2 seconds, so a correct agent never sees the slow tool's answer, however slow the machine:
+</p>
+
+<pre class="prettyprint lang-python code"><code class="code">def weather_server(path, reply, is_error=False):
+    return (mcp_mock(path)
+            .with_server_name("WeatherServer")
+            .with_tool("get_weather")
+            .with_description("Get the current weather for a city")
+            .with_input_schema('{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}')
+            .responding_with(reply, is_error=is_error)
+            .and_()
+            .build())
+
+
+def mock_tools(client):
+    client.upsert(*weather_server("/mcp", TOOL_REPLY))
+    client.upsert(*weather_server("/mcp-broken", TOOL_ERROR, is_error=True))
+    slow = weather_server("/mcp-slow", TOOL_REPLY)
+    for expectation in slow:
+        if isinstance(expectation.http_request.body, JsonPathBody):  # the tools/call reply
+            expectation.http_response_template.delay = Delay(time_unit="SECONDS", value=SLOW_TOOL_SECONDS)
+    client.upsert(*slow)</code></pre>
+
+<p>
+    Each case points the agent at a different server. For plain HTTP tools, use an
+    <a href="/mock_server/creating_expectations.html#error_action">error action</a> or
+    <a href="/mock_server/chaos_testing.html#error_injection">chaos testing</a>; for model faults such as rate limits,
+    see <a href="/mock_server/llm_response_mocking.html#chaos">LLM chaos</a>.
+</p>
+
+<a id="check_the_agent" class="anchor" href="#check_the_agent">&nbsp;</a>
+<h2>3. Check What the Agent Did</h2>
+
+<p>
+    The eval runs many agents at once against one MockServer, so each run sends its own
+    <span class="inline_code">x-eval-run</span> header, and every check includes it. That keeps each run's checks to
+    that run's requests. The checks use MockServer's <a href="/mock_server/verification.html">verification</a>, so the
+    server decides whether each one passes. <span class="inline_code">verify_sequence</span> checks the order of the
+    calls, and a JSONPath body matcher checks the tool name and its arguments:
+</p>
+
+<pre class="prettyprint lang-python code"><code class="code">    def called_tools_in_order():
+        client.verify_sequence(
+            mcp_call(path, run_id, JsonRpcBody(method="initialize")),
+            mcp_call(path, run_id, JsonRpcBody(method="tools/list")),
+            mcp_call(path, run_id, JsonPathBody(
+                "$[?(@.method == 'tools/call' &amp;&amp; @.params.name == 'get_weather'"
+                " &amp;&amp; @.params.arguments.city == 'Paris')]")),
+        )
+
+    def called_the_tool_once():
+        client.verify(mcp_call(path, run_id, JsonPathBody("$[?(@.method == 'tools/call')]")),
+                      VerificationTimes.exactly(1))
+
+    def sent_the_model_the_tool_result():
+        client.verify(
+            HttpRequest(method="POST", path="/v1/chat/completions", headers={RUN_HEADER: run_id},
+                        body=Body(type="STRING", string=EXPECTED_TOOL_RESULT[case], sub_string=True)),
+            VerificationTimes.exactly(1))
+
+    def model_asked_for_the_tool_once():
+        run = mcp.call("explain_agent_run", {"provider": "OPENAI", "isolationType": "header",
+                                             "isolationKey": RUN_HEADER, "isolationValue": run_id})
+        assert run["toolCallSequence"] == ["get_weather"], f"model asked for {run['toolCallSequence']}"</code></pre>
+
+<p>The checks look at both sides of the agent:</p>
+
+<ul>
+    <li><strong>The tool side</strong> (<span class="inline_code">called_tools_in_order</span>, <span class="inline_code">called_the_tool_once</span>) shows what the agent actually did. A retry loop or a missing tool call shows up here.</li>
+    <li><strong>The model side</strong> (<span class="inline_code">sent_the_model_the_tool_result</span>) shows what the agent sent back to the model: the tool's result when it worked, and an error when the tool timed out or failed. The error text it looks for, such as <span class="inline_code">ERROR: tool get_weather timed out</span>, is how this agent reports a failed tool; for your own agent, use the text your agent sends.</li>
+    <li><strong><span class="inline_code">explain_agent_run</span></strong> is one of MockServer's <a href="/mock_server/ai_mcp_tools.html#explain_agent_run">MCP tools</a>. It reads the model requests of one run and lists the tools the model asked for, in order. The example calls it over plain HTTP at <span class="inline_code">/mockserver/mcp</span>; a coding assistant connected over <a href="/mock_server/ai_mcp_setup.html">MCP</a> can call it too.</li>
+</ul>
+
+<p>
+    No check times the run, because a clock fails a correct agent on a slow machine. On the slow tool, a correct agent
+    sends the model a timeout error; an agent that waits sends the result instead.
+</p>
+
+<a id="pass_rate" class="anchor" href="#pass_rate">&nbsp;</a>
+<h2>4. Turn Checks into a Pass Rate CI Can Use</h2>
+
+<p>
+    A run passes when all of its checks pass. The eval first does one warm-up run per case, which is not counted, then
+    runs each case several times, eight at a time, and prints how many runs passed. It exits with status 0 when the
+    pass rate meets <span class="inline_code">--min-pass-rate</span>, a fraction from 0 to 1 (1, meaning 100%, unless
+    you set it), 1 when it does not, and 2 when the eval stops without a pass rate. It stops at the first exception the agent
+    raises, whatever <span class="inline_code">--min-pass-rate</span> is: that is a bug in the agent, so the eval shows
+    it to you, with its traceback, rather than scoring it. It also stops if the model cannot be reached or answers
+    with an HTTP error, or if a run had no checks. A CI job that runs
+    <span class="inline_code">./run.sh</span> fails on any status but 0, and the status tells a low pass rate (1) from an
+    eval that stopped (2).
+</p>
+
+<p>
+    To see the checks catch bugs, the example has two broken agents. <span class="inline_code">--agent no-timeout</span>
+    waits for ever on a slow tool and retries a failed tool twice. <span class="inline_code">--agent drops-tool-result</span>
+    calls the tool, then sends the model an empty result:
+</p>
+
+<pre class="prettyprint lang-python code"><code class="code">class DropsToolResults(Agent):
+    """A broken agent: it calls the tool, then sends the model an empty result."""
+
+    def _call_tool(self, name, arguments):
+        super()._call_tool(name, arguments)
+        return ""</code></pre>
+
+<p>
+    <span class="inline_code">./run.sh --agent no-timeout</span> passes the happy path, so only the fault cases catch its
+    bugs, and the script exits 1:
+</p>
+
+<pre class="code"><code class="code">waiting for MockServer on port 58579
+agent: no-timeout, model: scripted, 5 runs per case
+happy-path    5/5 runs passed
+tool-timeout  0/5 runs passed
+    FAIL gave the scripted answer: answer was 'It is sunny and 21C in Paris.'
+    FAIL sent the model the tool's result: Request not found exactly once
+tool-error    0/5 runs passed
+    FAIL called the tool exactly once: Request found 3 times but should have been found exactly once
+pass rate: 5/15 (33%), required 100%</code></pre>
+
+<p>
+    <span class="inline_code">./run.sh --agent drops-tool-result</span> fails every run: without the tool's result, the
+    scripted model keeps asking for the tool until the agent runs out of steps.
+</p>
+
+<p>
+    With a scripted model, a failed run points at the agent's code or at the environment, for example a machine so busy
+    that a healthy tool misses the 2-second timeout. With a live model, the pass rate is the measurement.
+</p>
+
+<a id="live_model" class="anchor" href="#live_model">&nbsp;</a>
+<h2>Evaluating a Real Model</h2>
+
+<p>
+    To evaluate how a real model uses your tools, keep the model live and mock only the tools. The example does this
+    when you give it the model's URL; it reads the API key from <span class="inline_code">OPENAI_API_KEY</span> and sends
+    it to the model only:
+</p>
+
+<pre class="prettyprint lang-bash code"><code class="code">OPENAI_API_KEY=... ./run.sh --model-url https://api.openai.com/v1/chat/completions --runs 20 --min-pass-rate 0.9</code></pre>
+
+<p>In this mode:</p>
+
+<ul>
+    <li>The eval does not script the model, and keeps the tool mocks and the tool-side checks. They now tell you whether the model chose <span class="inline_code">get_weather</span> with <span class="inline_code">city=Paris</span>, and what it did when the tool failed.</li>
+    <li>It skips the three checks that need the scripted model: the answer, the tool result sent to the model, and <span class="inline_code">explain_agent_run</span>. Add your own scoring of the answer if you need it.</li>
+    <li>A live model can answer differently each time, so raise <span class="inline_code">--runs</span> and lower <span class="inline_code">--min-pass-rate</span> to the level you accept.</li>
+    <li>There are no warm-up runs, because each call to a real model costs money. The eval refuses to start without <span class="inline_code">OPENAI_API_KEY</span>, and if the model cannot be reached or answers with an HTTP error, such as 401 for a bad key or 429 for a rate limit, it stops with status 2 instead of counting that against the agent. An exception from the agent, for example on a malformed tool call from the model, also stops the eval.</li>
+</ul>
+
+<p>
+    CI tests this mode against a second MockServer that stands in for the real model.
+</p>
+
+<p>
+    To keep the model-side checks with a live model, send the model traffic through MockServer so that it records it; see
+    <a href="/mock_server/ai_traffic_inspection.html#configure-tools">AI Traffic Inspection</a>. The example does not do this.
+</p>
+
+<a id="what_it_does_not_do" class="anchor" href="#what_it_does_not_do">&nbsp;</a>
+<h2>What MockServer Does Not Do</h2>
+
+<ul>
+    <li><strong>It does not grade answers.</strong> It checks requests and responses. Judging whether a free-text answer is good is up to your eval code or eval framework.</li>
+    <li><strong>It does not run the repeats for you.</strong> The repeat loop and the pass rate are in the example's script, not in MockServer.</li>
+    <li><strong>Some model-side tools cover all recorded traffic, not one run.</strong> <a href="/mock_server/ai_mcp_tools.html#explain_agent_run">explain_agent_run</a> can be scoped to one run by a header, as in the example. <a href="/mock_server/ai_mcp_tools.html#verify_tool_call">verify_tool_call</a>, <a href="/mock_server/ai_mcp_tools.html#verify_structured_output">verify_structured_output</a> and <a href="/mock_server/ai_mcp_tools.html#verify_cost_budget">verify_cost_budget</a> cannot, so with parallel runs use them on a server that one run has to itself, or use header-scoped <a href="/mock_server/verification.html">verification</a> as the example does.</li>
+</ul>
+
+<h2>Related Pages</h2>
+
+<ul>
+    <li><a href="/mock_server/verification.html"><strong>Verification</strong></a> &mdash; counts, sequences and request matchers used by the checks</li>
+    <li><a href="/mock_server/running_tests_in_parallel.html"><strong>Running Tests in Parallel</strong></a> &mdash; sharing one MockServer between parallel tests</li>
+</ul>
+
+{% include_subpage _includes/ai_see_also.html %}

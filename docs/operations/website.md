@@ -525,3 +525,14 @@ The Java code on `mock_server/extensions.html` is not a client call, so the clie
 ```bash
 mockserver/mvnw -f examples/java/pom.xml test -Dtest=RequestFilterAndResponseTransformerExampleTest
 ```
+
+### Agent-evals snippets come from a tested example
+
+Every code block on `mock_server/ai_agent_evals.html` is copied from `examples/python/agent_eval/` (`eval_agent.py` or `README.md`). The Python blocks are fragments that cannot run alone, so `allowlist-python.yml` lists them as `not_compared`, and `check_example.py` checks them instead:
+
+| Check | Where CI runs it |
+|---|---|
+| `check_example.py --snippets <page>`: every `<pre>` block appears verbatim in the example | the Python website-examples step (`website-examples.sh python`), in the website and Python pipelines |
+| `check_example.py --standin-host <host>`: the good agent passes, both broken agents fail, and `--model-url` mode passes against a second MockServer standing in for the model | the Python integration step (`python-integration-test.sh`), against the HEAD image and client |
+
+`generate-pipeline.sh` triggers the Python pipeline for a change under `examples/python/agent_eval/`, and the website pipeline for a change to the page. After changing the example, copy the changed snippets to the page, and update the digests in `allowlist-python.yml` from the check's output.

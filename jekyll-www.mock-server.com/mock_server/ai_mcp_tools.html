@@ -1951,6 +1951,8 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
 
 <p>The result also includes a <code>callGraph</code> object: a <code>nodes</code> array (each with <code>id</code>, <code>kind</code> &mdash; a message role or <code>TOOL_CALL</code> &mdash; and <code>label</code>) and an <code>edges</code> array (each with <code>from</code>, <code>to</code>, and <code>kind</code>: <code>NEXT</code> for message sequence, <code>INVOKES</code> for a turn's tool calls, <code>RESULT</code> linking a tool call to its returned result). The dashboard <em>Sessions</em> view renders this graph per session.</p>
 
+<p>For a runnable eval that scopes <code>explain_agent_run</code> to one run by a request header, see <a href="/mock_server/ai_agent_evals.html#check_the_agent">Evaluating AI Agents</a>.</p>
+
 <a id="verify_cost_budget" class="anchor" href="#verify_cost_budget">&nbsp;</a>
 
 <h3>verify_cost_budget</h3>

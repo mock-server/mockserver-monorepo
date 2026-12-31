@@ -234,7 +234,8 @@ trigger_if_changed "^mockserver-ui/" "mockserver-ui" "MockServer UI"
 # a commit touching ONLY the published spec runs the website pipeline alone, the assertion never
 # fires, and the divergence surfaces later on an unrelated change — attributed to the wrong commit.
 trigger_client_if_changed "^(mockserver-node/|mockserver-client-node/|mockserver-testcontainers/node/|jekyll-www\.mock-server\.com/mockserver-openapi\.yaml)" "mockserver-node" "MockServer Node"
-trigger_client_if_changed "^(mockserver-client-python/|mockserver-testcontainers/python/)" "mockserver-python" "MockServer Python"
+# examples/python/agent_eval runs in the Python integration step, and its page snippets in the website-examples step.
+trigger_client_if_changed "^(mockserver-client-python/|mockserver-testcontainers/python/|examples/python/agent_eval/)" "mockserver-python" "MockServer Python"
 trigger_client_if_changed "^mockserver-client-ruby/" "mockserver-ruby" "MockServer Ruby"
 trigger_client_if_changed "^(mockserver-client-go/|mockserver-testcontainers/go/)" "mockserver-go" "MockServer Go"
 trigger_client_if_changed "^(mockserver-client-dotnet/|mockserver-testcontainers/dotnet/)" "mockserver-dotnet" "MockServer .NET"

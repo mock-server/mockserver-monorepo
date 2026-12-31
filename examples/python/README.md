@@ -35,6 +35,7 @@ Runnable examples demonstrating the MockServer Python client.
 | [breakpoint_modify_proxied](breakpoint_modify_proxied/) | Modify a proxied exchange with an interactive breakpoint (RESPONSE phase). |
 | [llm_mock](llm_mock/) | Mock an OpenAI-style chat completion with the LLM mock builder. |
 | [mcp_mock](mcp_mock/) | Mock an MCP server tool with the MCP mock builder. |
+| [agent_eval](agent_eval/) | Evaluate a tool-using agent offline: a scripted model, mock MCP tools (healthy, slow, failing), checks on tool calls and their order, and a pass rate for CI. One command, no API key. |
 | [parallel_search_mcp](parallel_search_mcp/) | Capture a remote MCP server (Parallel Search) through MockServer and replay it offline. |
 
 Each folder contains a runnable Python script and its own `README.md` with

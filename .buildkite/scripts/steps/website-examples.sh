@@ -12,7 +12,9 @@ debian_ruby="apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get instal
 cache=()
 case "$lang" in
   python) image=python:3.12; cache=(--cache pip)
-          setup="$debian_ruby && pip install -q requests -e /build/mockserver-client-python" ;;
+          setup="$debian_ruby && pip install -q requests -e /build/mockserver-client-python"
+          # the agent-evals page shows fragments of a runnable example; they must match it
+          check="$check && cd /build/examples/python/agent_eval && python check_example.py --snippets /build/jekyll-www.mock-server.com/mock_server/ai_agent_evals.html" ;;
   go)     image=golang:1.23; cache=(--cache go); setup="$debian_ruby" ;;
   csharp) image=mcr.microsoft.com/dotnet/sdk:10.0; cache=(--cache nuget); setup="$debian_ruby" ;;
   rust)   image=rust:1; cache=(--cache cargo); setup="$debian_ruby" ;;

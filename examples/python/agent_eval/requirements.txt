@@ -1,0 +1,2 @@
+mockserver-client==9.4.1
+websockets==15.0.1

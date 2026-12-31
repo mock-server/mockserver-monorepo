@@ -166,6 +166,9 @@ check "go client: only go" "mockserver-go" "$(clients go_only)"
 change mockserver-testcontainers/python/pyproject.toml
 run_case py_tc
 check "python testcontainers: only python" "mockserver-python" "$(clients py_tc)"
+change examples/python/agent_eval/eval_agent.py
+run_case py_agent_eval
+check "python agent eval example: only python" "mockserver-python" "$(clients py_agent_eval)"
 change jekyll-www.mock-server.com/mockserver-openapi.yaml
 run_case jekyll_spec
 check "published OpenAPI copy: only node" "mockserver-node" "$(clients jekyll_spec)"
