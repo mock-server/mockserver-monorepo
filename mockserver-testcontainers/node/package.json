@@ -44,19 +44,19 @@
       "minimatch": "^11.0.8"
     },
     "archiver-utils": {
-      "glob": "^14.0.7"
+      "glob": "^15.0.14"
     },
     "jest-config": {
-      "glob": "^14.0.7"
+      "glob": "^15.0.14"
     },
     "@jest/reporters": {
-      "glob": "^14.0.7"
+      "glob": "^15.0.14"
     },
     "jest-runtime": {
-      "glob": "^14.0.7"
+      "glob": "^15.0.14"
     },
     "test-exclude": {
-      "glob": "^14.0.7",
+      "glob": "^15.0.14",
       "minimatch": "^11.0.10"
     }
   },

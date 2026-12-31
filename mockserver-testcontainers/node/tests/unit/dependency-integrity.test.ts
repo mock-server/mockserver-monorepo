@@ -55,9 +55,9 @@ describe("dependency integrity (unit)", () => {
   });
 
   it("keeps the runtime glob and minimatch copies on patched releases", () => {
-    // GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <= 11.0.7), GHSA-3g3m-2fjr-6pw4 (glob 9.0.0 - 14.0.1) and
-    // GHSA-c6wh-w8c3-cv3g (glob <= 14.0.5) are fixed only on the newest majors, so
-    // `overrides` pins archiver's copies to them.
+    // GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <= 11.0.7), GHSA-3g3m-2fjr-6pw4 (glob 9.0.0 - 14.0.1),
+    // GHSA-c6wh-w8c3-cv3g (glob <= 14.0.5) and GHSA-w4g8-mp59-hhc3 (glob 9.2.0 - 15.0.13) are fixed only on
+    // the newest majors, so `overrides` pins archiver's copies to them.
     const versionOf = (chain: string[]): number[] =>
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       (require(path.join(resolveCopy(chain), "package.json")).version as string)
@@ -71,7 +71,7 @@ describe("dependency integrity (unit)", () => {
     };
 
     for (const [chain, floor] of [
-      [archiverUtilsGlob, [14, 0, 6]],
+      [archiverUtilsGlob, [15, 0, 14]],
       [archiverUtilsMinimatch, [11, 0, 8]],
       [readdirGlobMinimatch, [11, 0, 8]],
     ] as [string[], number[]][]) {
@@ -89,6 +89,18 @@ describe("dependency integrity (unit)", () => {
     // 2^20 expansions if unbounded; the patched release caps the result instead.
     const expanded = expand("{a,b}".repeat(20));
     expect(expanded.length).toBeLessThan(2 ** 20);
+  });
+
+  it("expands file patterns through archiver-utils' glob.sync call", () => {
+    // archiver-utils calls `glob.sync(pattern, options)`, so a glob major that drops `sync` breaks it.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const archiverUtils = require(resolveCopy(["archiver-utils"]));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mockserver-expand-"));
+    for (const file of ["a.txt", "b.txt", "c.md", "skip.bin"]) {
+      fs.writeFileSync(path.join(dir, file), "contents");
+    }
+
+    expect(archiverUtils.file.expand({ cwd: dir }, [bracePattern]).sort()).toEqual(["a.txt", "b.txt", "c.md"]);
   });
 
   it("archives files selected by a brace glob pattern", async () => {
