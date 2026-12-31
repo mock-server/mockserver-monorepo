@@ -290,6 +290,65 @@ probe_dockerhub() {
   classify_http "$status" "hub.docker.com issued a login token"
 }
 
+# The repository the release moves the deprecated latest tag in (docker-legacy-latest.sh).
+DOCKERHUB_LEGACY_REPO="jamesdbloom/mockserver"
+
+# Prints the actions the Docker Hub registry token in file $1 grants on repository $2,
+# comma-separated, from the JWT's access claim. Never prints the token. Exit 1 if unreadable.
+dockerhub_granted_actions() {
+  python3 -I - "$1" "$2" <<'PYEOF'
+import base64, json, sys
+try:
+    body = json.load(open(sys.argv[1]))
+    jwt = body.get("token") or body.get("access_token") or ""
+    payload = jwt.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    access = claims["access"] or []
+    actions = [str(a) for e in access
+               if e.get("type") == "repository" and e.get("name") == sys.argv[2]
+               for a in e.get("actions") or []]
+except Exception:
+    sys.exit(1)
+print(",".join(actions))
+PYEOF
+}
+
+# Pure verdict on the granted actions, so --self-test can check it offline.
+dockerhub_push_verdict() {
+  if [[ ",$1," == *,push,* || ",$1," == *,\*,* ]]; then
+    printf 'VALID\tregistry token grants push on %s\n' "$DOCKERHUB_LEGACY_REPO"
+  else
+    printf 'DENIED\tWARNING: credential authenticates but Docker Hub grants only [%s] on %s, so the legacy latest step would fail; grant it push (docs/infrastructure/docker.md)\n' "$1" "$DOCKERHUB_LEGACY_REPO"
+  fi
+}
+
+# Docker Hub — push capability on the legacy repository. A Docker v2 token service
+# answers an ungranted scope with 200 and a narrowed grant, so a login proves nothing:
+# request pull,push and read what the token's access claim actually grants. Its DENIED and
+# INDETERMINATE notes start with WARNING: so the gate annotates them although it is optional.
+probe_dockerhub_legacy_push() {
+  local json="$1" user token cfg body status actions
+  user="$(secret_field "$json" username)"; token="$(secret_field "$json" token)"
+  [[ -z "$user" || -z "$token" ]] && { printf 'MALFORMED\tmissing username/token field\n'; return; }
+  cfg="$(new_tmp)"; printf 'user = "%s:%s"\n' "$user" "$token" > "$cfg"
+  body="$(new_tmp)"
+  status="$(curl -s -o "$body" -w '%{http_code}' --max-time "$CURL_TIMEOUT" -A "$UA" -K "$cfg" \
+            "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${DOCKERHUB_LEGACY_REPO}:pull,push" 2>/dev/null)"
+  status="${status:-000}"
+  rm -f "$cfg"
+  case "$status" in
+    2*) : ;;
+    401|403) rm -f "$body"; printf 'REJECTED\tauth.docker.io refused the credential (HTTP %s)\n' "$status"; return ;;
+    000) rm -f "$body"; printf 'INDETERMINATE\tWARNING: could not reach auth.docker.io (network/DNS), so push on %s is unproven\n' "$DOCKERHUB_LEGACY_REPO"; return ;;
+    *) rm -f "$body"; printf 'INDETERMINATE\tWARNING: unexpected HTTP %s from auth.docker.io, so push on %s is unproven\n' "$status" "$DOCKERHUB_LEGACY_REPO"; return ;;
+  esac
+  if ! actions="$(dockerhub_granted_actions "$body" "$DOCKERHUB_LEGACY_REPO")"; then
+    rm -f "$body"; printf 'INDETERMINATE\tWARNING: auth.docker.io returned no readable access claim, so push on %s is unproven\n' "$DOCKERHUB_LEGACY_REPO"; return
+  fi
+  rm -f "$body"
+  dockerhub_push_verdict "$actions"
+}
+
 # Registry-token liveness of the GHCR basic-auth credential. Requesting a scope
 # the token lacks does NOT 403 — a Docker v2 token service returns 200 with a
 # NARROWED grant — and GHCR's token is opaque (no decodable access claim), so
@@ -649,6 +708,8 @@ CREDENTIALS=(
   # --- optional: soft_fail channels, advisory only -------------------------
   # Same github-token secret, but a distinct CAPABILITY: non-blocking warning.
   "mockserver-release/github-token|0|probe_github_actions_vars|GitHub Actions variables (Dependabot gate)"
+  # Same dockerhub secret: push to the deprecated repository (a soft_fail step).
+  "mockserver-release/dockerhub|0|probe_dockerhub_legacy_push|Docker Hub push: jamesdbloom/mockserver"
   "mockserver-build/postman-api-key|0|probe_postman|Postman collection"
   "mockserver-release/swaggerhub|0|probe_shape_only|SwaggerHub (already soft_fail)"
   "mockserver-release/crates|0|probe_shape_only|crates.io (Rust client / TC)"
@@ -710,6 +771,20 @@ run_self_test() {
     echo "  ✓ GHCR scopes without write:packages -> REJECTED"
   else
     echo "  ✗ GHCR scopes without write:packages -> $st (expected REJECTED)"; fails=$((fails+1))
+  fi
+
+  # 4b) Docker Hub legacy push: a grant with push is VALID, a narrowed grant is DENIED.
+  out="$(dockerhub_push_verdict 'pull,push')"; st="${out%%$'\t'*}"
+  if [[ "$st" == "VALID" ]]; then
+    echo "  ✓ Docker Hub grant with push -> VALID"
+  else
+    echo "  ✗ Docker Hub grant with push -> $st (expected VALID)"; fails=$((fails+1))
+  fi
+  out="$(dockerhub_push_verdict 'pull')"; st="${out%%$'\t'*}"
+  if [[ "$st" == "DENIED" ]]; then
+    echo "  ✓ Docker Hub grant without push -> DENIED"
+  else
+    echo "  ✗ Docker Hub grant without push -> $st (expected DENIED)"; fails=$((fails+1))
   fi
 
   # 5) cosign: a host without cosign fetches the pinned binary; a tampered

@@ -529,26 +529,6 @@ else
     fi
   fi
 
-  # Prints the index digest of image ref $1: the first `Digest:` line of `imagetools inspect`'s plain
-  # output (`--format` template fields differ across buildx versions; on the release agent
-  # `.Manifest.Digest` printed nothing). The output is captured before parsing because piping it into
-  # an early-exiting awk races: imagetools can die of SIGPIPE (exit 255, no message). On failure it
-  # prints the command, exit status and output on stderr and returns 1.
-  image_index_digest() {
-    local out rc=0 digest
-    out="$(docker buildx imagetools inspect "$1" 2>&1)" || rc=$?
-    if (( rc != 0 )); then
-      echo "docker buildx imagetools inspect $1 failed (exit $rc): $out" >&2
-      return 1
-    fi
-    digest="$(awk '/^Digest:/{print $2; exit}' <<<"$out")"
-    if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-      echo "docker buildx imagetools inspect $1 printed no sha256 Digest line: $out" >&2
-      return 1
-    fi
-    printf '%s\n' "$digest"
-  }
-
   # ---- Verify SBOM + provenance attestations --------------------------------
   # Read from ECR Public: Docker Hub counts manifest reads against its pull limit, and every
   # image except the webhook is one build pushed to both registries (same index digest).

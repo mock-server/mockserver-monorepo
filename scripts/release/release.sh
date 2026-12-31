@@ -46,6 +46,8 @@ ALL_COMPONENTS=(
   tc-php
   vscode
   jetbrains
+  # Last: it soft-fails in CI, but a local failure stops this loop.
+  docker-legacy-latest
 )
 
 usage() {

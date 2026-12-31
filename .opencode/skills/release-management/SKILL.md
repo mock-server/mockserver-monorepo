@@ -138,7 +138,11 @@ Validate each of these before declaring the release ready:
    `mockserver-release/dashboard-analytics`, and the GitHub PAT's
    **Actions-variables** capability (a `DENIED` here only affects the Dependabot
    release-in-flight gate, not publication; fix by adding "Variables: read and
-   write" to the fine-grained PAT).
+   write" to the fine-grained PAT), and the release Docker Hub credential's
+   **push on `jamesdbloom/mockserver`** (`Docker Hub push: jamesdbloom/mockserver`;
+   a `DENIED` or `INDETERMINATE` here only means the soft-fail step that moves
+   that repository's `latest` will fail; to grant push, see
+   `docs/infrastructure/docker.md#legacy-jamesdbloommockserverlatest`).
 6. A **perf run measured the release commit** and its compare passed (or every
    metric it flagged is accepted). Perf runs are on demand
    (`local.perf_schedules_enabled = false` in

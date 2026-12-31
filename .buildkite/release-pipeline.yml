@@ -285,6 +285,16 @@ steps:
     timeout_in_minutes: 10
     agents: { queue: "release" }
 
+  # Moves the deprecated jamesdbloom/mockserver:latest to the digest of
+  # mockserver/mockserver:latest, after the Docker step (above) has pushed, signed
+  # and checked it. Soft-fail: the real images are published by now, so a failure
+  # shows on the build without stopping the release.
+  - label: ":docker: Legacy jamesdbloom/mockserver:latest"
+    command: ".buildkite/scripts/release-runner.sh docker-legacy-latest"
+    soft_fail: true
+    timeout_in_minutes: 10
+    agents: { queue: "release" }
+
   # Build jlink JVM-less bundles for every platform and upload them to the
   # GitHub Release created in the publish group above. Lives here, after the
   # group `wait`, so the release exists before assets are uploaded. Soft-fail:

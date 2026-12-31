@@ -33,7 +33,7 @@ If you want to override the recommendation, fine — but be deliberate about it.
 ./scripts/release/test-all.sh --quick
 ```
 
-Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, the offline schema publish test, `test-schema-publish.sh`, the website tfvars test, `test-website-tfvars.sh`, and the secret staging folder test, `test-release-staging.sh`, always run). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
+Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, the offline schema publish test, `test-schema-publish.sh`, the website tfvars test, `test-website-tfvars.sh`, the secret staging folder test, `test-release-staging.sh`, and the stubbed legacy `latest` tag test, `test-docker-legacy-latest.sh`, always run). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
 
 ### 3. Trigger a dry-run on Buildkite (recommended for major releases)
 
@@ -78,13 +78,14 @@ Open these URLs in tabs while step 5's job runs:
 
 There is no second manual approval. The `Maven Central` step's sync wait already polls repo1 until the main MockServer artifacts (`mockserver-netty`, `mockserver-client-java`, `mockserver-core`, `mockserver-junit-jupiter`, `mockserver-maven-plugin`) for this release are live — all modules publish in one Central deployment and sync together, so that poll *is* the gate. As soon as it succeeds the pipeline proceeds automatically (the timeout is a generous ~2h, so a lagging sync won't fail the release).
 
-Versioned Site and Update Version References run first (sequentially), then the remaining channels publish in parallel: Docker, npm, Helm, Javadoc, SwaggerHub, Website, JSON Schema, PyPI, RubyGems, GitHub Release.
+Versioned Site and Update Version References run first (sequentially), then the remaining channels publish in parallel: Docker, npm, Helm, Javadoc, SwaggerHub, Website, JSON Schema, PyPI, RubyGems, GitHub Release. After that group, MCP Registry, Legacy `jamesdbloom/mockserver:latest` and Binary Bundles run; all three are `soft_fail`.
 
 ### 8. Verify the publishes
 
 | Channel | Verification |
 |---|---|
 | Docker Hub | https://hub.docker.com/r/mockserver/mockserver/tags — `<release-version>`, `<release-version>-graaljs`, `<release-version>-http3`, and `latest` should appear; cosign signatures attached to each image digest |
+| Docker Hub — `jamesdbloom/mockserver:latest` (soft) | `docker buildx imagetools inspect jamesdbloom/mockserver:latest` prints the same `Digest:` as `mockserver/mockserver:latest`. If the step soft-failed, see [Legacy `jamesdbloom/mockserver:latest`](../infrastructure/docker.md#legacy-jamesdbloommockserverlatest) |
 | npm — mockserver-node | https://www.npmjs.com/package/mockserver-node |
 | npm — mockserver-client-node | https://www.npmjs.com/package/mockserver-client-node |
 | PyPI | https://pypi.org/project/mockserver-client/ |
@@ -164,6 +165,7 @@ scripts/release/
     │                             # (every Maven artifact, the Maven plugin included)
     ├── maven-plugin.sh           # RECOVERY ONLY: publish the Maven plugin on its own
     ├── docker.sh                 # multi-arch Docker Hub + ECR Public
+    ├── docker-legacy-latest.sh   # jamesdbloom/mockserver:latest -> mockserver/mockserver:latest digest (soft_fail)
     ├── npm.sh                    # mockserver-node + mockserver-client-node
     ├── pypi.sh                   # mockserver-client-python
     ├── rubygems.sh               # mockserver-client (Ruby)
@@ -524,6 +526,7 @@ python3 scripts/release/version_refs.py check . --list   # every occurrence with
 | `maven-central` | `mvn clean install` (build + test), the same command the release runs, then `mvn clean verify` of the Maven plugin and `-P release,with-maven-plugin package` (fails unless exactly one aggregate SBOM is written and it lists `mockserver-maven-plugin`, which proves the plugin is in the deploy reactor) | Signed deploy, Sonatype upload, quota guard, publish, sync wait |
 | `maven-plugin` (recovery only) | Build core + `mvn clean verify` of the plugin (with tests) | deploy, quota guard, publish |
 | `docker` | `docker buildx build` (local `--load`, amd64 only) | `--push` to Docker Hub + ECR with SBOM and provenance attestations (checked after the push), fail-closed cosign signing by digest |
+| `docker-legacy-latest` | Print the copy it would make | Docker Hub login, the digest lookups, the `imagetools create` copy to `jamesdbloom/mockserver:latest` and the digest check |
 | `npm` | `npm install`, grunt build | `git push tag`, `npm publish` (uses `--dry-run`), the wait for the version to become installable |
 | `pypi` | `python -m build`, `twine check` | `twine upload` |
 | `rubygems` | `gem build` | `gem push` |
@@ -729,6 +732,8 @@ If, say, the Maven Central step succeeded but `npm` failed:
 # Locally:
 RELEASE_VERSION=9.4.1 ./scripts/release/components/npm.sh --execute
 ```
+
+The `:docker: Legacy jamesdbloom/mockserver:latest` step is safe to retry on its own: it rebuilds nothing, does nothing once `jamesdbloom/mockserver:latest` already has the `mockserver/mockserver:latest` digest, and refuses to copy if `mockserver/mockserver:latest` is no longer this release's image. A failure there is usually a missing push permission; the release credential preflight reports it in advance (see [docker.md](../infrastructure/docker.md#legacy-jamesdbloommockserverlatest)).
 
 ### Reproduce a CI failure locally
 

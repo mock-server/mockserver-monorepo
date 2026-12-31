@@ -73,10 +73,51 @@ Images are published to three registries:
 | AWS ECR Public | `public.ecr.aws/t2x9c0i6/mockserver-webhook` | Webhook image on ECR |
 | GHCR | `ghcr.io/mock-server/mockserver` | Release tags only, copied from ECR Public by digest (`docker buildx imagetools create`), from 7.1.0. Not mirrored: `-aot`, snapshot tags |
 | GHCR | `ghcr.io/mock-server/mockserver-webhook` | Webhook release tags |
+| Docker Hub | `jamesdbloom/mockserver` | Deprecated. Only `latest` changes: each release points it at the `mockserver/mockserver:latest` digest. Its old version tags are left as they are (see [Legacy `jamesdbloom/mockserver:latest`](#legacy-jamesdbloommockserverlatest)) |
 
 Docker Hub and ECR Public receive the same tags on every push. Once a week (Monday 02:00 UTC, skipped when nothing that shapes the images changed), or on a `mockserver-java` `master` build started with `PUBLISH_SNAPSHOT=true`, `.buildkite/scripts/steps/java-docker-push-snapshot.sh` pushes the `:snapshot`, `:mockserver-snapshot`, `-graaljs` and `-clustered` snapshot variants (plus `:snapshot` / `:mockserver-snapshot` for the webhook image), then, last, `snapshot-http3` / `mockserver-snapshot-http3` (a failure fails the step). During releases, the release pipeline (`scripts/release/components/docker.sh`) pushes `:latest`, `:X.Y.Z`, `:mockserver-X.Y.Z`, `-graaljs`, `clustered-*`, `-aot` (experimental, error-isolated), and webhook release variants, then — last, after those are mirrored and signed — `-http3`. The `:latest` tag is pushed only by the release pipeline, not by the snapshot step. Merge builds push no images ([ci-cd.md → Snapshot Publishing](ci-cd.md#snapshot-publishing-weekly)). The `:latest` tag always points to the most recent official release, not the development branch.
 
 Release images are cosign-signed by digest after push (see below). Snapshot images are not signed.
+
+### Legacy `jamesdbloom/mockserver:latest`
+
+**Every release moves `jamesdbloom/mockserver:latest` to the image it published as `mockserver/mockserver:latest`, and touches nothing else in that repository.** `jamesdbloom/mockserver` is the old, deprecated repository; it still has many pulls, so its `latest` follows the releases (including major version bumps) instead of serving an old image. Its version tags are never changed or added to.
+
+```mermaid
+flowchart LR
+    DOCKER["Docker step
+pushes, signs and checks
+mockserver/mockserver:latest"] --> RESOLVE["resolve the digest of
+:latest and :X.Y.Z
+(must be equal)"]
+    RESOLVE --> SAME{"legacy latest
+already that digest?"}
+    SAME -->|yes| DONE["nothing to do"]
+    SAME -->|no| COPY["imagetools create
+--tag jamesdbloom/mockserver:latest
+mockserver/mockserver@digest"]
+    COPY --> CHECK["legacy digest ==
+source digest?"]
+```
+
+| Aspect | Behaviour |
+|---|---|
+| Script | `scripts/release/components/docker-legacy-latest.sh`, the `:docker: Legacy jamesdbloom/mockserver:latest` step of `release-pipeline.yml`, after the publish group's `wait` (so after the Docker step) |
+| Copy | `docker buildx imagetools create` of the `mockserver/mockserver` index by digest: no rebuild, so both repositories serve one digest, with the same SBOM and provenance attestations |
+| Guard | refuses to copy unless `mockserver/mockserver:latest` and `mockserver/mockserver:X.Y.Z` have the same digest, so a retry after a later release cannot move the tag back |
+| Check | after the copy, the legacy digest must equal the source digest (retried), or the step fails |
+| Re-run | a no-op once the digests match; Retry the step on its own, nothing is rebuilt |
+| Dry-run | prints the plan only: no login and no registry calls |
+| Failure | the step exits 1 but is `soft_fail`: every real image is already published, so a failure shows on the build without stopping the release. Locally it is the last component, so `release.sh` stops only before `finalize` |
+| Signing | not signed in `jamesdbloom/mockserver`: a signature would add a `sha256-<digest>.sig` tag there. The digest is the signed `mockserver/mockserver` one, so verify with `cosign verify --key https://www.mock-server.com/mockserver-cosign.pub mockserver/mockserver@<digest>`, taking `<digest>` from `docker buildx imagetools inspect jamesdbloom/mockserver:latest` |
+| Credential | the release Docker Hub secret, `mockserver-release/dockerhub` (release queue only) |
+
+**The release credential needs push on `jamesdbloom/mockserver`.** A valid login is not enough. The release credential preflight (`scripts/release/check-release-credentials.sh`) asks Docker Hub for a registry token with `pull,push` on that repository and reads the actions the token actually grants, without printing it. Push is VALID; anything less is DENIED, and a token it cannot read (or no answer) is INDETERMINATE. Both show as a warning on the preflight build. Like the step, it never fails the preflight. To grant push:
+
+1. Sign in to Docker Hub as the `jamesdbloom` account and open the `jamesdbloom/mockserver` repository's **Collaborators** tab.
+2. Add the Docker ID stored in the `username` field of `mockserver-release/dockerhub` as a collaborator. A collaborator has read and write on a personal repository.
+3. Check that the token in `mockserver-release/dockerhub` is a Personal Access Token of that account with **Read & Write** permission. An organisation access token cannot reach a repository in a personal namespace. If it has to be replaced, follow the `dockerhub-credentials` skill with `mockserver-release/dockerhub` in place of `mockserver-build/dockerhub`, and keep the same account: the Docker step also pushes `mockserver/mockserver` and `mockserver/mockserver-webhook` and edits the `mockserver/mockserver` overview with it.
+4. Run the preflight (`AWS_PROFILE=mockserver-build scripts/release/check-release-credentials.sh`, or the release preflight pipeline) and check that `Docker Hub push: jamesdbloom/mockserver` is VALID.
 
 The `-clustered` image variant (`clustered-X.Y.Z`, `clustered-mockserver-X.Y.Z`, `clustered-latest`) is published alongside the base and GraalJS images at release time. It bundles the `mockserver-state-infinispan` module and its transitive dependencies (Infinispan, JGroups, etc.) plus `netty-tcnative-boringssl-static` for native TLS. The release build is **hard-fail with retry** (`scripts/release/components/docker.sh`): a transient registry blip is retried, but a genuine clustered push failure aborts the release rather than being silently swallowed. (Only the experimental `-aot` variant is error-isolated.)
 
@@ -176,7 +217,7 @@ The public key corresponding to `mockserver-release/cosign-key` is **published a
 
 **Signing is fail-closed.** Before the release Docker step pushes anything, it proves the key decrypts (`require_cosign_key` in `scripts/release/_lib.sh`: it loads `mockserver-release/cosign-key` and runs `cosign public-key`). If the secret is missing, unreadable or does not decrypt, the step fails with nothing published; after the push, a signing failure (after retries) fails the step too. Nothing is gated on `describe-secret` any more: until this change a failed `DescribeSecret` call silently skipped signing, which is how the 8.0.0 chart and images <!-- version-ref:keep --> were published unsigned. Dry-runs and snapshot builds do not sign and are unaffected. The cosign binary is not a prerequisite; the step downloads and checksum-verifies the pinned release on demand.
 
-Every signed ref is signed by its index digest. The Docker Hub and ECR copies of an image share one digest, except the webhook image, which is two separate builds, so both of its copies are signed. GHCR copies are signed separately, because cosign stores a signature in the registry that holds the image.
+Every signed ref is signed by its index digest. The Docker Hub and ECR copies of an image share one digest, except the webhook image, which is two separate builds, so both of its copies are signed. GHCR copies are signed separately, because cosign stores a signature in the registry that holds the image. `jamesdbloom/mockserver:latest` is not signed in its own repository; verify its digest against `mockserver/mockserver` (see [Legacy `jamesdbloom/mockserver:latest`](#legacy-jamesdbloommockserverlatest)).
 
 ### SBOM and Provenance Attestations
 

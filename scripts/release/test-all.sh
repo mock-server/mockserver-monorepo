@@ -59,6 +59,7 @@ declare -a TESTS=(
   "$SCRIPT_DIR/components/maven-central.sh:maven-central"
   "$SCRIPT_DIR/components/maven-plugin.sh:maven-plugin"
   "$SCRIPT_DIR/components/docker.sh:docker"
+  "$SCRIPT_DIR/components/docker-legacy-latest.sh:docker-legacy-latest"
   "$SCRIPT_DIR/components/npm.sh:npm"
   "$SCRIPT_DIR/components/pypi.sh:pypi"
   "$SCRIPT_DIR/components/rubygems.sh:rubygems"
@@ -289,6 +290,23 @@ if [[ -z "$ONLY" || "$ONLY" == *"release-staging"* ]]; then
     results_fail+=("release-staging")
     echo "✗ FAIL — last lines:"
     tail -15 "$LOGS_DIR/release-staging.log" | sed 's/^/  │ /'
+  fi
+fi
+
+# The legacy jamesdbloom/mockserver:latest copy and its preflight push probe, against stub
+# docker, aws and curl. No network or Docker.
+if [[ -z "$ONLY" || "$ONLY" == *"docker-legacy-latest-checks"* ]]; then
+  echo ""
+  echo "────────────────────────────────────────────────────────────"
+  echo "▶  docker-legacy-latest-checks"
+  echo "────────────────────────────────────────────────────────────"
+  if "$SCRIPT_DIR/test-docker-legacy-latest.sh" > "$LOGS_DIR/docker-legacy-latest-checks.log" 2>&1; then
+    results_pass+=("docker-legacy-latest-checks")
+    echo "✓ PASS"
+  else
+    results_fail+=("docker-legacy-latest-checks")
+    echo "✗ FAIL — last lines:"
+    tail -15 "$LOGS_DIR/docker-legacy-latest-checks.log" | sed 's/^/  │ /'
   fi
 fi
 
