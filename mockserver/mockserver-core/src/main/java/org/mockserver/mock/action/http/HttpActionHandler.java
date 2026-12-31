@@ -4347,55 +4347,50 @@ public class HttpActionHandler {
     }
 
     /**
-     * Maximum length of the closest-match hint header value. The hint is deliberately compact — a single
-     * line naming the closest expectation and the first differing field/reason — so it stays well below
-     * typical HTTP header-size limits and never carries a meaningful slice of expectation contents.
+     * Maximum length of the closest-match hint header value, so a long expectation id cannot make the header large.
      */
     private static final int CLOSEST_MATCH_HINT_MAX_LENGTH = 256;
 
     static final String CLOSEST_MATCH_HINT_HEADER_NAME = "x-mockserver-closest-match-hint";
 
     /**
-     * Attach a single, concise diagnostic header to a genuine data-plane no-match 404 describing why the
-     * closest expectation did not match: its id, the first differing field, and a short reason. This is
-     * header-only and length-bounded ({@link #CLOSEST_MATCH_HINT_MAX_LENGTH}); unlike
-     * {@link #attachMismatchDiagnostic} it never writes a response body, so no large or sensitive
-     * expectation contents are leaked. When no expectation came close (or none are configured) no header
-     * is added — the 404 is left byte-for-byte unchanged. Gated by {@code closestMatchHintEnabled} and only
-     * invoked from {@link #returnNotFound}, so control-plane responses and the handleAnyException error path
-     * are unaffected. The {@code hint} is precomputed once in {@link #returnNotFound} and shared with the
-     * other closest-match consumers.
+     * Attach a single diagnostic header to a genuine data-plane no-match 404 naming the closest expectation's id,
+     * the field that did not match and the kind of mismatch ({@link org.mockserver.matchers.MismatchKind}). It
+     * never carries a value from the expectation or the request: any data-plane caller can read it, and the
+     * redaction settings do not apply to it. Header-only and length-bounded
+     * ({@link #CLOSEST_MATCH_HINT_MAX_LENGTH}), with control characters removed from the id. When no expectation
+     * came close no header is added. Gated by {@code closestMatchHintEnabled} and only invoked from
+     * {@link #returnNotFound}, which computes the {@code hint} once for every closest-match consumer.
      */
     private void attachClosestMatchHint(HttpResponse response, org.mockserver.mock.RequestMatchers.ClosestMatchHint hint) {
         try {
             if (hint == null || hint.getDifferences() == null || hint.getDifferences().isEmpty()) {
                 return;
             }
-            java.util.Map.Entry<org.mockserver.matchers.MatchDifference.Field, java.util.List<String>> firstDiff =
-                hint.getDifferences().entrySet().iterator().next();
-            StringBuilder sb = new StringBuilder();
+            org.mockserver.matchers.MatchDifference.Field field = hint.getField();
+            StringBuilder sb = new StringBuilder(96);
             if (isNotBlank(hint.getExpectationId())) {
-                sb.append("expectation ").append(hint.getExpectationId()).append(": ");
+                sb.append("expectation ");
+                appendWithoutControlCharacters(sb, hint.getExpectationId());
+                sb.append(": ");
             }
-            sb.append(firstDiff.getKey().getName()).append(" did not match");
-            if (firstDiff.getValue() != null && !firstDiff.getValue().isEmpty() && isNotBlank(firstDiff.getValue().get(0))) {
-                sb.append(" (").append(firstDiff.getValue().get(0)).append(")");
+            sb.append(field.getName()).append(" did not match");
+            String kind = org.mockserver.matchers.MismatchKind.of(hint.getDifferences().get(field));
+            if (kind != null) {
+                sb.append(" (").append(kind).append(')');
             }
             int extraFields = hint.getDifferences().size() - 1;
             if (extraFields > 0) {
                 sb.append("; +").append(extraFields).append(" more field(s) differ");
             }
-            String headerValue = sb.toString().replaceAll("[\\r\\n]+", " ").trim();
+            String headerValue = sb.toString();
             // a capped scan may have missed a closer expectation; the note survives the length bound
             String truncationNote = hint.isTruncated() ? "; only the first " + hint.getExpectationsChecked() + " expectations were checked" : "";
             int maxLength = CLOSEST_MATCH_HINT_MAX_LENGTH - truncationNote.length();
             if (headerValue.length() > maxLength) {
                 headerValue = prefixWithoutSplittingSurrogatePair(headerValue, maxLength - 3) + "...";
             }
-            headerValue = headerValue + truncationNote;
-            if (isNotBlank(headerValue)) {
-                response.withHeader(CLOSEST_MATCH_HINT_HEADER_NAME, headerValue);
-            }
+            response.withHeader(CLOSEST_MATCH_HINT_HEADER_NAME, headerValue + truncationNote);
         } catch (Exception e) {
             if (mockServerLogger.isEnabledForInstance(Level.TRACE)) {
                 mockServerLogger.logEvent(
@@ -4406,6 +4401,13 @@ public class HttpActionHandler {
                         .setThrowable(e)
                 );
             }
+        }
+    }
+
+    private static void appendWithoutControlCharacters(StringBuilder sb, String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            sb.append(Character.isISOControl(c) ? ' ' : c);
         }
     }
 

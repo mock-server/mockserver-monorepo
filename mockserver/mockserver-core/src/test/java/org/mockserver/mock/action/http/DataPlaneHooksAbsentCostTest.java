@@ -60,11 +60,13 @@ import static org.mockserver.testing.AllocationMeasurement.assumeHttpRequestIsNo
 public class DataPlaneHooksAbsentCostTest {
 
     static final long MATCHED_RESPONSE_BYTES_PER_REQUEST = 1624;
-    static final long NOT_FOUND_BYTES_PER_REQUEST = 4312;
+    // with the closest-match hint on, as it is by default; the hint names a field and a kind, never the difference text
+    static final long NOT_FOUND_BYTES_PER_REQUEST = 2152;
+    static final long NOT_FOUND_WITHOUT_CLOSEST_MATCH_HINT_BYTES_PER_REQUEST = 1208;
     static final long CRUD_HIT_BYTES_PER_REQUEST = 2136;
     static final long UNSERVED_CONTROL_PLANE_PATH_BYTES_PER_REQUEST = 1624;
-    static final long NOT_FOUND_FAILING_JSON_SCHEMA_LEAST_BYTES_PER_REQUEST = 21856;
-    static final long NOT_FOUND_FAILING_OPENAPI_BODY_LEAST_BYTES_PER_REQUEST = 29504;
+    static final long NOT_FOUND_FAILING_JSON_SCHEMA_LEAST_BYTES_PER_REQUEST = 17584;
+    static final long NOT_FOUND_FAILING_OPENAPI_BODY_LEAST_BYTES_PER_REQUEST = 24480;
     static final long IN_PROCESS_WRITER_BYTES = 72;
     static final long SERVLET_WRITER_BYTES = 128;
 
@@ -118,6 +120,15 @@ public class DataPlaneHooksAbsentCostTest {
         HttpState httpState = httpState();
         httpState.add(new Expectation(request("/matched")).thenRespond(response("matched")));
         assertBytesPerRequest(httpState, request("/unmatched").withMethod("GET"), 404, NOT_FOUND_BYTES_PER_REQUEST);
+    }
+
+    @Test
+    public void shouldPinTheCostOfANotFoundWithTheClosestMatchHintOff() {
+        assumeC1OnlyForTheDataPlaneCost();
+        configuration.closestMatchHintEnabled(false);
+        HttpState httpState = httpState();
+        httpState.add(new Expectation(request("/matched")).thenRespond(response("matched")));
+        assertBytesPerRequest(httpState, request("/unmatched").withMethod("GET"), 404, NOT_FOUND_WITHOUT_CLOSEST_MATCH_HINT_BYTES_PER_REQUEST);
     }
 
     @Test

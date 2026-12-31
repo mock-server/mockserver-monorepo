@@ -2983,13 +2983,30 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     /**
      * Compact closest-match diagnostic used by the unmatched-404 hint header
      * ({@code closestMatchHintEnabled}). Holds the id of the closest non-matching
-     * expectation and the field differences that kept it from matching, so the
-     * caller can render a short, safe one-line hint (expectation id + first
-     * differing field + reason) without serialising the whole expectation.
+     * expectation and the field differences that kept it from matching. The header names only
+     * the id, {@link #getField()} and the kind of mismatch, never a value from the differences.
      * {@link #isTruncated()} is true when only the first {@link #getExpectationsChecked()}
      * expectations, in serving order, were checked, so a closer one may exist further on.
      */
     public static final class ClosestMatchHint {
+        // each field's position in HttpRequestPropertiesMatcher's check order; a field it does not check ranks first
+        private static final int[] CHECK_ORDER = new int[MatchDifference.Field.values().length];
+        private static final int CHECK_ORDER_SPAN;
+
+        static {
+            MatchDifference.Field[] checkOrder = {
+                MatchDifference.Field.METHOD, MatchDifference.Field.PATH, MatchDifference.Field.CLIENT_IP,
+                MatchDifference.Field.BODY, MatchDifference.Field.HEADERS, MatchDifference.Field.COOKIES,
+                MatchDifference.Field.PATH_PARAMETERS, MatchDifference.Field.QUERY_PARAMETERS,
+                MatchDifference.Field.KEEP_ALIVE, MatchDifference.Field.SECURE, MatchDifference.Field.PROTOCOL,
+                MatchDifference.Field.CLIENT_CERTIFICATE, MatchDifference.Field.JWT
+            };
+            for (int position = 0; position < checkOrder.length; position++) {
+                CHECK_ORDER[checkOrder[position].ordinal()] = position;
+            }
+            CHECK_ORDER_SPAN = checkOrder.length;
+        }
+
         private final String expectationId;
         private final Map<MatchDifference.Field, List<String>> differences;
         private final int expectationsChecked;
@@ -3034,11 +3051,41 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             recorded.addDifferences(differences);
             return RequestMatchExplainer.schemaProblemsByField(recorded, differences.keySet());
         }
+
+        /** The differing field checked first, so under fail-fast the one that stopped the match; null when none. */
+        public MatchDifference.Field getField() {
+            return differences == null ? null : firstFieldInCheckOrder(differences);
+        }
+
+        private static MatchDifference.Field firstFieldInCheckOrder(Map<MatchDifference.Field, List<String>> differences) {
+            MatchDifference.Field first = null;
+            for (MatchDifference.Field field : differences.keySet()) {
+                if (first == null || CHECK_ORDER[field.ordinal()] < CHECK_ORDER[first.ordinal()]
+                    || (CHECK_ORDER[field.ordinal()] == CHECK_ORDER[first.ordinal()] && field.ordinal() < first.ordinal())) {
+                    first = field;
+                }
+            }
+            return first;
+        }
+
+        /**
+         * Lower is closer: fewer differing fields first, then the later the first differing field is checked. Under
+         * fail-fast every non-match records about one field, so the tie-break is what prefers an expectation whose
+         * method and path matched over one that failed at its method.
+         */
+        static int closeness(Map<MatchDifference.Field, List<String>> differences) {
+            if (differences.isEmpty()) {
+                return 0;
+            }
+            MatchDifference.Field first = firstFieldInCheckOrder(differences);
+            return differences.size() * CHECK_ORDER_SPAN + (CHECK_ORDER_SPAN - 1 - CHECK_ORDER[first.ordinal()]);
+        }
     }
 
     /**
-     * Find the expectation that came closest to matching the request (fewest field
-     * differences) together with its id and field diff. Cold-path only — invoked when
+     * Find the expectation that came closest to matching the request (fewest differing
+     * fields, then the furthest its match got; see {@link ClosestMatchHint#closeness})
+     * together with its id and field diff. Cold-path only — invoked when
      * a request matched nothing and a diagnostic is being produced. Returns {@code null}
      * when there are no expectations (or none produced a usable diff).
      * <p>
@@ -3116,7 +3163,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
 
     /**
      * The original closest-match scan over the first {@code closestMatchMaxEvaluations} matchers in serving
-     * order: the first matcher with the fewest differences wins. With a recorder it also notes, per
+     * order: the first matcher with the lowest {@link ClosestMatchHint#closeness} wins. With a recorder it also notes, per
      * matcher, whether the outcome can be reused for any request with the same method and path.
      */
     private ClosestMatchHint scanForClosestMatch(HttpRequest httpRequest, List<HttpRequestMatcher> sortedMatchers, ClosestMatchRecorder recorder, boolean listEveryError) {
@@ -3171,7 +3218,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         }
         Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
         if (httpRequestMatcher.getExpectation() != null) {
-            state.offer(differences.size(), differences, httpRequestMatcher.getExpectation().getId());
+            state.offer(ClosestMatchHint.closeness(differences), differences, httpRequestMatcher.getExpectation().getId());
         }
         return differences;
     }
@@ -3226,7 +3273,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     private record ClosestMatchKey(String method, String path) {
     }
 
-    /** The running minimum of the closest-match scan: strictly fewer differences replaces the current best. */
+    /** The running minimum of the closest-match scan: a strictly lower closeness replaces the current best. */
     private static final class ClosestMatchState {
         private int closestMatchFailures = Integer.MAX_VALUE;
         private Map<MatchDifference.Field, List<String>> closestDifferences;
@@ -3250,7 +3297,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
      * <p>
      * A matcher whose non-match is reusable (see {@link #isReusableForSameMethodAndPath}) gives the same
      * difference for every request with that method and path, so an entry keeps only the reusable
-     * non-matches that could still win (each with strictly fewer differences than every earlier one)
+     * non-matches that could still win (each strictly closer than every earlier one)
      * and re-evaluates every other matcher in serving order. That yields the same hint as a full scan.
      * <p>
      * The memo is replaced whenever the store's generation, the modification count or fail-fast changes,
@@ -3345,11 +3392,12 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         private boolean truncated;
 
         private void reusable(int position, String expectationId, Map<MatchDifference.Field, List<String>> differences) {
-            // a later reusable non-match with no fewer differences can never become the closest
-            if (differences.size() < fewestReusableFailures) {
-                fewestReusableFailures = differences.size();
+            // a later reusable non-match that is no closer can never become the closest
+            int closeness = ClosestMatchHint.closeness(differences);
+            if (closeness < fewestReusableFailures) {
+                fewestReusableFailures = closeness;
                 reusablePositions.add(position);
-                reusableFailures.add(differences.size());
+                reusableFailures.add(closeness);
                 reusableExpectationIds.add(expectationId);
                 reusableDifferences.add(immutableCopy(differences));
             }
@@ -3395,7 +3443,6 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         }
 
         private static Map<MatchDifference.Field, List<String>> immutableCopy(Map<MatchDifference.Field, List<String>> differences) {
-            // keeps the iteration order, which picks the field the hint header names first
             Map<MatchDifference.Field, List<String>> copy = new LinkedHashMap<>();
             for (Map.Entry<MatchDifference.Field, List<String>> entry : differences.entrySet()) {
                 copy.put(entry.getKey(), Collections.unmodifiableList(new ArrayList<>(entry.getValue())));

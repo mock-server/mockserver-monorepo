@@ -62,11 +62,11 @@ public class RequestMatchersInactiveClosestMatchTest {
     @Test
     public void hintSkipsAnExpiredExpectation() {
         RequestMatchers requestMatchers = requestMatchers(configuration().detailedMatchFailures(true), new MockServerLogger());
-        Expectation expired = new Expectation(request().withMethod("GET").withPath("/other"), Times.unlimited(), TimeToLive.exactly(TimeUnit.HOURS, 1L), 10)
+        Expectation expired = new Expectation(request().withMethod("GET").withPath("/orders").withHeader("X-Token", "other"), Times.unlimited(), TimeToLive.exactly(TimeUnit.HOURS, 1L), 10)
             .withId("expired").thenRespond(response());
         requestMatchers.add(expired, API);
         requestMatchers.add(new Expectation(request().withMethod("GET").withPath("/orders").withHeader("X-Token", "right")).withId("near").thenRespond(response()), API);
-        // one difference each under fail-fast, so the first in serving order wins while it is alive
+        // both fail at their headers, so the first in serving order wins while it is alive
         assertThat(requestMatchers.findClosestMatchHint(NEAR_MISS.clone()).getExpectationId(), is("expired"));
 
         storedExpectation(requestMatchers, "expired").getTimeToLive().setEndDate(1L);

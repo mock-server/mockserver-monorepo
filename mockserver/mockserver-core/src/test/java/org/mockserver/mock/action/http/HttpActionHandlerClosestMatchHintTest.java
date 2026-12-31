@@ -42,7 +42,8 @@ import static org.mockserver.model.HttpRequest.request;
  * {@code x-mockserver-closest-match-hint} header to genuine data-plane no-match 404s.
  * Verifies:
  * (a) default OFF: the unmatched 404 is unchanged (no hint header);
- * (b) ON with a near-miss expectation: the header names the closest expectation id and first differing field;
+ * (b) ON with a near-miss expectation: the header names the closest expectation id, the differing field checked first
+ * and the kind of mismatch, never a value from the difference;
  * (c) ON with no expectations: no header (the 404 is left untouched);
  * (d) explicitly OFF: no header even when a diff is available;
  * (e) the hint is header-only (it never sets a response body).
@@ -170,13 +171,13 @@ public class HttpActionHandlerClosestMatchHintTest {
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
-        // then - header names the closest expectation, the first differing field and the reason
+        // then - header names the closest expectation and the differing field, but not the values of the difference
         HttpResponse writtenResponse = capturedNotFound(request);
         assertThat(writtenResponse.getStatusCode(), is(404));
         String header = writtenResponse.getFirstHeader(HINT_HEADER);
         assertThat(header, containsString("EXPECT-123"));
         assertThat(header, containsString("method"));
-        assertThat(header, containsString("expected POST but was GET"));
+        assertThat(header, not(containsString("POST")));
         // header-only: the 404 must not gain a body
         assertThat(writtenResponse.getBodyAsString(), is(emptyOrNullString()));
     }
@@ -197,57 +198,65 @@ public class HttpActionHandlerClosestMatchHintTest {
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
-        // then - first field named, remaining fields summarised as a count (compact, not a dump)
+        // then - the field checked first is named, the rest summarised as a count (compact, not a dump)
         HttpResponse writtenResponse = capturedNotFound(request);
         String header = writtenResponse.getFirstHeader(HINT_HEADER);
-        assertThat(header, containsString("path"));
-        assertThat(header, containsString("+2 more field(s) differ"));
+        assertThat(header, is("expectation E1: method did not match; +2 more field(s) differ"));
         // it must stay compact — should not enumerate every reason string
         assertThat(header, not(containsString("missing header Content-Type")));
     }
 
     @Test
-    public void whenEnabled_longReason_headerIsLengthBounded() {
+    public void whenEnabled_longReason_headerCarriesNoneOfIt() {
         // given - a deliberately huge reason string
         configuration.closestMatchHintEnabled(true);
         HttpRequest request = request("some_path");
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
 
-        StringBuilder huge = new StringBuilder();
-        for (int i = 0; i < 2000; i++) {
-            huge.append('x');
-        }
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
-        diff.put(MatchDifference.Field.BODY, List.of(huge.toString()));
+        diff.put(MatchDifference.Field.BODY, List.of("json match failed expected:" + "x".repeat(2000)));
         when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("E1", diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
-        // then - the header is bounded (never dumps the full body), and still header-only
+        // then - only the kind of the reason is named, and the 404 stays header-only
         HttpResponse writtenResponse = capturedNotFound(request);
-        String header = writtenResponse.getFirstHeader(HINT_HEADER);
-        assertThat(header.length() <= 256, is(true));
-        assertThat(header, containsString("..."));
+        assertThat(writtenResponse.getFirstHeader(HINT_HEADER), is("expectation E1: body did not match (json mismatch)"));
         assertThat(writtenResponse.getBodyAsString(), is(emptyOrNullString()));
     }
 
     @Test
-    public void truncatedScan_headerSaysHowManyExpectationsWereChecked_evenWhenTheReasonIsLong() {
-        // given - a capped scan with a reason long enough to hit the length bound
+    public void whenEnabled_longExpectationId_headerIsLengthBounded() {
+        HttpRequest request = request("some_path");
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
+        Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
+        diff.put(MatchDifference.Field.BODY, List.of("json match failed expected:x"));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("i".repeat(2000), diff));
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        String header = capturedNotFound(request).getFirstHeader(HINT_HEADER);
+        assertThat(header.length(), is(256));
+        assertThat(header, endsWith("..."));
+    }
+
+    @Test
+    public void truncatedScan_headerSaysHowManyExpectationsWereChecked_evenWhenTheIdIsLong() {
+        // given - a capped scan with an expectation id long enough to hit the length bound
         HttpRequest request = request("some_path");
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
-        diff.put(MatchDifference.Field.PATH, List.of("y".repeat(2000)));
-        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 1000, true));
+        diff.put(MatchDifference.Field.PATH, List.of("string or regex match failed expected:/a found:/b"));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint("y".repeat(2000), diff, 1000, true));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
         // then - the note is kept whole at the end and the header stays within its bound
         String header = capturedNotFound(request).getFirstHeader(HINT_HEADER);
-        assertThat(header, startsWith("expectation E1: path did not match (yyy"));
+        assertThat(header, startsWith("expectation yyy"));
         assertThat(header, endsWith("...; only the first 1000 expectations were checked"));
         assertThat(header.length(), is(256));
     }
@@ -307,7 +316,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
         // then
-        assertThat(capturedNotFound(request).getFirstHeader(HINT_HEADER), is("expectation E1: method did not match (expected POST but was GET)"));
+        assertThat(capturedNotFound(request).getFirstHeader(HINT_HEADER), is("expectation E1: method did not match"));
     }
 
     @Test
@@ -413,15 +422,15 @@ public class HttpActionHandlerClosestMatchHintTest {
     }
 
     @Test
-    public void whenEnabled_longReason_headerIsCutWithoutSplittingAnEmoji() {
+    public void whenEnabled_longExpectationId_headerIsCutWithoutSplittingAnEmoji() {
         configuration.closestMatchHintEnabled(true);
         HttpRequest request = request("some_path");
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
-        String prefix = "expectation E1: body did not match (";
+        String prefix = "expectation ";
         int ascii = 256 - 3 - 1 - prefix.length();
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
-        diff.put(MatchDifference.Field.BODY, List.of("x".repeat(ascii) + "\uD83D\uDE00" + "y".repeat(100)));
-        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("E1", diff));
+        diff.put(MatchDifference.Field.BODY, List.of("json match failed expected:x"));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("x".repeat(ascii) + "\uD83D\uDE00" + "y".repeat(100), diff));
 
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 

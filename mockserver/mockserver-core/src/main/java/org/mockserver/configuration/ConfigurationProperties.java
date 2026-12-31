@@ -6541,8 +6541,10 @@ public class ConfigurationProperties {
 
     /**
      * If true (the default), when no expectation matches an incoming request the data-plane 404 response carries a
-     * single concise diagnostic header (x-mockserver-closest-match-hint) naming the closest expectation and the first
-     * field that differed. The hint is header-only and length-bounded — no expectation body is leaked. Set to false to
+     * single diagnostic header (x-mockserver-closest-match-hint) holding the closest expectation's id, the field that
+     * did not match and the kind of mismatch, for example {@code expectation 1a2b: body did not match (json mismatch)}.
+     * It never includes an expected value or a value from the request, so it is safe for any data-plane caller to
+     * read; use {@code PUT /mockserver/debugMismatch} on the control plane for the full difference. Set to false to
      * suppress it (for example if a test asserts unmatched 404 responses byte-for-byte).
      *
      * @param enable enable the closest-match hint header on unmatched 404 responses
@@ -8380,6 +8382,20 @@ public class ConfigurationProperties {
             return EmbeddedCredentialRedaction.redactJsonDocument(value);
         }
         return value;
+    }
+
+    /**
+     * {@link #redactSensitiveValue(String, String)} for an environment variable such as
+     * {@code MOCKSERVER_CONTROL_PLANE_BASIC_AUTHENTICATION_CREDENTIALS}, read as the property it sets: lower-cased
+     * with its underscores removed, which is how {@link #normalisePropertyName(String)} reads the camel-case name.
+     */
+    public static String redactSensitiveEnvironmentVariableValue(String environmentVariableName, String value) {
+        if (environmentVariableName == null) {
+            return redactSensitiveValue(null, value);
+        }
+        String unpunctuated = environmentVariableName.toLowerCase(Locale.ROOT).replace("_", "");
+        String propertyName = unpunctuated.startsWith("mockserver") ? "mockserver." + unpunctuated.substring("mockserver".length()) : unpunctuated;
+        return redactSensitiveValue(propertyName, value);
     }
 
     /**

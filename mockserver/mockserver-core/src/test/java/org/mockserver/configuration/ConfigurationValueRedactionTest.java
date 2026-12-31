@@ -11,6 +11,7 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.mockserver.configuration.ConfigurationProperties.REDACTED_VALUE;
+import static org.mockserver.configuration.ConfigurationProperties.redactSensitiveEnvironmentVariableValue;
 import static org.mockserver.configuration.ConfigurationProperties.redactSensitiveValue;
 import static org.mockserver.configuration.ConfigurationProperties.restoreRedactedValue;
 
@@ -34,6 +35,18 @@ public class ConfigurationValueRedactionTest {
         assertThat(redactSensitiveValue("mockserver.llmApiKey", "sk-secret"), is(REDACTED_VALUE));
         assertThat(redactSensitiveValue("llmApiKey", "sk-secret"), is(REDACTED_VALUE));
         assertThat(redactSensitiveValue("mockserver.prometheusRemoteWriteBearerToken", "t"), is(REDACTED_VALUE));
+    }
+
+    @Test
+    public void masksAnEnvironmentVariableAsThePropertyItSets() {
+        assertThat(redactSensitiveEnvironmentVariableValue("MOCKSERVER_CONTROL_PLANE_BASIC_AUTHENTICATION_CREDENTIALS", "admin:pw"), is(REDACTED_VALUE));
+        assertThat(redactSensitiveEnvironmentVariableValue("MOCKSERVER_LLM_API_KEY", "sk-secret"), is(REDACTED_VALUE));
+        assertThat(redactSensitiveEnvironmentVariableValue("MOCKSERVER_DASHBOARD_ANALYTICS_KEY", "k"), is(REDACTED_VALUE));
+        assertThat(redactSensitiveEnvironmentVariableValue("MOCKSERVER_TLS_MUTUAL_AUTHENTICATION_CERTIFICATE_CHAIN", "/ca.pem"), is("/ca.pem"));
+        assertThat(redactSensitiveEnvironmentVariableValue("MOCKSERVER_FORWARD_CONNECTION_POOL_MAX_IDLE_PER_KEY", "8"), is("8"));
+        assertThat(redactSensitiveEnvironmentVariableValue("SERVER_PORT", "1080"), is("1080"));
+        assertThat(redactSensitiveEnvironmentVariableValue("MOCKSERVER_PROMETHEUS_REMOTE_WRITE_HEADERS", "Authorization=Bearer secret,X-Custom=abc"),
+            is("Authorization=" + REDACTED_VALUE + ",X-Custom=abc"));
     }
 
     @Test

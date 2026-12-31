@@ -354,8 +354,8 @@ public class RequestMatchersClosestMatchMemoTest {
     }
 
     /**
-     * The closest-match scan as it was before the memo, with the evaluation cap applied and inactive (used-up
-     * or expired) expectations skipped.
+     * The closest-match scan as it was before the memo, with the evaluation cap applied, inactive (used-up
+     * or expired) expectations skipped and the candidates ranked by {@link RequestMatchers.ClosestMatchHint#closeness}.
      */
     static String reference(RequestMatchers requestMatchers, HttpRequest httpRequest, int cap) {
         int closestMatchFailures = Integer.MAX_VALUE;
@@ -367,7 +367,7 @@ public class RequestMatchersClosestMatchMemoTest {
             MatchDifference matchDifference = new MatchDifference(true, httpRequest).suppressMatchResultLogging();
             if (!httpRequestMatcher.matches(matchDifference, httpRequest) && httpRequestMatcher.isActive()) {
                 Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
-                int failures = differences.size();
+                int failures = RequestMatchers.ClosestMatchHint.closeness(differences);
                 if (failures < closestMatchFailures && httpRequestMatcher.getExpectation() != null) {
                     closestMatchFailures = failures;
                     closestDifferences = differences;

@@ -353,6 +353,13 @@ public class Main {
         return result;
     }
 
+    /** A copy for the startup log, with each credential masked as every other configuration view masks it. */
+    private static Map<String, String> redacted(Map<String, String> arguments, java.util.function.BinaryOperator<String> redaction) {
+        Map<String, String> redacted = new LinkedHashMap<>();
+        arguments.forEach((name, value) -> redacted.put(name, redaction.apply(name, value)));
+        return redacted;
+    }
+
     /**
      * Resolve configuration from CLI args, system properties, environment variables,
      * and properties file following the existing precedence:
@@ -431,15 +438,18 @@ public class Main {
             // no-port error path below stays clean (no empty "using environment variables: []
             // and system properties: [] ..." dump preceding a CLI usage error).
             if (MockServerLogger.isEnabled(INFO)) {
+                Map<String, String> loggedEnvironmentVariableArguments = redacted(environmentVariableArguments, ConfigurationProperties::redactSensitiveEnvironmentVariableValue);
+                Map<String, String> loggedSystemPropertyArguments = redacted(systemPropertyArguments, ConfigurationProperties::redactSensitiveValue);
+                Map<String, String> loggedCommandLineArguments = redacted(commandLineArguments, (name, value) -> ConfigurationProperties.redactSensitiveValue("mockserver." + name, value));
                 MOCK_SERVER_LOGGER.logEvent(
                     new LogEntry()
                         .setType(SERVER_CONFIGURATION)
                         .setLogLevel(INFO)
                         .setMessageFormat("using environment variables:{}and system properties:{}and command line options:{}")
                         .setArguments(
-                            "[\n\t" + Joiner.on(",\n\t").withKeyValueSeparator("=").join(environmentVariableArguments) + "\n]",
-                            "[\n\t" + Joiner.on(",\n\t").withKeyValueSeparator("=").join(systemPropertyArguments) + "\n]",
-                            "[\n\t" + Joiner.on(",\n\t").withKeyValueSeparator("=").join(commandLineArguments) + "\n]"
+                            "[\n\t" + Joiner.on(",\n\t").withKeyValueSeparator("=").join(loggedEnvironmentVariableArguments) + "\n]",
+                            "[\n\t" + Joiner.on(",\n\t").withKeyValueSeparator("=").join(loggedSystemPropertyArguments) + "\n]",
+                            "[\n\t" + Joiner.on(",\n\t").withKeyValueSeparator("=").join(loggedCommandLineArguments) + "\n]"
                         )
                 );
             }
