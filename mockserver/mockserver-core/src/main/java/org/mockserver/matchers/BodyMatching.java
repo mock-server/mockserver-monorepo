@@ -184,6 +184,8 @@ public class BodyMatching {
             // dispatched recursively through this same helper so it sees the body representation and
             // JSON decoder it needs. The whole conjunction honours the composite's own "not" flag.
             boolean allMatch = true;
+            // an undecided component must not become a match through the negation
+            long undecidedMark = allOf.not ? MatchIndeterminacy.mark() : 0L;
             for (BodyMatcher child : allOf.getMatchers()) {
                 if (child == null) {
                     continue;
@@ -196,7 +198,7 @@ public class BodyMatching {
                     break;
                 }
             }
-            bodyMatches = allOf.not != allMatch;
+            bodyMatches = allOf.not != allMatch && !(allOf.not && MatchIndeterminacy.since(undecidedMark));
         } else if (bodyMatcher instanceof MultipartMatcher) {
             // multipart/form-data field-level matcher: needs both the raw body bytes and the
             // Content-Type header (which carries the boundary) to decode the parts

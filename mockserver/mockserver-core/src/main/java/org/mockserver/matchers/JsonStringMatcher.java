@@ -2,7 +2,9 @@ package org.mockserver.matchers;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.google.common.base.Joiner;
 import net.javacrumbs.jsonunit.core.Configuration;
@@ -16,6 +18,7 @@ import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.serialization.ObjectMapperFactory;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -48,6 +51,9 @@ public class JsonStringMatcher extends BodyMatcher<String> {
     // to giving json-unit the raw JSON text, which every provider can parse.
     private static final boolean JSON_UNIT_ACCEPTS_JACKSON_NODES = jsonUnitAcceptsJacksonNodes();
     private static final String JSON_UNIT_PLACEHOLDER_MARKER = "json-unit";
+    // used only by isUndecided, after a match threw, to tell a body that is not JSON from a failed evaluation
+    private static final ObjectMapper STRICT_JSON_READER = new ObjectMapper()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
     private final MockServerLogger mockServerLogger;
     private final String matcher;
     // json-unit applies its placeholders itself, a regex one with no timeout, so such a diff runs under the regex matching timeout
@@ -268,6 +274,9 @@ public class JsonStringMatcher extends BodyMatcher<String> {
                             .similar();
                     }
                 } catch (Throwable throwable) {
+                    if (isUndecided(matched, throwable)) {
+                        return CaughtMatchFailure.undecided(mockServerLogger, context, throwable, "json", this.matcher, matched);
+                    }
                     if (context != null) {
                         context.addDifference(mockServerLogger, throwable, "exception while perform json match failed expected:{}found:{}failed because:{}", this.matcher, matched, describe(throwable));
                     }
@@ -291,6 +300,9 @@ public class JsonStringMatcher extends BodyMatcher<String> {
                 }
             }
         } catch (Throwable throwable) {
+            if (isUndecided(matched, throwable)) {
+                return CaughtMatchFailure.undecided(mockServerLogger, context, throwable, "json", this.matcher, matched);
+            }
             if (context != null) {
                 context.addDifference(mockServerLogger, throwable, "json match failed expected:{}found:{}failed because:{}", this.matcher, matched, describe(throwable));
             }
@@ -300,6 +312,25 @@ public class JsonStringMatcher extends BodyMatcher<String> {
             return false;
         }
         return not != result;
+    }
+
+    /**
+     * An absent or blank body, or one that is not strict JSON (a repeated key is not), is a decided non-match:
+     * json-unit's own provider may report a parse error with no {@link IOException} cause, and converts
+     * {@code NaN} or {@code 1e400}, which MockServer's lenient parser accepts, with a
+     * {@link NumberFormatException}. Any other failure on strict JSON, such as a custom json-unit matcher
+     * that throws, decides nothing.
+     */
+    static boolean isUndecided(String matched, Throwable throwable) {
+        if (StringUtils.isBlank(matched) || CaughtMatchFailure.isCausedBy(throwable, IOException.class, NumberFormatException.class, ArithmeticException.class)) {
+            return false;
+        }
+        try {
+            STRICT_JSON_READER.readTree(matched);
+            return true;
+        } catch (Throwable notStrictJson) {
+            return false;
+        }
     }
 
     private boolean similarWithinRegexTimeout(Object expected, Object actual, Configuration diffConfig) throws Exception {
@@ -411,6 +442,8 @@ public class JsonStringMatcher extends BodyMatcher<String> {
 
     private static class Difference implements DifferenceListener {
 
+        private static final String VALUE_NOT_PRINTABLE = "<value too deeply nested or otherwise unprintable>";
+
         public List<String> differences = new ArrayList<>();
 
         @Override
@@ -430,9 +463,14 @@ public class JsonStringMatcher extends BodyMatcher<String> {
 
         private String prettyPrint(Object value) {
             try {
-                return PRETTY_PRINTER.writeValueAsString(value);
-            } catch (JsonProcessingException e) {
-                return String.valueOf(value);
+                try {
+                    return PRETTY_PRINTER.writeValueAsString(value);
+                } catch (JsonProcessingException e) {
+                    return String.valueOf(value);
+                }
+            } catch (StackOverflowError | RuntimeException unprintable) {
+                // printing a difference must never change the verdict, for example on a deeply nested value
+                return VALUE_NOT_PRINTABLE;
             }
         }
     }

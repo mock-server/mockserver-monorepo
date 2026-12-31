@@ -3,6 +3,7 @@ package org.mockserver.matchers;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.commons.lang3.StringUtils;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.GraphQLBody;
@@ -11,6 +12,7 @@ import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
+import java.io.IOException;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -65,6 +67,15 @@ public class GraphQLMatcher extends BodyMatcher<String> {
         }
     }
 
+    /**
+     * Replace the AST matcher, so a test can make the AST match fail.
+     */
+    @VisibleForTesting
+    GraphQLMatcher withAstMatcher(GraphQLAstMatcher astMatcher) {
+        this.astMatcher = astMatcher;
+        return this;
+    }
+
     public boolean matches(final MatchDifference context, final String matched) {
         boolean result = false;
         boolean alreadyLoggedMatchFailure = false;
@@ -89,11 +100,12 @@ public class GraphQLMatcher extends BodyMatcher<String> {
                     context.addDifference(mockServerLogger, "graphql AST match failed expected query:{}found:{}mode:{}", query, matched, selectionSetMatchType.name());
                     alreadyLoggedMatchFailure = true;
                 }
-            } catch (Throwable throwable) {
-                if (context != null) {
-                    context.addDifference(mockServerLogger, throwable, "graphql AST match failed expected query:{}found:{}failed because:{}", query, matched, throwable.getMessage());
-                    alreadyLoggedMatchFailure = true;
+                if (result && paramsValidator != null) {
+                    result = variablesMatchInAstMode(matched, context);
                 }
+            } catch (Throwable throwable) {
+                // the AST matcher reads any text, so a failure decides nothing
+                return CaughtMatchFailure.undecided(mockServerLogger, context, throwable, "graphql AST", query, matched);
             }
         } else {
             try {
@@ -143,28 +155,49 @@ public class GraphQLMatcher extends BodyMatcher<String> {
             }
         }
 
-        if (paramsValidator != null) {
-            JsonNode variablesNode = node.get("variables");
-            if (variablesNode == null) {
-                return false;
+        return paramsValidator == null || variablesMatch(node, context);
+    }
+
+    /**
+     * The AST modes read a raw GraphQL body as well as a JSON one, but only a JSON body carries variables.
+     */
+    private boolean variablesMatchInAstMode(String matched, MatchDifference context) {
+        JsonNode rootNode;
+        try {
+            rootNode = OBJECT_MAPPER.readTree(matched);
+        } catch (IOException notJson) {
+            rootNode = null;
+        }
+        if (rootNode == null || !rootNode.isObject()) {
+            if (context != null) {
+                context.addDifference(mockServerLogger, "graphql variables schema match failed expected:{}found:{}failed because:{}", variablesSchema, matched, "the body is not a JSON object, so it has no variables");
             }
-            SchemaProblemReport validation;
-            try {
-                validation = paramsValidator.report(variablesNode.toString(), SchemaProblems.SHOW_VALUES);
-            } catch (Throwable throwable) {
-                // a validation that fails decides nothing, so it is a non-match even when negated
-                MatchIndeterminacy.record();
-                if (context != null) {
-                    context.addSchemaUndecided(mockServerLogger, throwable, "graphql variables schema validation undecided because:{}schema:{}", SchemaProblems.undecided(throwable), SchemaProblems.abbreviateSchema(variablesSchema));
-                }
-                return false;
+            return false;
+        }
+        return variablesMatch(rootNode, context);
+    }
+
+    private boolean variablesMatch(JsonNode node, MatchDifference context) {
+        JsonNode variablesNode = node.get("variables");
+        if (variablesNode == null) {
+            return false;
+        }
+        SchemaProblemReport validation;
+        try {
+            validation = paramsValidator.report(variablesNode.toString(), SchemaProblems.SHOW_VALUES);
+        } catch (Throwable throwable) {
+            // a validation that fails decides nothing, so it is a non-match even when negated
+            MatchIndeterminacy.record();
+            if (context != null) {
+                context.addSchemaUndecided(mockServerLogger, throwable, "graphql variables schema validation undecided because:{}schema:{}", SchemaProblems.undecided(throwable), SchemaProblems.abbreviateSchema(variablesSchema));
             }
-            if (!validation.isValid()) {
-                if (context != null) {
-                    context.addSchemaFailure(mockServerLogger, "graphql variables schema validation failed because:{}schema:{}", validation, SchemaProblems.abbreviateSchema(variablesSchema));
-                }
-                return false;
+            return false;
+        }
+        if (!validation.isValid()) {
+            if (context != null) {
+                context.addSchemaFailure(mockServerLogger, "graphql variables schema validation failed because:{}schema:{}", validation, SchemaProblems.abbreviateSchema(variablesSchema));
             }
+            return false;
         }
 
         return true;

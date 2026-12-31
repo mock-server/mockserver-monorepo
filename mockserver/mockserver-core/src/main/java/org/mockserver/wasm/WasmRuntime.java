@@ -510,12 +510,22 @@ public class WasmRuntime {
      * @return {@code true} if the module reports a match
      */
     public boolean callMatch(WasmRequest request) {
+        return Boolean.TRUE.equals(callMatchOrNull(request));
+    }
+
+    /**
+     * As {@link #callMatch(WasmRequest)}, but tells a failed call apart from the module's answer.
+     *
+     * @return the module's answer, or {@code null} when the call failed (the module could not be built, trapped,
+     * ran past its execution budget, or any other error), which decides nothing
+     */
+    public Boolean callMatchOrNull(WasmRequest request) {
         try {
             return callWithinBudget(MATCH, admission -> doMatch(admission, request));
         } catch (Throwable t) {
             // fail closed — see the class javadoc for why this catches Throwable and not just Exception
             logFailedClosed(MATCH, t);
-            return false;
+            return null;
         }
     }
 

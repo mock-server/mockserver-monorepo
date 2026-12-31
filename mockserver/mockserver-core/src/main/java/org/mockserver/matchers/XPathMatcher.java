@@ -1,13 +1,16 @@
 package org.mockserver.matchers;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.commons.lang3.StringUtils;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.NottableDateTimeString;
 import org.mockserver.xml.XPathEvaluator;
 import org.w3c.dom.NodeList;
+import org.xml.sax.SAXException;
 
+import java.io.IOException;
 import java.util.Map;
 import javax.xml.xpath.XPathConstants;
 
@@ -60,9 +63,20 @@ public class XPathMatcher extends BodyMatcher<String> {
         }
     }
 
+    /**
+     * Replace the evaluator, so a test can make the evaluation fail or pass its timeout.
+     */
+    @VisibleForTesting
+    XPathMatcher withXPathEvaluator(XPathEvaluator xPathEvaluator) {
+        this.xPathEvaluator = xPathEvaluator;
+        return this;
+    }
+
     public boolean matches(final MatchDifference context, final String matched) {
         boolean result = false;
         boolean alreadyLoggedMatchFailure = false;
+        // the mark is only read when a negation could turn a timed-out evaluation into a match
+        long undecidedMark = not ? MatchIndeterminacy.mark() : 0L;
 
         if (xPathEvaluator == null) {
             if (context != null) {
@@ -79,6 +93,9 @@ public class XPathMatcher extends BodyMatcher<String> {
                     alreadyLoggedMatchFailure = true;
                 }
             } catch (Throwable throwable) {
+                if (!isUnreadableXml(throwable)) {
+                    return CaughtMatchFailure.undecided(mockServerLogger, context, throwable, "xpath", matcher, matched);
+                }
                 if (context != null) {
                     context.addDifference(mockServerLogger, throwable, "xpath match failed expected:{}found:{}failed because:{}", matcher, matched, throwable.getMessage());
                     alreadyLoggedMatchFailure = true;
@@ -92,6 +109,9 @@ public class XPathMatcher extends BodyMatcher<String> {
                     }
                 }, XPathConstants.BOOLEAN);
             } catch (Throwable throwable) {
+                if (!isUnreadableXml(throwable)) {
+                    return CaughtMatchFailure.undecided(mockServerLogger, context, throwable, "xpath", matcher, matched);
+                }
                 if (context != null) {
                     context.addDifference(mockServerLogger, throwable, "xpath match failed expected:{}found:{}failed because:{}", matcher, matched, throwable.getMessage());
                     alreadyLoggedMatchFailure = true;
@@ -99,11 +119,22 @@ public class XPathMatcher extends BodyMatcher<String> {
             }
         }
 
+        if (not && MatchIndeterminacy.since(undecidedMark)) {
+            return false;
+        }
         if (!result && !alreadyLoggedMatchFailure && context != null) {
             context.addDifference(mockServerLogger, "xpath match failed expected:{}found:{}failed because:{}", matcher, matched, "xpath did not evaluate to truthy");
         }
 
         return not != result;
+    }
+
+    /**
+     * A body that cannot be parsed as XML is a decided non-match; any other failure, such as an expression
+     * that cannot be evaluated, decides nothing.
+     */
+    private static boolean isUnreadableXml(Throwable throwable) {
+        return CaughtMatchFailure.isCausedBy(throwable, SAXException.class, IOException.class);
     }
 
     /**

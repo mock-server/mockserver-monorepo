@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.mockserver.character.Character.NEW_LINE;
+import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.matchers.NotMatcher.notMatcher;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -901,6 +902,47 @@ public class JsonStringMatcherTest {
             assertThat(matcher.matches(null, body), is(true));
         } catch (Exception exception) {
             throw new RuntimeException(exception);
+        }
+    }
+
+    public static class ThrowingMatcherProvider implements CustomJsonUnitMatcherProvider {
+        @Override
+        public Map<String, Matcher<?>> jsonUnitMatchers() {
+            Map<String, Matcher<?>> matchers = new HashMap<>();
+            matchers.put("throws", new BaseMatcher<Object>() {
+                @Override
+                public boolean matches(Object actual) {
+                    throw new IllegalStateException("custom matcher failed");
+                }
+
+                @Override
+                public void describeTo(Description description) {
+                    description.appendText("a matcher that throws");
+                }
+            });
+            return matchers;
+        }
+    }
+
+    // in the sequential phase because the custom matcher class goes through CustomJsonUnitMatcherLoader's static cache
+    @Test
+    public void shouldNotMatchEvenWhenNegatedWhenACustomMatcherThrows() {
+        MockServerLogger logger = new MockServerLogger(configuration().detailedMatchFailures(true).customJsonUnitMatchersClass(ThrowingMatcherProvider.class.getName()), JsonStringMatcherTest.class);
+        String expected = "{\"a\": \"${json-unit.matches:throws}\"}";
+        for (boolean negated : new boolean[]{false, true}) {
+            for (boolean useJacksonNodes : new boolean[]{true, false}) {
+                String description = (negated ? "negated, " : "") + "jackson nodes " + useJacksonNodes;
+                JsonStringMatcher matcher = new JsonStringMatcher(logger, expected, MatchType.STRICT);
+                if (negated) {
+                    matcher = notMatcher(matcher);
+                }
+                MatchDifference context = new MatchDifference(true, request());
+                context.currentField(MatchDifference.Field.BODY);
+                long mark = MatchIndeterminacy.mark();
+                assertThat(description, matcher.matches(context, "{\"a\": 1}", useJacksonNodes), is(false));
+                assertThat(description, MatchIndeterminacy.since(mark), is(true));
+                assertThat(description, String.join(NEW_LINE, context.getDifferences(MatchDifference.Field.BODY)), containsString("json match undecided"));
+            }
         }
     }
 }

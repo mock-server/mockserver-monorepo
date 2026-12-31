@@ -13,6 +13,7 @@ import java.io.InputStream;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.mockserver.matchers.NotMatcher.notMatcher;
 
 /**
  * Tests for {@link WasmBodyMatcher}.
@@ -58,6 +59,25 @@ public class WasmBodyMatcherTest {
         WasmStore.getInstance().put("invalid", new byte[]{0x00, 0x01, 0x02, 0x03});
         WasmBodyMatcher matcher = new WasmBodyMatcher("invalid");
         assertThat(matcher.matches(null, "hello"), is(false));
+    }
+
+    @Test
+    public void shouldNotMatchWhenNegatedAndTheModuleFails() throws IOException {
+        ConfigurationProperties.wasmEnabled(true);
+        // a module that cannot run decides nothing, so negating it must not turn it into a match
+        WasmStore.getInstance().put("invalid", new byte[]{0x00, 0x01, 0x02, 0x03});
+        long mark = MatchIndeterminacy.mark();
+        assertThat(notMatcher(new WasmBodyMatcher("invalid")).matches(null, "hello"), is(false));
+        assertThat(MatchIndeterminacy.since(mark), is(true));
+
+        // a module that answers no is still inverted
+        WasmStore.getInstance().put("orders", matchRequestModule());
+        HttpRequest noTenant = HttpRequest.request()
+            .withMethod("POST")
+            .withPath("/orders");
+        mark = MatchIndeterminacy.mark();
+        assertThat(notMatcher(new WasmBodyMatcher("orders")).matches(new MatchDifference(false, noTenant), "{}"), is(true));
+        assertThat(MatchIndeterminacy.since(mark), is(false));
     }
 
     @Test

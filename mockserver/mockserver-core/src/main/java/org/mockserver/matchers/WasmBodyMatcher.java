@@ -19,7 +19,7 @@ import org.mockserver.wasm.WasmStore;
  * that only export the legacy body-only {@code match} function continue to work
  * unchanged.
  * <p>
- * Fails closed: returns {@code false} if the module is not loaded or throws.
+ * Fails closed: returns {@code false} if the module is not loaded or fails, also when the matcher is negated.
  */
 public class WasmBodyMatcher extends BodyMatcher<String> {
 
@@ -54,7 +54,12 @@ public class WasmBodyMatcher extends BodyMatcher<String> {
         if (wasmBytes == null) {
             return false;
         }
-        boolean result = new WasmRuntime(wasmBytes, configuration).callMatch(buildWasmRequest(context, actual));
+        Boolean result = new WasmRuntime(wasmBytes, configuration).callMatchOrNull(buildWasmRequest(context, actual));
+        if (result == null) {
+            // a module that fails decides nothing, so it is a non-match even when negated
+            MatchIndeterminacy.record();
+            return false;
+        }
         return not != result;
     }
 

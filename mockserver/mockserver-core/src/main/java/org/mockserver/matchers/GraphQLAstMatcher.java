@@ -22,7 +22,8 @@ public class GraphQLAstMatcher {
 
     private static final Pattern OPERATION_TYPE_PATTERN = Pattern.compile("^\\s*(query|mutation|subscription)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern OPERATION_NAME_PATTERN = Pattern.compile("^\\s*(?:query|mutation|subscription)\\s+(\\w+)", Pattern.CASE_INSENSITIVE);
-    private static final Pattern JSON_QUERY_PATTERN = Pattern.compile("\"query\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+    // possessive, so the match does not recurse once per character and overflow the stack on a long query
+    private static final Pattern JSON_QUERY_PATTERN = Pattern.compile("\"query\"\\s*:\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"");
 
     private final SelectionSetMatchType mode;
     private final String expectedQuery;

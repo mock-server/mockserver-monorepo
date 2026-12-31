@@ -7,6 +7,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.NottableString;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
+import org.xml.sax.SAXException;
 import org.xmlunit.ConfigurationException;
 import org.xmlunit.XMLUnitException;
 import org.xmlunit.builder.DiffBuilder;
@@ -34,6 +35,7 @@ import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMResult;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamSource;
+import java.io.IOException;
 import java.io.StringReader;
 
 import static org.mockserver.model.NottableString.string;
@@ -238,6 +240,10 @@ public class XmlStringMatcher extends BodyMatcher<String> {
                 }
 
             } catch (Throwable throwable) {
+                // only an absent body, or one that cannot be read as XML, is a decided non-match
+                if (matched != null && !CaughtMatchFailure.isCausedBy(throwable, SAXException.class, IOException.class)) {
+                    return CaughtMatchFailure.undecided(mockServerLogger, context, throwable, "xml", this.matcher, matched);
+                }
                 if (context != null) {
                     context.addDifference(mockServerLogger, throwable, "xml match failed expected:{}found:{}failed because:{}", this.matcher, matched, throwable.getMessage());
                 }

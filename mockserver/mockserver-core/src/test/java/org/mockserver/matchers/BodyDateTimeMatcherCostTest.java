@@ -4,9 +4,11 @@ import com.jayway.jsonpath.JsonPath;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.xml.XPathEvaluator;
 
 import javax.xml.xpath.XPathConstants;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -18,7 +20,7 @@ import static org.mockserver.testing.AllocationMeasurement.assumeC1Only;
 /**
  * A JSONPath or XPath body matcher without a date-time comparison must cost exactly what it did before
  * the comparison existed: the same evaluation, and not one byte more, as calling the JSONPath or XPath
- * library directly.
+ * library directly. Negating an XPath or an allOf body, which checks for an undecided result, adds nothing.
  */
 public class BodyDateTimeMatcherCostTest {
 
@@ -26,6 +28,7 @@ public class BodyDateTimeMatcherCostTest {
     private static final String JSON = "{\"order\": {\"id\": 7, \"created\": \"2026-10-21T15:00:00Z\", \"items\": [{\"sku\": \"a\", \"price\": 3}, {\"sku\": \"b\", \"price\": 8}]}}";
     private static final String XPATH = "/order/item[@price > 5]";
     private static final String XML = "<order id=\"7\"><created>2026-10-21T15:00:00Z</created><item price=\"3\">a</item><item price=\"8\">b</item></order>";
+    private static final String XPATH_NOT_SELECTED = "/order/item[@price > 50]";
     private static final int OPERATIONS = 20_000;
     // the least of several interleaved measurements per arm: background work on a loaded JVM can only add bytes,
     // never remove the code's own, so the minimum is the code's cost and an injected allocation still fails
@@ -80,6 +83,33 @@ public class BodyDateTimeMatcherCostTest {
                 // a capturing error logger, as the matcher's is
                 return (Boolean) evaluator.evaluateXPathExpression(matched, (matchedInException, throwable, level) -> sink = context == null ? matched : context, XPathConstants.BOOLEAN);
             }
+        );
+    }
+
+    @Test
+    public void shouldMatchANegatedXPathAtTheCostOfTheXPathEvaluationAlone() {
+        XPathMatcher matcher = NotMatcher.notMatcher(new XPathMatcher(mockServerLogger, XPATH_NOT_SELECTED, null));
+        XPathEvaluator evaluator = new XPathEvaluator(XPATH_NOT_SELECTED, null, mockServerLogger.getConfiguration());
+
+        assertSameCost(
+            () -> matcher.matches(null, XML),
+            () -> {
+                Object context = null;
+                String matched = XML;
+                return !(Boolean) evaluator.evaluateXPathExpression(matched, (matchedInException, throwable, level) -> sink = context == null ? matched : context, XPathConstants.BOOLEAN);
+            }
+        );
+    }
+
+    @Test
+    public void shouldMatchANegatedAllOfBodyAtTheCostOfTheAllOfBody() {
+        BodySource body = BodyMatching.of(HttpRequest.request().withBody(XML));
+        BodyMatcher<?> allOf = new AllOfBodyMatcher(List.of(new XPathMatcher(mockServerLogger, XPATH_NOT_SELECTED, null)));
+        BodyMatcher<?> negatedAllOf = NotMatcher.notMatcher(new AllOfBodyMatcher(List.of(new XPathMatcher(mockServerLogger, XPATH_NOT_SELECTED, null))));
+
+        assertSameCost(
+            () -> BodyMatching.bodyMatches(negatedAllOf, null, body, null, null, mockServerLogger),
+            () -> !BodyMatching.bodyMatches(allOf, null, body, null, null, mockServerLogger)
         );
     }
 

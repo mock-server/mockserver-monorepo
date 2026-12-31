@@ -3,6 +3,7 @@ package org.mockserver.matchers;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.JsonPathException;
 import org.apache.commons.lang3.StringUtils;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -84,7 +85,7 @@ public class JsonPathMatcher extends BodyMatcher<String> {
             result = true;
         } else if (matched != null) {
             try {
-                Object jsonPathResult = mayRunRegex ? readWithinRegexTimeout(matched, parsedBodyCache) : read(matched, parsedBodyCache);
+                Object jsonPathResult = evaluate(matched, parsedBodyCache);
                 if (dateTime != null) {
                     result = anySelectedValueIsMatchingDateTime(jsonPathResult);
                     if (!result && context != null) {
@@ -97,6 +98,10 @@ public class JsonPathMatcher extends BodyMatcher<String> {
                     result = jsonPathResult != null;
                 }
             } catch (Throwable throwable) {
+                // JsonPath reports a body that is not JSON, or a path it does not find, with its own exceptions
+                if (!(throwable instanceof JsonPathException) && !(throwable instanceof IllegalArgumentException)) {
+                    return CaughtMatchFailure.undecided(mockServerLogger, context, throwable, "json path", matcher, matched);
+                }
                 if (context != null) {
                     context.addDifference(mockServerLogger, throwable, "json path match failed expected:{}found:{}failed because:{}", matcher, matched, throwable.getMessage());
                     alreadyLoggedMatchFailure = true;
@@ -145,6 +150,13 @@ public class JsonPathMatcher extends BodyMatcher<String> {
             return false;
         }
         return dateTime.matches(mockServerLogger, null, text);
+    }
+
+    /**
+     * Read the path from {@code matched}; package-private so a test can make the read fail.
+     */
+    Object evaluate(String matched, ParsedBodyCache parsedBodyCache) throws Exception {
+        return mayRunRegex ? readWithinRegexTimeout(matched, parsedBodyCache) : read(matched, parsedBodyCache);
     }
 
     private Object read(String matched, ParsedBodyCache parsedBodyCache) {
