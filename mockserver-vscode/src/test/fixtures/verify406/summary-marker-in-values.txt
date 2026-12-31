@@ -1,0 +1,53 @@
+Request not found at least once, expected:<{
+  "headers" : {
+    "Authorization" : [ "Bearer WRONG" ]
+  },
+  "path" : "/login"
+}> but was:<{
+  "cookies" : {
+    "zz" : "RECCOOK2",
+    "a" : "verification summary:",
+    "session" : "RECCOOK1"
+  },
+  "headers" : {
+    "Authorization" : [ "Bearer RECAUTH1" ],
+    "Cookie" : [ "a=verification summary:; session=RECCOOK1; zz=RECCOOK2" ],
+    "X-Aaa" : [ "verification summary: tail" ],
+    "content-length" : [ "0" ],
+    "Accept" : [ "*/*" ],
+    "User-Agent" : [ "curl/8.7.1" ],
+    "Host" : [ "localhost:18767" ],
+    "X-Api-Key" : [ "RECKEY1" ]
+  },
+  "keepAlive" : true,
+  "method" : "GET",
+  "path" : "/login",
+  "protocol" : "HTTP_1_1",
+  "secure" : false
+}>
+
+closest match diff:
+  headers:
+      string or regex match failed expected:      Authorization     found:      Host 
+      string or regex match failed expected:      Bearer WRONG     found:      localhost:18767 
+      string or regex match failed expected:      Authorization     found:      User-Agent 
+      string or regex match failed expected:      Bearer WRONG     found:      curl/8.7.1 
+      string or regex match failed expected:      Authorization     found:      Accept 
+      string or regex match failed expected:      Bearer WRONG     found:      */* 
+      string or regex match failed expected:      Bearer WRONG     found:      Bearer RECAUTH1 
+      string or regex match failed expected:      Authorization     found:      Cookie 
+      string or regex match failed expected:      Bearer WRONG     found:      a=verification summary:; session=RECCOOK1; zz=RECCOOK2 
+      string or regex match failed expected:      Authorization     found:      X-Aaa 
+      string or regex match failed expected:      Bearer WRONG     found:      verification summary: tail 
+      string or regex match failed expected:      Authorization     found:      X-Api-Key 
+      string or regex match failed expected:      Bearer WRONG     found:      RECKEY1 
+      string or regex match failed expected:      Authorization     found:      content-length 
+      string or regex match failed expected:      Bearer WRONG     found:      0 
+      multimap subset match failed subset:      [(Authorization: Bearer WRONG)]     was not a subset of:      [(Host: localhost:18767), (User-Agent: curl/8.7.1), (Accept: */*), (Authorization: Bearer RECAUTH1), (Cookie: a=verification summary:; session=RECCOOK1; zz=RECCOOK2), (X-Aaa: verification summary: tail), (X-Api-Key: RECKEY1), (content-length: 0)] 
+      multimap match failed expected:      {       "Authorization" : [ "Bearer WRONG" ]     }     found:      {       "content-length" : [ "0" ],       "X-Api-Key" : [ "RECKEY1" ],       "X-Aaa" : [ "verification summary: tail" ],       "User-Agent" : [ "curl/8.7.1" ],       "Host" : [ "localhost:18767" ],       "Cookie" : [ "a=verification summary:; session=RECCOOK1; zz=RECCOOK2" ],       "Authorization" : [ "Bearer RECAUTH1" ],       "Accept" : [ "*/*" ]     }     failed because:      multimap is ...[truncated]
+
+
+verification summary:
+  expected at least once but matched 0 times among 1 recorded request
+  closest non-matching requests (fewest differing fields first):
+    1. GET /login differs in: headers

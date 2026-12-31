@@ -7,6 +7,7 @@
 // THROUGH MockServer (proxied/forwarded exchanges, matched mock responses, and
 // the unmatched-404 path). Point your app at MockServer as a proxy/mock first.
 
+import * as crypto from "crypto";
 import * as vscode from "vscode";
 import {
     BufferedDecision,
@@ -19,6 +20,7 @@ import {
     buildStreamFrameReply,
 } from "./breakpointProtocol";
 import { BreakpointClient, BreakpointConnectionState } from "./breakpointClient";
+import { showServerError } from "./notifications";
 
 /** The five valid stream-frame actions (StreamFrameDecisionDTO.action). */
 const VALID_FRAME_ACTIONS: StreamFrameAction[] = ["CONTINUE", "MODIFY", "DROP", "INJECT", "CLOSE"];
@@ -132,7 +134,7 @@ export class BreakpointDebuggerPanel {
                 this.resolveFrame(item.frame, m);
             }
         } catch (e) {
-            vscode.window.showErrorMessage(`MockServer debugger: ${(e as Error).message}`);
+            showServerError(`MockServer debugger: ${(e as Error).message}`);
             return;
         }
         this.paused.delete(correlationId);
@@ -225,12 +227,19 @@ export class BreakpointDebuggerPanel {
     }
 }
 
-/** Build the debugger webview HTML. Pure string-building so it is easy to reason about. */
-export function renderDebuggerHtml(model: {
-    state: BreakpointConnectionState;
-    clientId: string | undefined;
-    items: PausedItem[];
-}): string {
+/**
+ * Build the debugger webview HTML. Pure string-building so it is easy to reason about.
+ * Server values (such as a correlationId) go only into escaped text and data attributes,
+ * never into inline handlers: the CSP allows just the one script carrying [nonce].
+ */
+export function renderDebuggerHtml(
+    model: {
+        state: BreakpointConnectionState;
+        clientId: string | undefined;
+        items: PausedItem[];
+    },
+    nonce: string = crypto.randomBytes(16).toString("base64")
+): string {
     const dot =
         model.state === "connected"
             ? "🟢"
@@ -244,11 +253,11 @@ export function renderDebuggerHtml(model: {
         : model.items.map(renderItem).join("\n");
     const reconnect =
         model.state === "closed" || model.state === "error"
-            ? `<button onclick="post({command:'reconnect'})">Reconnect</button>`
+            ? `<button data-command="reconnect">Reconnect</button>`
             : "";
     return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
   body { font-family: var(--vscode-font-family); padding: 8px; color: var(--vscode-foreground); }
   .muted { opacity: 0.7; }
@@ -262,13 +271,17 @@ export function renderDebuggerHtml(model: {
   <p>${dot} Callback WebSocket: <strong>${escapeHtml(model.state)}</strong>
      ${model.clientId ? `· clientId <code>${escapeHtml(model.clientId)}</code>` : ""} ${reconnect}</p>
   ${itemsHtml}
-  <script>
+  <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
-    function post(m){ vscode.postMessage(m); }
-    function decide(correlationId, action, textareaId){
-      const ta = textareaId ? document.getElementById(textareaId) : null;
-      post({ correlationId, action, body: ta ? ta.value : undefined });
-    }
+    document.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest("button") : null;
+      if (!button) { return; }
+      if (button.dataset.command === "reconnect") { vscode.postMessage({ command: "reconnect" }); return; }
+      if (button.dataset.correlationId === undefined) { return; }
+      const card = button.closest(".card");
+      const ta = button.dataset.withBody === "true" && card ? card.querySelector("textarea") : null;
+      vscode.postMessage({ correlationId: button.dataset.correlationId, action: button.dataset.action, body: ta ? ta.value : undefined });
+    });
   </script>
 </body></html>`;
 }
@@ -282,7 +295,6 @@ function renderItem(item: PausedItem): string {
 
 function renderExchange(exchange: PausedExchange): string {
     const cid = exchange.correlationId ?? "";
-    const id = `edit_${sanitiseId(cid)}`;
     const method =
         typeof exchange.httpRequest["method"] === "string" ? exchange.httpRequest["method"] : "";
     const path = typeof exchange.httpRequest["path"] === "string" ? exchange.httpRequest["path"] : "";
@@ -291,16 +303,16 @@ function renderExchange(exchange: PausedExchange): string {
             ? JSON.stringify(exchange.httpRequest, null, 2)
             : JSON.stringify(exchange.httpResponse ?? {}, null, 2);
     const abortBtn = abortAllowed(exchange.phase)
-        ? `<button onclick="decide('${escapeJs(cid)}','ABORT','${id}')">Abort</button>`
+        ? decisionButton(cid, "ABORT", "Abort", true)
         : "";
     const editLabel = exchange.phase === "REQUEST" ? "request" : "response";
     return `<div class="card">
     <h3><span class="phase">${escapeHtml(exchange.phase)}</span> ${escapeHtml(method)} ${escapeHtml(path)}</h3>
     <p class="muted">Edit the ${editLabel} below, then Modify — or Continue with the original.</p>
-    <textarea id="${id}">${escapeHtml(editable)}</textarea>
+    <textarea>${escapeHtml(editable)}</textarea>
     <div>
-      <button onclick="decide('${escapeJs(cid)}','CONTINUE')">Continue</button>
-      <button onclick="decide('${escapeJs(cid)}','MODIFY','${id}')">Modify</button>
+      ${decisionButton(cid, "CONTINUE", "Continue", false)}
+      ${decisionButton(cid, "MODIFY", "Modify", true)}
       ${abortBtn}
     </div>
   </div>`;
@@ -308,34 +320,32 @@ function renderExchange(exchange: PausedExchange): string {
 
 function renderFrame(frame: PausedStreamFrame): string {
     const cid = frame.correlationId;
-    const id = `frame_${sanitiseId(cid)}`;
     return `<div class="card">
     <h3><span class="phase">${escapeHtml(frame.phase)}</span> ${escapeHtml(frame.direction)}
-        · ${escapeHtml(frame.streamId)} #${frame.sequenceNumber}</h3>
+        · ${escapeHtml(frame.streamId)} #${escapeHtml(frame.sequenceNumber)}</h3>
     <p class="muted">Frame body is Base64. Edit (Base64) then Modify/Inject, or Continue/Drop/Close.</p>
-    <textarea id="${id}">${escapeHtml(frame.body)}</textarea>
+    <textarea>${escapeHtml(frame.body)}</textarea>
     <div>
-      <button onclick="decide('${escapeJs(cid)}','CONTINUE')">Continue</button>
-      <button onclick="decide('${escapeJs(cid)}','MODIFY','${id}')">Modify</button>
-      <button onclick="decide('${escapeJs(cid)}','INJECT','${id}')">Inject</button>
-      <button onclick="decide('${escapeJs(cid)}','DROP')">Drop</button>
-      <button onclick="decide('${escapeJs(cid)}','CLOSE')">Close</button>
+      ${decisionButton(cid, "CONTINUE", "Continue", false)}
+      ${decisionButton(cid, "MODIFY", "Modify", true)}
+      ${decisionButton(cid, "INJECT", "Inject", true)}
+      ${decisionButton(cid, "DROP", "Drop", false)}
+      ${decisionButton(cid, "CLOSE", "Close", false)}
     </div>
   </div>`;
 }
 
-function sanitiseId(value: string): string {
-    return value.replace(/[^a-zA-Z0-9_]/g, "_");
+/** A decision button; [withBody] sends the card's textarea as the decision body. */
+function decisionButton(correlationId: string, action: string, label: string, withBody: boolean): string {
+    const body = withBody ? ` data-with-body="true"` : "";
+    return `<button data-correlation-id="${escapeHtml(correlationId)}" data-action="${action}"${body}>${label}</button>`;
 }
 
-function escapeHtml(value: string): string {
-    return value
+function escapeHtml(value: unknown): string {
+    return String(value ?? "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-}
-
-function escapeJs(value: string): string {
-    return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }

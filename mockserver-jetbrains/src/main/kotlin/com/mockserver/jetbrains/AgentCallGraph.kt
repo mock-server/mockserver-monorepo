@@ -61,18 +61,18 @@ object AgentCallGraph {
     }
 
     /**
-     * Render the graph as a Mermaid `flowchart TD` string (matches the dashboard and
-     * the VS Code extension). TOOL_CALL nodes use the stadium `([ ])` shape; all
-     * others use the rectangle `[" "]` shape with a `KIND: label` text. Labels are
-     * escaped for the GitHub/Mermaid renderer (no quotes, collapsed whitespace,
-     * truncated) — and must never contain HTML.
+     * Render the graph as a Mermaid `flowchart TD` string, in the same form as the dashboard
+     * and the VS Code extension. TOOL_CALL nodes use the stadium `(["..."])` shape; all
+     * others use the rectangle `["..."]` shape with a `KIND: label` text. Every label is
+     * quoted, so a `)` or `]` in recorded traffic cannot end the node early, and escaped
+     * for the GitHub/Mermaid renderer (no quotes, collapsed whitespace, truncated).
      */
     fun toMermaid(graph: CallGraph): String {
         val lines = ArrayList<String>()
         lines.add("flowchart TD")
         for (node in graph.nodes) {
             if (node.kind == TOOL_CALL) {
-                lines.add("  ${node.id}([${escape(node.label)}])")
+                lines.add("  ${node.id}([\"${escape(node.label)}\"])")
             } else {
                 lines.add("  ${node.id}[\"${escape(node.kind + ": " + node.label)}\"]")
             }

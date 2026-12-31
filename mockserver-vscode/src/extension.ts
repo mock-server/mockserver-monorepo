@@ -20,6 +20,7 @@ import { BreakpointClient, buildCallbackWsUrl, CallbackSocket } from "./breakpoi
 import { buildMatcherRegistrationBody } from "./breakpointProtocol";
 import { LlmCompletionProvider } from "./llmCompletionProvider";
 import { fetchAgentCallGraph, toMermaid, FetchWithHeaders } from "./callGraph";
+import { plainNotificationText, setNotificationOutput, showServerError, showServerInfo, showServerWarning } from "./notifications";
 
 let outputChannel: vscode.OutputChannel;
 let extensionVersion = "latest";
@@ -143,6 +144,7 @@ async function showStatusBarMenu(): Promise<void> {
 
 export function activate(context: vscode.ExtensionContext): void {
     outputChannel = vscode.window.createOutputChannel("MockServer");
+    setNotificationOutput(outputChannel);
     extensionContext = context;
     extensionVersion = (context.extension.packageJSON as { version?: string }).version ?? "latest";
 
@@ -337,7 +339,7 @@ async function startMockServer(): Promise<void> {
             { encoding: "utf-8" }
         ).trim();
         if (running === containerName) {
-            vscode.window.showInformationMessage(
+            showServerInfo(
                 `MockServer is already running on port ${port}.`
             );
             return;
@@ -350,12 +352,12 @@ async function startMockServer(): Promise<void> {
         if (error) {
             const msg = stderr || error.message;
             outputChannel.appendLine(`Error: ${msg}`);
-            vscode.window.showErrorMessage(`Failed to start MockServer: ${msg}`);
+            showServerError(`Failed to start MockServer: ${msg}`);
             return;
         }
         const containerId = stdout.trim().substring(0, 12);
         outputChannel.appendLine(`MockServer started (container: ${containerId}).`);
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `MockServer started on http://localhost:${port}`
         );
     });
@@ -371,7 +373,7 @@ async function stopMockServer(): Promise<void> {
             if (stderr.includes("No such container") || stderr.includes("not found")) {
                 vscode.window.showWarningMessage("MockServer container is not running.");
             } else {
-                vscode.window.showErrorMessage(`Failed to stop MockServer: ${stderr || error.message}`);
+                showServerError(`Failed to stop MockServer: ${stderr || error.message}`);
             }
             outputChannel.appendLine(`Stop result: ${stderr || error.message}`);
             return;
@@ -398,7 +400,7 @@ async function startMockServerBinary(): Promise<void> {
     outputChannel.show(true);
 
     if (binaryProcess) {
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `MockServer (binary) is already running on port ${cfg.port}. Stop it first to restart.`
         );
         return;
@@ -408,7 +410,7 @@ async function startMockServerBinary(): Promise<void> {
     try {
         target = bundle.resolveTarget(process.platform, process.arch);
     } catch (e) {
-        vscode.window.showErrorMessage((e as Error).message);
+        showServerError((e as Error).message);
         return;
     }
 
@@ -418,7 +420,7 @@ async function startMockServerBinary(): Promise<void> {
     } catch (e) {
         const msg = (e as Error).message;
         outputChannel.appendLine(`Error: ${msg}`);
-        vscode.window.showErrorMessage(`MockServer binary launch failed: ${msg}`);
+        showServerError(`MockServer binary launch failed: ${msg}`);
         return;
     }
     if (!launch) {
@@ -436,7 +438,7 @@ async function startMockServerBinary(): Promise<void> {
     proc.stderr?.on("data", (d: Buffer) => outputChannel.append(d.toString()));
     proc.on("error", (err) => {
         outputChannel.appendLine(`Failed to launch: ${err.message}`);
-        vscode.window.showErrorMessage(`Failed to start MockServer binary: ${err.message}`);
+        showServerError(`Failed to start MockServer binary: ${err.message}`);
         if (binaryProcess === proc) {
             binaryProcess = undefined;
         }
@@ -449,7 +451,7 @@ async function startMockServerBinary(): Promise<void> {
             binaryProcess = undefined;
         }
     });
-    vscode.window.showInformationMessage(`MockServer (binary) starting on http://localhost:${cfg.port}`);
+    showServerInfo(`MockServer (binary) starting on http://localhost:${cfg.port}`);
 }
 
 async function stopMockServerBinary(): Promise<void> {
@@ -571,8 +573,8 @@ async function resolveBinaryLaunch(
     // 3. Offer to download the matching bundle from the GitHub release.
     const archiveName = bundle.archiveFileName(cfg.binaryVersion, target);
     const choice = await vscode.window.showInformationMessage(
-        `No MockServer binary bundle found for ${target.os}/${target.arch}. ` +
-            `Download ${archiveName} from GitHub (no Docker required)?`,
+        plainNotificationText(`No MockServer binary bundle found for ${target.os}/${target.arch}. ` +
+            `Download ${archiveName} from GitHub (no Docker required)?`),
         { modal: true },
         "Download"
     );
@@ -643,8 +645,8 @@ async function downloadAndExtractBundle(
             let consentWithoutChecksum = false;
             if (expected === undefined) {
                 const answer = await vscode.window.showWarningMessage(
-                    `Could not verify the checksum of ${archiveName}: the .sha256 sidecar could not be ` +
-                        `fetched (common behind a TLS-inspection proxy). Install without checksum verification?`,
+                    plainNotificationText(`Could not verify the checksum of ${archiveName}: the .sha256 sidecar could not be ` +
+                        `fetched (common behind a TLS-inspection proxy). Install without checksum verification?`),
                     { modal: true },
                     "Install anyway"
                 );
@@ -735,7 +737,7 @@ async function openDashboard(): Promise<void> {
     const url = `http://localhost:${port}/mockserver/dashboard`;
     const opened = await vscode.env.openExternal(vscode.Uri.parse(url));
     if (!opened) {
-        vscode.window.showErrorMessage(`Failed to open dashboard at ${url}`);
+        showServerError(`Failed to open dashboard at ${url}`);
     }
 }
 
@@ -772,11 +774,11 @@ async function loadExpectations(uri?: vscode.Uri): Promise<void> {
             return;
         }
         const count = await client.loadExpectations(client.buildBaseUrl(port), text, httpFetch);
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `Loaded ${count} expectation(s) into MockServer on port ${port}.`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to load expectations — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to load expectations — ${(e as Error).message}`);
     }
 }
 
@@ -799,7 +801,7 @@ async function diffAgainstLive(uri?: vscode.Uri): Promise<void> {
             `MockServer live ↔ ${path.basename(target.fsPath)}`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to diff against live — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to diff against live — ${(e as Error).message}`);
     }
 }
 
@@ -831,18 +833,19 @@ async function verifyExpectations(uri?: vscode.Uri): Promise<void> {
                 httpFetch
             );
             if (!verified) {
-                vscode.window.showWarningMessage(
+                showServerWarning(
                     `MockServer: declared request ${i + 1} of ${definitions.length} was not received — ` +
-                        `${reason.split("\n")[0]}`
+                        `${reason.split("\n")[0]}`,
+                    `MockServer: declared request ${i + 1} of ${definitions.length} was not received — ${reason}`
                 );
                 return;
             }
         }
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `Verified: all ${definitions.length} declared request(s) were received.`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to verify — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to verify — ${(e as Error).message}`);
     }
 }
 
@@ -873,11 +876,11 @@ async function deleteExpectations(uri?: vscode.Uri): Promise<void> {
             );
             return;
         }
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `Cleared ${count} expectation matcher(s) from MockServer on port ${port}.`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to delete expectations — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to delete expectations — ${(e as Error).message}`);
     }
 }
 
@@ -944,7 +947,7 @@ async function saveRecordedExpectations(): Promise<void> {
             pick.format === "java" ? "RecordedExpectations.java" : "recorded.mockserver.json";
         await offerToSaveToWorkspace(suggestedName, recorded.content);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to retrieve recorded expectations — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to retrieve recorded expectations — ${(e as Error).message}`);
     }
 }
 
@@ -988,7 +991,7 @@ async function generateFromOpenApi(uri?: vscode.Uri): Promise<void> {
             );
         }
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to generate from OpenAPI — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to generate from OpenAPI — ${(e as Error).message}`);
     }
 }
 
@@ -1019,7 +1022,7 @@ async function sendRequest(uri?: vscode.Uri): Promise<void> {
         });
         await vscode.window.showTextDocument(out);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to send request — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to send request — ${(e as Error).message}`);
     }
 }
 
@@ -1040,7 +1043,7 @@ async function showDrift(): Promise<void> {
         });
         await vscode.window.showTextDocument(out);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to retrieve drift report — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to retrieve drift report — ${(e as Error).message}`);
     }
 }
 
@@ -1097,11 +1100,11 @@ async function showDriftDiagnostics(uri?: vscode.Uri): Promise<void> {
         });
         driftDiagnostics.set(target, diagnostics);
         driftQuickFixProvider.setRecords(target, lineToRecord);
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `${diagnostics.length} drift record(s) shown as diagnostics. Use the lightbulb to update a stub to match upstream.`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to retrieve drift — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to retrieve drift — ${(e as Error).message}`);
     }
 }
 
@@ -1122,7 +1125,7 @@ async function viewRequestLog(): Promise<void> {
         });
         await vscode.window.showTextDocument(doc);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to retrieve request log — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to retrieve request log — ${(e as Error).message}`);
     }
 }
 
@@ -1156,7 +1159,7 @@ async function findByTrace(): Promise<void> {
             return;
         }
         if (matches.length === 0) {
-            vscode.window.showInformationMessage(`No requests found for trace ${traceId}.`);
+            showServerInfo(`No requests found for trace ${traceId}.`);
             return;
         }
         const doc = await vscode.workspace.openTextDocument({
@@ -1164,11 +1167,11 @@ async function findByTrace(): Promise<void> {
             language: "json",
         });
         await vscode.window.showTextDocument(doc);
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `${matches.length} request(s) found for trace ${traceId}.`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to find requests by trace — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to find requests by trace — ${(e as Error).message}`);
     }
 }
 
@@ -1203,7 +1206,7 @@ async function viewTrace(): Promise<void> {
     if (url === null) {
         // No backend configured: surface the trace id and offer to copy it or set a template.
         const choice = await vscode.window.showInformationMessage(
-            `Trace ${traceId}. Set "mockserver.traceUrlTemplate" (e.g. http://localhost:16686/trace/{traceId}) to open traces in your backend.`,
+            plainNotificationText(`Trace ${traceId}. Set "mockserver.traceUrlTemplate" (e.g. http://localhost:16686/trace/{traceId}) to open traces in your backend.`),
             "Copy Trace ID",
             "Configure Template"
         );
@@ -1220,10 +1223,10 @@ async function viewTrace(): Promise<void> {
     try {
         const opened = await vscode.env.openExternal(vscode.Uri.parse(url));
         if (!opened) {
-            vscode.window.showWarningMessage(`MockServer: could not open the trace URL — ${url}`);
+            showServerWarning(`MockServer: could not open the trace URL — ${url}`);
         }
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to open the trace URL — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to open the trace URL — ${(e as Error).message}`);
     }
 }
 
@@ -1243,7 +1246,7 @@ async function resetServer(): Promise<void> {
         await client.resetServer(client.buildBaseUrl(port), httpFetch);
         vscode.window.showInformationMessage("MockServer reset.");
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to reset — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to reset — ${(e as Error).message}`);
     }
 }
 
@@ -1276,12 +1279,12 @@ async function uploadWasm(): Promise<void> {
     try {
         const bytes = await vscode.workspace.fs.readFile(fileUri);
         await client.uploadWasmModule(client.buildBaseUrl(port), moduleName, bytes, httpFetch);
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `Uploaded WASM module "${moduleName}". Reference it in an expectation body matcher as ` +
             `{ "type": "WASM", "moduleName": "${moduleName}" }.`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to upload WASM module — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to upload WASM module — ${(e as Error).message}`);
     }
 }
 
@@ -1301,7 +1304,7 @@ async function listWasm(): Promise<void> {
         });
         await vscode.window.showTextDocument(doc);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to list WASM modules — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to list WASM modules — ${(e as Error).message}`);
     }
 }
 
@@ -1352,16 +1355,16 @@ async function testWasm(): Promise<void> {
         }
         const matched = await client.testWasmModule(client.buildBaseUrl(port), bytes, request, httpFetch);
         if (matched) {
-            vscode.window.showInformationMessage(
+            showServerInfo(
                 `WASM rule matched ${request.method} ${request.path}.`
             );
         } else {
-            vscode.window.showWarningMessage(
+            showServerWarning(
                 `WASM rule did not match ${request.method} ${request.path}.`
             );
         }
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to test WASM module — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to test WASM module — ${(e as Error).message}`);
     }
 }
 
@@ -1461,11 +1464,11 @@ async function addBreakpoint(): Promise<void> {
     const { port } = getConfig();
     try {
         const result = await client.registerBreakpointMatcher(client.buildBaseUrl(port), body, httpFetch);
-        vscode.window.showInformationMessage(
+        showServerInfo(
             `Breakpoint registered (${result.phases.join(", ")}). Drive traffic THROUGH MockServer to hit it.`
         );
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to register breakpoint — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to register breakpoint — ${(e as Error).message}`);
     }
 }
 
@@ -1476,7 +1479,7 @@ async function clearBreakpoints(): Promise<void> {
         await client.clearBreakpointMatchers(client.buildBaseUrl(port), httpFetch);
         vscode.window.showInformationMessage("Cleared all MockServer breakpoint matchers.");
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to clear breakpoints — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to clear breakpoints — ${(e as Error).message}`);
     }
 }
 
@@ -1495,7 +1498,7 @@ async function showChaosStatus(): Promise<void> {
         });
         await vscode.window.showTextDocument(doc);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to get chaos status — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to get chaos status — ${(e as Error).message}`);
     }
 }
 
@@ -1514,7 +1517,7 @@ async function stopChaos(): Promise<void> {
         await client.stopChaosExperiment(client.buildBaseUrl(port), httpFetch);
         vscode.window.showInformationMessage("Chaos experiment stopped.");
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to stop chaos — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to stop chaos — ${(e as Error).message}`);
     }
 }
 
@@ -1555,7 +1558,7 @@ async function runContractTest(uri?: vscode.Uri): Promise<void> {
         });
         await vscode.window.showTextDocument(out);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: contract test failed — ${(e as Error).message}`);
+        showServerError(`MockServer: contract test failed — ${(e as Error).message}`);
     }
 }
 
@@ -1593,6 +1596,6 @@ async function showCallGraph(): Promise<void> {
         await vscode.window.showTextDocument(doc);
         await vscode.commands.executeCommand("markdown.showPreview", doc.uri);
     } catch (e) {
-        vscode.window.showErrorMessage(`MockServer: failed to fetch call graph — ${(e as Error).message}`);
+        showServerError(`MockServer: failed to fetch call graph — ${(e as Error).message}`);
     }
 }

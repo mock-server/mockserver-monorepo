@@ -2216,8 +2216,16 @@ async function runTests(): Promise<void> {
         const mermaid = callGraph.toMermaid(graph);
         assert.ok(mermaid.startsWith("flowchart TD"), "should be a flowchart");
         assert.ok(mermaid.includes("u1[\"USER: hello\"]"), "message node shape");
-        assert.ok(mermaid.includes("tc1(["), "tool-call node shape");
+        assert.ok(mermaid.includes('tc1(["search(x)"])'), "tool-call node shape, quoted like the dashboard");
         assert.ok(mermaid.includes("u1 -->|INVOKES| tc1"), "edge with kind label");
+    });
+
+    await test("toMermaid quotes tool-call labels so a ) or ] in recorded traffic cannot end the node", () => {
+        const mermaid = callGraph.toMermaid({
+            nodes: [{ id: "tc1", kind: "TOOL_CALL", label: 'search(x)]) --> n9[injected] "q"' }],
+            edges: [],
+        });
+        assert.ok(mermaid.includes(`tc1(["search(x)]) --> n9[injected] 'q'"])`), mermaid);
     });
 
     await test("parseCallGraph is defensive about missing/typeless fields", () => {
@@ -2387,6 +2395,267 @@ async function runTests(): Promise<void> {
         });
         assert.ok(!html.includes("/<script>"), "raw path must be HTML-escaped");
         assert.ok(html.includes("&lt;script&gt;"), "path should appear escaped");
+    });
+
+    // Runs the panel's one script against a fake DOM, clicking each button as parsed from the HTML.
+    function clickDebuggerButtons(html: string): Array<{ label: string; posted: Record<string, unknown> }> {
+        const decode = (v: string) => v.replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+            .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+        const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html);
+        assert.ok(script, "the panel script must carry a nonce");
+        class FakeElement {
+            constructor(public dataset: Record<string, string>) {}
+            closest(selector: string): unknown {
+                return selector === "button" ? this : selector === ".card" ? { querySelector: () => ({ value: "edited" }) } : null;
+            }
+        }
+        let onClick: ((event: { target: unknown }) => void) | undefined;
+        const posted: Record<string, unknown>[] = [];
+        new Function("acquireVsCodeApi", "document", "Element", script![1])(
+            () => ({ postMessage: (m: Record<string, unknown>) => posted.push(m) }),
+            { addEventListener: (type: string, handler: (event: { target: unknown }) => void) => { if (type === "click") { onClick = handler; } } },
+            FakeElement
+        );
+        const results: Array<{ label: string; posted: Record<string, unknown> }> = [];
+        for (const button of html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)) {
+            const dataset: Record<string, string> = {};
+            for (const attr of button[1].matchAll(/\s([a-z-]+)="([^"]*)"/g)) {
+                assert.ok(attr[1].startsWith("data-"), `unexpected button attribute ${attr[1]}`);
+                dataset[attr[1].slice(5).replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] = decode(attr[2]);
+            }
+            onClick!({ target: new FakeElement(dataset) });
+            results.push({ label: button[2], posted: posted[posted.length - 1] });
+        }
+        return results;
+    }
+
+    await test("renderDebuggerHtml keeps a hostile correlationId as literal data, with no inline handlers", () => {
+        const hostile = `x" onmouseover="alert(1)" a='); alert(2); ('&amp;<b>`;
+        const html = renderDebuggerHtml({
+            state: "connected", clientId: "c",
+            items: [
+                { kind: "exchange", exchange: { phase: "REQUEST", correlationId: hostile, breakpointId: null, requestTimestamp: null, httpRequest: { method: "GET", path: "/a" } } },
+                { kind: "frame", frame: { phase: "RESPONSE_STREAM", correlationId: hostile, breakpointId: null, streamId: "s", direction: "INBOUND", sequenceNumber: 1, body: "" } },
+            ],
+        }, "test-nonce");
+        assert.ok(!/onclick|onmouseover="/i.test(html), "no inline event handlers");
+        const csp = /Content-Security-Policy" content="([^"]*)"/.exec(html)![1];
+        assert.ok(/script-src 'nonce-test-nonce'/.test(csp), `script-src must use the nonce: ${csp}`);
+        assert.ok(!/script-src[^;]*'unsafe-inline'/.test(csp), `script-src must not allow unsafe-inline: ${csp}`);
+        assert.strictEqual((html.match(/<script/g) || []).length, 1, "only the one nonce script");
+
+        const clicks = clickDebuggerButtons(html);
+        assert.deepStrictEqual(clicks.map((c) => c.label), ["Continue", "Modify", "Abort", "Continue", "Modify", "Inject", "Drop", "Close"]);
+        for (const click of clicks) {
+            assert.strictEqual(click.posted.correlationId, hostile, `${click.label} must post the correlationId unchanged`);
+        }
+        assert.deepStrictEqual(clicks[0].posted, { correlationId: hostile, action: "CONTINUE", body: undefined });
+        assert.deepStrictEqual(clicks[1].posted, { correlationId: hostile, action: "MODIFY", body: "edited" });
+        assert.deepStrictEqual(clicks[5].posted, { correlationId: hostile, action: "INJECT", body: "edited" });
+    });
+
+    await test("renderDebuggerHtml Reconnect button posts the reconnect command", () => {
+        const html = renderDebuggerHtml({ state: "closed", clientId: undefined, items: [] });
+        assert.deepStrictEqual(clickDebuggerButtons(html), [{ label: "Reconnect", posted: { command: "reconnect" } }]);
+    });
+
+    // --- Notifications that quote server text ---
+    const notifications = require("../notifications");
+    // VS Code's own link syntax for notification messages (src/vs/base/common/linkedText.ts).
+    const VSCODE_LINK = /\[([^\]]+)\]\(((?:https?:\/\/|command:|file:)[^\)\s]+)(?: (["'])(.+?)(\3))?\)/gi;
+
+    await test("showServerError shows hostile server text as plain, bounded text with the full text in the output", async () => {
+        const hostile = "MockServer returned 400: [Fix it](command:workbench.action.terminal.sendSequence?%7B%22text%22%3A%22rm%22%7D) " +
+            "[login](https://evil.example/x) [f](file:///etc/passwd \"t\") {\"headers\":{\"Authorization\":[\"Bearer s1\"]}}" + "y".repeat(2000);
+        const shown: unknown[][] = [];
+        const detail: string[] = [];
+        let revealed = false;
+        const originalError = vscodeStub.window.showErrorMessage;
+        (vscodeStub.window as any).showErrorMessage = (...args: unknown[]) => { shown.push(args); return Promise.resolve("Show details"); };
+        notifications.setNotificationOutput({ appendLine: (m: string) => detail.push(m), show: () => { revealed = true; } });
+        try {
+            notifications.showServerError(hostile);
+            await new Promise((resolve) => setImmediate(resolve));
+        } finally {
+            (vscodeStub.window as any).showErrorMessage = originalError;
+            notifications.setNotificationOutput(vscodeStub.window.createOutputChannel("MockServer"));
+        }
+        const message = shown[0][0] as string;
+        assert.deepStrictEqual(message.match(VSCODE_LINK), null, `no link survives: ${message}`);
+        assert.ok(!/command:/i.test(message), message);
+        assert.ok(message.startsWith("MockServer returned 400: [Fix it] (command :workbench"), message);
+        assert.ok(message.length < notifications.MAX_NOTIFICATION_LENGTH + 100, `length ${message.length}`);
+        assert.deepStrictEqual(shown[0].slice(1), ["Show details"]);
+        assert.ok(revealed, "Show details reveals the MockServer output");
+        assert.ok(detail[0].includes("y".repeat(2000)), "the output gets the full text");
+        assert.ok(!detail[0].includes("s1") && detail[0].includes("***REDACTED***"), "credential headers are masked in the output");
+    });
+
+    await test("notificationDetail masks credential-named headers and caps the length", () => {
+        const text = "{\"headers\":{\"Authorization\":[\"Bearer s1\"],\"X-Api-Key\" : \"s\\\"2\",\"Accept\":[\"a\"]}," +
+            "\"h\":[{\"name\":\"Cookie\",\"values\":[\"s3\"]}]}\nProxy-Authorization: Basic s4\nHost: h\n" + "x".repeat(notifications.MAX_DETAIL_LENGTH * 2);
+        const out = notifications.notificationDetail(text);
+        for (const secret of ["s1", "s\\\"2", "s3", "s4"]) {
+            assert.ok(!out.includes(secret), `${secret} leaked`);
+        }
+        assert.ok(out.includes("\"Accept\":[\"a\"]") && out.includes("Host: h"), out.slice(0, 300));
+        assert.ok(out.length < notifications.MAX_DETAIL_LENGTH + 100 && out.endsWith("more characters not shown)"), out.slice(-80));
+    });
+
+    await test("maskCredentialHeaders masks credential values in every form MockServer echoes them", () => {
+        const { maskCredentialHeaders, REDACTED } = require("../credentialMask");
+        const cases: Array<[string, string]> = [
+            ['{"h":[{"values":["a]b s5"],"name":"Set-Cookie"},{"name":"Accept","values":["ok"]}]}', "s5"],
+            ['{"message":"bad: {\\"headers\\":{\\"Authorization\\":[\\"Bearer s6 \\\\\\" more\\"],\\"Host\\":[\\"h\\"]}}"}', "s6"],
+            ['{"m":"x {\\"name\\":\\"Cookie\\",\\"values\\":[\\"s7\\"]} y"}', "s7"],
+            ["400 error: request had Authorization: Bearer s8 and more\nHost: h", "s8"],
+            ['{"headers":{"authorization":["a","b s9"],"Accept":["ok"]}}', "s9"],
+            ['{"Authorization":"unterminated s10', "s10"],
+            ['Cookie: pref="dark"; session=s11', "s11"],
+            ['Authorization: Digest username="u", response="s12"', "s12"],
+            ['{"Authorization":"abc\u0000s13"}', "s13"],
+            ['{"m":"x {\\"cookies\\":{\\"s\\":\\"s14\\"}} y"}', "s14"],
+            ['{"values":["s15 ' + "y".repeat(50), "s15"],
+            ['{"h":[{"values":["s17"],"name":"!Cookie"},{"values":["s18"],"name":"?Authorization"}]}', "s17"],
+            ['{"h":[{"values":["s18"],"name":"?Authorization"}]}', "s18"],
+        ];
+        for (const [text, secret] of cases) {
+            const masked = maskCredentialHeaders(text);
+            assert.ok(!masked.includes(secret) && masked.includes(REDACTED), `${secret} leaked: ${masked}`);
+        }
+        const prose = "Authorization header missing; x-api-key-extra: keep; authorizationX: keep";
+        assert.strictEqual(maskCredentialHeaders(prose), prose);
+        assert.strictEqual(maskCredentialHeaders('{"m":"Cookie: a=s16", "next":"keep"}'), `{"m":"Cookie: ${REDACTED}", "next":"keep"}`);
+        const { MATCH_FAILURE_WITHHELD } = require("../credentialMask");
+        assert.strictEqual(maskCredentialHeaders("a\n  string or regex match failed expected: x found: s19\nb"), `a\n${MATCH_FAILURE_WITHHELD}\nb`);
+    });
+
+    // 406 bodies captured from a running MockServer: recorded credential headers and cookies, and declared
+    // requests with header and cookie matchers, so the closest-match diff quotes every recorded value.
+    await test("a failed verification writes no recorded credential, header or cookie, to the output", () => {
+        const fs = require("fs");
+        const path = require("path");
+        const { DIFF_WITHHELD } = require("../credentialMask");
+        const dir = path.resolve(__dirname, "../../src/test/fixtures/verify406");
+        const files = (fs.readdirSync(dir) as string[]).filter((f) => f.endsWith(".txt"));
+        assert.ok(files.length >= 8, `fixtures: ${files.join(", ")}`);
+        const bodies: Array<[string, string]> = files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]);
+        // The same bodies with CRLF line ends.
+        for (const [file, body] of [...bodies]) {
+            bodies.push([`${file} (CRLF)`, body.replace(/\n/g, "\r\n")]);
+        }
+        for (const [file, body] of bodies) {
+            assert.ok(/REC[A-Z]+\d/.test(body), `${file} carries recorded credentials`);
+            const detail = notifications.notificationDetail(body);
+            assert.deepStrictEqual(detail.match(/REC[A-Z]+\d/g), null, `${file}: ${detail}`);
+            assert.ok(detail.includes("verification summary:") && /"Host" : \[ "localhost:\d+" \]/.test(detail), `${file}: ${detail}`);
+            assert.strictEqual(detail.includes(DIFF_WITHHELD), body.includes("closest match diff:"), file);
+        }
+    });
+
+    await test("only a bounded prefix of the text is checked before it is written out", () => {
+        const { REDACTED } = require("../credentialMask");
+        const body = "a".repeat(2 * notifications.MAX_DETAIL_LENGTH) + '"values":['.repeat(20_000) + "]".repeat(20_000);
+        const detail = notifications.notificationDetail(body);
+        assert.ok(detail.startsWith("aaaa") && detail.endsWith("more characters not shown)"), detail.slice(-120));
+        assert.ok(!detail.includes(REDACTED));
+    });
+
+    await test("a very long credential value is masked without throwing, and a pathological body is withheld", () => {
+        const { maskCredentialHeaders, REDACTED } = require("../credentialMask");
+        const longValue = '{"Cookie":"' + "x".repeat(12_000_000) + '"} tail';
+        assert.strictEqual(maskCredentialHeaders(longValue), `{"Cookie":${REDACTED}} tail`);
+        const detail = notifications.notificationDetail(longValue);
+        assert.ok(detail.startsWith(`{"Cookie":${REDACTED}`) && detail.length < notifications.MAX_DETAIL_LENGTH + 100, detail.slice(0, 80));
+        const pathological = '"values":['.repeat(10_000) + "]".repeat(10_000);
+        assert.throws(() => maskCredentialHeaders(pathological), /budget/);
+        assert.match(notifications.notificationDetail(pathological), /^\(110000 characters not shown: they could not be checked for credentials\)$/);
+    });
+
+    // The index of the top-level `,` or `)` that ends the argument starting at [start], skipping strings, templates and comments.
+    function argumentEnd(source: string, start: number): number {
+        let depth = 0;
+        let j = start;
+        const skipString = (quote: string) => {
+            for (j++; j < source.length && source[j] !== quote; j += source[j] === "\\" ? 2 : 1) { /* skip */ }
+        };
+        for (; j < source.length; j++) {
+            const c = source[j];
+            if (source.startsWith("//", j)) {
+                j = source.indexOf("\n", j);
+                if (j < 0) { return source.length; }
+            } else if (source.startsWith("/*", j)) {
+                j = source.indexOf("*/", j);
+                if (j < 0) { return source.length; }
+                j++;
+            } else if (c === '"' || c === "'") {
+                skipString(c);
+            } else if (c === "`") {
+                let inner = 0;
+                for (j++; j < source.length && !(source[j] === "`" && inner === 0); j++) {
+                    if (source[j] === "\\") { j++; } else if (source.startsWith("${", j)) { inner++; j++; } else if (source[j] === "}" && inner > 0) { inner--; }
+                }
+            } else if ("([{".includes(c)) {
+                depth++;
+            } else if (")]}".includes(c)) {
+                if (depth === 0) { return j; }
+                depth--;
+            } else if (c === "," && depth === 0) {
+                return j;
+            }
+        }
+        return source.length;
+    }
+
+    // Every show*Message reference: its line, whether it is called as vscode.window.show*Message(, and its first argument.
+    function notificationMessageArgs(source: string): Array<{ line: number; direct: boolean; arg: string }> {
+        const found: Array<{ line: number; direct: boolean; arg: string }> = [];
+        const call = /\bshow(?:Error|Warning|Information)Message\b(\s*\()?/g;
+        for (let m = call.exec(source); m; m = call.exec(source)) {
+            const direct = m[1] !== undefined && source.slice(Math.max(0, m.index - 14), m.index) === "vscode.window.";
+            const start = m.index + m[0].length;
+            const arg = direct ? source.slice(start, argumentEnd(source, start)).replace(/\/\*[\s\S]*?\*\//g, "").trim() : "";
+            found.push({ line: source.slice(0, m.index).split("\n").length, direct, arg });
+        }
+        return found;
+    }
+    const isSafeNotificationArg = (arg: string) => {
+        const wrapper = "plainNotificationText(";
+        if (arg.startsWith(wrapper)) {
+            return argumentEnd(arg, wrapper.length) === arg.length - 1 && arg.endsWith(")");
+        }
+        return /^(?:(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`$]*`)\s*\+?\s*)+$/.test(arg);
+    };
+
+    await test("every notification with non-literal text goes through the notifications helper", () => {
+        const fs = require("fs");
+        const path = require("path");
+        const srcDir = path.resolve(__dirname, "../../src");
+        const offenders: string[] = [];
+        let checked = 0;
+        for (const file of fs.readdirSync(srcDir) as string[]) {
+            if (!file.endsWith(".ts") || file === "notifications.ts") { continue; }
+            for (const { line, direct, arg } of notificationMessageArgs(fs.readFileSync(path.join(srcDir, file), "utf8"))) {
+                checked++;
+                if (!direct) {
+                    offenders.push(`${file}:${line} call show*Message only as vscode.window.show*Message(...)`);
+                } else if (!isSafeNotificationArg(arg)) {
+                    offenders.push(`${file}:${line} ${arg.slice(0, 60)}`);
+                }
+            }
+        }
+        assert.ok(checked > 10, `the scan found only ${checked} notification calls`);
+        assert.deepStrictEqual(offenders, [], "use showServerError/Warning/Info or plainNotificationText for text that is not a literal");
+        const samples = notificationMessageArgs([
+            "vscode.window.showErrorMessage(`MockServer: ${(e as Error).message}`, 'x');",
+            "vscode.window.showWarningMessage(\"static, text\" + \"more\" /* it's fine */);",
+            "vscode.window.showInformationMessage(plainNotificationText(`x ${y}`), { modal: true });",
+            "vscode.window.showInformationMessage(plainNotificationText(\"x\") + raw);",
+            "const w = vscode.window; w.showErrorMessage(raw);",
+            "const { showWarningMessage } = vscode.window;",
+            "vscode.window.showErrorMessage('unterminated",
+        ].join("\n"));
+        assert.deepStrictEqual(samples.map((f) => f.direct && isSafeNotificationArg(f.arg)), [false, true, true, false, false, false, false]);
     });
 
     console.log(`\nResults: ${passed} passed, ${failed} failed, ${passed + failed} total`);

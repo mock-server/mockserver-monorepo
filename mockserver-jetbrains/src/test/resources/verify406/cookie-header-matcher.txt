@@ -1,0 +1,72 @@
+Request not found at least once, expected:<{
+  "headers" : {
+    "Cookie" : [ "WRONGCH" ]
+  },
+  "path" : "/login"
+}> but was:<[ {
+  "cookies" : {
+    "q" : "RECCOOK2",
+    "session" : "RECCOOK1",
+    "pref" : "dark"
+  },
+  "headers" : {
+    "Authorization" : [ "Bearer RECAUTH1" ],
+    "Cookie" : [ "session=RECCOOK1; pref=\"dark\"; q=RECCOOK2" ],
+    "content-length" : [ "0" ],
+    "Accept" : [ "*/*" ],
+    "User-Agent" : [ "curl/8.7.1" ],
+    "Host" : [ "localhost:18765" ],
+    "X-Api-Key" : [ "RECKEY1" ],
+    "Proxy-Authorization" : [ "Basic RECPROXY1" ]
+  },
+  "keepAlive" : true,
+  "method" : "GET",
+  "path" : "/login",
+  "protocol" : "HTTP_1_1",
+  "secure" : false
+}, {
+  "cookies" : {
+    "secureCookie" : "RECSEC1"
+  },
+  "headers" : {
+    "authorization" : [ "Digest username=\"u\", response=\"RECDIGEST1\"" ],
+    "content-length" : [ "0" ],
+    "Accept" : [ "*/*" ],
+    "cookie" : [ "secureCookie=RECSEC1" ],
+    "api-key" : [ "RECAPIKEY1" ],
+    "User-Agent" : [ "curl/8.7.1" ],
+    "Host" : [ "localhost:18765" ]
+  },
+  "keepAlive" : true,
+  "method" : "GET",
+  "path" : "/other",
+  "protocol" : "HTTP_1_1",
+  "secure" : false
+} ]>
+
+closest match diff:
+  headers:
+      string or regex match failed expected:      Cookie     found:      Host 
+      string or regex match failed expected:      WRONGCH     found:      localhost:18765 
+      string or regex match failed expected:      Cookie     found:      User-Agent 
+      string or regex match failed expected:      WRONGCH     found:      curl/8.7.1 
+      string or regex match failed expected:      Cookie     found:      Accept 
+      string or regex match failed expected:      WRONGCH     found:      */* 
+      string or regex match failed expected:      Cookie     found:      Authorization 
+      string or regex match failed expected:      WRONGCH     found:      Bearer RECAUTH1 
+      string or regex match failed expected:      WRONGCH     found:      session=RECCOOK1; pref="dark"; q=RECCOOK2 
+      string or regex match failed expected:      Cookie     found:      X-Api-Key 
+      string or regex match failed expected:      WRONGCH     found:      RECKEY1 
+      string or regex match failed expected:      Cookie     found:      Proxy-Authorization 
+      string or regex match failed expected:      WRONGCH     found:      Basic RECPROXY1 
+      string or regex match failed expected:      Cookie     found:      content-length 
+      string or regex match failed expected:      WRONGCH     found:      0 
+      multimap subset match failed subset:      [(Cookie: WRONGCH)]     was not a subset of:      [(Host: localhost:18765), (User-Agent: curl/8.7.1), (Accept: */*), (Authorization: Bearer RECAUTH1), (Cookie: session=RECCOOK1; pref="dark"; q=RECCOOK2), (X-Api-Key: RECKEY1), (Proxy-Authorization: Basic RECPROXY1), (content-length: 0)] 
+      multimap match failed expected:      {       "Cookie" : [ "WRONGCH" ]     }     found:      {       "content-length" : [ "0" ],       "X-Api-Key" : [ "RECKEY1" ],       "User-Agent" : [ "curl/8.7.1" ],       "Proxy-Authorization" : [ "Basic RECPROXY1" ],       "Host" : [ "localhost:18765" ],       "Cookie" : [ "session=RECCOOK1; pref=\"dark\"; q=RECCOOK2" ],       "Authorization" : [ "Bearer RECAUTH1" ],       "Accept" : [ "*/*" ]     }     failed because:      multimap is not a subset 
+
+
+verification summary:
+  expected at least once but matched 0 times among 2 recorded requests
+  closest non-matching requests (fewest differing fields first):
+    1. GET /login differs in: headers
+    2. GET /other differs in: path, headers

@@ -153,8 +153,24 @@ class LlmAuthoringTest {
         val mermaid = AgentCallGraph.toMermaid(graph)
         assertTrue(mermaid.startsWith("flowchart TD"))
         assertTrue(mermaid.contains("""n1["USER: ask weather"]"""))
-        assertTrue(mermaid.contains("n2([get_weather])"))
+        assertTrue(mermaid.contains("""n2(["get_weather"])"""))
         assertTrue(mermaid.contains("n1 -->|INVOKES| n2"))
+    }
+
+    @Test
+    fun `labels from recorded traffic are quoted so brackets cannot end a node early`() {
+        val graph = AgentCallGraph.CallGraph(
+            nodes = listOf(
+                AgentCallGraph.Node("n1", "USER", "call search(location)] then \"quote\""),
+                AgentCallGraph.Node("n2", "TOOL_CALL", "search(location)]) --> n9[injected]"),
+            ),
+            edges = emptyList(),
+        )
+
+        val mermaid = AgentCallGraph.toMermaid(graph)
+
+        assertTrue(mermaid.contains("""n1["USER: call search(location)] then 'quote'"]"""), mermaid)
+        assertTrue(mermaid.contains("""n2(["search(location)]) --> n9[injected]"])"""), mermaid)
     }
 
     @Test
@@ -214,6 +230,16 @@ class LlmAuthoringTest {
         assertFalse(html.contains("</script><b>"))
         assertTrue(html.contains("\\u003C") || html.contains("\\u003c"))
         assertTrue(html.contains("mermaid"))
+    }
+
+    @Test
+    fun `the fallback shows the mermaid error as text not html`() {
+        val html = MermaidRenderer.toHtml("flowchart TD")
+        val fallback = html.substringAfter("function showFallback(").substringBefore("try {")
+
+        assertFalse(fallback.contains("innerHTML"), fallback)
+        assertTrue(fallback.contains("err.textContent = message"), fallback)
+        assertTrue(html.contains("securityLevel: 'strict'"))
     }
 
     @Test

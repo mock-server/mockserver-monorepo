@@ -60,7 +60,7 @@ const TOOL_CALL = "TOOL_CALL";
 export function toMermaid(graph: CallGraph): string {
     const lines: string[] = ["flowchart TD"];
     for (const node of graph.nodes) {
-        const shape = node.kind === TOOL_CALL ? ["([", "])"] : ['["', '"]'];
+        const shape = node.kind === TOOL_CALL ? ['(["', '"])'] : ['["', '"]'];
         const text =
             node.kind === TOOL_CALL
                 ? escapeMermaid(node.label)

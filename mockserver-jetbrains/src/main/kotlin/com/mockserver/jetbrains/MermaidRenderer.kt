@@ -44,7 +44,10 @@ object MermaidRenderer {
                 function showFallback(message) {
                   var d = document.getElementById('diagram');
                   var f = document.getElementById('fallback');
-                  d.innerHTML = '<span class="err">' + (message || 'Could not load Mermaid renderer.') + '</span>';
+                  var err = document.createElement('span');
+                  err.className = 'err';
+                  err.textContent = message || 'Could not load Mermaid renderer.';
+                  d.replaceChildren(err);
                   f.style.display = 'block';
                   f.textContent = source;
                 }
@@ -52,7 +55,7 @@ object MermaidRenderer {
                   if (typeof mermaid === 'undefined') {
                     showFallback('Mermaid library could not be loaded (offline?). Showing the diagram source:');
                   } else {
-                    mermaid.initialize({ startOnLoad: false, theme: 'dark' });
+                    mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' });
                     mermaid.render('graphSvg', source).then(function (result) {
                       document.getElementById('diagram').innerHTML = result.svg;
                     }).catch(function (e) {

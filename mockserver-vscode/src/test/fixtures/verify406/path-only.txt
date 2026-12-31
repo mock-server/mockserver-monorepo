@@ -1,0 +1,53 @@
+Request not found at least once, expected:<{
+  "path" : "/never"
+}> but was:<[ {
+  "cookies" : {
+    "q" : "RECCOOK2",
+    "session" : "RECCOOK1",
+    "pref" : "dark"
+  },
+  "headers" : {
+    "Authorization" : [ "Bearer RECAUTH1" ],
+    "Cookie" : [ "session=RECCOOK1; pref=\"dark\"; q=RECCOOK2" ],
+    "content-length" : [ "0" ],
+    "Accept" : [ "*/*" ],
+    "User-Agent" : [ "curl/8.7.1" ],
+    "Host" : [ "localhost:18765" ],
+    "X-Api-Key" : [ "RECKEY1" ],
+    "Proxy-Authorization" : [ "Basic RECPROXY1" ]
+  },
+  "keepAlive" : true,
+  "method" : "GET",
+  "path" : "/login",
+  "protocol" : "HTTP_1_1",
+  "secure" : false
+}, {
+  "cookies" : {
+    "secureCookie" : "RECSEC1"
+  },
+  "headers" : {
+    "authorization" : [ "Digest username=\"u\", response=\"RECDIGEST1\"" ],
+    "content-length" : [ "0" ],
+    "Accept" : [ "*/*" ],
+    "cookie" : [ "secureCookie=RECSEC1" ],
+    "api-key" : [ "RECAPIKEY1" ],
+    "User-Agent" : [ "curl/8.7.1" ],
+    "Host" : [ "localhost:18765" ]
+  },
+  "keepAlive" : true,
+  "method" : "GET",
+  "path" : "/other",
+  "protocol" : "HTTP_1_1",
+  "secure" : false
+} ]>
+
+closest match diff:
+  path:
+      string or regex match failed expected:      /never     found:      /login 
+
+
+verification summary:
+  expected at least once but matched 0 times among 2 recorded requests
+  closest non-matching requests (fewest differing fields first):
+    1. GET /other differs in: path
+    2. GET /login differs in: path

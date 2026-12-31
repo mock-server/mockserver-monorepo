@@ -1,0 +1,48 @@
+Request sequence not found, expected:<[ {
+  "path" : "/other"
+}, {
+  "path" : "/login"
+} ]> but was:<[ {
+  "cookies" : {
+    "q" : "RECCOOK2",
+    "session" : "RECCOOK1",
+    "pref" : "dark"
+  },
+  "headers" : {
+    "Authorization" : [ "Bearer RECAUTH1" ],
+    "Cookie" : [ "session=RECCOOK1; pref=\"dark\"; q=RECCOOK2" ],
+    "content-length" : [ "0" ],
+    "Accept" : [ "*/*" ],
+    "User-Agent" : [ "curl/8.7.1" ],
+    "Host" : [ "localhost:18765" ],
+    "X-Api-Key" : [ "RECKEY1" ],
+    "Proxy-Authorization" : [ "Basic RECPROXY1" ]
+  },
+  "keepAlive" : true,
+  "method" : "GET",
+  "path" : "/login",
+  "protocol" : "HTTP_1_1",
+  "secure" : false
+}, {
+  "cookies" : {
+    "secureCookie" : "RECSEC1"
+  },
+  "headers" : {
+    "authorization" : [ "Digest username=\"u\", response=\"RECDIGEST1\"" ],
+    "content-length" : [ "0" ],
+    "Accept" : [ "*/*" ],
+    "cookie" : [ "secureCookie=RECSEC1" ],
+    "api-key" : [ "RECAPIKEY1" ],
+    "User-Agent" : [ "curl/8.7.1" ],
+    "Host" : [ "localhost:18765" ]
+  },
+  "keepAlive" : true,
+  "method" : "GET",
+  "path" : "/other",
+  "protocol" : "HTTP_1_1",
+  "secure" : false
+} ]>
+
+verification summary:
+  step 2 of 2 not found in the 0 recorded requests after step 1 matched recorded request 2 of 2
+  1 recorded request matched step 2 but came before step 1's match
