@@ -1311,7 +1311,7 @@ MockServer computes the facts; the user's own assistant does the reasoning. Each
 
 `suggest_expectation_fix` keeps, for each recent unmatched request (`limit`, default 5, max 20), only the closest expectations that carry a `suggestedFix` (at most five), optionally only for `expectationId`, and adds `suggestedFixCount`; nothing is applied. `lint_expectations` lints the active expectations, or the `expectations` passed in without storing them; when more issues are found than `maxIssues`, errors come first and `issuesReturned` / `issuesOmitted` say how many were cut, while the counts cover them all.
 
-`test_template` is the one MUTATE diagnosis tool: the dry run executes the template it is sent, which is why `PUT /mockserver/template/test` needs the mutate role, so a READ-only principal must not reach it through MCP either. It joins the dry run's future on the MCP executor (bounded by the template timeout plus the dry run's grace period) and maps a `400` or `429` to a tool error.
+`test_template` is the one MUTATE diagnosis tool: the dry run executes the template it is sent, which is why `PUT /mockserver/template/test` needs the mutate role, so a READ-only principal must not reach it through MCP either. It joins the dry run's future on the MCP executor (bounded by the template timeout plus the dry run's grace period) and maps any status other than `200` (a `400`, a `429`, or a `503` when the dry run could not start) to a tool error.
 
 ### Agent guidance: resources, prompts and fix-oriented errors
 

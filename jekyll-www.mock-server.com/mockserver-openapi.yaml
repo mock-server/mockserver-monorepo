@@ -3272,7 +3272,8 @@ paths:
         reports one and a hint for common mistakes. A Velocity reference or Mustache variable that did not resolve, and
         a scenario.set call, are reported as warnings; a dry run never changes scenario state and writes nothing to the
         event log. When javascriptTemplateExecutionTimeout or velocityTemplateExecutionTimeout is 0 a dry run still
-        stops that template after 5 seconds. At most two dry runs run at once and further calls get a 429; a Mustache
+        stops that template after 5 seconds. At most two dry runs run at once and further calls get a 429, and a dry run
+        that MockServer cannot start, for example because it cannot create a thread, gets a 503 at once; a Mustache
         template, or a Velocity template inside one long Java call, cannot be stopped, so the response is written after
         the time limit plus a grace period even if the template is still running.
         Running a template needs a role that may change expectations.
@@ -3358,6 +3359,15 @@ paths:
                     type: string
         '429':
           description: the maximum number of dry runs are already running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '503':
+          description: the dry run could not start, for example because MockServer could not create a thread
           content:
             application/json:
               schema:

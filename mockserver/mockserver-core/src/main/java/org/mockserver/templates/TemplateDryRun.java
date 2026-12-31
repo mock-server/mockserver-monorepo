@@ -33,13 +33,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.netty.handler.codec.http.HttpResponseStatus.BAD_REQUEST;
 import static io.netty.handler.codec.http.HttpResponseStatus.OK;
+import static io.netty.handler.codec.http.HttpResponseStatus.SERVICE_UNAVAILABLE;
 import static io.netty.handler.codec.http.HttpResponseStatus.TOO_MANY_REQUESTS;
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
@@ -54,8 +59,9 @@ import static org.mockserver.model.HttpResponse.response;
  * Velocity time limits as serving, each still applied when disabled; nothing it does reaches the event
  * log, and a {@code scenario.set(...)} is reported rather than applied. At most
  * {@link #MAX_CONCURRENT_DRY_RUNS} run at once on their own threads, never on the caller's: a Mustache
- * template, or a Velocity template inside one long Java call, cannot be stopped, so it keeps its thread
- * and later calls are refused with a 429 rather than queued.
+ * template, or a Velocity template inside one long Java call, cannot be stopped, so it keeps its slot
+ * and later calls are refused with a 429 rather than queued. A slot is freed before its answer is given,
+ * so a dry run sent as soon as an earlier one has answered is accepted.
  */
 public class TemplateDryRun {
 
@@ -72,7 +78,8 @@ public class TemplateDryRun {
     private final ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
     private final CapturingLogger capturingLogger = new CapturingLogger();
     private final Configuration configuration;
-    private final ThreadPoolExecutor executor;
+    private final Semaphore slots = new Semaphore(MAX_CONCURRENT_DRY_RUNS);
+    private final Executor executor;
     private final long timeoutWhenDisabledMillis;
     private final long responseGraceMillis;
     private VelocityTemplateEngine velocityTemplateEngine;
@@ -84,14 +91,28 @@ public class TemplateDryRun {
     }
 
     TemplateDryRun(Configuration configuration, long timeoutWhenDisabledMillis, long responseGraceMillis) {
-        this.configuration = configuration;
-        this.timeoutWhenDisabledMillis = timeoutWhenDisabledMillis;
-        this.responseGraceMillis = responseGraceMillis;
-        this.executor = new ThreadPoolExecutor(0, MAX_CONCURRENT_DRY_RUNS, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(), runnable -> {
+        this(configuration, timeoutWhenDisabledMillis, responseGraceMillis, newExecutor(runnable -> {
             Thread thread = new Thread(runnable, "MockServer-TemplateDryRun");
             thread.setDaemon(true);
             return thread;
-        });
+        }));
+    }
+
+    TemplateDryRun(Configuration configuration, long timeoutWhenDisabledMillis, long responseGraceMillis, Executor executor) {
+        this.configuration = configuration;
+        this.timeoutWhenDisabledMillis = timeoutWhenDisabledMillis;
+        this.responseGraceMillis = responseGraceMillis;
+        this.executor = executor;
+    }
+
+    /**
+     * Slots, not the pool, refuse a dry run: a task waits in the queue only for a thread that has freed its
+     * slot and is still delivering its answer, so the queue never holds more tasks than there are slots.
+     */
+    static ThreadPoolExecutor newExecutor(ThreadFactory threadFactory) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(MAX_CONCURRENT_DRY_RUNS, MAX_CONCURRENT_DRY_RUNS, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(MAX_CONCURRENT_DRY_RUNS), threadFactory);
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
     }
 
     /**
@@ -106,22 +127,54 @@ public class TemplateDryRun {
             return CompletableFuture.completedFuture(jsonResponse(BAD_REQUEST.code(), putCapped(objectMapper.createObjectNode(), "error", invalidInput.getMessage(), MAX_REPORTED_MESSAGE_CHARS)));
         }
         long deadlineMillis = timeoutMillis(input.templateType()) + responseGraceMillis;
+        if (!slots.tryAcquire()) {
+            return CompletableFuture.completedFuture(busyResponse());
+        }
         CompletableFuture<HttpResponse> result = new CompletableFuture<>();
+        // whoever claims the run frees its slot, once: the task when it starts, or this method if execute
+        // fails first, and then the task never renders, even if the executor had queued it
+        AtomicBoolean claimed = new AtomicBoolean();
         try {
             executor.execute(() -> {
-                try {
-                    result.complete(evaluate(input));
-                } catch (Throwable throwable) {
-                    result.complete(jsonResponse(OK.code(), failedReport(input, throwable.getMessage() != null ? throwable.getMessage() : throwable.getClass().getSimpleName())));
+                if (!claimed.compareAndSet(false, true)) {
+                    return;
                 }
+                HttpResponse response;
+                try {
+                    response = evaluate(input);
+                } catch (Throwable throwable) {
+                    response = jsonResponse(OK.code(), failedReport(input, throwable.getMessage() != null ? throwable.getMessage() : throwable.getClass().getSimpleName()));
+                } finally {
+                    // freed first: completing runs the caller's callbacks, such as writing the answer, on this thread
+                    slots.release();
+                }
+                result.complete(response);
             });
-        } catch (RejectedExecutionException busy) {
-            return CompletableFuture.completedFuture(jsonResponse(TOO_MANY_REQUESTS.code(), objectMapper.createObjectNode()
-                .put("error", MAX_CONCURRENT_DRY_RUNS + " template dry runs are already running; retry when one finishes (a Mustache template that never finishes keeps its slot until MockServer restarts, and a Velocity template inside one long Java call keeps it until that call returns)")));
+        } catch (Throwable notStarted) {
+            boolean ownsSlot = claimed.compareAndSet(false, true);
+            if (ownsSlot) {
+                slots.release();
+            }
+            if (!(notStarted instanceof RejectedExecutionException) && !(notStarted instanceof OutOfMemoryError)) {
+                throw notStarted;
+            }
+            if (ownsSlot) {
+                result.complete(notStarted instanceof RejectedExecutionException ? busyResponse() : notStartedResponse(notStarted));
+            }
         }
         ObjectNode timedOut = failedReport(input, "the template did not finish within " + deadlineMillis + "ms; " + stillRunning(input.templateType()));
         timedOut.put("timedOut", true);
         return result.completeOnTimeout(jsonResponse(OK.code(), timedOut), deadlineMillis, TimeUnit.MILLISECONDS);
+    }
+
+    private HttpResponse notStartedResponse(Throwable notStarted) {
+        return jsonResponse(SERVICE_UNAVAILABLE.code(), putCapped(objectMapper.createObjectNode(), "error",
+            "the template dry run could not start: " + (notStarted.getMessage() != null ? notStarted.getMessage() : notStarted.getClass().getSimpleName()), MAX_REPORTED_MESSAGE_CHARS));
+    }
+
+    private HttpResponse busyResponse() {
+        return jsonResponse(TOO_MANY_REQUESTS.code(), objectMapper.createObjectNode()
+            .put("error", MAX_CONCURRENT_DRY_RUNS + " template dry runs are already running; retry when one finishes (a Mustache template that never finishes keeps its slot until MockServer restarts, and a Velocity template inside one long Java call keeps it until that call returns)"));
     }
 
     /**

@@ -5,16 +5,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.templates.engine.ScenarioStateTemplateTestLock;
 import org.mockserver.templates.engine.javascript.JavaScriptTemplateEngine;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.Assert.assertThrows;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
@@ -361,6 +370,167 @@ public class TemplateDryRunTest {
         assertThat(body(refused).path("error").asText(), containsString("a Velocity template inside one long Java call keeps it until that call returns"));
         CompletableFuture.allOf(running).get(30, TimeUnit.SECONDS);
         assertThat(dryRun(dryRun, input("VELOCITY", "{ \"statusCode\": 200 }")).getStatusCode(), is(200));
+    }
+
+    @Test
+    public void acceptsADryRunSentAsSoonAsTheRunningOnesHaveAnswered() throws Exception {
+        requireGraalJs();
+        TemplateDryRun dryRun = new TemplateDryRun(configuration().javascriptTemplateExecutionTimeout(1_000L));
+        ObjectNode busyLoop = input("JAVASCRIPT", "while (true) {}");
+        CompletableFuture<CompletableFuture<HttpResponse>> sentOnAnswer = new CompletableFuture<>();
+        // each answer's callback runs on its dry run's thread and waits for the other's, so the next dry
+        // run is sent while every dry run thread is still delivering its answer, as a server's writer does
+        CyclicBarrier bothAnswered = new CyclicBarrier(TemplateDryRun.MAX_CONCURRENT_DRY_RUNS,
+            () -> sentOnAnswer.complete(dryRun.test(request().withMethod("PUT").withPath("/mockserver/template/test").withBody(input("VELOCITY", "{ \"statusCode\": 200 }").toString()))));
+        List<String> answeringThreads = new CopyOnWriteArrayList<>();
+        CompletableFuture<?>[] running = new CompletableFuture<?>[TemplateDryRun.MAX_CONCURRENT_DRY_RUNS];
+        for (int i = 0; i < running.length; i++) {
+            running[i] = dryRun.test(request().withMethod("PUT").withPath("/mockserver/template/test").withBody(busyLoop.toString()))
+                .thenRun(() -> {
+                    answeringThreads.add(Thread.currentThread().getName());
+                    try {
+                        bothAnswered.await(30, TimeUnit.SECONDS);
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+        }
+
+        HttpResponse next = sentOnAnswer.get(30, TimeUnit.SECONDS).get(30, TimeUnit.SECONDS);
+
+        assertThat(answeringThreads, everyItem(is("MockServer-TemplateDryRun")));
+        assertThat(next.getStatusCode(), is(200));
+        CompletableFuture.allOf(running).get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    public void keepsTheSlotOfADryRunThatIsStillRunningAfterItsAnswer() throws Exception {
+        requireGraalJs();
+        // a negative grace answers at 300ms, while the JavaScript engine runs the loop on to 3s
+        TemplateDryRun dryRun = new TemplateDryRun(configuration().javascriptTemplateExecutionTimeout(3_000L), 3_000L, -2_700L);
+        ObjectNode busyLoop = input("JAVASCRIPT", "while (true) {}");
+        CompletableFuture<?>[] running = new CompletableFuture<?>[TemplateDryRun.MAX_CONCURRENT_DRY_RUNS];
+        for (int i = 0; i < running.length; i++) {
+            running[i] = dryRun.test(request().withMethod("PUT").withPath("/mockserver/template/test").withBody(busyLoop.toString()));
+        }
+        for (CompletableFuture<?> answer : running) {
+            assertThat(body((HttpResponse) answer.get(30, TimeUnit.SECONDS)).path("timedOut").asBoolean(), is(true));
+        }
+
+        HttpResponse refused = dryRun(dryRun, input("VELOCITY", "{ \"statusCode\": 200 }"));
+
+        assertThat(refused.getStatusCode(), is(429));
+        assertThat(body(refused).path("error").asText(), containsString("already running"));
+    }
+
+    @Test
+    public void answersAtOnceAndFreesTheSlotWhenNoThreadCanBeCreated() throws Exception {
+        AtomicInteger threadsThatFailToStart = new AtomicInteger(TemplateDryRun.MAX_CONCURRENT_DRY_RUNS);
+        TemplateDryRun dryRun = new TemplateDryRun(configuration(), TemplateDryRun.TIMEOUT_WHEN_DISABLED_MILLIS, TemplateDryRun.RESPONSE_GRACE_MILLIS,
+            TemplateDryRun.newExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "MockServer-TemplateDryRun") {
+                    @Override
+                    public synchronized void start() {
+                        if (threadsThatFailToStart.getAndDecrement() > 0) {
+                            throw new OutOfMemoryError("unable to create native thread: possibly out of memory or process/resource limits reached");
+                        }
+                        super.start();
+                    }
+                };
+                thread.setDaemon(true);
+                return thread;
+            }));
+
+        for (int i = 0; i < TemplateDryRun.MAX_CONCURRENT_DRY_RUNS; i++) {
+            CompletableFuture<HttpResponse> notStarted = dryRun.test(dryRunRequest(input("VELOCITY", "{ \"statusCode\": 200 }")));
+            assertThat(notStarted.isDone(), is(true));
+            assertThat(notStarted.get().getStatusCode(), is(503));
+            assertThat(body(notStarted.get()).path("error").asText(), is("the template dry run could not start: unable to create native thread: possibly out of memory or process/resource limits reached"));
+        }
+
+        assertThat(dryRun(dryRun, input("VELOCITY", "{ \"statusCode\": 200 }")).getStatusCode(), is(200));
+    }
+
+    @Test
+    public void neverRendersOrFreesTheSlotAgainForATaskQueuedBeforeExecuteFailed() throws Exception {
+        StubExecutor executor = new StubExecutor();
+        TemplateDryRun dryRun = new TemplateDryRun(configuration(), TemplateDryRun.TIMEOUT_WHEN_DISABLED_MILLIS, TemplateDryRun.RESPONSE_GRACE_MILLIS, executor);
+        executor.throwAfterAccepting = new OutOfMemoryError("unable to create native thread");
+
+        CompletableFuture<HttpResponse> notStarted = dryRun.test(dryRunRequest(input("VELOCITY", "{ \"statusCode\": 200 }")));
+        assertThat(notStarted.isDone(), is(true));
+        assertThat(notStarted.get().getStatusCode(), is(503));
+        executor.held.remove(0).run();
+
+        assertThat(notStarted.get().getStatusCode(), is(503));
+        assertEverySlotIsFreeExactlyOnce(dryRun, executor);
+    }
+
+    @Test
+    public void answersFromTheTaskAndFreesTheSlotOnceWhenExecuteFailsAfterTheTaskStarted() throws Exception {
+        StubExecutor executor = new StubExecutor();
+        TemplateDryRun dryRun = new TemplateDryRun(configuration(), TemplateDryRun.TIMEOUT_WHEN_DISABLED_MILLIS, TemplateDryRun.RESPONSE_GRACE_MILLIS, executor);
+        executor.runInline = true;
+        executor.throwAfterAccepting = new OutOfMemoryError("unable to create native thread");
+
+        CompletableFuture<HttpResponse> answered = dryRun.test(dryRunRequest(input("VELOCITY", "{ \"statusCode\": 201 }")));
+
+        assertThat(answered.isDone(), is(true));
+        assertThat(body(answered.get()).path("renderedResponse").path("statusCode").asInt(), is(201));
+        assertEverySlotIsFreeExactlyOnce(dryRun, executor);
+    }
+
+    @Test
+    public void freesTheSlotAndRethrowsAnyOtherErrorFromExecute() throws Exception {
+        StubExecutor executor = new StubExecutor();
+        TemplateDryRun dryRun = new TemplateDryRun(configuration(), TemplateDryRun.TIMEOUT_WHEN_DISABLED_MILLIS, TemplateDryRun.RESPONSE_GRACE_MILLIS, executor);
+        executor.throwAfterAccepting = new NoClassDefFoundError("a class the pool needs");
+
+        NoClassDefFoundError thrown = assertThrows(NoClassDefFoundError.class, () -> dryRun.test(dryRunRequest(input("VELOCITY", "{ \"statusCode\": 200 }"))));
+
+        assertThat(thrown.getMessage(), is("a class the pool needs"));
+        executor.held.remove(0).run();
+        assertEverySlotIsFreeExactlyOnce(dryRun, executor);
+    }
+
+    /**
+     * Holds every slot with a task that never runs: each is accepted while a slot is free, and one more is refused.
+     */
+    private static void assertEverySlotIsFreeExactlyOnce(TemplateDryRun dryRun, StubExecutor executor) throws Exception {
+        executor.runInline = false;
+        for (int i = 0; i < TemplateDryRun.MAX_CONCURRENT_DRY_RUNS; i++) {
+            assertThat("dry run " + (i + 1) + " is accepted", dryRun.test(dryRunRequest(input("VELOCITY", "{ \"statusCode\": 200 }"))).isDone(), is(false));
+        }
+        CompletableFuture<HttpResponse> refused = dryRun.test(dryRunRequest(input("VELOCITY", "{ \"statusCode\": 200 }")));
+        assertThat(refused.isDone(), is(true));
+        assertThat(refused.get().getStatusCode(), is(429));
+    }
+
+    private static HttpRequest dryRunRequest(JsonNode input) {
+        return request().withMethod("PUT").withPath("/mockserver/template/test").withBody(input.toString());
+    }
+
+    /**
+     * Holds each task, or runs it on the caller's thread, then throws the error it was given, once.
+     */
+    private static final class StubExecutor implements Executor {
+        private final List<Runnable> held = new ArrayList<>();
+        private boolean runInline;
+        private Error throwAfterAccepting;
+
+        @Override
+        public void execute(Runnable task) {
+            if (runInline) {
+                task.run();
+            } else {
+                held.add(task);
+            }
+            Error error = throwAfterAccepting;
+            throwAfterAccepting = null;
+            if (error != null) {
+                throw error;
+            }
+        }
     }
 
     @Test
