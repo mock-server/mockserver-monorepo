@@ -2624,7 +2624,8 @@ async function runTests(): Promise<void> {
         if (arg.startsWith(wrapper)) {
             return argumentEnd(arg, wrapper.length) === arg.length - 1 && arg.endsWith(")");
         }
-        return /^(?:(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`$]*`)\s*\+?\s*)+$/.test(arg);
+        const literal = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`$]*`/.source;
+        return new RegExp(`^(?:${literal})(?:\\s*\\+\\s*(?:${literal}))*\\s*$`).test(arg);
     };
 
     await test("every notification with non-literal text goes through the notifications helper", () => {
