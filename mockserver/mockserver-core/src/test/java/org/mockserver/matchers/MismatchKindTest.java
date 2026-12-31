@@ -25,12 +25,24 @@ public class MismatchKindTest {
 
     // the literal format a call records a difference with, up to its first argument; a call passing no literal is skipped
     private static final Pattern DIFFERENCE_FORMAT = Pattern.compile("\\.(?:addDifference|addSchemaFailure|addSchemaUndecided|addSchemaDifference|addValidationFailure)\\([^\"();]*?\"([^\"{]*)");
+    // CaughtMatchFailure builds its format from the kind each matcher passes it
+    private static final Pattern UNDECIDED_KIND = Pattern.compile("CaughtMatchFailure\\.undecided\\([^\"();]*?\"([^\"]+)\"");
+    private static final String UNDECIDED_FORMAT = " match undecided expected:";
 
     @Test
     public void shouldNameTheKindOfASchemaFailure() {
         assertThat(MismatchKind.of(List.of("json schema match failed because: x schema: y")), is("json schema mismatch"));
         assertThat(MismatchKind.of(List.of("graphql variables schema validation failed expected: x")), is("graphql variables schema mismatch"));
         assertThat(MismatchKind.of(List.of("json-rpc params schema validation failed expected: x")), is("json-rpc params schema mismatch"));
+    }
+
+    @Test
+    public void shouldNameAnUndecidedMatch() throws IOException {
+        List<String> undecided = differenceFormats().stream().filter(format -> format.endsWith(UNDECIDED_FORMAT)).collect(Collectors.toList());
+        assertThat("must find every kind of matcher that can be undecided", undecided.size(), greaterThan(4));
+        for (String format : undecided) {
+            assertThat(format, MismatchKind.of(List.of(format)), is("match undecided"));
+        }
     }
 
     @Test
@@ -62,11 +74,16 @@ public class MismatchKindTest {
             }
             try (Stream<Path> files = Files.walk(main)) {
                 for (Path file : files.filter(path -> path.toString().endsWith(".java")).collect(Collectors.toList())) {
-                    Matcher matcher = DIFFERENCE_FORMAT.matcher(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+                    String source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+                    Matcher matcher = DIFFERENCE_FORMAT.matcher(source);
                     while (matcher.find()) {
-                        if (!matcher.group(1).isBlank()) {
+                        if (!matcher.group(1).isBlank() && !matcher.group(1).equals(UNDECIDED_FORMAT)) {
                             formats.add(matcher.group(1));
                         }
+                    }
+                    Matcher undecided = UNDECIDED_KIND.matcher(source);
+                    while (undecided.find()) {
+                        formats.add(undecided.group(1) + UNDECIDED_FORMAT);
                     }
                 }
             }
