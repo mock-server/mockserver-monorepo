@@ -128,7 +128,7 @@ public class HttpActionHandlerMismatchDiagnosticTest {
         // set up closest match diff to simulate a method mismatch
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(new RequestMatchers.ClosestMatchHint(null, diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint(null, diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -155,7 +155,7 @@ public class HttpActionHandlerMismatchDiagnosticTest {
         configuration.attachMismatchDiagnosticToResponse(true);
         HttpRequest request = request("some_path");
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(null);
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(null);
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -181,7 +181,7 @@ public class HttpActionHandlerMismatchDiagnosticTest {
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
         diff.put(MatchDifference.Field.PATH, List.of("expected /api/users but was /some_path"));
         diff.put(MatchDifference.Field.HEADERS, List.of("missing header Content-Type"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(new RequestMatchers.ClosestMatchHint(null, diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint(null, diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -207,7 +207,7 @@ public class HttpActionHandlerMismatchDiagnosticTest {
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        lenient().when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(new RequestMatchers.ClosestMatchHint(null, diff));
+        lenient().when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint(null, diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);

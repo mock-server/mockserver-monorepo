@@ -7,8 +7,12 @@ import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.NottableSchemaString;
 import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.mockserver.validator.xmlschema.XmlSchemaValidator;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -53,7 +57,7 @@ public class SchemaValidationFailsClosedTest {
     private static XmlSchemaMatcher xmlSchemaMatcherWhoseValidationThrows(MockServerLogger logger, Throwable throwable) {
         return new XmlSchemaMatcher(logger, XML_SCHEMA, new XmlSchemaValidator(logger, XML_SCHEMA) {
             @Override
-            public String validate(String xml) throws Exception {
+            public SchemaProblemReport firstError(String xml) throws Exception {
                 if (throwable instanceof Exception) {
                     throw (Exception) throwable;
                 }
@@ -72,7 +76,10 @@ public class SchemaValidationFailsClosedTest {
             assertThat("timeout " + timeoutMillis, xmlSchemaMatcherWhoseValidationThrows(logger(timeoutMillis), new IllegalStateException("parser failed")).matches(context, "<value>a</value>"), is(false));
             assertThat("timeout " + timeoutMillis, MatchIndeterminacy.since(mark), is(true));
             assertThat(context.getDifferences(BODY), hasItem(containsString("xml schema match undecided")));
-            assertThat(context.getDifferences(BODY), hasItem(containsString("parser failed")));
+            assertThat(context.getDifferences(BODY), hasItem(containsString("the schema cannot be checked, because the check stopped: parser failed")));
+            assertThat(context.getDifferences(BODY), org.hamcrest.Matchers.not(hasItem(containsString("Exception"))));
+            assertThat(context.getSchemaProblems(BODY).get(0).getKind(), is(SchemaProblem.Kind.UNDECIDED));
+            assertThat(context.getSchemaProblems(BODY).get(0).getSchemaType(), is(SchemaProblem.SchemaType.XML_SCHEMA));
         }
     }
 
@@ -83,8 +90,33 @@ public class SchemaValidationFailsClosedTest {
                 MatchDifference context = context(BODY);
                 assertThat("timeout " + timeoutMillis + " " + throwable,
                     notMatcher(xmlSchemaMatcherWhoseValidationThrows(logger(timeoutMillis), throwable)).matches(context, "<value>a</value>"), is(false));
-                assertThat(context.getDifferences(BODY), hasItem(containsString("does not match even when negated")));
+                assertThat(context.getDifferences(BODY), hasItem(containsString("never matches, even when negated")));
             }
+        }
+    }
+
+    @Test
+    public void xmlSchemaValidationThatPassesTheTimeoutIsReportedAsUndecided() {
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            MockServerLogger logger = logger(1L);
+            XmlSchemaMatcher held = new XmlSchemaMatcher(logger, XML_SCHEMA, new XmlSchemaValidator(logger, XML_SCHEMA) {
+                @Override
+                public SchemaProblemReport firstError(String xml) throws Exception {
+                    release.await(30, TimeUnit.SECONDS);
+                    return super.firstError(xml);
+                }
+            });
+            MatchDifference context = context(BODY);
+            assertThat(held.matches(context, "<value>a</value>"), is(false));
+            assertThat(context.getDifferences(BODY), hasItem(containsString("xml schema match undecided because:")));
+            assertThat(context.getDifferences(BODY), hasItem(containsString("    the schema cannot be checked, because the check did not finish within regexMatchingTimeoutMillis (1 ms), so it never matches, even when negated; simplify the schema's patterns, or raise mockserver.regexMatchingTimeoutMillis")));
+            assertThat(context.getDifferences(BODY), org.hamcrest.Matchers.not(hasItem(containsString("failed"))));
+            assertThat(context.getSchemaProblems(BODY).get(0).getKind(), is(SchemaProblem.Kind.UNDECIDED));
+            assertThat(MismatchRemediation.hint(BODY, context.getDifferences(BODY), context.getSchemaProblems(BODY)),
+                is("the expectation's body schema cannot be checked, so the expectation never matches: correct the schema"));
+        } finally {
+            release.countDown();
         }
     }
 

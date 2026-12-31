@@ -22,7 +22,7 @@ public final class SchemaProblemReport {
      */
     public static final int MAX_PROBLEMS_SHOWN = 25;
 
-    private static final SchemaProblemReport VALID = new SchemaProblemReport(Collections.emptyList(), 0, 0, 0, null);
+    private static final SchemaProblemReport VALID = new SchemaProblemReport(Collections.emptyList(), 0, 0, 0, null, false);
 
     // summaries (oneOf, anyOf) before the alternatives they summarise; problems with no location last
     private static final Comparator<SchemaProblem> ORDER = Comparator
@@ -86,13 +86,15 @@ public final class SchemaProblemReport {
     private final long notShownOverCharacterLimit;
     private final long maxCharacters;
     private final String notReported;
+    private final boolean stoppedEarly;
 
-    private SchemaProblemReport(List<SchemaProblem> problems, long notShownOverDisplayLimit, long notShownOverCharacterLimit, long maxCharacters, String notReported) {
+    private SchemaProblemReport(List<SchemaProblem> problems, long notShownOverDisplayLimit, long notShownOverCharacterLimit, long maxCharacters, String notReported, boolean stoppedEarly) {
         this.problems = problems;
         this.notShownOverDisplayLimit = notShownOverDisplayLimit;
         this.notShownOverCharacterLimit = notShownOverCharacterLimit;
         this.maxCharacters = maxCharacters;
         this.notReported = notReported;
+        this.stoppedEarly = stoppedEarly;
     }
 
     public static SchemaProblemReport valid() {
@@ -103,11 +105,11 @@ public final class SchemaProblemReport {
      * A failed check whose problems were not built, because only whether the document is valid was needed.
      */
     public static SchemaProblemReport notReported(String text) {
-        return new SchemaProblemReport(Collections.emptyList(), 0, 0, 0, text);
+        return new SchemaProblemReport(Collections.emptyList(), 0, 0, 0, text, false);
     }
 
     public static SchemaProblemReport of(SchemaProblem problem) {
-        return new SchemaProblemReport(Collections.singletonList(problem), 0, 0, 0, null);
+        return new SchemaProblemReport(Collections.singletonList(problem), 0, 0, 0, null, false);
     }
 
     /**
@@ -131,7 +133,25 @@ public final class SchemaProblemReport {
             overDisplayLimit = ordered.size() - MAX_PROBLEMS_SHOWN;
             ordered = new ArrayList<>(ordered.subList(0, MAX_PROBLEMS_SHOWN));
         }
-        return new SchemaProblemReport(Collections.unmodifiableList(ordered), overDisplayLimit, notFormatted, maxCharacters, null);
+        return new SchemaProblemReport(Collections.unmodifiableList(ordered), overDisplayLimit, notFormatted, maxCharacters, null, false);
+    }
+
+    /**
+     * This report, for a check that stopped once it had found this many errors rather than check the whole
+     * document, so its last line says there may be more; a valid report is returned as it is.
+     */
+    public SchemaProblemReport stoppedEarly() {
+        if (isValid() || notReported != null) {
+            return this;
+        }
+        return new SchemaProblemReport(problems, notShownOverDisplayLimit, notShownOverCharacterLimit, maxCharacters, null, true);
+    }
+
+    /**
+     * True when the check stopped before the end of the document, so it may have more errors than this counts.
+     */
+    public boolean isStoppedEarly() {
+        return stoppedEarly;
     }
 
     /**
@@ -183,7 +203,7 @@ public final class SchemaProblemReport {
                 relocated.add(problem);
             }
         }
-        return new SchemaProblemReport(Collections.unmodifiableList(relocated), notShownOverDisplayLimit, notShownOverCharacterLimit, maxCharacters, notReported);
+        return new SchemaProblemReport(Collections.unmodifiableList(relocated), notShownOverDisplayLimit, notShownOverCharacterLimit, maxCharacters, notReported, stoppedEarly);
     }
 
     /**
@@ -216,6 +236,9 @@ public final class SchemaProblemReport {
             if (notShownOverCharacterLimit > 0 && notShownOverDisplayLimit == 0 && problems.size() < MAX_PROBLEMS_SHOWN) {
                 text.append(", ").append(raiseLimitToShowMore(maxCharacters));
             }
+        }
+        if (stoppedEarly) {
+            text.append(notShown > 0 ? "; " : NEW_LINE + " - ").append("checking stopped after ").append(errorCount).append(errorCount > 1 ? " errors" : " error").append(", so there may be more");
         }
         if (footer != null) {
             text.append(NEW_LINE).append(NEW_LINE).append(footer);

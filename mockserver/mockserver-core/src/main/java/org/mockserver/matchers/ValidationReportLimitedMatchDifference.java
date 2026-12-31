@@ -35,6 +35,6 @@ public class ValidationReportLimitedMatchDifference extends MatchDifference {
 
     @Override
     public MatchDifference nestedContext(boolean detailedMatchFailures, RequestDefinition httpRequest) {
-        return new ValidationReportLimitedMatchDifference(detailedMatchFailures, httpRequest, validationReports);
+        return inheritingListing(new ValidationReportLimitedMatchDifference(detailedMatchFailures, httpRequest, validationReports));
     }
 }

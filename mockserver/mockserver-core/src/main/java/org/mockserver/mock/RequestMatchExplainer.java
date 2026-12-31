@@ -51,7 +51,8 @@ final class RequestMatchExplainer {
         // differing field is counted; fail-fast would leave every mismatched expectation on a count of 1
         MatchDifference matchDifference = new ValidationReportLimitedMatchDifference(true, clonedRequest, validationReports)
             .suppressMatchResultLogging()
-            .collectAllDifferences();
+            .collectAllDifferences()
+            .listEveryError();
         boolean matches = matcher.matches(matchDifference, clonedRequest);
 
         ObjectNode result = expectationSummary(objectMapper, expectation);

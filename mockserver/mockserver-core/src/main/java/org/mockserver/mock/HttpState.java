@@ -997,7 +997,7 @@ public class HttpState {
             return;
         }
         try {
-            ClearType type = ClearType.valueOf(defaultIfEmpty(request.getFirstQueryStringParameter("type").toUpperCase(), "ALL"));
+            ClearType type = parameter(request, "type", ClearType.class, "ALL");
             switch (type) {
                 case LOG:
                     mockServerLog.clear(requestDefinition);
@@ -1028,16 +1028,34 @@ public class HttpState {
                     break;
             }
         } catch (IllegalArgumentException iae) {
-            mockServerLogger.logEvent(
-                new LogEntry()
-                    .setLogLevel(Level.ERROR)
-                    .setCorrelationId(logCorrelationId)
-                    .setMessageFormat("exception handling request:{}error:{}")
-                    .setArguments(request, iae.getMessage())
-                    .setThrowable(iae)
-            );
-            throw new IllegalArgumentException("\"" + request.getFirstQueryStringParameter("type") + "\" is not a valid value for \"type\" parameter, only the following values are supported " + Arrays.stream(ClearType.values()).map(input -> input.name().toLowerCase()).collect(Collectors.toList()));
+            logRequestFailure(request, iae, logCorrelationId);
+            throw iae;
         }
+    }
+
+    /**
+     * The query parameter {@code name} as a value of {@code type}, or {@code defaultValue} when it is empty. Only a
+     * value that names no constant is reported as a bad parameter, so an error from the rest of the request keeps its
+     * own message.
+     */
+    private static <E extends Enum<E>> E parameter(HttpRequest request, String name, Class<E> type, String defaultValue) {
+        String value = request.getFirstQueryStringParameter(name);
+        try {
+            return Enum.valueOf(type, defaultIfEmpty(value.toUpperCase(), defaultValue));
+        } catch (IllegalArgumentException iae) {
+            throw new IllegalArgumentException("\"" + value + "\" is not a valid value for \"" + name + "\" parameter, only the following values are supported " + Arrays.stream(type.getEnumConstants()).map(input -> input.name().toLowerCase()).collect(Collectors.toList()));
+        }
+    }
+
+    private void logRequestFailure(HttpRequest request, IllegalArgumentException iae, String logCorrelationId) {
+        mockServerLogger.logEvent(
+            new LogEntry()
+                .setLogLevel(Level.ERROR)
+                .setCorrelationId(logCorrelationId)
+                .setMessageFormat("exception handling request:{}error:{}")
+                .setArguments(request, iae.getMessage())
+                .setThrowable(iae)
+        );
     }
 
     /**
@@ -1429,10 +1447,17 @@ public class HttpState {
     }
 
     public RequestMatchers.ClosestMatchHint findClosestMatchHint(HttpRequest request) {
+        return findClosestMatchHint(request, false);
+    }
+
+    /**
+     * @param listEveryError true when the whole difference text will be shown; see {@link RequestMatchers#findClosestMatchHint(HttpRequest, boolean)}
+     */
+    public RequestMatchers.ClosestMatchHint findClosestMatchHint(HttpRequest request, boolean listEveryError) {
         if (requestMatchers.isEmpty()) {
             return null;
         }
-        return requestMatchers.findClosestMatchHint(request);
+        return requestMatchers.findClosestMatchHint(request, listEveryError);
     }
 
     private static final int DEBUG_MISMATCH_MAX_EXPECTATIONS = 100;
@@ -1502,7 +1527,8 @@ public class HttpState {
                 // matching path for real requests.
                 MatchDifference matchDifference = new org.mockserver.matchers.ValidationReportLimitedMatchDifference(true, clonedRequest, validationReports)
                     .suppressMatchResultLogging()
-                    .collectAllDifferences();
+                    .collectAllDifferences()
+                    .listEveryError();
                 boolean matches = matcher.matches(matchDifference, clonedRequest);
                 matchResult.put("matches", matches);
 
@@ -2067,8 +2093,8 @@ public class HttpState {
                 if (requestDefinition != null) {
                     requestDefinition.withLogCorrelationId(logCorrelationId);
                 }
-                Format format = Format.valueOf(defaultIfEmpty(request.getFirstQueryStringParameter("format").toUpperCase(), "JSON"));
-                RetrieveType type = RetrieveType.valueOf(defaultIfEmpty(request.getFirstQueryStringParameter("type").toUpperCase(), "REQUESTS"));
+                Format format = parameter(request, "format", Format.class, "JSON");
+                RetrieveType type = parameter(request, "type", RetrieveType.class, "REQUESTS");
                 final String correlationIdFilter = request.getFirstQueryStringParameter("correlationId");
                 // Optional namespace (tenant) filter for ACTIVE_EXPECTATIONS retrieval:
                 // ?namespace=T (or the configured namespace header) returns only that
@@ -2736,20 +2762,7 @@ public class HttpState {
                     .withStatusCode(BAD_GATEWAY.code())
                     .withBody(errorJson(cfe.getMessage()), MediaType.JSON_UTF_8);
             } catch (IllegalArgumentException iae) {
-                mockServerLogger.logEvent(
-                    new LogEntry()
-                        .setLogLevel(Level.ERROR)
-                        .setCorrelationId(logCorrelationId)
-                        .setMessageFormat("exception handling request:{}error:{}")
-                        .setArguments(request, iae.getMessage())
-                        .setThrowable(iae)
-                );
-                if (iae.getMessage().contains(RetrieveType.class.getSimpleName())) {
-                    throw new IllegalArgumentException("\"" + request.getFirstQueryStringParameter("type") + "\" is not a valid value for \"type\" parameter, only the following values are supported " + Arrays.stream(RetrieveType.values()).map(input -> input.name().toLowerCase()).collect(Collectors.toList()));
-                }
-                if (iae.getMessage().contains(Format.class.getSimpleName())) {
-                    throw new IllegalArgumentException("\"" + request.getFirstQueryStringParameter("format") + "\" is not a valid value for \"format\" parameter, only the following values are supported " + Arrays.stream(Format.values()).map(input -> input.name().toLowerCase()).collect(Collectors.toList()));
-                }
+                logRequestFailure(request, iae, logCorrelationId);
                 throw iae;
             } catch (OutOfMemoryError oome) {
                 // The whole response is built in memory, so a heap too small for it, or a response past

@@ -3,6 +3,7 @@ package org.mockserver.matchers;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.xmlschema.XmlSchemaValidator;
 
 import java.util.concurrent.CountDownLatch;
@@ -129,9 +130,9 @@ public class BodyRegexTimeoutTest {
         MockServerLogger logger = logger(1L);
         return new XmlSchemaMatcher(logger, schema, new XmlSchemaValidator(logger, schema) {
             @Override
-            public String validate(String xml) throws Exception {
+            public SchemaProblemReport firstError(String xml) throws Exception {
                 awaitQuietly(release);
-                return super.validate(xml);
+                return super.firstError(xml);
             }
         });
     }

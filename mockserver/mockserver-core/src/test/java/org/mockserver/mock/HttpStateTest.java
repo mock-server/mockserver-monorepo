@@ -2404,6 +2404,18 @@ public class HttpStateTest {
     }
 
     @Test
+    public void shouldSayWhatIsWrongWithTheRequestMatcherOfAClearRatherThanBlameItsType() {
+        try {
+            // when
+            httpState.clear(request().withQueryStringParameter("type", "expectations").withBody("{\"path\": \"/a\", \"body\": {\"type\": \"JSON_SCHEMA\", \"jsonSchema\": \"not a schema\"}}"));
+            fail("expected exception to be thrown");
+        } catch (IllegalArgumentException iae) {
+            // then
+            assertThat(iae.getMessage(), is("Schema must either be a path reference to a *.json file or a json string"));
+        }
+    }
+
+    @Test
     public void shouldRetrieveRecordedRequestsAsJson() {
         // given
         httpState.log(

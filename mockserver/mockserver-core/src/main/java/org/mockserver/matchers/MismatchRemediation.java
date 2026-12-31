@@ -1,6 +1,7 @@
 package org.mockserver.matchers;
 
 import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.xmlschema.XmlSchemaProblems;
 
 import java.util.Collections;
 import java.util.List;
@@ -14,6 +15,10 @@ import java.util.regex.Pattern;
  * Each hint is a deterministic one-liner that tells the caller exactly what to change.
  */
 public class MismatchRemediation {
+
+    private static final String NOT_WELL_FORMED_XML = "request body is not well-formed XML, so it cannot match the expected XML schema";
+    private static final String XML_UNSUPPORTED_ENCODING = "request body declares an encoding that cannot be read, so it cannot match the expected XML schema: send it as UTF-8, or declare the encoding it is in";
+    private static final String XML_REJECTED_FOR_SECURITY = "request body uses XML that MockServer rejects for security, such as an external DTD or too many entity expansions, so it cannot match the expected XML schema";
 
     // matches patterns like: expected 'POST' but was 'GET' or expected "X" but was "Y" or expected X but was Y
     private static final Pattern EXPECTED_BUT_WAS_PATTERN =
@@ -109,6 +114,9 @@ public class MismatchRemediation {
             return null;
         }
         boolean xml = false;
+        boolean notXml = false;
+        boolean rejectedForSecurity = false;
+        boolean unsupportedEncoding = false;
         boolean notJson = false;
         for (SchemaProblem problem : problems) {
             if (problem.getKind() == SchemaProblem.Kind.UNDECIDED) {
@@ -117,9 +125,21 @@ public class MismatchRemediation {
             }
             xml |= problem.getSchemaType() == SchemaProblem.SchemaType.XML_SCHEMA;
             notJson |= problem.getKind() == SchemaProblem.Kind.NOT_JSON;
+            notXml |= problem.getKind() == SchemaProblem.Kind.NOT_XML;
+            rejectedForSecurity |= XmlSchemaProblems.isRejectedForSecurity(problem);
+            unsupportedEncoding |= XmlSchemaProblems.isUnsupportedEncoding(problem);
         }
         if (field != MatchDifference.Field.BODY) {
             return null;
+        }
+        if (xml && unsupportedEncoding) {
+            return XML_UNSUPPORTED_ENCODING;
+        }
+        if (xml && notXml) {
+            return NOT_WELL_FORMED_XML;
+        }
+        if (xml && rejectedForSecurity) {
+            return XML_REJECTED_FOR_SECURITY;
         }
         if (xml) {
             return "request body does not match the expected XML schema";
@@ -232,6 +252,15 @@ public class MismatchRemediation {
         String lower = combined.toLowerCase();
         if (lower.contains("schema match undecided")) {
             return "the expectation's body schema cannot be checked, so the expectation never matches: correct the schema";
+        }
+        if (lower.contains("xml schema match") && lower.contains("because the encoding it declares")) {
+            return XML_UNSUPPORTED_ENCODING;
+        }
+        if (lower.contains("xml schema match") && lower.contains("not well-formed xml")) {
+            return NOT_WELL_FORMED_XML;
+        }
+        if (lower.contains("xml schema match") && lower.contains("xml rejected for security")) {
+            return XML_REJECTED_FOR_SECURITY;
         }
         if (lower.contains("xml schema match")) {
             return "request body does not match the expected XML schema";

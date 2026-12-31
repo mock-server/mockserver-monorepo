@@ -357,6 +357,38 @@ public class MismatchRemediationTest {
     }
 
     @Test
+    public void shouldSayABodyThatIsNotWellFormedXmlCannotMatchAnXmlSchema() {
+        List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.NOT_XML, "not well-formed XML at line 1, column 3: there is text before the root element").schemaType(SchemaProblem.SchemaType.XML_SCHEMA).build());
+
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because: ..."), problems),
+            is("request body is not well-formed XML, so it cannot match the expected XML schema"));
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because:\n 1 error:\n - not well-formed XML at line 1, column 3: there is text before the root element")),
+            is("request body is not well-formed XML, so it cannot match the expected XML schema"));
+    }
+
+    @Test
+    public void shouldSayABodyRejectedForSecurityCannotMatchAnXmlSchema() {
+        List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "XML rejected for security at line 1, column 55: it refers to an external DTD, which MockServer does not read (accessExternalDTD)").schemaType(SchemaProblem.SchemaType.XML_SCHEMA).keyword("accessExternalDTD").build());
+        String rejected = "request body uses XML that MockServer rejects for security, such as an external DTD or too many entity expansions, so it cannot match the expected XML schema";
+
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because: ..."), problems), is(rejected));
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because:\n 1 error:\n - XML rejected for security at line 1, column 55: it refers to an external DTD, which MockServer does not read (accessExternalDTD)")), is(rejected));
+        assertThat("a problem named after an XML code is not a security rejection", MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because: ..."),
+            Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.TYPE, "expected a value of type integer").schemaType(SchemaProblem.SchemaType.XML_SCHEMA).keyword("cvc-datatype-valid.1.2.1").build())),
+            is("request body does not match the expected XML schema"));
+    }
+
+    @Test
+    public void shouldSayABodyInAnUnsupportedEncodingCannotMatchAnXmlSchema() {
+        String message = "cannot read the XML, because the encoding it declares, \"x-unknown\", is not supported";
+        List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.NOT_XML, message).schemaType(SchemaProblem.SchemaType.XML_SCHEMA).keyword("encoding").build());
+        String unreadable = "request body declares an encoding that cannot be read, so it cannot match the expected XML schema: send it as UTF-8, or declare the encoding it is in";
+
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because: ..."), problems), is(unreadable));
+        assertThat(MismatchRemediation.hint(MatchDifference.Field.BODY, Collections.singletonList("xml schema match failed because:\n 1 error:\n - " + message)), is(unreadable));
+    }
+
+    @Test
     public void shouldNameAnXmlSchemaAsXml() {
         List<SchemaProblem> problems = Collections.singletonList(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "cvc-datatype-valid").schemaType(SchemaProblem.SchemaType.XML_SCHEMA).build());
 

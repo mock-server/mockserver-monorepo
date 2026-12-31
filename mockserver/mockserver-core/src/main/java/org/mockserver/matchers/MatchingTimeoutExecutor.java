@@ -72,6 +72,10 @@ public final class MatchingTimeoutExecutor {
 
     private static final ThreadPoolExecutor EXECUTOR = newEvaluatorPool(MAX_POOL_SIZE, "mockserver-match-eval-%d");
 
+    // separate from EXECUTOR, so explaining a decided match never takes a thread that matching needs
+    static final int DIAGNOSTIC_POOL_SIZE = 4;
+    private static final ThreadPoolExecutor DIAGNOSTIC_EXECUTOR = newEvaluatorPool(DIAGNOSTIC_POOL_SIZE, "mockserver-match-diagnostic-%d");
+
     static final long WARNING_INTERVAL_SECONDS = 10;
     static final WarningLimiter WARNINGS = new WarningLimiter(TimeUnit.SECONDS.toNanos(WARNING_INTERVAL_SECONDS), 256);
 
@@ -105,6 +109,8 @@ public final class MatchingTimeoutExecutor {
      * {@link ThreadPoolExecutor}'s documented-as-approximate internal counters.
      */
     private static final AtomicLong SUBMITTED_TASK_COUNT = new AtomicLong();
+    // as SUBMITTED_TASK_COUNT, for the diagnostic pool
+    private static final AtomicLong DIAGNOSTIC_SUBMITTED_TASK_COUNT = new AtomicLong();
 
     private MatchingTimeoutExecutor() {
     }
@@ -135,6 +141,13 @@ public final class MatchingTimeoutExecutor {
      */
     static long submittedTaskCount() {
         return SUBMITTED_TASK_COUNT.get();
+    }
+
+    /**
+     * @return the number of tasks handed to the diagnostic pool, for tests
+     */
+    static long diagnosticSubmittedTaskCount() {
+        return DIAGNOSTIC_SUBMITTED_TASK_COUNT.get();
     }
 
     /**
@@ -265,6 +278,57 @@ public final class MatchingTimeoutExecutor {
             throw runtimeException;
         } catch (Exception checked) {
             return onTimeout;
+        }
+    }
+
+    /**
+     * Run a task that only explains a match already decided, such as listing every error of a document already
+     * found invalid, within {@code timeoutMillis} on a small pool of its own, waiting for a free thread within that
+     * time. When the time passes it returns {@code onTimeout} and logs a rate-limited WARN, but records nothing,
+     * because the match is unaffected. A non-positive timeout runs the task inline.
+     *
+     * @throws Exception what the task throws
+     */
+    public static <T> T callDiagnosticWithTimeout(Callable<T> task, long timeoutMillis, T onTimeout) throws Exception {
+        if (timeoutMillis <= 0) {
+            return task.call();
+        }
+        FutureTask<T> future = new FutureTask<>(() -> {
+            Thread.interrupted();
+            return task.call();
+        });
+        long deadlineNanos = deadlineAfter(timeoutMillis);
+        try {
+            if (!handOff(DIAGNOSTIC_EXECUTOR, future, deadlineNanos)) {
+                warnDiagnosticNotFinished("all " + DIAGNOSTIC_POOL_SIZE + " match diagnostic threads stayed busy", timeoutMillis);
+                return onTimeout;
+            }
+            DIAGNOSTIC_SUBMITTED_TASK_COUNT.incrementAndGet();
+            return future.get(Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException timedOut) {
+            future.cancel(true);
+            warnDiagnosticNotFinished("it did not finish", timeoutMillis);
+            return onTimeout;
+        } catch (InterruptedException interrupted) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            return onTimeout;
+        } catch (ExecutionException failed) {
+            Throwable cause = failed.getCause();
+            if (cause instanceof Exception) {
+                throw (Exception) cause;
+            }
+            if (cause instanceof Error) {
+                throw (Error) cause;
+            }
+            throw failed;
+        }
+    }
+
+    private static void warnDiagnosticNotFinished(String reason, long timeoutMillis) {
+        long suppressed = WARNINGS.admit("match diagnostic not finished");
+        if (suppressed >= 0) {
+            LOGGER.warn("a match diagnostic, such as listing every schema error, shows less detail because {} within the {}ms regexMatchingTimeoutMillis; the match result is unaffected ({} more in the last {}s were counted but not logged)", reason, timeoutMillis, suppressed, WARNING_INTERVAL_SECONDS);
         }
     }
 

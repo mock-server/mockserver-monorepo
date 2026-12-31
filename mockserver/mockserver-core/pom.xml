@@ -833,6 +833,8 @@
                         <exclude>**/MatchingLimitsInstanceConfigurationTest.java</exclude>
                         <!-- Asserts against the process-wide MatchingTimeoutExecutor submitted-task counter -->
                         <exclude>**/MatchingTimeoutInlineSafeTest.java</exclude>
+                        <!-- Asserts against the process-wide MatchingTimeoutExecutor diagnostic submitted-task counter -->
+                        <exclude>**/XmlSchemaDiagnosticPoolTest.java</exclude>
                         <exclude>**/LlmMetricsTest.java</exclude>
                         <!-- WS7.6: mutates the mockserver.perExpectationMetrics system property + static Metrics / default PrometheusRegistry -->
                         <exclude>**/PerExpectationMetricsTest.java</exclude>
@@ -1111,6 +1113,7 @@
                                 <include>**/ConfigurationInstanceEnforcementTest.java</include>
                                 <include>**/MatchingLimitsInstanceConfigurationTest.java</include>
                                 <include>**/MatchingTimeoutInlineSafeTest.java</include>
+                                <include>**/XmlSchemaDiagnosticPoolTest.java</include>
                                 <include>**/LlmMetricsTest.java</include>
                                 <include>**/PerExpectationMetricsTest.java</include>
                                 <include>**/LogEntryRedactionTest.java</include>
@@ -1247,7 +1250,7 @@
                             <reuseForks>false</reuseForks>
                             <!-- set here, not as includes, so a -Dtest run does not run its classes here too, and a
                                  rename fails the build rather than running nothing -->
-                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest,FormParameterSplitCostTest,JsonLogFormatOffCostTest,PerHostServerCertificateLookupCostTest,CompactLogFormatCostTest,MultiValueSchemaValidationTextLimitTest,NamespaceIsolationUnconfiguredCostTest,NamespaceIsolationConfiguredCostTest,OpenApiParameterSplitCostTest,ParsedSchemaCacheHitCostTest</test>
+                            <test>HttpStateRetrieveAllocationTest,ClientIpMatcherCostTest,RemoteAddressCaptureCostTest,AnyOfRequestMatcherCostTest,ExpectationRemovalNoListenerCostTest,BodyDateTimeMatcherCostTest,CredentialRedactionCostTest,Http1PipeliningGateAllocationTest,DataPlaneHooksAbsentCostTest,HttpRequestFootprintCostTest,FormParameterSplitCostTest,JsonLogFormatOffCostTest,PerHostServerCertificateLookupCostTest,CompactLogFormatCostTest,MultiValueSchemaValidationTextLimitTest,NamespaceIsolationUnconfiguredCostTest,NamespaceIsolationConfiguredCostTest,OpenApiParameterSplitCostTest,ParsedSchemaCacheHitCostTest,XmlSchemaMatcherCostTest</test>
                             <argLine>@{argLine} -Duser.language=en -Duser.country=GB -Dmockserver.testOutput=${mockserver.testOutput} -Dmockserver.maxLogEntries=1000 ${mockserver.leakArgLine} ${mockserver.testArgLine} -XX:TieredStopAtLevel=1</argLine>
                             <!-- its own report files, so the parallel phase's report of the class is kept -->
                             <reportNameSuffix>without-c2</reportNameSuffix>

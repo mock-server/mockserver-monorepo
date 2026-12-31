@@ -9,10 +9,7 @@ import org.mockito.Mock;
 import org.mockserver.logging.MockServerLogger;
 import org.slf4j.Logger;
 
-import java.text.MessageFormat;
-
 import static org.junit.Assert.fail;
-import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.core.Is.is;
 import static org.hamcrest.core.IsInstanceOf.instanceOf;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -49,7 +46,6 @@ public class XmlSchemaValidatorTest {
         "</xs:schema>";
     @Rule
     public final ExpectedException exception = ExpectedException.none();
-    private final String message_cvc_complex_type_2_4_a = "cvc-complex-type.2.4.a: Invalid content was found starting with element ''{0}''. One of ''{1}'' is expected.";
     @Mock
     protected Logger logger;
 
@@ -116,7 +112,7 @@ public class XmlSchemaValidatorTest {
                 "        <body>Wash Shirts</body>" + NEW_LINE +
                 "    </note>" + NEW_LINE +
                 "</notes>"),
-            is(MessageFormat.format(message_cvc_complex_type_2_4_a, "heading", "{from}"))
+            is("1 error:" + NEW_LINE + " - line 5, column 18, <heading>: unexpected element, expected <from> (cvc-complex-type.2.4.a)")
         );
     }
 
@@ -139,7 +135,7 @@ public class XmlSchemaValidatorTest {
                 "        <body>Wash Shirts</body>" + NEW_LINE +
                 "    </note>" + NEW_LINE +
                 "</notes>"),
-            is(MessageFormat.format(message_cvc_complex_type_2_4_a, "to", "{from}"))
+            is("1 error:" + NEW_LINE + " - line 5, column 13, <to>: unexpected element, expected <from> (cvc-complex-type.2.4.a)")
         );
     }
 
@@ -152,7 +148,7 @@ public class XmlSchemaValidatorTest {
         } catch (Throwable throwable) {
             // then
             assertThat(throwable, instanceOf(RuntimeException.class));
-            assertThat(throwable.getMessage(), is("exception parsing schema" + NEW_LINE + NEW_LINE + "  illegal_xml" + NEW_LINE));
+            assertThat(throwable.getMessage(), is("the XML schema is invalid: it must be either an XML schema document or the path of a file ending in .xsd"));
         }
     }
 
@@ -165,7 +161,7 @@ public class XmlSchemaValidatorTest {
         } catch (Throwable throwable) {
             // then
             assertThat(throwable, instanceOf(RuntimeException.class));
-            assertThat(throwable.getMessage(), is("exception parsing schema" + NEW_LINE + NEW_LINE + "  null" + NEW_LINE));
+            assertThat(throwable.getMessage(), is("the XML schema is invalid: it is missing"));
         }
     }
 
@@ -178,19 +174,19 @@ public class XmlSchemaValidatorTest {
         } catch (Throwable throwable) {
             // then
             assertThat(throwable, instanceOf(RuntimeException.class));
-            assertThat(throwable.getMessage(), is("exception parsing schema" + NEW_LINE + NEW_LINE + NEW_LINE));
+            assertThat(throwable.getMessage(), is("the XML schema is invalid, 1 error:" + NEW_LINE + " - not well-formed XML at line 1, column 1: the document is empty or ends too early"));
         }
     }
 
     @Test
     public void shouldHandleNullTest() {
         // given
-        assertThat(new XmlSchemaValidator(new MockServerLogger(), XML_SCHEMA).isValid(null), containsString("NullPointerException - "));
+        assertThat(new XmlSchemaValidator(new MockServerLogger(), XML_SCHEMA).isValid(null), is("1 error:" + NEW_LINE + " - not well-formed XML at line 1, column 1: the document is empty or ends too early"));
     }
 
     @Test
     public void shouldHandleEmptyTest() {
         // given
-        assertThat(new XmlSchemaValidator(new MockServerLogger(), XML_SCHEMA).isValid(""), is("Premature end of file."));
+        assertThat(new XmlSchemaValidator(new MockServerLogger(), XML_SCHEMA).isValid(""), is("1 error:" + NEW_LINE + " - not well-formed XML at line 1, column 1: the document is empty or ends too early"));
     }
 }

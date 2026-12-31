@@ -94,7 +94,11 @@ public class MatchDifference {
     // requests. The final match result is unaffected: it is
     // applyNotOperators(failures == 0, ...) computed once all fields are evaluated, which
     // is the same verdict the short-circuit reaches by a shorter route.
-    private boolean collectAllDifferences;
+    private static final byte COLLECT_ALL_DIFFERENCES = 1;
+    // Set only where the whole difference text is shown; see listEveryError().
+    private static final byte LIST_EVERY_ERROR = 2;
+    // one byte for both, so a context is no larger than with collectAllDifferences alone (DataPlaneHooksAbsentCostTest)
+    private byte evaluationOptions;
     // Set when an HttpRequestPropertiesMatcher returned non-match from its METHOD or PATH fail-fast
     // check. A composite matcher sharing this context may evaluate more after that (see the javadoc).
     private boolean decidedByMethodOrPath;
@@ -122,10 +126,37 @@ public class MatchDifference {
 
     /**
      * True for a read-only diagnostic evaluation whose recorded differences will be read: detailed differences with
-     * match logging suppressed. The serving path never creates such a context.
+     * match logging suppressed. The closest-match search after an unmatched request makes such contexts too, so this
+     * does not mean the whole difference text is shown; see {@link #listsEveryError()}.
      */
     public boolean isDiagnosticOnly() {
         return suppressMatchResultLogging && detailedMatchFailures;
+    }
+
+    /**
+     * Ask a matcher whose check stops at a value's first error to list every error too. Listing costs a second
+     * check, so set it only where the whole difference text is shown, such as explain, debugMismatch or the
+     * closest-match diff log, never for a field count, the differing fields' names or the closest-match hint header.
+     */
+    public MatchDifference listEveryError() {
+        this.evaluationOptions |= LIST_EVERY_ERROR;
+        return this;
+    }
+
+    /**
+     * True when this context keeps detailed differences and asked, with {@link #listEveryError()}, for every error.
+     */
+    public boolean listsEveryError() {
+        return (evaluationOptions & LIST_EVERY_ERROR) != 0 && detailedMatchFailures;
+    }
+
+    /**
+     * True when a validation failure recorded now would keep its text, so a matcher can skip listing errors that
+     * would only be replaced by a line saying they were not shown.
+     */
+    boolean hasValidationTextLeft() {
+        BoundedValidationErrors.Budget budget = createdValidationTextBudget();
+        return budget == null || budget.keeps(0);
     }
 
     /**
@@ -178,12 +209,12 @@ public class MatchDifference {
      * matching for any other request.
      */
     public MatchDifference collectAllDifferences() {
-        this.collectAllDifferences = true;
+        this.evaluationOptions |= COLLECT_ALL_DIFFERENCES;
         return this;
     }
 
     public boolean isCollectAllDifferences() {
-        return collectAllDifferences;
+        return (evaluationOptions & COLLECT_ALL_DIFFERENCES) != 0;
     }
 
     /**
@@ -365,7 +396,15 @@ public class MatchDifference {
      * A context for a nested match whose differences are merged into this one, sharing this one's budgets.
      */
     public MatchDifference nestedContext(boolean detailedMatchFailures, RequestDefinition httpRequest) {
-        return new MatchDifference(detailedMatchFailures, httpRequest).withNotMatchedLogBudget(notMatchedLogBudget);
+        return inheritingListing(new MatchDifference(detailedMatchFailures, httpRequest).withNotMatchedLogBudget(notMatchedLogBudget));
+    }
+
+    /**
+     * {@code nested}, listing every error when this context does.
+     */
+    MatchDifference inheritingListing(MatchDifference nested) {
+        nested.evaluationOptions |= (byte) (evaluationOptions & LIST_EVERY_ERROR);
+        return nested;
     }
 
     void decidedByMethodOrPath() {

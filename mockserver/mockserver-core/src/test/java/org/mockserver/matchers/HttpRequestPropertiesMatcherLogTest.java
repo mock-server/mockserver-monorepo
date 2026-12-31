@@ -1944,50 +1944,16 @@ public class HttpRequestPropertiesMatcherLogTest {
                     "  path matched" + NEW_LINE +
                     "  body didn't match: " + NEW_LINE +
                     "  " + NEW_LINE +
-                    "    xml schema match failed expected:" + NEW_LINE +
+                    "    xml schema match failed because:" + NEW_LINE +
+                    "  " + NEW_LINE +
+                    "      1 error:" + NEW_LINE +
+                    "       - line 5, column 18, <heading>: unexpected element, expected <from> (cvc-complex-type.2.4.a); checking stops at the first error, so there may be more" + NEW_LINE +
+                    "  " + NEW_LINE +
+                    "     schema:" + NEW_LINE +
                     "  " + NEW_LINE +
                     "      <?xml version=\"1.0\" encoding=\"UTF-8\"?>" + NEW_LINE +
                     "      <xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" elementFormDefault=\"qualified\" attributeFormDefault=\"unqualified\">" + NEW_LINE +
-                    "          <!-- XML Schema Generated from XML Document on Wed Jun 28 2017 21:52:45 GMT+0100 (BST) -->" + NEW_LINE +
-                    "          <!-- with XmlGrid.net Free Online Service http://xmlgrid.net -->" + NEW_LINE +
-                    "          <xs:element name=\"notes\">" + NEW_LINE +
-                    "              <xs:complexType>" + NEW_LINE +
-                    "                  <xs:sequence>" + NEW_LINE +
-                    "                      <xs:element name=\"note\" maxOccurs=\"unbounded\">" + NEW_LINE +
-                    "                          <xs:complexType>" + NEW_LINE +
-                    "                              <xs:sequence>" + NEW_LINE +
-                    "                                  <xs:element name=\"to\" minOccurs=\"1\" maxOccurs=\"1\" type=\"xs:string\"></xs:element>" + NEW_LINE +
-                    "                                  <xs:element name=\"from\" minOccurs=\"1\" maxOccurs=\"1\" type=\"xs:string\"></xs:element>" + NEW_LINE +
-                    "                                  <xs:element name=\"heading\" minOccurs=\"1\" maxOccurs=\"1\" type=\"xs:string\"></xs:element>" + NEW_LINE +
-                    "                                  <xs:element name=\"body\" minOccurs=\"1\" maxOccurs=\"1\" type=\"xs:string\"></xs:element>" + NEW_LINE +
-                    "                              </xs:sequence>" + NEW_LINE +
-                    "                          </xs:complexType>" + NEW_LINE +
-                    "                      </xs:element>" + NEW_LINE +
-                    "                  </xs:sequence>" + NEW_LINE +
-                    "              </xs:complexType>" + NEW_LINE +
-                    "          </xs:element>" + NEW_LINE +
-                    "      </xs:schema>" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "     found:" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "      <?xml version=\"1.0\" encoding=\"utf-8\"?>" + NEW_LINE +
-                    "      <notes>" + NEW_LINE +
-                    "          <note>" + NEW_LINE +
-                    "              <to>Bob</to>" + NEW_LINE +
-                    "              <heading>Reminder</heading>" + NEW_LINE +
-                    "              <body>Buy Bread</body>" + NEW_LINE +
-                    "          </note>" + NEW_LINE +
-                    "          <note>" + NEW_LINE +
-                    "              <to>Jack</to>" + NEW_LINE +
-                    "              <from>Jill</from>" + NEW_LINE +
-                    "              <heading>Reminder</heading>" + NEW_LINE +
-                    "              <body>Wash Shirts</body>" + NEW_LINE +
-                    "          </note>" + NEW_LINE +
-                    "      </notes>" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "     failed because:" + NEW_LINE +
-                    "  " + NEW_LINE +
-                    "      cvc-complex-type.2.4.a: Invalid content was found starting with element 'heading'. One of '{from}' is expected." + NEW_LINE +
+                    "          <!-- XML Schema Generated from XML ... (1179 characters)" + NEW_LINE +
                     NEW_LINE +
                     NEW_LINE
             ));

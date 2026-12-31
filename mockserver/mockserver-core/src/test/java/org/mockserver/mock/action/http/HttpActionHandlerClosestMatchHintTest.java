@@ -127,7 +127,7 @@ public class HttpActionHandlerClosestMatchHintTest {
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("EXPECT-DEFAULT", diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("EXPECT-DEFAULT", diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -144,7 +144,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         // given - default config, but nothing came close (mocked state returns null)
         HttpRequest request = request("some_path");
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(null);
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(null);
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -165,7 +165,7 @@ public class HttpActionHandlerClosestMatchHintTest {
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("EXPECT-123", diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("EXPECT-123", diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -192,7 +192,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         diff.put(MatchDifference.Field.PATH, List.of("expected /api/users but was /some_path"));
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
         diff.put(MatchDifference.Field.HEADERS, List.of("missing header Content-Type"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("E1", diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("E1", diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -219,7 +219,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         }
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.BODY, List.of(huge.toString()));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("E1", diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("E1", diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -240,7 +240,7 @@ public class HttpActionHandlerClosestMatchHintTest {
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.PATH, List.of("y".repeat(2000)));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 1000, true));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 1000, true));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -260,7 +260,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 1000, true));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 1000, true));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -281,7 +281,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 3, false));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 3, false));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -301,7 +301,7 @@ public class HttpActionHandlerClosestMatchHintTest {
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 3, false));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(new RequestMatchers.ClosestMatchHint("E1", diff, 3, false));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -316,7 +316,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         configuration.closestMatchHintEnabled(true);
         HttpRequest request = request("some_path");
         when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(null);
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(null);
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -339,18 +339,56 @@ public class HttpActionHandlerClosestMatchHintTest {
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("E1", diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("E1", diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
         // then - the matcher scan runs ONCE, not once per consumer (COR-01: no triple scan)
-        verify(mockHttpStateHandler, times(1)).findClosestMatchHint(request);
+        verify(mockHttpStateHandler, times(1)).findClosestMatchHint(eq(request), anyBoolean());
         // and all consumers still fired off the single result: hint header + verbose header + JSON body
         HttpResponse writtenResponse = capturedNotFound(request);
         assertThat(writtenResponse.getFirstHeader(HINT_HEADER), containsString("E1"));
         assertThat(writtenResponse.getFirstHeader("x-mockserver-closest-match"), containsString("method"));
         assertThat(writtenResponse.getBodyAsString(), containsString("\"differences\""));
+    }
+
+    @Test
+    public void hintHeaderAlone_doesNotAskForEveryErrorToBeListed() {
+        // given - only the default hint header wants the closest match: no DEBUG diff log, no verbose diagnostic
+        when(mockServerLogger.isEnabledForInstance(Level.DEBUG)).thenReturn(false);
+        HttpRequest request = request("some_path");
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
+
+        // when
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        // then - the header shows too little to need a second validation of the body
+        verify(mockHttpStateHandler, times(1)).findClosestMatchHint(request, false);
+        verify(mockHttpStateHandler, never()).findClosestMatchHint(request, true);
+    }
+
+    @Test
+    public void verboseDiagnosticOrDebugDiffLog_asksForEveryErrorToBeListed() {
+        // given - the verbose diagnostic shows the whole difference text
+        configuration.attachMismatchDiagnosticToResponse(true);
+        when(mockServerLogger.isEnabledForInstance(Level.DEBUG)).thenReturn(false);
+        HttpRequest verboseRequest = request("verbose_path");
+        when(mockHttpStateHandler.firstMatchingExpectation(verboseRequest)).thenReturn(null);
+
+        actionHandler.processAction(verboseRequest, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        verify(mockHttpStateHandler, times(1)).findClosestMatchHint(verboseRequest, true);
+
+        // given - as does the DEBUG diff log
+        configuration.attachMismatchDiagnosticToResponse(false);
+        when(mockServerLogger.isEnabledForInstance(Level.DEBUG)).thenReturn(true);
+        HttpRequest debugRequest = request("debug_path");
+        when(mockHttpStateHandler.firstMatchingExpectation(debugRequest)).thenReturn(null);
+
+        actionHandler.processAction(debugRequest, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        verify(mockHttpStateHandler, times(1)).findClosestMatchHint(debugRequest, true);
     }
 
     @Test
@@ -363,7 +401,7 @@ public class HttpActionHandlerClosestMatchHintTest {
 
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.METHOD, List.of("expected POST but was GET"));
-        lenient().when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("E1", diff));
+        lenient().when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("E1", diff));
 
         // when
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
@@ -383,7 +421,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         int ascii = 256 - 3 - 1 - prefix.length();
         Map<MatchDifference.Field, List<String>> diff = new LinkedHashMap<>();
         diff.put(MatchDifference.Field.BODY, List.of("x".repeat(ascii) + "\uD83D\uDE00" + "y".repeat(100)));
-        when(mockHttpStateHandler.findClosestMatchHint(request)).thenReturn(hint("E1", diff));
+        when(mockHttpStateHandler.findClosestMatchHint(eq(request), anyBoolean())).thenReturn(hint("E1", diff));
 
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 

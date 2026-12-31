@@ -4213,7 +4213,8 @@ public class HttpActionHandler {
         if (wantDebugDiffLog || wantVerboseDiagnostic || wantHintHeader) {
             org.mockserver.mock.RequestMatchers.ClosestMatchHint closestMatchHint = null;
             try {
-                closestMatchHint = httpStateHandler.findClosestMatchHint(request);
+                // the hint header shows too little to need every error listed, which costs a second validation
+                closestMatchHint = httpStateHandler.findClosestMatchHint(request, wantDebugDiffLog || wantVerboseDiagnostic);
             } catch (Exception e) {
                 if (mockServerLogger.isEnabledForInstance(Level.TRACE)) {
                     mockServerLogger.logEvent(

@@ -3046,18 +3046,27 @@ public class RequestMatchers extends MockServerMatcherNotifier {
      * order, and the work is memoised per (method, path); see {@link ClosestMatchMemo}.
      */
     public ClosestMatchHint findClosestMatchHint(HttpRequest httpRequest) {
+        return findClosestMatchHint(httpRequest, false);
+    }
+
+    /**
+     * As {@link #findClosestMatchHint(HttpRequest)}; {@code listEveryError} when the whole difference text will be
+     * shown, so a value checked only to its first error has every error listed (see
+     * {@link MatchDifference#listEveryError()}). The hint header shows too little to need it.
+     */
+    public ClosestMatchHint findClosestMatchHint(HttpRequest httpRequest, boolean listEveryError) {
         boolean parsedBodyCacheOpened = openParsedBodyCache(httpRequest);
         try {
-            return findClosestMatchHintWithParsedBodyCache(httpRequest);
+            return findClosestMatchHintWithParsedBodyCache(httpRequest, listEveryError);
         } finally {
             closeParsedBodyCache(httpRequest, parsedBodyCacheOpened);
         }
     }
 
-    private ClosestMatchHint findClosestMatchHintWithParsedBodyCache(HttpRequest httpRequest) {
+    private ClosestMatchHint findClosestMatchHintWithParsedBodyCache(HttpRequest httpRequest, boolean listEveryError) {
         ClosestMatchKey key = closestMatchKey(httpRequest);
         if (key == null) {
-            return scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), null);
+            return scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), null, listEveryError);
         }
         // read every validity input BEFORE the sorted list, so a memo is never tagged newer than its list
         long generation = httpRequestMatchers.generation();
@@ -3072,11 +3081,11 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         if (entry != null) {
             closestMatchMemoHits.increment();
             return entry.rescanEverything
-                ? scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), null)
-                : entry.replay(httpRequest);
+                ? scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), null, listEveryError)
+                : entry.replay(httpRequest, listEveryError);
         }
         ClosestMatchRecorder recorder = new ClosestMatchRecorder();
-        ClosestMatchHint hint = scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), recorder);
+        ClosestMatchHint hint = scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), recorder, listEveryError);
         memo.put(key, recorder.build());
         return hint;
     }
@@ -3110,7 +3119,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
      * order: the first matcher with the fewest differences wins. With a recorder it also notes, per
      * matcher, whether the outcome can be reused for any request with the same method and path.
      */
-    private ClosestMatchHint scanForClosestMatch(HttpRequest httpRequest, List<HttpRequestMatcher> sortedMatchers, ClosestMatchRecorder recorder) {
+    private ClosestMatchHint scanForClosestMatch(HttpRequest httpRequest, List<HttpRequestMatcher> sortedMatchers, ClosestMatchRecorder recorder, boolean listEveryError) {
         int size = sortedMatchers.size();
         int limit = Math.min(size, closestMatchMaxEvaluations);
         ClosestMatchState state = new ClosestMatchState();
@@ -3118,7 +3127,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         NotMatchedLogBudget validationText = limit > 0 ? NotMatchedLogBudget.forScan(-1) : null;
         for (int position = 0; position < limit; position++) {
             HttpRequestMatcher httpRequestMatcher = sortedMatchers.get(position);
-            MatchDifference matchDifference = closestMatchDifference(httpRequest, validationText);
+            MatchDifference matchDifference = closestMatchDifference(httpRequest, validationText, listEveryError);
             Map<MatchDifference.Field, List<String>> differences = evaluateForClosestMatch(httpRequestMatcher, matchDifference, httpRequest, state);
             if (recorder != null) {
                 if (differences != null && isReusableForSameMethodAndPath(httpRequestMatcher, matchDifference)) {
@@ -3142,12 +3151,13 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         return new MatchDifference(false, requestDefinition).suppressMatchResultLogging();
     }
 
-    private static MatchDifference closestMatchDifference(HttpRequest httpRequest, NotMatchedLogBudget validationText) {
+    private static MatchDifference closestMatchDifference(HttpRequest httpRequest, NotMatchedLogBudget validationText, boolean listEveryError) {
         // suppressMatchResultLogging: this is a read-only diagnostic re-evaluation (it runs
         // AFTER the request already failed to match), so it must NOT emit a second round of
         // EXPECTATION_NOT_MATCHED events into the event log — those would be uncorrelated and
         // would shift/duplicate the recorded log sequence.
-        return new MatchDifference(true, httpRequest).suppressMatchResultLogging().withNotMatchedLogBudget(validationText);
+        MatchDifference matchDifference = new MatchDifference(true, httpRequest).suppressMatchResultLogging().withNotMatchedLogBudget(validationText);
+        return listEveryError ? matchDifference.listEveryError() : matchDifference;
     }
 
     /**
@@ -3303,7 +3313,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         }
 
         /** The scan, in the original serving order, over the kept reusable non-matches and the re-evaluated matchers. */
-        private ClosestMatchHint replay(HttpRequest httpRequest) {
+        private ClosestMatchHint replay(HttpRequest httpRequest, boolean listEveryError) {
             ClosestMatchState state = new ClosestMatchState();
             NotMatchedLogBudget validationText = recheckMatchers.length > 0 ? NotMatchedLogBudget.forScan(-1) : null;
             int reusable = 0;
@@ -3312,7 +3322,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                     state.offer(reusableFailures[reusable], reusableDifferences.get(reusable), reusableExpectationIds[reusable]);
                     reusable++;
                 }
-                evaluateForClosestMatch(recheckMatchers[recheck], closestMatchDifference(httpRequest, validationText), httpRequest, state);
+                evaluateForClosestMatch(recheckMatchers[recheck], closestMatchDifference(httpRequest, validationText, listEveryError), httpRequest, state);
             }
             while (reusable < reusablePositions.length) {
                 state.offer(reusableFailures[reusable], reusableDifferences.get(reusable), reusableExpectationIds[reusable]);
