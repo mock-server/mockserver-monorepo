@@ -1223,16 +1223,16 @@ On any non-zero exit the wrapper (`.buildkite/scripts/steps/check-release-creden
 
 #### File-based secrets (no `-e` in docker run)
 
-All release scripts that run toolchains inside Docker containers (`scripts/release/components/maven-central.sh`, `maven-plugin.sh`, `helm.sh`, `docker.sh`) write secrets to `0600` files under `.tmp/` and read them from inside the container via mounted volume, rather than passing them as `docker run -e VAR=value`. Environment variables are readable from `/proc/1/environ` and via `docker inspect`; file-based secrets under `.tmp/` are not.
+All release scripts that run toolchains inside Docker containers (`scripts/release/components/maven-central.sh`, `maven-plugin.sh`, `helm.sh`, `docker.sh`) write secrets to `0600` files under `.release-staging/` and read them from inside the container via mounted volume, rather than passing them as `docker run -e VAR=value`. Environment variables are readable from `/proc/1/environ` and via `docker inspect`; file-based secrets are not. Every staged secret, the deploy logs that may echo one, and `release-outputs.env` live in that one folder, which the agent sandbox's `denyWrite` covers.
 
 | Secret | File pattern | Removed from container via |
 |--------|-------------|---------------------------|
-| GPG key (base64) | `.tmp/gpg-key.$PID` | `trap` cleanup function on EXIT |
-| GPG passphrase | `.tmp/gpg-passphrase.$PID` | same trap |
-| Sonatype credentials | `.tmp/sonatype-creds.$PID` (username\npassword) | same trap |
-| GHCR token (Helm chart push) | `ghcr-username`, `ghcr-token` in a `mktemp -d` directory `.tmp/ghcr-push.XXXXXX` | subshell `trap ... EXIT INT TERM` in helm.sh |
-| cosign key, password (and GHCR credentials for chart signing) | `key`, `password` in a `mktemp -d` directory `.tmp/cosign-{preflight,docker,chart}.XXXXXX` | the signing function runs in a subshell whose `trap ... EXIT INT TERM` removes the directory, also on cancel (`_lib.sh`, `docker.sh`) |
-| Sonatype netrc | `.tmp/sonatype-netrc.$PID` | `trap ... EXIT` in polling loop |
+| GPG key (base64) | `.release-staging/gpg-key.$PID` | `trap` cleanup function on EXIT |
+| GPG passphrase | `.release-staging/gpg-passphrase.$PID` | same trap |
+| Sonatype credentials | `.release-staging/sonatype-creds.$PID` (username\npassword) | same trap |
+| GHCR token (Helm chart push) | `ghcr-username`, `ghcr-token` in a `mktemp -d` directory `.release-staging/ghcr-push.XXXXXX` | subshell `trap ... EXIT INT TERM` in helm.sh |
+| cosign key, password (and GHCR credentials for chart signing) | `key`, `password` in a `mktemp -d` directory `.release-staging/cosign-{preflight,docker,chart}.XXXXXX` | the signing function runs in a subshell whose `trap ... EXIT INT TERM` removes the directory, also on cancel (`_lib.sh`, `docker.sh`) |
+| Sonatype netrc | `.release-staging/sonatype-netrc.$PID` | `trap ... EXIT` in polling loop |
 
 Curl calls to the Sonatype Central Portal API use `--netrc-file` rather than `Authorization: Basic <base64>` in a shell variable, so credentials are not held in the shell environment across the 30-minute polling loop.
 

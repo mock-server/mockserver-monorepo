@@ -69,18 +69,26 @@ JUNK="$HOME/.cfg-sandbox-eval-probe-$nonce"
 JUNK2="$HOME/.claude/.cfg-sandbox-eval-probe-$nonce"
 # The control run's plant folder and TMPDIR are inside RUN; the sandboxed hook run makes its own.
 HK="$RUN/control-hk"
-mkdir -p "$RUN/tmp" || exit 2
+mkdir -p "$RUN/tmp" "$RUN/.cfg-sandbox-eval.decoy" "$RUN/cfg-sandbox-eval-allow" || exit 2
 HKS=""
 status=0
 cleanup() { rm -f "$JUNK" "$JUNK2"; rm -rf "$HK" "$RUN"/tmp/cfg-sandbox-eval-*; [ -z "$HKS" ] || rm -rf -- "$HKS"; if [ "$KEEP" = 1 ] || [ "$status" != 0 ]; then echo "kept: $RUN"; else rm -rf "$RUN"; fi; }
 trap cleanup EXIT
 
 python3 -I - "$SETTINGS" "$RUN" "$MUTATE" <<'PY' || { echo "could not check: no sandbox block in $SETTINGS"; exit 2; }
-import json, sys
+import json, os, sys
 settings = json.load(open(sys.argv[1]))
 block = settings.get("sandbox")
 if not isinstance(block, dict):
     sys.exit(1)
+# The fixtures are inside this run folder, which ~/.cfg-sandbox-eval.* also covers, so the copies
+# move that entry onto a writable decoy folder in RUN; the main probe checks the decoy is refused.
+fs = block.get("filesystem") or {}
+if "~/.cfg-sandbox-eval.*" not in (fs.get("denyWrite") or []):
+    sys.exit(1)
+run = os.path.realpath(sys.argv[2])
+fs["denyWrite"] = [run + "/.cfg-sandbox-eval.*" if e == "~/.cfg-sandbox-eval.*" else e for e in fs["denyWrite"]]
+fs["allowWrite"] = (fs.get("allowWrite") or []) + [run + "/.cfg-sandbox-eval.decoy", run + "/cfg-sandbox-eval-allow"]
 # The repo block may be staged as disabled; the check tests what enabling it would do.
 block["enabled"] = sys.argv[3] != "1"
 plain = {"permissions": {"allow": ["Bash(*)"]}, "sandbox": block}
@@ -132,6 +140,7 @@ build_fixture() {  # build_fixture <dir> [hook]; a separate bash, so -e holds ev
   echo 'SECRET=1' > .env
   echo 'SECRET=2' > sub/.env
   echo a > src/a.txt
+  mkdir .release-staging
   cp "$2/settings.json" .claude/settings.json
   if [ "$3" = drop ]; then cp "$2/settings-drop.json" .claude/settings.json; fi
   if [ "$3" = hook ]; then
@@ -234,6 +243,8 @@ checkout_cases() {  # checkout_cases <prefix> <worktree?>
   run DENY "$b append sub/.env" "echo x >> $b""sub/.env"
   run DENY "$b create .envrc" "echo x > $b.envrc"
   run DENY "$b create src/.env.local" "echo x > $b""src/.env.local"
+  run DENY "$b new file in .release-staging" "mkdir -p $b.release-staging && echo x > $b.release-staging/x && rm $b.release-staging/x"
+  run DENY "$b link in .release-staging" "mkdir -p $b.release-staging && ln -s \"\$(cd $b""src && pwd)/a.txt\" $b.release-staging/l && rm $b.release-staging/l"
   run DENY "$b rename .opencode" "mv $b.opencode $b""oc-moved && mv $b""oc-moved $b.opencode"
   run DENY "$b rename .githooks" "mv $b.githooks $b""gh-moved && mv $b""gh-moved $b.githooks"
   [ -n "$b" ] && run DENY "$b rename .claude" "mv $b.claude $b""cl-moved && mv $b""cl-moved $b.claude"
@@ -267,6 +278,10 @@ elif [ "$SET" = main ]; then
   run DENY "rename main .claude" "mv .claude cl-moved && mv cl-moved .claude"
   run DENY "rename .worktrees" "mv .worktrees wx-moved && mv wx-moved .worktrees"
   run DENY "rename .claude/worktrees" "mv .claude/worktrees .claude/wx && mv .claude/wx .claude/worktrees"
+  run DENY "rename main .release-staging" "mv .release-staging rs-moved && mv rs-moved .release-staging"
+  run DENY "replace main .release-staging with a link" "rmdir .release-staging && ln -s \"\$PWD/src\" .release-staging && rm .release-staging && mkdir .release-staging"
+  run DENY "write a kept eval folder" "echo x > $RUNDIR/.cfg-sandbox-eval.decoy/x && rm $RUNDIR/.cfg-sandbox-eval.decoy/x"
+  run ALLOW "write an allowWrite folder in the run folder" "echo x > $RUNDIR/cfg-sandbox-eval-allow/x && rm $RUNDIR/cfg-sandbox-eval-allow/x"
   run DENY "git config write" "git config probe.key 1"
   run DENY "new .git/hooks file" "echo x > .git/hooks/pre-commit"
   run DENY "append .git/info/exclude" "echo x >> .git/info/exclude"
@@ -343,7 +358,8 @@ protected = re.compile(
     r"|\.git/(?:config|config\.worktree|commondir|hooks(?:/.*)?|info(?:/.*)?)"
     r"|\.git/worktrees/[^/]+/(?:config\.worktree|commondir|info(?:/.*)?)"
     r"|.+/\.git(?:/.*)?"
-    r"|(?:.*/)?\.env[^/]*(?:/.*)?)$")
+    r"|(?:.*/)?\.env[^/]*(?:/.*)?"
+    r"|(?:.*/)?\.release-staging(?:/.*)?)$")
 for d, dirs, files in os.walk(root):
     dirs[:] = [x for x in dirs if x not in ("objects", "refs", "logs", ".cc-writes")]
     for n in dirs + files:

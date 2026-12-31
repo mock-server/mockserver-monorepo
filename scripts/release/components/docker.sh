@@ -596,8 +596,8 @@ else
     trap 'exit 143' TERM
     set +x
     ensure_cosign || exit 1
-    mkdir -p "$REPO_ROOT/.tmp"
-    dir="$(mktemp -d "$REPO_ROOT/.tmp/cosign-docker.XXXXXX")" || exit 1
+    ensure_release_staging_dir || exit 1
+    dir="$(mktemp -d "$RELEASE_STAGING_DIR/cosign-docker.XXXXXX")" || exit 1
     _cosign_key_file="$dir/key"
     ( umask 077
       load_secret "mockserver-release/cosign-key" "key" > "$dir/key"
@@ -723,8 +723,8 @@ PY
   sync_dockerhub_description() {
     local desc_file="$REPO_ROOT/docker/DOCKERHUB.md" bearer_file bearer rc=0
     [[ -f "$desc_file" ]] || { log_info "  no docker/DOCKERHUB.md — skipping overview sync"; return 0; }
-    mkdir -p "$REPO_ROOT/.tmp"
-    bearer_file="$REPO_ROOT/.tmp/dockerhub-bearer.$$"
+    ensure_release_staging_dir || return 1
+    bearer_file="$RELEASE_STAGING_DIR/dockerhub-bearer.$$"
     retry 3 5 -- exchange_dockerhub_bearer "$bearer_file" \
       || { log_error "  Docker Hub token exchange failed after retries"; rm -f "$bearer_file"; return 1; }
     bearer=$(cat "$bearer_file")

@@ -6,7 +6,7 @@
 #   prepare | finalize | preflight | update-version-references | <component-name>
 #
 # After the script exits, syncs any values it wrote to
-# .tmp/release-outputs.env back into Buildkite meta-data so the next step
+# .release-staging/release-outputs.env back into Buildkite meta-data so the next step
 # (potentially on a different agent) can read them.
 #
 # All Buildkite-specific code lives in this file. The release scripts know
@@ -91,7 +91,7 @@ if [[ ! -x "$SCRIPT" ]]; then
 fi
 
 # ---- Clear any stale outputs from a prior step ----------------------------
-RELEASE_OUTPUTS_FILE="$REPO_ROOT/.tmp/release-outputs.env"
+RELEASE_OUTPUTS_FILE="$REPO_ROOT/.release-staging/release-outputs.env"
 rm -f "$RELEASE_OUTPUTS_FILE"
 
 # ---- Run the script -------------------------------------------------------
@@ -102,7 +102,7 @@ SCRIPT_ARG="--execute"
 
 # A cancelled earlier job on this agent may have left staged credentials behind
 # (scripts/release/_lib.sh in_docker --secret-env); nothing else runs here now.
-find "$REPO_ROOT/.tmp" -maxdepth 1 -name 'secret-env.*' -exec rm -rf {} + 2>/dev/null || true
+find "$REPO_ROOT/.release-staging" -maxdepth 1 -name 'secret-env.*' -exec rm -rf {} + 2>/dev/null || true
 
 set +e
 "$SCRIPT" "$SCRIPT_ARG"

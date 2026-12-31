@@ -5,7 +5,7 @@
 #
 # Why this script runs on every release (not only major/minor): downstream
 # components (helm, javadoc, website, schema) all consume WEBSITE_BUCKET
-# and DISTRIBUTION_ID from .tmp/release-outputs.env. Before this script
+# and DISTRIBUTION_ID from .release-staging/release-outputs.env. Before this script
 # was unconditionalised, a patch release exited at the CREATE_VERSIONED_SITE
 # guard before calling set_release_output, leaving those env vars empty
 # for every downstream component on patch releases — `website.sh` would
@@ -179,7 +179,7 @@ if [[ "$CREATE_VERSIONED_SITE" == "yes" && -n "$OLD_BUCKET" && "$OLD_BUCKET" != 
 fi
 
 # Persist for downstream components (helm, javadoc, website, schema). The CI
-# adapter syncs .tmp/release-outputs.env to whatever cross-step state the
+# adapter syncs .release-staging/release-outputs.env to whatever cross-step state the
 # pipeline system provides (Buildkite meta-data, GitHub Actions outputs, etc.).
 set_release_output WEBSITE_BUCKET "$NEW_BUCKET"
 set_release_output DISTRIBUTION_ID "$NEW_DISTRIBUTION_ID"

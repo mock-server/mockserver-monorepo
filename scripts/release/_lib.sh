@@ -14,6 +14,25 @@ RELEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$RELEASE_LIB_DIR/../.." && pwd)"
 export REPO_ROOT
 
+# Every file a release step stages that holds a credential (or may echo one, as a deploy log can),
+# and the cross-step outputs file, goes in this one folder. Containers see it with the repo at
+# /build/.release-staging, and the agent sandbox's denyWrite (.claude/settings.json) covers it, so a
+# sandboxed agent session cannot plant a file or link there.
+RELEASE_STAGING_DIR="$REPO_ROOT/.release-staging"
+
+# Usage: ensure_release_staging_dir — creates RELEASE_STAGING_DIR, or sets an existing one, to 0700;
+# fails on a link, a non-folder, or a folder it cannot create or set to 0700.
+ensure_release_staging_dir() {
+  if [[ -L "$RELEASE_STAGING_DIR" || ( -e "$RELEASE_STAGING_DIR" && ! -d "$RELEASE_STAGING_DIR" ) ]]; then
+    echo "--- :x: _lib.sh: $RELEASE_STAGING_DIR is not a plain folder; refusing to stage release files there" >&2
+    return 1
+  fi
+  if ! ( umask 077; mkdir -p "$RELEASE_STAGING_DIR" ) || ! chmod 700 "$RELEASE_STAGING_DIR"; then
+    echo "--- :x: _lib.sh: could not create $RELEASE_STAGING_DIR or set it to 0700; refusing to stage release files there" >&2
+    return 1
+  fi
+}
+
 # -----------------------------------------------------------------------------
 # Pinned tool images — single source of truth for both local and CI.
 # Each is the digest-pinned FROM line of the named stage in images/Dockerfile,
@@ -585,7 +604,8 @@ cosign_key_preflight() (
   set +x
   mkdir -p "$REPO_ROOT/.tmp"
   bin="$(resolve_cosign "$REPO_ROOT/.tmp/cosign")" || { log_error "cosign $COSIGN_VERSION is unavailable"; exit 1; }
-  dir="$(mktemp -d "$REPO_ROOT/.tmp/cosign-preflight.XXXXXX")" || exit 1
+  ensure_release_staging_dir || exit 1
+  dir="$(mktemp -d "$RELEASE_STAGING_DIR/cosign-preflight.XXXXXX")" || exit 1
   ( umask 077
     load_secret "mockserver-release/cosign-key" "key" > "$dir/key"
     load_secret "mockserver-release/cosign-key" "password" > "$dir/password" ) \
@@ -604,7 +624,7 @@ require_cosign_key() {
 
 # Usage: cosign_sign_ghcr_charts VERSION... — cosign-signs ghcr.io/mock-server/charts/mockserver:<VERSION>
 # for each VERSION, inside $HELM_IMAGE with the pinned, checksum-verified cosign. The key, password
-# and GHCR credentials are 0600 files in a private directory under .tmp/ (mounted at /build), never
+# and GHCR credentials are 0600 files in a private directory under .release-staging/ (mounted at /build), never
 # `docker run -e`, and the subshell's trap removes them however the call ends.
 cosign_sign_ghcr_charts() (
   dir=""
@@ -612,8 +632,8 @@ cosign_sign_ghcr_charts() (
   trap 'exit 130' INT
   trap 'exit 143' TERM
   set +x
-  mkdir -p "$REPO_ROOT/.tmp"
-  dir="$(mktemp -d "$REPO_ROOT/.tmp/cosign-chart.XXXXXX")" || exit 1
+  ensure_release_staging_dir || exit 1
+  dir="$(mktemp -d "$RELEASE_STAGING_DIR/cosign-chart.XXXXXX")" || exit 1
   ( umask 077
     load_secret "mockserver-release/cosign-key" "key" > "$dir/key"
     load_secret "mockserver-release/cosign-key" "password" > "$dir/password"
@@ -675,7 +695,7 @@ run_idempotent() {
 #
 # --secret-env passes a credential WITHOUT `docker run -e` (release-principles §7):
 # VALUE (or, with no =VALUE, the environment variable NAME) goes to a 0600 file
-# under .tmp/secret-env.*, removed on return or interrupt, and a sh loader running
+# under .release-staging/secret-env.*, removed on return or interrupt, and a sh loader running
 # as PID 1 exports it into CMD's own environment, so it is not in `docker inspect`,
 # /proc/1/environ or the docker argv. The loader replaces the image entrypoint, so
 # for an image whose entrypoint is the tool (gh) pass --entrypoint.
@@ -735,8 +755,8 @@ in_docker() {
     trap '[ -n "$dir" ] && rm -rf -- "$dir"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    mkdir -p "$REPO_ROOT/.tmp"
-    dir="$(mktemp -d "$REPO_ROOT/.tmp/secret-env.XXXXXX")" || exit 2
+    ensure_release_staging_dir || exit 2
+    dir="$(mktemp -d "$RELEASE_STAGING_DIR/secret-env.XXXXXX")" || exit 2
     for spec in "${secrets[@]}"; do
       name="${spec%%=*}"
       if [[ "$spec" == *=* ]]; then value="${spec#*=}"; else value="${!name:-}"; fi
@@ -751,7 +771,7 @@ in_docker() {
     banner="<in_docker --secret-env loader, secrets: ${secret_names[*]}>${entry[0]+ ${entry[0]}} $*"
     "$REPO_ROOT/.buildkite/scripts/run-in-docker.sh" -i "$image" "${ca_args[@]+"${ca_args[@]}"}" "${opts[@]+"${opts[@]}"}" \
       --entrypoint sh --banner-command "$banner" \
-      -- -c "$secret_env_loader" sh "/build/.tmp/${dir##*/}" "${entry[@]+"${entry[@]}"}" "$@"
+      -- -c "$secret_env_loader" sh "/build/${dir#"$REPO_ROOT"/}" "${entry[@]+"${entry[@]}"}" "$@"
   )
 }
 
@@ -781,7 +801,7 @@ exit "$rc"
 # Removes secret directories an interrupted in_docker could not clean up. Only
 # for entry points that run nothing else concurrently in this checkout.
 sweep_stale_secret_env() {
-  find "$REPO_ROOT/.tmp" -maxdepth 1 -name 'secret-env.*' -exec rm -rf {} + 2>/dev/null || true
+  find "$RELEASE_STAGING_DIR" -maxdepth 1 -name 'secret-env.*' -exec rm -rf {} + 2>/dev/null || true
 }
 
 # Remove bind-mounted node_modules dir(s) from INSIDE a container, as the
@@ -883,16 +903,16 @@ fi
 # step runs on a different agent so we need persistent storage.
 #
 # The release scripts are CI-agnostic: they write outputs to a known file
-# (.tmp/release-outputs.env) using set_release_output. The CI adapter is
+# (.release-staging/release-outputs.env) using set_release_output. The CI adapter is
 # responsible for syncing that file to the CI's own cross-step state (e.g.
 # Buildkite meta-data) and seeding env vars for the next step.
 # -----------------------------------------------------------------------------
 
-RELEASE_OUTPUTS_FILE="$REPO_ROOT/.tmp/release-outputs.env"
+RELEASE_OUTPUTS_FILE="$RELEASE_STAGING_DIR/release-outputs.env"
 
 set_release_output() {
   local key="$1" value="$2"
-  mkdir -p "$REPO_ROOT/.tmp"
+  ensure_release_staging_dir || return 1
   # Remove any previous value for this key, then append the new one.
   if [[ -f "$RELEASE_OUTPUTS_FILE" ]]; then
     grep -v "^${key}=" "$RELEASE_OUTPUTS_FILE" > "$RELEASE_OUTPUTS_FILE.tmp" || true

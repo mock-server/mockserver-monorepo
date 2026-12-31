@@ -43,6 +43,13 @@ Running it **by hand before you start a release is still worthwhile** — it is 
 fastest way to catch a dead or rotated credential without waiting for (or holding
 up) a preflight build, and it works the same off-CI.
 
+**Do not run it from a sandboxed agent session.** It stages its work folder in
+`.release-staging/`, which the sandbox's `denyWrite` covers, so once
+`sandbox.enabled` is on, a sandboxed agent gets exit 3 (precondition failed),
+not a credential report. Ask the owner to run it in their own terminal, or rely on the
+preflight pipeline's gate above. The same applies to `scripts/release/test-all.sh`
+dry runs that stage secrets or write `release-outputs.env`.
+
 ## Version Recommendation Rules
 
 Recommend the next release from the latest numeric `mockserver-X.Y.Z` tag, not from the current `-SNAPSHOT` alone.

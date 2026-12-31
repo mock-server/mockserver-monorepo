@@ -106,14 +106,14 @@ if is_dry_run; then
 else
   log_info "Deploy to Sonatype with GPG signing"
 
-  # Write secrets to 0600 files under .tmp/ (mounted at /build in the
+  # Write secrets to 0600 files under .release-staging/ (mounted at /build in the
   # container) instead of passing via `docker run -e`. Env vars are readable
   # via /proc/1/environ and `docker inspect`; file-based secrets are not.
   # Pattern mirrors the cosign key handling in helm.sh.
-  mkdir -p "$REPO_ROOT/.tmp"
-  GPG_KEY_FILE="$REPO_ROOT/.tmp/gpg-key.$$"
-  GPG_PASS_FILE="$REPO_ROOT/.tmp/gpg-passphrase.$$"
-  SONATYPE_CREDS_FILE="$REPO_ROOT/.tmp/sonatype-creds.$$"
+  ensure_release_staging_dir
+  GPG_KEY_FILE="$RELEASE_STAGING_DIR/gpg-key.$$"
+  GPG_PASS_FILE="$RELEASE_STAGING_DIR/gpg-passphrase.$$"
+  SONATYPE_CREDS_FILE="$RELEASE_STAGING_DIR/sonatype-creds.$$"
   _mc_cleanup_secrets() {
     rm -f "$GPG_KEY_FILE" "$GPG_PASS_FILE" "$SONATYPE_CREDS_FILE"
   }
@@ -129,12 +129,12 @@ else
   # tee the deploy output so we can extract the deploymentId the
   # central-publishing plugin prints after upload. We need it to poll the
   # Sonatype status API by ID — the namespace-listing endpoint is unreliable.
-  # Location is .tmp/ (per AGENTS.md temp-file policy), and we rm the file
+  # Location is .release-staging/ (with the secrets), and we rm the file
   # eagerly after extracting the id rather than relying on EXIT — the file
   # holds the full container stdout/stderr, which could contain credentials
   # if any subprocess accidentally enables `set -x`, and the polling phase
   # below runs for up to 30 minutes.
-  DEPLOY_LOG=$(mktemp "$REPO_ROOT/.tmp/mockserver-deploy.XXXXXX")
+  DEPLOY_LOG=$(mktemp "$RELEASE_STAGING_DIR/mockserver-deploy.XXXXXX")
   trap '_mc_cleanup_secrets; rm -f "$DEPLOY_LOG"' EXIT
 
   in_docker "$MAVEN_IMAGE" \
@@ -144,13 +144,13 @@ else
       command -v gpg >/dev/null 2>&1 || { apt-get -o Acquire::Retries=3 update -qq >/dev/null \
         && apt-get -o Acquire::Retries=3 install -y -qq gnupg >/dev/null; }
       set +x
-      base64 -d < /build/.tmp/gpg-key.'$$' | gpg --batch --import
+      base64 -d < /build/.release-staging/gpg-key.'$$' | gpg --batch --import
       mkdir -p ~/.gnupg
       echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
       gpgconf --reload gpg-agent 2>/dev/null || true
-      GPG_PASSPHRASE=$(cat /build/.tmp/gpg-passphrase.'$$')
-      SONATYPE_USERNAME=$(head -1 /build/.tmp/sonatype-creds.'$$')
-      SONATYPE_PASSWORD=$(tail -1 /build/.tmp/sonatype-creds.'$$')
+      GPG_PASSPHRASE=$(cat /build/.release-staging/gpg-passphrase.'$$')
+      SONATYPE_USERNAME=$(head -1 /build/.release-staging/sonatype-creds.'$$')
+      SONATYPE_PASSWORD=$(tail -1 /build/.release-staging/sonatype-creds.'$$')
       cat > /tmp/settings.xml <<SETTINGS
 <?xml version="1.0" encoding="UTF-8"?>
 <settings>
@@ -206,14 +206,14 @@ SETTINGS
 fi
 
 # ---- Helpers for the Central Portal API -----------------------------------
-# Write Sonatype credentials to a 0600 netrc-format file in .tmp/ rather than
+# Write Sonatype credentials to a 0600 netrc-format file in .release-staging/ rather than
 # holding decoded user:pass in a shell variable across the 30-min polling loop.
 # Curl's --netrc-file reads the credential on each request and the file is
 # trap-removed on exit.
 CP_NETRC=""
 setup_central_portal_netrc() {
-  mkdir -p "$REPO_ROOT/.tmp"
-  CP_NETRC="$REPO_ROOT/.tmp/sonatype-netrc.$$"
+  ensure_release_staging_dir
+  CP_NETRC="$RELEASE_STAGING_DIR/sonatype-netrc.$$"
   local user pass
   set +x
   user=$(load_secret "mockserver-build/sonatype" "username")

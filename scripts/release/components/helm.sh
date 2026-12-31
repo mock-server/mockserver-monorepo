@@ -68,7 +68,7 @@ else
   # the step before any S3 mutation. helm push is idempotent against the same
   # version tag, so a step retry after a mid-publish failure is safe.
   log_info "Push chart to GHCR (oci://ghcr.io/mock-server/charts)"
-  # GHCR credentials are 0600 files in a private directory under .tmp/ (mounted at /build), never
+  # GHCR credentials are 0600 files in a private directory under .release-staging/ (mounted at /build), never
   # `docker run -e` (readable via /proc/1/environ and `docker inspect`). A subshell, so the trap
   # removes them however the call ends.
   ghcr_push_chart() (
@@ -77,8 +77,8 @@ else
     trap 'exit 130' INT
     trap 'exit 143' TERM
     set +x
-    mkdir -p "$REPO_ROOT/.tmp"
-    dir="$(mktemp -d "$REPO_ROOT/.tmp/ghcr-push.XXXXXX")" || exit 1
+    ensure_release_staging_dir || exit 1
+    dir="$(mktemp -d "$RELEASE_STAGING_DIR/ghcr-push.XXXXXX")" || exit 1
     ( umask 077
       load_secret "mockserver-release/ghcr-token" "username" > "$dir/ghcr-username"
       load_secret "mockserver-release/ghcr-token" "token" > "$dir/ghcr-token" ) || exit 1

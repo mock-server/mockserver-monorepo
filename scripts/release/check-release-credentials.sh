@@ -97,7 +97,8 @@ done
 # path is inside WORKDIR, the single `rm -rf` cleans up even temp files created
 # in a probe's command-substitution subshell that its own inline `rm` never
 # reached.
-WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/credcheck.XXXXXX")"
+ensure_release_staging_dir || exit 3
+WORKDIR="$(mktemp -d "$RELEASE_STAGING_DIR/credcheck.XXXXXX")"
 chmod 700 "$WORKDIR"
 # EXIT scrubs on every normal/error path; INT/TERM scrub AND abort (130), so a
 # Ctrl-C stops immediately with nothing left on disk rather than continuing into

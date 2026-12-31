@@ -94,11 +94,11 @@ fi
 log_info "Loaded cosign key + password and GHCR credentials"
 
 # 3. Run the same in-container path as the release step.
-#    The private key is written to a 0600 file under the repo's .tmp/ (mounted at
+#    The private key is written to a 0600 file under the repo's .release-staging/ (mounted at
 #    /build in the container) and referenced by path — NOT passed via `docker run -e` —
 #    so the PEM never appears in the host process table. Matches helm.sh.
-KEY_FILE="$REPO_ROOT/.tmp/cosign-key-test.$$"
-mkdir -p "$REPO_ROOT/.tmp"
+ensure_release_staging_dir
+KEY_FILE="$RELEASE_STAGING_DIR/cosign-key-test.$$"
 trap 'rm -f "$KEY_FILE"' EXIT
 ( umask 077; printf "%s" "$COSIGN_KEY" > "$KEY_FILE" )
 
@@ -111,7 +111,7 @@ in_docker "$HELM_IMAGE" --entrypoint sh -w /build \
   -e "COSURL=$(cosign_url "$COSPLATFORM")" -e "COSSHA=$(cosign_sha256 "$COSPLATFORM")" \
   -e "GHCR_USERNAME=$GHCR_USERNAME" --secret-env "GHCR_TOKEN=$GHCR_TOKEN" \
   --secret-env "COSIGN_PASSWORD=$COSIGN_PASSWORD" \
-  -e "COSIGN_KEY_FILE=/build/.tmp/cosign-key-test.$$" \
+  -e "COSIGN_KEY_FILE=/build/.release-staging/cosign-key-test.$$" \
   -e "DO_SIGN=$DO_SIGN" -e "TAGS=$TAGS" -e "CHART_REPO=$CHART_REPO" \
   -- -ec '
     set +x

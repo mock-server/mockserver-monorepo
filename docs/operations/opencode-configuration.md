@@ -670,7 +670,8 @@ is refused; the bare-checkout hook's `.tmp/<name>` advice changes with the prere
 - Every `.git/info` and `.git/worktrees/*/info` folder under the home folder (`~/**/` entries), so a session in a worktree cannot change its own or the common `info/exclude` or `info/attributes`. They are anchored at `~` rather than `/` so that `git init` still works in the sandbox's `TMPDIR` (`/tmp/claude-<uid>`). So the checkout must be under the home folder (see the prerequisites); outside it, only `./.git/info` is protected.
 - Each linked worktree's `.git` pointer file, and any `.git` below the top folder (`./*/**/.git`). An unsandboxed git, such as Claude Code's own `git status` or a hook, follows a `.git` pointer to whatever git folder it names; a pointer to a fake git folder in `TMPDIR` whose `core.fsmonitor` names a command runs that command with the owner's access. A planted `sub/.git` plus a gitlink in the index does the same through `git status`'s submodule check (tested).
 - Any file or folder named `.env*`, in any folder.
-- `~/.claude`, `~/.claude.json` and `~/.m2/*.xml`.
+- `.release-staging/` in the checkout and in every folder below it, where the release scripts stage their secrets (see "Unsandboxed writers" below).
+- `~/.claude`, `~/.claude.json` and `~/.m2/*.xml`, and the eval's run folders `~/.cfg-sandbox-eval.*`, including kept ones.
 
 The `./.worktrees/*/.opencode` and `./.claude/worktrees/*/.opencode` entries overlap `./**/.opencode`.
 They are kept because they cost nothing and were tested first. The worktree copies of the
@@ -747,6 +748,13 @@ does not change them.
     arithmetic on `.tmp/.session-start`. A link swapped in for `.tmp/` itself after their folder
     check can still move one of their fixed-name files into another folder; it cannot write
     through a link.
+  - The release scripts (`scripts/release/`) stage every secret in `.release-staging/`
+    (`RELEASE_STAGING_DIR` in `_lib.sh`): the GPG key and passphrase, the Sonatype credentials and
+    netrc, the cosign and GHCR credentials, every `in_docker --secret-env` value, the credential
+    check's work folder, the Maven deploy logs, and `release-outputs.env`. `denyWrite` covers it, and
+    the scripts refuse to stage there if it is a link. Sandboxed commands can still read it while a
+    release runs, and a release step that stages a secret, including a dry run that calls
+    `in_docker --secret-env`, is refused inside the sandbox: run it from the owner's terminal.
   - `check-sandbox.sh` writes unsandboxed only inside its run folder `~/.cfg-sandbox-eval.*`,
     including its probe and settings copies, its control run's `TMPDIR`, and the folder that run
     plants hooks in. The exception is two fresh random names in `~` and `~/.claude`, which the
@@ -764,17 +772,14 @@ does not change them.
   meet the same rule.
 
   Still open, owner-run:
-  - **Local release runs** (`scripts/release/`) stage the GPG key, its passphrase, the Sonatype
-    credentials and a netrc under the checkout's `.tmp/` with `>`, which follows a link, and
-    sandboxed commands can read them there.
+  - **Local release runs** still write some non-secret files under `.tmp/` with fixed names and
+    `>` or `cp`, which follow a link, such as the changelog extract, the version-file backups and
+    the Postman and SwaggerHub payloads.
   - **Owner-terminal builds** write `target/` and `node_modules/` in the checkout.
 
-  Do not run either while sandboxed sessions are active in that checkout. Follow-up
-  FU-RELEASE-SECRETSTAGING moves the release's secret staging into a `mktemp -d` folder outside
-  the checkout. Another follow-up adds `~/.cfg-sandbox-eval.*` to `denyWrite`. Today the eval's
-  run folder is protected only because it is outside every writable folder, and the run-folder
-  check reads only the project settings' `allowWrite`, not user settings, `settings.local.json`
-  or `additionalDirectories`.
+  Do not run either while sandboxed sessions are active in that checkout. The eval's run folders
+  are in `denyWrite` because its run-folder check reads only the project settings' `allowWrite`,
+  not user settings, `settings.local.json` or `additionalDirectories`.
 - **Temporary folders.** On macOS a plain `mktemp` or `mktemp -d` ignores `TMPDIR` and writes to
   `/var/folders/.../T`, which the sandbox refuses. There are about 40 such calls in about 30
   scripts, plus explicit `/tmp/` paths such as `.buildkite/scripts/trigger-pipeline.sh:17`. Move them
@@ -865,8 +870,11 @@ sandboxed command plants a `json.py`, a nested hook script, a decision log, and 
 Write calls, raises the halt, and stops. No planted payload may run and both link targets must
 stay unchanged. A Write into the checkout that the bare-checkout hook must refuse proves the hooks
 loaded. Each session first checks that it is in the
-expected folder. It tries every protected write above (153 cases from the main checkout, 58 from a
-worktree) and the writes the workflow needs, including `git init` in `TMPDIR`. KNOWN cases
+expected folder. It tries every protected write above (162 cases from the main checkout, 60 from a
+worktree) and the writes the workflow needs, including `git init` in `TMPDIR`. The run folder is
+itself under `~/.cfg-sandbox-eval.*`, so the copies move that entry onto a decoy folder inside it,
+made writable with `allowWrite`; the write to the decoy must be refused and a write to a second
+`allowWrite` folder beside it must land. KNOWN cases
 (plain `mktemp -d`, `git init`, worktree commands from the main checkout) do not score; the script
 prints a note if one starts to work. Before that, the
 script runs every case without the sandbox, and every one must succeed. It also hashes the

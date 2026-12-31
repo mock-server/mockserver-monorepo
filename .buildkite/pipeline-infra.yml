@@ -188,6 +188,19 @@ steps:
         - exit_status: 255  # agent forced shutdown
           limit: 2
 
+  # The release secret staging folder (_lib.sh ensure_release_staging_dir): created or set
+  # to 0700, and a link, a non-folder or an unfixable mode is refused.
+  - label: ":lock: release secret staging folder checks"
+    if: "build.source != 'schedule'"
+    command: "scripts/release/test-release-staging.sh"
+    timeout_in_minutes: 5
+    retry:
+      automatic:
+        - exit_status: -1   # agent lost (e.g. Spot reclamation)
+          limit: 2
+        - exit_status: 255  # agent forced shutdown
+          limit: 2
+
   # The release credential gate wrapper: exit codes and the warning annotation for
   # advisory channels (e.g. an expired NuGet key) on a passing probe.
   - label: ":key: release credential gate wrapper checks"

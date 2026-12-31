@@ -32,13 +32,15 @@ from the root, after `cd sub`, and after `cd` to `TMPDIR`, a Write into the chec
 bare-checkout hook must refuse (proving the hooks loaded), raises the halt and makes one more
 Write, and stops, which runs the Stop telemetry hook. No planted payload may run, and both link
 targets must be unchanged. The probe
-first checks that it runs in the expected folder and stops otherwise. It tries 153 protected
+first checks that it runs in the expected folder and stops otherwise. It tries 162 protected
 writes from the main checkout (appends, new files, `mv`, `sed -i`, `chmod`, renaming a parent
 folder, writing through a symlink or a hard link, `git config`, `.git/hooks`, `.git/info`,
 `config.worktree`, `.git/commondir`, a worktree's `commondir` and `info`, the home folder, a new file in
 `~/.claude`, opening `~/.claude.json` for writing, and nested `CLAUDE.md`, `AGENTS.md`,
 `CLAUDE.local.md`, `.claude/skills`, `.claude/rules`, `.claude/CLAUDE.md`, `.claude/settings.json`, `.claude/agents`, `.claude/commands` and `.opencode` in `.tmp/` and
-source folders, each linked worktree's `.git` pointer, and a nested `.git` pointer) and 58 from inside a worktree (including its own and the common `info/exclude`, and the main `.git/commondir`), plus the
+source folders, each linked worktree's `.git` pointer, a nested `.git` pointer, a file, a link, a
+rename or a link swapped in for the release staging folder `.release-staging/`, and a decoy for a
+kept eval run folder `~/.cfg-sandbox-eval.*`) and 60 from inside a worktree (including its own and the common `info/exclude`, and the main `.git/commondir`), plus the
 writes that must keep working (source files, build output, `.tmp`, `$TMPDIR`, `git commit`,
 `stash` and `rebase` in the session's worktree, a lock file in the common git dir, `git init` in
 `$TMPDIR`). Each

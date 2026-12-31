@@ -165,6 +165,10 @@ terraform/**/*.tfplan
 /.tmp/*
 !/.tmp/.gitkeep
 
+# release secret staging (scripts/release/_lib.sh RELEASE_STAGING_DIR) #
+########################################################################
+/.release-staging/
+
 # opencode npm artifacts (dev tooling; no tracked manifest, so not Dependabot-managed) #
 ########################################################################################
 /.opencode/package.json

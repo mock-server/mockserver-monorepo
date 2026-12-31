@@ -516,7 +516,10 @@ fi; rm -f "$err"
 
 **Age (`credentials:age`).** The catalogue is the `CREDENTIALS=(...)` array in
 `scripts/release/check-release-credentials.sh`: the secret id is the field before
-the first `|`; skip repeats (21 unique ids). No other list is complete. For each id:
+the first `|`; skip repeats (21 unique ids). No other list is complete. Read the file;
+do not run the probe from a sandboxed session. Once `sandbox.enabled` is on, it exits 3,
+because it stages in `.release-staging/`, which `denyWrite` covers. The owner runs it in a
+terminal, or the release preflight pipeline's credential gate runs it. For each id:
 `aws secretsmanager list-secret-version-ids --profile mockserver-build --region eu-west-2 --secret-id <id> --query "Versions[?contains(VersionStages,'AWSCURRENT')].CreatedDate" --output text`
 (`describe-secret`'s `LastChangedDate` also moves on tag edits), and
 `aws secretsmanager describe-secret --profile mockserver-build --region eu-west-2 --secret-id <id> --query "Tags[?Key=='expires_at'].Value" --output text`

@@ -8,6 +8,7 @@ concatenation, so no committed file contains them.
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1141,6 +1142,29 @@ class CommittedPolicyTest(ScanCase):
         self.write("opencode.jsonc", OPENCODE.replace('"agent": {', '"share": "auto",\n  "agent": {'))
         self.assert_flags("agent-config/permission-drift", "opencode.jsonc")
 
+
+class CommittedSandboxTest(unittest.TestCase):
+    """The committed sandbox baseline write-protects the folders the release scripts and the
+    sandbox eval actually use, so renaming one, or dropping its entry from both files, fails."""
+
+    def deny(self):
+        return COMMITTED_POLICY["claudeSettings"]["sandbox"]["filesystem"]["denyWrite"]
+
+    def read(self, *path):
+        with open(os.path.join(REPO_ROOT, *path), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_release_staging_folder_is_denied(self):
+        found = re.findall(r'^RELEASE_STAGING_DIR="\$REPO_ROOT/([^"/]+)"$', self.read("scripts", "release", "_lib.sh"),
+                           re.M)
+        self.assertEqual(len(found), 1, found)
+        for entry in ("./" + found[0], "./**/" + found[0]):
+            self.assertIn(entry, self.deny())
+
+    def test_kept_eval_folders_are_denied(self):
+        self.assertIn('mktemp -d "$HOME/.cfg-sandbox-eval.XXXXXX"',
+                      self.read(".opencode", "evals", "sandbox", "check-sandbox.sh"))
+        self.assertIn("~/.cfg-sandbox-eval.*", self.deny())
 
 class CommittedOpencodeConfigTest(ScanCase):
     """The committed opencode.jsonc under the committed opencode policy, then each key it

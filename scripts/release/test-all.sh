@@ -276,6 +276,22 @@ if [[ -z "$ONLY" || "$ONLY" == *"website-tfvars"* ]]; then
   fi
 fi
 
+# The one folder release scripts stage secrets in (ensure_release_staging_dir). No AWS.
+if [[ -z "$ONLY" || "$ONLY" == *"release-staging"* ]]; then
+  echo ""
+  echo "────────────────────────────────────────────────────────────"
+  echo "▶  release-staging"
+  echo "────────────────────────────────────────────────────────────"
+  if "$SCRIPT_DIR/test-release-staging.sh" > "$LOGS_DIR/release-staging.log" 2>&1; then
+    results_pass+=("release-staging")
+    echo "✓ PASS"
+  else
+    results_fail+=("release-staging")
+    echo "✗ FAIL — last lines:"
+    tail -15 "$LOGS_DIR/release-staging.log" | sed 's/^/  │ /'
+  fi
+fi
+
 if [[ -z "$ONLY" || "$ONLY" == *"input-validation"* ]]; then
   echo ""
   echo "────────────────────────────────────────────────────────────"

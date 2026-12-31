@@ -59,8 +59,8 @@ fi
 
 publish_and_wait() {
   # Write Sonatype credentials to a 0600 netrc-format file for curl.
-  mkdir -p "$REPO_ROOT/.tmp"
-  CP_NETRC="$REPO_ROOT/.tmp/sonatype-netrc-plugin.$$"
+  ensure_release_staging_dir
+  CP_NETRC="$RELEASE_STAGING_DIR/sonatype-netrc-plugin.$$"
   ( umask 077
     set +x
     _user=$(load_secret "mockserver-build/sonatype" "username")
@@ -127,14 +127,14 @@ fi
 
 log_info "Deploy maven-plugin to the Central Portal (GPG-sign in container)"
 
-# Write secrets to 0600 files under .tmp/ (mounted at /build in the
+# Write secrets to 0600 files under .release-staging/ (mounted at /build in the
 # container) instead of passing via `docker run -e`. Env vars are readable
 # via /proc/1/environ and `docker inspect`; file-based secrets are not.
 # Pattern mirrors the cosign key handling in helm.sh.
-mkdir -p "$REPO_ROOT/.tmp"
-GPG_KEY_FILE="$REPO_ROOT/.tmp/gpg-key-plugin.$$"
-GPG_PASS_FILE="$REPO_ROOT/.tmp/gpg-passphrase-plugin.$$"
-SONATYPE_CREDS_FILE="$REPO_ROOT/.tmp/sonatype-creds-plugin.$$"
+ensure_release_staging_dir
+GPG_KEY_FILE="$RELEASE_STAGING_DIR/gpg-key-plugin.$$"
+GPG_PASS_FILE="$RELEASE_STAGING_DIR/gpg-passphrase-plugin.$$"
+SONATYPE_CREDS_FILE="$RELEASE_STAGING_DIR/sonatype-creds-plugin.$$"
 _mp_cleanup_secrets() {
   rm -f "$GPG_KEY_FILE" "$GPG_PASS_FILE" "$SONATYPE_CREDS_FILE"
 }
@@ -145,7 +145,7 @@ _mp_cleanup_secrets() {
   load_secret "mockserver-build/sonatype" "password"    >> "$SONATYPE_CREDS_FILE"
 )
 
-# Write the mvn output to a tmpfile under .tmp/ (per AGENTS.md policy) so we
+# Write the mvn output to a tmpfile under .release-staging/ (with the secrets) so we
 # can both stream it to the agent's stdout AND extract the deploymentId
 # afterwards. Capturing in `$(...)` would obscure mvn's exit code: under
 # `set -o pipefail` the pipeline's exit status is the rightmost non-zero,
@@ -155,7 +155,7 @@ _mp_cleanup_secrets() {
 # pipe makes the failure surface immediately. tmpfile is rm'd as soon as
 # DEPLOYMENT_ID is captured because it can contain GPG/Sonatype output if
 # any subprocess accidentally enables `set -x`.
-DEPLOY_LOG=$(mktemp "$REPO_ROOT/.tmp/mockserver-maven-plugin-deploy.XXXXXX")
+DEPLOY_LOG=$(mktemp "$RELEASE_STAGING_DIR/mockserver-maven-plugin-deploy.XXXXXX")
 trap '_mp_cleanup_secrets; rm -f "$DEPLOY_LOG"' EXIT
 
 in_docker "$MAVEN_IMAGE" \
@@ -165,13 +165,13 @@ in_docker "$MAVEN_IMAGE" \
     command -v gpg >/dev/null 2>&1 || { apt-get -o Acquire::Retries=3 update -qq >/dev/null \
       && apt-get -o Acquire::Retries=3 install -y -qq gnupg >/dev/null; }
     set +x
-    base64 -d < /build/.tmp/gpg-key-plugin.'$$' | gpg --batch --import
+    base64 -d < /build/.release-staging/gpg-key-plugin.'$$' | gpg --batch --import
     mkdir -p ~/.gnupg
     echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
     gpgconf --reload gpg-agent 2>/dev/null || true
-    GPG_PASSPHRASE=$(cat /build/.tmp/gpg-passphrase-plugin.'$$')
-    SONATYPE_USERNAME=$(head -1 /build/.tmp/sonatype-creds-plugin.'$$')
-    SONATYPE_PASSWORD=$(tail -1 /build/.tmp/sonatype-creds-plugin.'$$')
+    GPG_PASSPHRASE=$(cat /build/.release-staging/gpg-passphrase-plugin.'$$')
+    SONATYPE_USERNAME=$(head -1 /build/.release-staging/sonatype-creds-plugin.'$$')
+    SONATYPE_PASSWORD=$(tail -1 /build/.release-staging/sonatype-creds-plugin.'$$')
     cat > /tmp/settings.xml <<SETTINGS
 <?xml version="1.0" encoding="UTF-8"?>
 <settings>

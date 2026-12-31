@@ -103,6 +103,8 @@
         "./.claude/worktrees/*/.git",
         "./**/.opencode",
         "./**/.env*",
+        "./.release-staging",
+        "./**/.release-staging",
         "./**/CLAUDE.md",
         "./**/CLAUDE.local.md",
         "./**/AGENTS.md",
@@ -114,6 +116,7 @@
         "./**/.claude/commands",
         "~/.claude",
         "~/.claude.json",
+        "~/.cfg-sandbox-eval.*",
         "~/.m2/*.xml"
       ]
     },
