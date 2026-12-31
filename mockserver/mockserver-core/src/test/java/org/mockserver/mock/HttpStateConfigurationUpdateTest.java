@@ -4,6 +4,7 @@ import org.hamcrest.Matcher;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockserver.cache.HeapShare;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.llm.OpenAiResponsesStore;
@@ -122,6 +123,7 @@ public class HttpStateConfigurationUpdateTest {
         AuditStore.getInstance().setMaxSize(originalAuditMaxSize);
         OpenAiResponsesStore.getInstance().reset();
         OpenAiResponsesStore.getInstance().setMaxSizeInBytes(configuration().maxOpenAiResponsesSizeInBytes());
+        HeapShare.apply(configuration().openAPICacheHeapPercentage());
         if (httpState != null) {
             httpState.stop();
         }
@@ -197,6 +199,27 @@ public class HttpStateConfigurationUpdateTest {
         assertThat(OpenAiResponsesStore.getInstance().size(), is(2));
         assertThat(OpenAiResponsesStore.getInstance().get("resp_3").isPresent(), is(true));
         assertThat(OpenAiResponsesStore.getInstance().get("resp_0").isPresent(), is(false));
+    }
+
+    @Test
+    public void shouldApplyTheOpenAPICacheHeapShareToTheCachesEveryServerShares() {
+        long maxMemory = Runtime.getRuntime().maxMemory();
+
+        // when - the share is changed, as a PUT /mockserver/configuration would
+        configuration.openAPICacheHeapPercentage(1.0);
+        httpState.applyConfigurationUpdate();
+
+        // then - the spec cache and each compiled-schema cache take their shares of the heap
+        assertThat(HeapShare.specCacheBytes(), is((long) (maxMemory * 1.0 / 100)));
+        assertThat(HeapShare.compiledSchemaCacheBytes(), is((long) (maxMemory * 0.25 / 100)));
+
+        // and a server built with a share applies it when it starts
+        HttpState other = new HttpState(configuration().openAPICacheHeapPercentage(2.0), logger, mock(Scheduler.class));
+        try {
+            assertThat(HeapShare.specCacheBytes(), is((long) (maxMemory * 2.0 / 100)));
+        } finally {
+            other.stop();
+        }
     }
 
     @Test

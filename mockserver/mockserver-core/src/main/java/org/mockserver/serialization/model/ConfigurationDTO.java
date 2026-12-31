@@ -130,6 +130,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Long maxOpenAPISchemaGrowth;
     private Long maxOpenAPIReferenceGrowth;
     private Long minOpenAPIGrowthCharacters;
+    private Double openAPICacheHeapPercentage;
     private Boolean watchInitializationJson;
     private Long watchInitializationJsonPollPeriodMillis;
     private Boolean failOnInitializationError;
@@ -550,6 +551,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.maxOpenAPISchemaGrowth = configuration.maxOpenAPISchemaGrowth();
             this.maxOpenAPIReferenceGrowth = configuration.maxOpenAPIReferenceGrowth();
             this.minOpenAPIGrowthCharacters = configuration.minOpenAPIGrowthCharacters();
+            this.openAPICacheHeapPercentage = configuration.openAPICacheHeapPercentage();
             this.watchInitializationJson = configuration.watchInitializationJson();
             this.watchInitializationJsonPollPeriodMillis = configuration.watchInitializationJsonPollPeriodMillis();
             this.failOnInitializationError = configuration.failOnInitializationError();
@@ -962,6 +964,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         if (minOpenAPIGrowthCharacters != null && minOpenAPIGrowthCharacters < 1) {
             throw new IllegalArgumentException("minOpenAPIGrowthCharacters must be 1 or more, got: " + minOpenAPIGrowthCharacters);
         }
+        if (openAPICacheHeapPercentage != null && !(openAPICacheHeapPercentage > 0 && openAPICacheHeapPercentage <= 100)) {
+            throw new IllegalArgumentException("openAPICacheHeapPercentage must be above 0 and at most 100, got: " + openAPICacheHeapPercentage);
+        }
         // every check a setter applyTo calls would make, made BEFORE anything is written, so a rejected
         // PUT is refused whole rather than abandoned half-applied over the live configuration
         requireExistingFile("controlPlaneTLSMutualAuthenticationCAChain", controlPlaneTLSMutualAuthenticationCAChain);
@@ -1111,6 +1116,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
         configuration.maxOpenAPISchemaGrowth(maxOpenAPISchemaGrowth);
         configuration.maxOpenAPIReferenceGrowth(maxOpenAPIReferenceGrowth);
         configuration.minOpenAPIGrowthCharacters(minOpenAPIGrowthCharacters);
+        configuration.openAPICacheHeapPercentage(openAPICacheHeapPercentage);
         configuration.watchInitializationJson(watchInitializationJson);
         configuration.watchInitializationJsonPollPeriodMillis(watchInitializationJsonPollPeriodMillis);
         configuration.failOnInitializationError(failOnInitializationError);
@@ -1856,6 +1862,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (minOpenAPIGrowthCharacters != null) {
             target.minOpenAPIGrowthCharacters(minOpenAPIGrowthCharacters);
+        }
+        if (openAPICacheHeapPercentage != null) {
+            target.openAPICacheHeapPercentage(openAPICacheHeapPercentage);
         }
         if (watchInitializationJson != null) {
             target.watchInitializationJson(watchInitializationJson);
@@ -3549,6 +3558,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setMinOpenAPIGrowthCharacters(Long minOpenAPIGrowthCharacters) {
         this.minOpenAPIGrowthCharacters = minOpenAPIGrowthCharacters;
+        return this;
+    }
+
+    public Double getOpenAPICacheHeapPercentage() {
+        return openAPICacheHeapPercentage;
+    }
+
+    public ConfigurationDTO setOpenAPICacheHeapPercentage(Double openAPICacheHeapPercentage) {
+        this.openAPICacheHeapPercentage = openAPICacheHeapPercentage;
         return this;
     }
 

@@ -1065,6 +1065,8 @@ public class ConfigurationDTOTest {
                 return 4245;            // validated 0..86400
             case "wasmMaxMemoryPages":
                 return 4246;            // validated 1..65536
+            case "openAPICacheHeapPercentage":
+                return 37.5d;           // validated above 0 and at most 100, non-default (default 12.5)
             case "driftSampleRate":
                 return 0.5d;            // valid drift sample rate in [0.0, 1.0], non-default (default 1.0)
             case "driftAlertSeverityThreshold":

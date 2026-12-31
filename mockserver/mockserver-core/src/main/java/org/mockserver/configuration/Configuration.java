@@ -326,6 +326,7 @@ public class Configuration {
     private volatile Long maxOpenAPISchemaGrowth;
     private volatile Long maxOpenAPIReferenceGrowth;
     private volatile Long minOpenAPIGrowthCharacters;
+    private volatile Double openAPICacheHeapPercentage;
     private volatile Boolean watchInitializationJson;
     private volatile Long watchInitializationJsonPollPeriodMillis;
     private volatile Boolean failOnInitializationError;
@@ -4958,6 +4959,31 @@ public class Configuration {
      */
     public Configuration minOpenAPIGrowthCharacters(Long minOpenAPIGrowthCharacters) {
         this.minOpenAPIGrowthCharacters = requireOneOrMore("minOpenAPIGrowthCharacters", minOpenAPIGrowthCharacters);
+        return this;
+    }
+
+    public Double openAPICacheHeapPercentage() {
+        if (openAPICacheHeapPercentage == null) {
+            return ConfigurationProperties.openAPICacheHeapPercentage();
+        }
+        return openAPICacheHeapPercentage;
+    }
+
+    /**
+     * <p>The percentage of the maximum heap the cached parses of OpenAPI specifications should fit in; each of the two
+     * caches of compiled JSON Schemas should fit in a quarter of it. A spec or schema used within the last 30 minutes is
+     * never dropped to stay within it: once those in use weigh more, a WARN names this property. The caches are shared
+     * by every server in the JVM, so the value the last server built or reconfigured applies.</p>
+     *
+     * <p>The default is 12.5, an eighth of the heap</p>
+     *
+     * @param openAPICacheHeapPercentage above 0 and at most 100
+     */
+    public Configuration openAPICacheHeapPercentage(Double openAPICacheHeapPercentage) {
+        if (openAPICacheHeapPercentage != null && !(openAPICacheHeapPercentage > 0 && openAPICacheHeapPercentage <= 100)) {
+            throw new IllegalArgumentException("openAPICacheHeapPercentage must be above 0 and at most 100, got: " + openAPICacheHeapPercentage);
+        }
+        this.openAPICacheHeapPercentage = openAPICacheHeapPercentage;
         return this;
     }
 

@@ -4,11 +4,13 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.openapi.OpenAPIParser;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.scheduler.Scheduler;
 
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -124,6 +126,76 @@ public class HttpStateOpenAPISizeLimitTest {
         assertThat(response.getStatusCode(), is(400));
         assertThat(response.getBodyAsString(), containsString("the request matchers of the specs in this request would write out more than 2000000 characters together"));
         assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null), hasSize(3));
+    }
+
+    // as a JSON string, so the spec is loaded, and cached, under exactly this text
+    private static String quoted(String spec) {
+        return "\"" + spec.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    private static List<String> specsSharingOneLimit(String name) {
+        return IntStream.range(0, 200)
+            .mapToObj(index -> reusedAtEveryLevel("3.0.3", 10).replace("\"reuse\"", "\"" + name + index + "\"").replace("/reuse", "/" + name + index))
+            .collect(Collectors.toList());
+    }
+
+    @Test
+    public void shouldKeepNoParseOfTheSpecsOfARefusedImport() throws InterruptedException {
+        // given - each spec loads, but together they are over the request's limit
+        List<String> specs = specsSharingOneLimit("refusedImport");
+
+        // when
+        HttpResponse response = handle(request("/mockserver/openapi").withMethod("PUT").withBody(specs.stream().map(spec -> "{\"specUrlOrPayload\":" + quoted(spec) + "}").collect(Collectors.joining(",", "[", "]"))));
+
+        // then
+        assertThat(response.getStatusCode(), is(400));
+        assertThat(response.getBodyAsString(), containsString("would write out more than 2000000 characters together"));
+        assertThat(specs.stream().filter(OpenAPIParser::isCached).count(), is(0L));
+
+        // and - a spec imported on its own stays cached
+        assertThat(handle(request("/mockserver/openapi").withMethod("PUT").withBody("{\"specUrlOrPayload\":" + quoted(specs.get(0)) + "}")).getStatusCode(), is(201));
+        assertThat(OpenAPIParser.isCached(specs.get(0)), is(true));
+        OpenAPIParser.clearCache(specs.get(0));
+    }
+
+    @Test
+    public void shouldKeepNoParseOfTheOpenAPIMatchersOfARefusedExpectationRequest() throws InterruptedException {
+        // given
+        List<String> specs = specsSharingOneLimit("refusedMatcher");
+
+        // when
+        HttpResponse response = handle(request("/mockserver/expectation").withMethod("PUT").withBody(specs.stream().map(spec -> "{\"httpRequest\":{\"specUrlOrPayload\":" + quoted(spec) + "},\"httpResponse\":{\"statusCode\":200}}").collect(Collectors.joining(",", "[", "]"))));
+
+        // then
+        assertThat(response.getStatusCode(), is(400));
+        assertThat(specs.stream().filter(OpenAPIParser::isCached).count(), is(0L));
+    }
+
+    @Test
+    public void shouldKeepNoParseOfARefusedImportWhileKeepingThoseOfTheImportsBeforeIt() {
+        // given
+        List<String> specs = specsSharingOneLimit("refusedAdd");
+        int[] imported = {0};
+
+        // when - each spec is imported on its own, as the MCP tool imports one, until the request's limit refuses one
+        IllegalArgumentException refused = httpState.withControlPlaneRequestBudgets(() -> {
+            for (String spec : specs) {
+                try {
+                    httpState.addOpenAPI(OpenAPIExpectation.openAPIExpectation(spec));
+                    imported[0]++;
+                } catch (IllegalArgumentException refusal) {
+                    return refusal;
+                }
+            }
+            return null;
+        });
+
+        // then
+        assertThat(refused, notNullValue());
+        assertThat(imported[0], greaterThan(0));
+        assertThat(OpenAPIParser.isCached(specs.get(imported[0])), is(false));
+        assertThat(OpenAPIParser.isCached(specs.get(imported[0] - 1)), is(true));
+        specs.forEach(OpenAPIParser::clearCache);
     }
 
     private static class CapturingResponseWriter extends ResponseWriter {

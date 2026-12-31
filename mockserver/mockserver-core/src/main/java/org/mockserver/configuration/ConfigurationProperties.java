@@ -378,6 +378,8 @@ public class ConfigurationProperties {
     private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_REFERENCE_GROWTH = new AtomicReference<>();
     private static final String MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS = "mockserver.minOpenAPIGrowthCharacters";
     private static final AtomicReference<String> REPORTED_INVALID_MIN_OPENAPI_GROWTH_CHARACTERS = new AtomicReference<>();
+    private static final String MOCKSERVER_OPENAPI_CACHE_HEAP_PERCENTAGE = "mockserver.openAPICacheHeapPercentage";
+    private static final AtomicReference<String> REPORTED_INVALID_OPENAPI_CACHE_HEAP_PERCENTAGE = new AtomicReference<>();
     private static final String MOCKSERVER_WATCH_INITIALIZATION_JSON = "mockserver.watchInitializationJson";
     private static final String MOCKSERVER_WATCH_INITIALIZATION_JSON_POLL_PERIOD_MILLIS = "mockserver.watchInitializationJsonPollPeriodMillis";
     private static final String MOCKSERVER_FAIL_ON_INITIALIZATION_ERROR = "mockserver.failOnInitializationError";
@@ -5939,7 +5941,8 @@ public class ConfigurationProperties {
     /**
      * <p>How many times its own size, in characters, an OpenAPI specification may grow while its YAML aliases, OpenAPI
      * 3.1 {@code $ref}s and allOf, anyOf and oneOf schemas are resolved, the documents those reach included; resolving
-     * OpenAPI 3.1 {@code $ref}s may also do 16 times this much work, counting each use of a resolved schema. A
+     * OpenAPI 3.1 {@code $ref}s may also do 16 times this much work, counting each use of a resolved schema with 12 characters
+     * more for each schema object in it. A
      * specification over the limit, or over minOpenAPIGrowthCharacters if that is more, is rejected when it is
      * loaded. A value below 1, or not a whole number, is read as the default.</p>
      *
@@ -5970,6 +5973,36 @@ public class ConfigurationProperties {
 
     public static long minOpenAPIGrowthCharacters() {
         return readPositiveLongOnceReported(MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS, "MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS", org.mockserver.openapi.OpenAPIExpansionLimits.DEFAULT_MINIMUM_CHARACTERS, REPORTED_INVALID_MIN_OPENAPI_GROWTH_CHARACTERS);
+    }
+
+    /**
+     * <p>The percentage of the maximum heap the cached parses of OpenAPI specifications should fit in; each of the two
+     * caches of compiled JSON Schemas should fit in a quarter of it, so together they should fit in one and a half times
+     * it. A spec or schema used within the last 30 minutes is never dropped to stay within it: once those in use weigh
+     * more, a WARN names this property, and only those unused for 30 minutes are dropped. A value that is not a number
+     * above 0 and at most 100 is read as the default.</p>
+     *
+     * <p>The default is 12.5, an eighth of the heap</p>
+     *
+     * @param openAPICacheHeapPercentage above 0 and at most 100
+     */
+    public static void openAPICacheHeapPercentage(double openAPICacheHeapPercentage) {
+        setProperty(MOCKSERVER_OPENAPI_CACHE_HEAP_PERCENTAGE, "" + openAPICacheHeapPercentage);
+    }
+
+    public static double openAPICacheHeapPercentage() {
+        double defaultValue = org.mockserver.openapi.OpenAPIParser.DEFAULT_CACHE_HEAP_PERCENTAGE;
+        String value = readPropertyHierarchically(PROPERTIES, MOCKSERVER_OPENAPI_CACHE_HEAP_PERCENTAGE, "MOCKSERVER_OPENAPI_CACHE_HEAP_PERCENTAGE", "" + defaultValue);
+        return readOnceReported(value, ConfigurationProperties::heapPercentage, defaultValue, REPORTED_INVALID_OPENAPI_CACHE_HEAP_PERCENTAGE,
+            invalid -> reportInvalidValue(MOCKSERVER_OPENAPI_CACHE_HEAP_PERCENTAGE, invalid, "numbers above 0 and at most 100", defaultValue));
+    }
+
+    static double heapPercentage(String text) {
+        double parsed = Double.parseDouble(text.trim());
+        if (!(parsed > 0 && parsed <= 100)) {
+            throw new IllegalArgumentException("not above 0 and at most 100");
+        }
+        return parsed;
     }
 
     private static long readPositiveLongOnceReported(String key, String environmentVariableKey, long defaultValue, AtomicReference<String> reported) {

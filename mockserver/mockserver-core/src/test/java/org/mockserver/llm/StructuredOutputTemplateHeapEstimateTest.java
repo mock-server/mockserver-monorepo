@@ -3,7 +3,7 @@ package org.mockserver.llm;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockserver.cache.LRUCache;
+import org.mockserver.cache.WeightedLRUCache;
 import org.mockserver.openapi.OpenAPIParser;
 import org.mockserver.test.RetainedHeap;
 
@@ -28,7 +28,7 @@ public class StructuredOutputTemplateHeapEstimateTest {
         try {
             Field cache = OpenAPIParser.class.getDeclaredField("openAPILRUCache");
             cache.setAccessible(true);
-            ((LRUCache<?, ?>) cache.get(null)).deleteIf(key -> true);
+            ((WeightedLRUCache<?, ?>) cache.get(null)).deleteIf(key -> true);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

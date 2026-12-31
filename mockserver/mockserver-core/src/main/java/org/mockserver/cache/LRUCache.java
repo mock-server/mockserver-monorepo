@@ -42,6 +42,7 @@ public class LRUCache<K, V> {
                 cache.clear();
             }
         });
+        WeightedLRUCache.clearAllCaches();
     }
 
     public void put(K key, final V value) {

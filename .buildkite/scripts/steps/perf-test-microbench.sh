@@ -24,7 +24,7 @@ JMH_INCLUDE="${JMH_INCLUDE:-org\.mockserver\.benchmark\.MatchingBenchmark\.}"
 # --- promoted extra benchmarks (notify-only, under microbench_extra) ------------
 # Same classpath, one extra JMH invocation. -bm avgt forces one mode so every row
 # is a comparable time_per_op (MetricsIncrement declares Throughput+AverageTime).
-JMH_INCLUDE_EXTRA="${JMH_INCLUDE_EXTRA:-org\.mockserver\.benchmark\.(InboundDecodeBenchmark|LocalCallbackDispatchBenchmark|ForwardPathBenchmark|OpenApiValidationBenchmark|MetricsIncrementBenchmark|ResponseWriteBenchmark|Http3RequestBridgeBenchmark)\.}"
+JMH_INCLUDE_EXTRA="${JMH_INCLUDE_EXTRA:-org\.mockserver\.benchmark\.(InboundDecodeBenchmark|LocalCallbackDispatchBenchmark|ForwardPathBenchmark|OpenApiValidationBenchmark|OpenApiCacheContentionBenchmark|MetricsIncrementBenchmark|ResponseWriteBenchmark|Http3RequestBridgeBenchmark)\.}"
 JMH_ARGS_EXTRA="${JMH_ARGS_EXTRA:--f 2 -wi 2 -i 3 -r 2 -w 2 -bm avgt -prof gc}"
 
 # EXACT row count across the extra and proxy invocations, so a renamed class or a
@@ -32,10 +32,11 @@ JMH_ARGS_EXTRA="${JMH_ARGS_EXTRA:--f 2 -wi 2 -i 3 -r 2 -w 2 -bm avgt -prof gc}"
 # drift unnoticed). Bump it deliberately with any benchmark surface change:
 #   InboundDecode 1x3 bodySize = 3      LocalCallbackDispatch 3 methods = 3
 #   ForwardPath 8 methods      = 8      OpenApiValidation 1x2 mode x2 schema = 4
+#   OpenApiCacheContention 2 methods, 8 threads = 2
 #   MetricsIncrement 2 (avgt)  = 2      ResponseWrite 1x3 size x2 declareBodyCharset = 6
-#   Http3RequestBridge 1x2 protocol x3 bodySize = 6                   extra subtotal = 32
-#   RelayByteCopy 2 methods (pinned) = 2   SocksHandshake 3 methods (pinned) = 3  = 37
-EXTRA_EXPECTED="${EXTRA_EXPECTED:-37}"
+#   Http3RequestBridge 1x2 protocol x3 bodySize = 6                   extra subtotal = 34
+#   RelayByteCopy 2 methods (pinned) = 2   SocksHandshake 3 methods (pinned) = 3  = 39
+EXTRA_EXPECTED="${EXTRA_EXPECTED:-39}"
 
 # --- proxy-path benchmarks (notify-only, merged into microbench_extra) ----------
 # A SEPARATE invocation, not appended to JMH_INCLUDE_EXTRA: its -p pins would also

@@ -227,6 +227,10 @@ public class ConfigurationCallSiteGuardTest {
                 + "and HttpState.applyConfigurationUpdate pushes configuration.controlPlaneAuditMaxEntries() into "
                 + "AuditStore.setMaxSize(int) on every PUT /mockserver/configuration, so the instance value does "
                 + "take effect");
+        ALLOWED_STATIC_ONLY_CALL_SITES.put("org.mockserver.cache.HeapShare#percentage",
+            "the OpenAPI caches are shared by the whole JVM; each server pushes its instance value in through "
+                + "HeapShare.apply(double) from the HttpState constructor and on every PUT /mockserver/configuration, "
+                + "so the static store is only the fallback before any server exists");
         ALLOWED_STATIC_ONLY_CALL_SITES.put("org.mockserver.testing.integration.mock.AbstractBasicMockingIntegrationTest#shouldRetrieveRecordedLogMessages",
             "mockserver-integration-testing ships test-support code in src/main so downstream suites can reuse it; "
                 + "this is an assertion in a test body, not a server enforcement site");

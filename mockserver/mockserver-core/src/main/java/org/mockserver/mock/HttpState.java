@@ -6,6 +6,7 @@ import org.mockserver.authentication.AuthenticationHandler;
 import org.mockserver.authentication.ControlPlaneAuthenticationHandlerFactory;
 import org.mockserver.authentication.ProxyAuthenticationValidator;
 import org.mockserver.authentication.authorization.ControlPlaneNamespaceBinding;
+import org.mockserver.cache.WeightedLRUCache;
 import org.mockserver.closurecallback.websocketregistry.LocalCallbackRegistry;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.configuration.AsyncMqttSsl;
@@ -582,6 +583,7 @@ public class HttpState {
         LocalCallbackRegistry.setMaxWebSocketExpectations(configuration.maxWebSocketExpectations());
         this.maxWebSocketExpectationsInForce = configuration.maxWebSocketExpectations();
         org.mockserver.llm.OpenAiResponsesStore.getInstance().setMaxSizeInBytes(configuration.maxOpenAiResponsesSizeInBytes());
+        org.mockserver.cache.HeapShare.apply(configuration.openAPICacheHeapPercentage());
         this.mockServerLog = new MockServerEventLog(configuration, mockServerLogger, scheduler, true, extensionRegistry);
         try {
             // G10 phase 2a: create the pluggable state backend (default in-memory, clustered in 2b+).
@@ -1158,8 +1160,11 @@ public class HttpState {
         return addOpenAPI(openAPIExpectation).expectations();
     }
 
+    /**
+     * An import that is refused keeps none of the parses it cached.
+     */
     public OpenAPIImport addOpenAPI(OpenAPIExpectation openAPIExpectation) {
-        return applyOpenAPI(prepareOpenAPI(openAPIExpectation, null));
+        return WeightedLRUCache.discardingWhatIsAddedIfItFails(() -> applyOpenAPI(prepareOpenAPI(openAPIExpectation, null)));
     }
 
     /**
@@ -3083,7 +3088,8 @@ public class HttpState {
      * schema text of every OpenAPI request matcher it builds. A nested call shares the outer budgets.
      */
     public <T> T withControlPlaneRequestBudgets(java.util.function.Supplier<T> work) {
-        return StructuredOutputTemplate.withBuildBudget(() -> org.mockserver.openapi.OpenAPIRequestMatcherTotal.withRequestTotal(configuration, work));
+        // a request that fails keeps none of the spec and schema parses it cached
+        return WeightedLRUCache.discardingWhatIsAddedIfItFails(() -> StructuredOutputTemplate.withBuildBudget(() -> org.mockserver.openapi.OpenAPIRequestMatcherTotal.withRequestTotal(configuration, work)));
     }
 
     private boolean dispatchWithinBuildBudget(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {
@@ -8180,6 +8186,7 @@ public class HttpState {
         requestMatchers.applyConfigurationCapacity();
         org.mockserver.mock.audit.AuditStore.getInstance().setMaxSize(configuration.controlPlaneAuditMaxEntries());
         org.mockserver.llm.OpenAiResponsesStore.getInstance().setMaxSizeInBytes(configuration.maxOpenAiResponsesSizeInBytes());
+        org.mockserver.cache.HeapShare.apply(configuration.openAPICacheHeapPercentage());
         if (scheduler != null) {
             scheduler.applyConfigurationCapacity();
         }
@@ -9243,17 +9250,21 @@ public class HttpState {
             // one generated-example total for every spec in this request, not one each; every spec is built
             // before any is added, so a request that fails (for example on that total) adds nothing
             org.mockserver.openapi.examples.GenerationBudget importTotal = org.mockserver.openapi.examples.GenerationBudget.newImportTotal(configuration);
-            List<PreparedOpenAPIImport> preparedImports = new ArrayList<>();
-            for (OpenAPIExpectation openAPIExpectation : openAPIExpectations) {
-                preparedImports.add(prepareOpenAPI(openAPIExpectation, importTotal));
-            }
-            for (int specIndex = 0; specIndex < openAPIExpectations.length; specIndex++) {
-                OpenAPIImport openAPIImport = applyOpenAPI(preparedImports.get(specIndex));
-                upsertedExpectations.addAll(openAPIImport.expectations());
-                for (OpenAPILoadProblems.Problem problem : openAPIImport.loadProblems()) {
-                    problem.writeTo(loadProblems.addObject().put("specIndex", specIndex));
+            // a refused request keeps none of the parses it cached
+            WeightedLRUCache.discardingWhatIsAddedIfItFails(() -> {
+                List<PreparedOpenAPIImport> preparedImports = new ArrayList<>();
+                for (OpenAPIExpectation openAPIExpectation : openAPIExpectations) {
+                    preparedImports.add(prepareOpenAPI(openAPIExpectation, importTotal));
                 }
-            }
+                for (int specIndex = 0; specIndex < openAPIExpectations.length; specIndex++) {
+                    OpenAPIImport openAPIImport = applyOpenAPI(preparedImports.get(specIndex));
+                    upsertedExpectations.addAll(openAPIImport.expectations());
+                    for (OpenAPILoadProblems.Problem problem : openAPIImport.loadProblems()) {
+                        problem.writeTo(loadProblems.addObject().put("specIndex", specIndex));
+                    }
+                }
+                return null;
+            });
             HttpResponse created = response().withStatusCode(CREATED.code());
             if (!loadProblems.isEmpty()) {
                 created.withHeader(OPENAPI_LOAD_PROBLEMS_HEADER, String.valueOf(loadProblems.size()));

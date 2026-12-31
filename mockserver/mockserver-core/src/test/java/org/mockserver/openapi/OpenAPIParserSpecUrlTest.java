@@ -34,6 +34,19 @@ public class OpenAPIParserSpecUrlTest {
     }
 
     @Test
+    public void shouldNameASpecInTheCacheWarningWithoutItsCredentialsOrQuery() {
+        assertThat(OpenAPIParser.describe("https://user:token@specs.example.com/petstore.yaml?sig=secret#paths"), is("https://specs.example.com/petstore.yaml"));
+        assertThat(OpenAPIParser.describe("https://token@specs.example.com/petstore.yaml"), is("https://specs.example.com/petstore.yaml"));
+        assertThat(OpenAPIParser.describe("https://user:p@ss@specs.example.com/petstore.yaml"), is("https://specs.example.com/petstore.yaml"));
+        assertThat(OpenAPIParser.describe("https://api.example.com?user=me@corp.com&key=SECRET"), is("https://api.example.com"));
+        assertThat(OpenAPIParser.describe("https://specs.example.com#frag@SECRETTAIL"), is("https://specs.example.com"));
+        assertThat(OpenAPIParser.describe("https://user:p@ss@api.example.com?key=SECRET"), is("https://api.example.com"));
+        assertThat(OpenAPIParser.describe("https://specs.example.com/team@example/petstore.yaml"), is("https://specs.example.com/team@example/petstore.yaml"));
+        assertThat(OpenAPIParser.describe("specs/petstore.yaml"), is("specs/petstore.yaml"));
+        assertThat(OpenAPIParser.describe(SPEC), is("a spec of " + SPEC.length() + " characters"));
+    }
+
+    @Test
     public void shouldStillRecogniseFileSuffixes() {
         assertThat(OpenAPIParser.isSpecUrl("org/mockserver/openapi/openapi_petstore_example.json"), is(true));
         assertThat(OpenAPIParser.isSpecUrl("specs/petstore.yaml"), is(true));

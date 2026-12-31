@@ -61,6 +61,12 @@ final class OpenAPI31ResolutionBudget {
      * more objects.
      */
     static final long WORK_FACTOR = 16L;
+    /**
+     * The work counted for each schema object in each use of a resolved schema, beyond its characters: every later
+     * step walks, hashes and compares each use field by field, which costs far more than its characters when it is
+     * small. Copies and comparisons are counted by their characters alone.
+     */
+    static final long SCHEMA_WORK_CHARACTERS = 12L;
     private static final char SEGMENT_MARKER = '\u0001';
     // a schema written in fewer characters is kept in the text that holds it
     private static final int SHARED_SEGMENT_LENGTH = 64;
@@ -161,7 +167,7 @@ final class OpenAPI31ResolutionBudget {
         if (keptTooMuch) {
             return new OpenAPISpecTooLargeException("resolving its $ref references would build more than " + keptLimit() + " characters, " + limits.describe("maxOpenAPIReferenceGrowth", limits.referenceGrowth(), specCharacters));
         }
-        return new OpenAPISpecTooLargeException("resolving its $ref references would build more than " + limit() + " characters, the larger of " + WORK_FACTOR + " times maxOpenAPIReferenceGrowth (" + limits.referenceGrowth() + ") times its own size of " + specCharacters + " characters and minOpenAPIGrowthCharacters (" + limits.minimumCharacters() + "), counting each use of a resolved schema; raise maxOpenAPIReferenceGrowth or minOpenAPIGrowthCharacters to load it");
+        return new OpenAPISpecTooLargeException("resolving its $ref references would build more than " + limit() + " characters, the larger of " + WORK_FACTOR + " times maxOpenAPIReferenceGrowth (" + limits.referenceGrowth() + ") times its own size of " + specCharacters + " characters and minOpenAPIGrowthCharacters (" + limits.minimumCharacters() + "), counting each use of a resolved schema, and " + SCHEMA_WORK_CHARACTERS + " more for each schema object in it; raise maxOpenAPIReferenceGrowth or minOpenAPIGrowthCharacters to load it");
     }
 
     private long limit() {
@@ -317,7 +323,7 @@ final class OpenAPI31ResolutionBudget {
         if (!exceeded) {
             Long characters = sharedCharacters.get(shared);
             if (characters == null) {
-                characters = writtenCharacters(shared, limit() - charged);
+                characters = workCharacters(shared, limit() - charged);
                 sharedCharacters.put(shared, characters);
             }
             charge(characters);
@@ -353,6 +359,25 @@ final class OpenAPI31ResolutionBudget {
         CountingWriter counter = new CountingWriter(cap);
         try {
             Json31.mapper().writeValue(counter, value);
+        } catch (IOException | RuntimeException failure) {
+            if (counter.count > cap) {
+                return counter.count;
+            }
+            throw failure instanceof RuntimeException runtimeException ? runtimeException : new IllegalStateException(failure);
+        }
+        return counter.count;
+    }
+
+    /**
+     * @return the characters {@code value} writes with each schema object in it counted
+     * {@link #SCHEMA_WORK_CHARACTERS} more, or a count past {@code cap} as soon as it passes that
+     */
+    private static long workCharacters(Object value, long cap) {
+        CountingWriter counter = new CountingWriter(cap);
+        try {
+            JsonGenerator generator = new SchemaWeightingGenerator(Json31.mapper().writer().createGenerator(counter), counter);
+            Json31.mapper().writer().writeValue(generator, value);
+            generator.flush();
         } catch (IOException | RuntimeException failure) {
             if (counter.count > cap) {
                 return counter.count;
@@ -457,8 +482,8 @@ final class OpenAPI31ResolutionBudget {
 
     /**
      * Writes a copy with the text of each object in it kept as a segment, and a marker in its place, so the text of an
-     * object that several copies hold is kept once; a short one stays inline. Jackson escapes control characters in what it writes, so the
-     * marker never occurs in it.
+     * object that several copies hold is kept once; a short one stays inline. Jackson escapes control characters in what
+     * it writes, so the marker never occurs in it.
      */
     private static final class CopyWriter {
         private final OpenAPI31ResolutionBudget budget;
@@ -473,7 +498,7 @@ final class OpenAPI31ResolutionBudget {
         }
 
         private JsonGenerator generator(CappedText text) throws IOException {
-            return new SegmentingGenerator(this, Json31.mapper().writer().createGenerator(text));
+            return new SegmentingGenerator(this, Json31.mapper().writer().createGenerator(text), text);
         }
     }
 
@@ -526,39 +551,56 @@ final class OpenAPI31ResolutionBudget {
     }
 
     /**
-     * Sends what each object writes to a generator of its own, from the object it starts to the one that ends it.
+     * Notes where in the text each object starts, and when the object ends replaces the text it wrote with a marker
+     * for its segment, so every object is written once, by one generator.
      */
     private static final class SegmentingGenerator extends JsonGeneratorDelegate {
         private final CopyWriter copy;
+        private final CappedText text;
         private final Deque<Segment> open = new ArrayDeque<>();
 
-        private SegmentingGenerator(CopyWriter copy, JsonGenerator root) {
-            super(root, false);
+        private SegmentingGenerator(CopyWriter copy, JsonGenerator generator, CappedText text) {
+            super(generator, false);
             this.copy = copy;
+            this.text = text;
         }
 
-        private record Segment(JsonGenerator parent, CappedText text, int[] depth) {
+        private static final class Segment {
+            private final int start;
+            private int depth = 1;
+
+            private Segment(int start) {
+                this.start = start;
+            }
         }
 
         private void started() {
             if (!open.isEmpty()) {
-                open.peek().depth()[0]++;
+                open.peek().depth++;
             }
+        }
+
+        /**
+         * @return how many characters have been written, counting those the generator holds that are not yet flushed
+         */
+        private int position() throws IOException {
+            int buffered = delegate.getOutputBuffered();
+            if (buffered < 0) {
+                delegate.flush();
+                buffered = 0;
+            }
+            return text.text.length() + buffered;
         }
 
         private void ended() throws IOException {
             Segment segment = open.peek();
-            if (segment != null && --segment.depth()[0] == 0) {
+            if (segment != null && --segment.depth == 0) {
                 open.pop();
-                delegate.flush();
-                String text = segment.text().toString();
-                delegate = segment.parent();
-                if (text.length() < SHARED_SEGMENT_LENGTH) {
-                    // already counted as written
-                    copy.written -= text.length();
-                    delegate.writeRawValue(text);
-                } else {
-                    delegate.writeRawValue(SEGMENT_MARKER + Integer.toString(copy.budget.segment(text)) + SEGMENT_MARKER);
+                if (position() - segment.start >= SHARED_SEGMENT_LENGTH) {
+                    delegate.flush();
+                    String written = text.text.substring(segment.start);
+                    text.text.setLength(segment.start);
+                    text.write(SEGMENT_MARKER + Integer.toString(copy.budget.segment(written)) + SEGMENT_MARKER);
                 }
             }
         }
@@ -566,12 +608,13 @@ final class OpenAPI31ResolutionBudget {
         @Override
         public void writeStartObject(Object forValue) throws IOException {
             if (forValue != null) {
-                CappedText text = new CappedText(copy);
-                open.push(new Segment(delegate, text, new int[]{0}));
-                delegate = Json31.mapper().writer().createGenerator(text);
+                delegate.writeStartObject(forValue);
+                // the object's opening bracket, after any separator, is the last character written
+                open.push(new Segment(position() - 1));
+            } else {
+                started();
+                delegate.writeStartObject(forValue);
             }
-            started();
-            delegate.writeStartObject(forValue);
         }
 
         @Override
@@ -835,6 +878,34 @@ final class OpenAPI31ResolutionBudget {
             } catch (JsonProcessingException jsonProcessingException) {
                 return "{";
             }
+        }
+    }
+
+    /**
+     * Adds {@link #SCHEMA_WORK_CHARACTERS} to what its writer counts for each schema object written.
+     */
+    private static final class SchemaWeightingGenerator extends JsonGeneratorDelegate {
+        private final CountingWriter counter;
+
+        private SchemaWeightingGenerator(JsonGenerator generator, CountingWriter counter) {
+            super(generator, false);
+            this.counter = counter;
+        }
+
+        @Override
+        public void writeStartObject(Object forValue) throws IOException {
+            if (forValue instanceof Schema) {
+                counter.add((int) SCHEMA_WORK_CHARACTERS);
+            }
+            delegate.writeStartObject(forValue);
+        }
+
+        @Override
+        public void writeStartObject(Object forValue, int size) throws IOException {
+            if (forValue instanceof Schema) {
+                counter.add((int) SCHEMA_WORK_CHARACTERS);
+            }
+            delegate.writeStartObject(forValue, size);
         }
     }
 

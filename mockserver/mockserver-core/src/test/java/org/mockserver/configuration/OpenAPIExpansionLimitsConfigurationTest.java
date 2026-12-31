@@ -14,15 +14,17 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.junit.Assert.assertThrows;
 
 /**
- * maxOpenAPISchemaGrowth, maxOpenAPIReferenceGrowth and minOpenAPIGrowthCharacters: their defaults, every way of
- * setting them, and the handling of a bad value. Mutates system properties, so it runs in the sequential phase.
+ * maxOpenAPISchemaGrowth, maxOpenAPIReferenceGrowth, minOpenAPIGrowthCharacters and openAPICacheHeapPercentage: their
+ * defaults, every way of setting them, and the handling of a bad value. Mutates system properties, so it runs in the
+ * sequential phase.
  */
 public class OpenAPIExpansionLimitsConfigurationTest {
 
     private static final String SCHEMA_GROWTH = "mockserver.maxOpenAPISchemaGrowth";
     private static final String REFERENCE_GROWTH = "mockserver.maxOpenAPIReferenceGrowth";
     private static final String MINIMUM = "mockserver.minOpenAPIGrowthCharacters";
-    private static final String[] KEYS = {SCHEMA_GROWTH, REFERENCE_GROWTH, MINIMUM};
+    private static final String CACHE_HEAP_PERCENTAGE = "mockserver.openAPICacheHeapPercentage";
+    private static final String[] KEYS = {SCHEMA_GROWTH, REFERENCE_GROWTH, MINIMUM, CACHE_HEAP_PERCENTAGE};
 
     @Before
     @After
@@ -112,6 +114,47 @@ public class OpenAPIExpansionLimitsConfigurationTest {
         assertThat(unset.maxOpenAPISchemaGrowth(), is(64L));
         assertThat(unset.maxOpenAPIReferenceGrowth(), is(64L));
         assertThat(unset.minOpenAPIGrowthCharacters(), is(2_000_000L));
+    }
+
+    @Test
+    public void shouldDefaultTheCacheHeapPercentageToAnEighthOfTheHeap() {
+        assertThat(new Configuration().openAPICacheHeapPercentage(), is(12.5));
+        assertThat(ConfigurationProperties.openAPICacheHeapPercentage(), is(12.5));
+    }
+
+    @Test
+    public void shouldSetTheCacheHeapPercentageEveryWay() {
+        ConfigurationProperties.openAPICacheHeapPercentage(20.5);
+        assertThat(System.getProperty(CACHE_HEAP_PERCENTAGE), is("20.5"));
+        assertThat(new Configuration().openAPICacheHeapPercentage(), is(20.5));
+
+        Configuration configuration = new Configuration().openAPICacheHeapPercentage(30.0);
+        assertThat(configuration.openAPICacheHeapPercentage(), is(30.0));
+        assertThat(new ConfigurationDTO(configuration).buildObject().openAPICacheHeapPercentage(), is(30.0));
+        Configuration updated = new Configuration();
+        new ConfigurationDTO().setOpenAPICacheHeapPercentage(40.0).applyTo(updated);
+        assertThat(updated.openAPICacheHeapPercentage(), is(40.0));
+    }
+
+    @Test
+    public void shouldRefuseACacheHeapPercentageOutsideAboveZeroToOneHundred() {
+        for (Double invalid : new Double[]{0.0, -1.0, 100.5, Double.NaN}) {
+            assertThat(assertThrows(IllegalArgumentException.class, () -> new Configuration().openAPICacheHeapPercentage(invalid)).getMessage(),
+                is("openAPICacheHeapPercentage must be above 0 and at most 100, got: " + invalid));
+            assertThat(assertThrows(IllegalArgumentException.class, () -> new ConfigurationDTO().setOpenAPICacheHeapPercentage(invalid).buildObject()).getMessage(),
+                startsWith("openAPICacheHeapPercentage must be above 0 and at most 100"));
+        }
+        assertThat(new Configuration().openAPICacheHeapPercentage(100.0).openAPICacheHeapPercentage(), is(100.0));
+    }
+
+    @Test
+    public void shouldReadAnInvalidCacheHeapPercentageAsTheDefault() throws Exception {
+        for (String invalid : new String[]{"0", "101", "an eighth", "NaN"}) {
+            System.setProperty(CACHE_HEAP_PERCENTAGE, invalid);
+            clearCacheEntry(CACHE_HEAP_PERCENTAGE);
+
+            assertThat(invalid, new Configuration().openAPICacheHeapPercentage(), is(12.5));
+        }
     }
 
     @SuppressWarnings("unchecked")

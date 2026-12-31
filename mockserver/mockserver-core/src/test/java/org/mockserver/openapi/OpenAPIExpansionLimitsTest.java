@@ -611,6 +611,115 @@ public class OpenAPIExpansionLimitsTest {
     }
 
     /**
+     * {@code uses} properties each referencing one schema of {@code width} small schemas: many uses of a resolved
+     * schema made of objects that each write a few characters.
+     */
+    static String manySmallSchemasUsedOften(int uses, int width) {
+        String small = IntStream.range(0, width).mapToObj(item -> "{\"items\":{}}").collect(Collectors.joining(","));
+        String properties = IntStream.range(0, uses).mapToObj(use -> "\"p" + use + "\":{\"$ref\":\"#/components/schemas/X\"}").collect(Collectors.joining(","));
+        return spec("3.1.0", requestBodyOperation("/x", "#/components/schemas/W"), "\"W\":{\"type\":\"object\",\"properties\":{" + properties + "}},\"X\":{\"anyOf\":[" + small + "]}");
+    }
+
+    /**
+     * {@code uses} properties each referencing one schema whose example is an array of {@code items} empty objects.
+     */
+    static String largeExampleUsedOften(int uses, int items) {
+        String example = IntStream.range(0, items).mapToObj(item -> "{}").collect(Collectors.joining(","));
+        String properties = IntStream.range(0, uses).mapToObj(use -> "\"p" + use + "\":{\"$ref\":\"#/components/schemas/X\"}").collect(Collectors.joining(","));
+        return spec("3.1.0", requestBodyOperation("/x", "#/components/schemas/W"), "\"W\":{\"type\":\"object\",\"properties\":{" + properties + "}},\"X\":{\"type\":\"array\",\"examples\":[[" + example + "]]}");
+    }
+
+    /**
+     * {@code uses} properties each referencing one {@code oneOf} of {@code codes} constants, each with a title: a
+     * code list, as a real spec has, used by many properties.
+     */
+    static String codeListUsedOften(int uses, int codes) {
+        String alternatives = IntStream.range(0, codes).mapToObj(code -> "{\"const\":\"C" + code + "\",\"title\":\"Code number " + code + "\"}").collect(Collectors.joining(","));
+        String properties = IntStream.range(0, uses).mapToObj(use -> "\"field" + use + "\":{\"$ref\":\"#/components/schemas/Code\"}").collect(Collectors.joining(","));
+        return spec("3.1.0", requestBodyOperation("/x", "#/components/schemas/W"), "\"W\":{\"type\":\"object\",\"properties\":{" + properties + "}},\"Code\":{\"oneOf\":[" + alternatives + "]}");
+    }
+
+    @Test
+    public void shouldResolveAnOpenAPI31SpecOfManySmallObjectsWithWorkInProportionToItsSize() {
+        // the bytes allocated count the work done, which unlike time does not depend on what else the machine is doing
+        String smallSchemas = manySmallSchemasUsedOften(1_000, 1_000);
+        String largeExample = largeExampleUsedOften(20, 20_000);
+        load(manySmallSchemasUsedOften(100, 100), configuration());
+
+        long smallSchemasAllocated = allocatedLoading(smallSchemas, true);
+        long largeExampleAllocated = allocatedLoading(largeExample, false);
+
+        // then: each costs tens of kilobytes of allocation for each character of the spec, not hundreds
+        assertThat("bytes allocated for each character of a spec of many small schemas, refused", smallSchemasAllocated / smallSchemas.length(), lessThan(50_000L));
+        assertThat("bytes allocated for each character of a spec using a large example, loaded", largeExampleAllocated / largeExample.length(), lessThan(50_000L));
+    }
+
+    @Test
+    public void shouldLoadOpenAPI31SpecsOfSmallSchemasUsedOftenThatLoadedBeforeTheyWereChargedForTheirObjects() {
+        // a code list of 250 codes used by 100 properties, 15.5 KB, and grids of small schemas used often, up to 200 by 200 and the 11.6 KB 120 by 500 and 150 by 400, just under the matcher limit
+        assertThat(codeListUsedOften(100, 250).length(), greaterThan(15_000));
+        for (String spec : List.of(codeListUsedOften(100, 250), codeListUsedOften(50, 250), manySmallSchemasUsedOften(100, 100), manySmallSchemasUsedOften(70, 70), manySmallSchemasUsedOften(100, 50), manySmallSchemasUsedOften(50, 100), manySmallSchemasUsedOften(200, 200), manySmallSchemasUsedOften(120, 500), manySmallSchemasUsedOften(150, 400))) {
+            assertThat(load(spec, configuration()).openAPI().getPaths().size(), is(1));
+        }
+    }
+
+    @Test
+    public void shouldCountTheSchemaObjectsInEachUseOfAResolvedSchemaTowardsTheReferenceWorkLimit() {
+        // 100 uses of 100 small schemas: about 1.1 million characters of work by their characters alone, about 1.8 million counting 12 more for each schema object in each use
+        String spec = manySmallSchemasUsedOften(100, 100);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> load(spec, configuration().maxOpenAPIReferenceGrowth(1L).minOpenAPIGrowthCharacters(1_500_000L)));
+
+        assertThat(exception.getMessage(), startsWith(REFERENCES_TOO_LARGE));
+        assertThat(load(spec, configuration().maxOpenAPIReferenceGrowth(1L).minOpenAPIGrowthCharacters(2_500_000L)).openAPI().getPaths().size(), is(1));
+    }
+
+    @Test
+    public void shouldStillRefuseACodeListUsedTooOftenByTheMatcherLimitRatherThanTheReferenceWorkLimit() {
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> load(codeListUsedOften(200, 250), configuration()));
+
+        assertThat(exception.getMessage(), startsWith(SCHEMA_TOO_LARGE));
+    }
+
+    /**
+     * Kubernetes v1.37.0 {@code api/openapi-spec/v3/api__v1_openapi.json}, Apache License 2.0, from
+     * https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.0/api/openapi-spec/v3/api__v1_openapi.json, gzipped.
+     */
+    static String kubernetesCoreSpec() throws Exception {
+        byte[] spec;
+        try (java.io.InputStream gzipped = OpenAPIExpansionLimitsTest.class.getResourceAsStream("kubernetes_api_v1_openapi_v1.37.0.json.gz");
+             java.util.zip.GZIPInputStream json = new java.util.zip.GZIPInputStream(gzipped)) {
+            spec = json.readAllBytes();
+        }
+        assertThat(com.google.common.hash.Hashing.sha256().hashBytes(spec).toString(), is(KUBERNETES_SHA_256));
+        return new String(spec, StandardCharsets.UTF_8);
+    }
+
+    private static final String KUBERNETES_SHA_256 = "d09ab224a98fb9c0e7fd128b6f395f66b23d43b6635272109dcaaafc4a3dd9c9";
+    // read as OpenAPI 3.1 its reference work is about 0.3 of the default limit, so it still loads at 24 of the default 64
+    private static final long KUBERNETES_31_HEADROOM_GROWTH = 24L;
+
+    @Test
+    public void shouldResolveTheKubernetesCoreSpecAsOpenAPI31WithHeadroomUnderTheReferenceWorkLimit() throws Exception {
+        String spec = kubernetesCoreSpec().replaceFirst("\"openapi\": \"3.0.0\"", "\"openapi\": \"3.1.0\"");
+        assertThat(spec, containsString("\"openapi\": \"3.1.0\""));
+
+        // then: it loads at the defaults, and with the limits lowered to a share of them
+        assertThat(load(spec, configuration()).openAPI().getPaths().size(), greaterThan(100));
+        assertThat(load(spec, configuration().maxOpenAPIReferenceGrowth(KUBERNETES_31_HEADROOM_GROWTH)).openAPI().getPaths().size(), greaterThan(100));
+    }
+
+    private long allocatedLoading(String spec, boolean refused) {
+        long before = org.mockserver.testing.AllocationMeasurement.allocatedBytes();
+        if (refused) {
+            assertThat(assertThrows(IllegalArgumentException.class, () -> load(spec, configuration())).getMessage(), startsWith(REFERENCES_TOO_LARGE));
+        } else {
+            load(spec, configuration());
+        }
+        return org.mockserver.testing.AllocationMeasurement.allocatedBytes() - before;
+    }
+
+    /**
      * Two levels of {@code width} schemas, each of them different and each holding the same referenced schema.
      */
     static String distinctSchemasHoldingTheSameSchema(int width) {

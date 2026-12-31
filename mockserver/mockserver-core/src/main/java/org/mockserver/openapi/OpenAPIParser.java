@@ -1,5 +1,6 @@
 package org.mockserver.openapi;
 
+import com.google.common.annotations.VisibleForTesting;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
@@ -16,7 +17,8 @@ import io.swagger.v3.parser.util.ResolverFully;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
-import org.mockserver.cache.LRUCache;
+import org.mockserver.cache.HeapShare;
+import org.mockserver.cache.RetainedSize;
 import org.mockserver.cache.WeightedLRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
@@ -46,7 +48,14 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
 public class OpenAPIParser {
 
-    private final static LRUCache<CacheKey, LoadedSpec> openAPILRUCache = new LRUCache<>(new MockServerLogger(), 250, MINUTES.toMillis(30));
+    static final int SPEC_CACHE_ENTRIES = 250;
+    public static final double DEFAULT_CACHE_HEAP_PERCENTAGE = 12.5;
+    // weighed by the heap each parse holds, as a small spec whose YAML aliases or $refs expand can hold many megabytes;
+    // a parse used within the TTL is kept whatever it weighs, so a spec in use is never parsed again for each request
+    private final static WeightedLRUCache<CacheKey, LoadedSpec> openAPILRUCache = new WeightedLRUCache<>(
+        SPEC_CACHE_ENTRIES, HeapShare::specCacheBytes, MINUTES.toMillis(30),
+        (key, loadedSpec) -> RetainedSize.estimate(HeapShare.specCacheBytes(), key, loadedSpec), true,
+        HeapShare.warning("cached OpenAPI spec parses", key -> describe(key.specUrlOrPayload())));
     // inline JSON Schemas (generateFromSchema) are sized by whoever creates the expectation, so their parses are
     // kept apart from spec loads and bounded by the total length of the schemas they hold
     static final int INLINE_JSON_SCHEMA_CACHE_ENTRIES = 250;
@@ -147,6 +156,34 @@ public class OpenAPIParser {
         return buildOpenAPIForInlineJsonSchema(wrappedJsonSchema, mockServerLogger, configuration, true);
     }
 
+    /** Test seam: whether a parse of this spec is cached. */
+    @VisibleForTesting
+    public static boolean isCached(String specUrlOrPayload) {
+        return openAPILRUCache.containsKeyMatching(key -> key.specUrlOrPayload().equals(specUrlOrPayload));
+    }
+
+    /**
+     * @return how the WARN of an over-budget spec cache names a spec: a URL or path without its credentials, query or
+     * fragment, or the length of a payload
+     */
+    static String describe(String spec) {
+        if (spec.length() > 512 || spec.contains("\n") || spec.contains("{")) {
+            return "a spec of " + spec.length() + " characters";
+        }
+        // a URL's query and fragment, then its credentials up to the last @ before its path (a password may hold a raw @), are left out
+        return spec.replaceFirst("[?#].*", "").replaceFirst("//[^/?#]*@", "//");
+    }
+
+    /** Test seam: the estimated heap held by the cached spec parses. */
+    static long specCacheBytes() {
+        return openAPILRUCache.totalWeight();
+    }
+
+    /** Test seam: how many spec parses are cached. */
+    static int specCacheEntries() {
+        return openAPILRUCache.size();
+    }
+
     /** Test seam: the total length of the inline JSON Schemas whose parses are cached. */
     static long inlineJsonSchemaCacheCharacters() {
         return inlineJsonSchemaCache.totalWeight();
@@ -170,10 +207,9 @@ public class OpenAPIParser {
         if (specUrlOrPayload == null) {
             return SpecFetchGuard.whileParsing(blockPrivateNetworks, hostPolicy, () -> parseOpenAPI(null, mockServerLogger, inlineJsonSchema, limits));
         }
-        // getOrCompute is atomic (ConcurrentHashMap.computeIfAbsent semantics): for an absent key the
-        // parse + addMissingOperationIds runs at most once and the single resulting OpenAPI is shared by
-        // all racing callers. A previous get-then-put allowed two threads to each parse and then mutate
-        // (operationId dedup) their own copy and clobber the cache, racing on the shared instance.
+        // getOrCompute parses an absent key once, and racing callers wait for and share that one OpenAPI. A
+        // previous get-then-put allowed two threads to each parse and then mutate (operationId dedup) their own
+        // copy and clobber the cache, racing on the shared instance.
         CacheKey cacheKey = new CacheKey(specUrlOrPayload, blockPrivateNetworks, hostPolicy, inlineJsonSchema, limits);
         return openAPILRUCache.getOrCompute(cacheKey, key -> SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits()))));
     }

@@ -11,6 +11,7 @@
 *.7z
 *.dmg
 *.gz
+!mockserver/mockserver-core/src/test/resources/org/mockserver/openapi/kubernetes_api_v1_openapi_v1.37.0.json.gz
 *.iso
 *.jar
 !maven-wrapper.jar

@@ -219,4 +219,19 @@ public class LRUCacheTest {
         assertThat(lruCacheThree.get("one"), is(nullValue()));
     }
 
+    @Test
+    public void shouldClearWeightedCachesGlobally() {
+        // given
+        WeightedLRUCache<String, String> weightedCache = new WeightedLRUCache<String, String>(5, () -> 100L, MINUTES.toMillis(10), (key, value) -> value.length(), true, null);
+        weightedCache.getOrCompute("one", key -> "a");
+        assertThat(weightedCache.get("one"), is("a"));
+
+        // when
+        LRUCache.clearAllCaches();
+
+        // then
+        assertThat(weightedCache.get("one"), is(nullValue()));
+        assertThat(weightedCache.totalWeight(), is(0L));
+    }
+
 }

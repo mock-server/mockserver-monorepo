@@ -2311,6 +2311,7 @@ These classes existed but were run by no CI step before the performance programm
 | `LocalCallbackDispatchBenchmark` | Local object callback dispatch latency |
 | `ForwardPathBenchmark` | **Load generator render path** — see note below |
 | `OpenApiValidationBenchmark` | OpenAPI validation cache benefit |
+| `OpenApiCacheContentionBenchmark` | Hits on the compiled-schema and parsed-spec caches from 8 threads, which take a lock on a hit |
 | `MetricsIncrementBenchmark` | Metrics contention |
 | `ResponseWriteBenchmark` | Response write allocation by size |
 | `Http3RequestBridgeBenchmark` | HTTP/3 vs HTTP/2 bridge A/B |
@@ -2354,7 +2355,7 @@ on-demand characterisation via their own `run-*`/`run.sh`. The daily invocation 
 one representative cell — relay at a 256 KiB body in 1460-byte fragments, socks at
 `SOCKS5_PASSWORD` (the heaviest handshake) — so the daily step emits exactly **5 rows** and stays
 inside the microbench step's 70 min budget rather than doubling it. That fixed count is asserted
-by the step's `EXTRA_EXPECTED` fail-closed row guard (now 37 = 32 dark + 5 proxy); a rename, a
+by the step's `EXTRA_EXPECTED` fail-closed row guard (now 39 = 34 dark + 5 proxy); a rename, a
 crashed fork, **or a `-p` pin that stopped applying** (which would re-expand to the full
 cartesian) all red the build.
 
@@ -2374,7 +2375,7 @@ pooled allocator does not cache per thread, against 32 KiB reads, which it does,
 binary proxying, so this is the only measurement of that path. It is in neither daily include, so
 the daily step does not run it. To run it once on the perf rig without a script change, start a
 manual build with `JMH_INCLUDE_PROXY='org\.mockserver\.benchmark\.(RelayByteCopyBenchmark|SocksHandshakeBenchmark|BinaryReadBufferBenchmark)\.'`
-and `EXTRA_EXPECTED=45` (37 plus its 8 rows; its params are not named like the relay's, so the
+and `EXTRA_EXPECTED=47` (39 plus its 8 rows; its params are not named like the relay's, so the
 proxy invocation's `-p` pins do not reach it). Its rows land in `perf-microbench-extra.json` as
 `microbench_extra.BinaryReadBufferBenchmark.<method>_messageBytes-<n>_readBufferSize-<n>`.
 
