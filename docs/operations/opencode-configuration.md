@@ -465,9 +465,10 @@ A helper script must be listed in `knownFiles` in `scripts/security/agent-config
 (see [security.md](security.md)) and is reviewed with its skill. `project-health`'s
 `leak.sh`, filters, `reader_check.py`, `read_untrusted.sh` (against a stub `claude`: no tools, safe mode, stdin payload, size cap, timeout), `write_report.sh` and `plan_check.py` are tested by `.buildkite/scripts/test/project-health-leak-check-test.sh`
 in the infra pipeline. `log_classify.py`, the CI log classifier that `build-monitor`,
-`pipeline-investigation` and `github-pipeline-audit` act on instead of raw log lines, is
-tested by `project-health-log-classify-test.sh`. The `project-health` sweep's own CI-log
-step does not call it yet, so until it does that step still reads log lines itself.
+`pipeline-investigation`, `github-pipeline-audit` and the `project-health` sweep's CI step
+(section 5) act on instead of raw log lines, is tested by
+`project-health-log-classify-test.sh`, which also runs the sweep's section 5 block against
+a stub `bk`.
 `pr-monitor.sh`'s merge path (checked-SHA pairs, `--match-head-commit`, never `--auto`)
 is tested by `pr-monitor-merge-test.sh`. The reader blocks in `pr-review` Step 3b (the
 malicious-code check) and in `dependabot-snyk-pr-management` (release notes) run
@@ -479,7 +480,6 @@ them itself.
 
 Open follow-ups for untrusted CI and PR text:
 
-- **The `project-health` sweep's CI-log step** still reads log lines itself (above).
 - **The `pipeline-investigator` still reads raw logs while it holds credentials.**
   `build-monitor` starts it in its own worktree, tells it not to push, commit, retry,
   rebuild or cancel, and acts only on the enum fields of its JSON. But the agent still has

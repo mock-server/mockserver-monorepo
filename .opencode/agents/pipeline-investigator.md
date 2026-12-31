@@ -48,39 +48,17 @@ build status, and CI/CD health.
 
 ## Buildkite CLI / API Reference
 
-```bash
-# List recent builds
-curl -sH "Authorization: Bearer $BUILDKITE_TOKEN" \
-  "https://api.buildkite.com/v2/organizations/mockserver/pipelines/mockserver-java/builds?per_page=10" | jq '.[].{state,branch,message,created_at}'
-
-# Get a specific build
-curl -sH "Authorization: Bearer $BUILDKITE_TOKEN" \
-  "https://api.buildkite.com/v2/organizations/mockserver/pipelines/mockserver-java/builds/{build_number}"
-
-# Get build log output for a job
-curl -sH "Authorization: Bearer $BUILDKITE_TOKEN" \
-  "https://api.buildkite.com/v2/organizations/mockserver/pipelines/mockserver-java/builds/{build_number}/jobs/{job_id}/log"
-```
-
-If the `bk` CLI is available:
-```bash
-# List recent builds
-bk build list --org mockserver --pipeline mockserver-java
-
-# Get build details
-bk build get --org mockserver --pipeline mockserver-java --number {build_number}
-```
+Use the `pipeline-investigation` skill's Investigation Workflow (Steps 1 to 6), preferring
+its `bk` commands. Step 6 saves each job log to a file and classifies it with
+`log_classify.py` before any line of it is read, and then searches the file for the
+lines behind that class.
 
 ## GitHub Actions (secondary CI)
 
-For Docker image builds and CodeQL scans, check GitHub Actions:
-```bash
-# List recent workflow runs
-gh run list --repo mock-server/mockserver-monorepo --limit 10
-
-# View a specific run
-gh run view {run_id} --repo mock-server/mockserver-monorepo --log-failed
-```
+For Docker image builds and CodeQL scans, check GitHub Actions with the
+`pipeline-investigation` skill's Step 8 block. It lists runs without their titles or
+branch names, which a fork or a bot chooses, and saves `gh run view --log-failed` to a
+file and classifies it with `log_classify.py` before any line of it is read.
 
 ## Pipeline Failure Patterns
 

@@ -111,8 +111,8 @@ The whole cycle from Maven Central publish → live on Homebrew typically takes 
 
 If a bump ever does not happen within a day or two of release, check:
 - The `mockserver-netty-<version>-brew-tar.tar` artifact is actually present at `https://repo1.maven.org/maven2/org/mock-server/mockserver-netty/<version>/` (canonical mirror) and resolvable via `https://search.maven.org/remotecontent?filepath=org/mock-server/mockserver-netty/<version>/mockserver-netty-<version>-brew-tar.tar` (the URL livecheck actually polls).
-- The `mockserver.rb` formula in `homebrew-core` still has a `livecheck` block (`gh api repos/Homebrew/homebrew-core/contents/Formula/m/mockserver.rb`).
-- BrewTestBot's recent activity on this formula: `gh search prs --repo Homebrew/homebrew-core --author BrewTestBot mockserver`.
+- The `mockserver.rb` formula in `homebrew-core` still has a `livecheck` block. This prints only a count, which should be `1`: `gh api -H "Accept: application/vnd.github.raw" repos/Homebrew/homebrew-core/contents/Formula/m/mockserver.rb | grep -c '^ *livecheck do'`.
+- BrewTestBot's recent activity on this formula, as number, state, version, date and link. Any title other than `mockserver <version>` prints as `<other title>`: `gh search prs --repo Homebrew/homebrew-core --author BrewTestBot mockserver --limit 10 --json number,state,title,createdAt,url --jq '.[] | [.number, .state, ((.title | capture("^mockserver (?<v>[0-9][0-9.]{0,30})$").v) // "<other title>"), .createdAt, .url] | @tsv'`.
 - Whether the BrewTestBot PR is open but unmerged: a Homebrew maintainer needs to approve and merge.
 
 If a manual bump is genuinely required (e.g. the bot is broken), `brew bump-formula-pr --strict --version=<release-version> mockserver` from a workstation with `brew` and an authenticated `gh` CLI will open the PR by hand.

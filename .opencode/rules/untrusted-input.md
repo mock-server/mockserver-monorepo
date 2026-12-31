@@ -104,7 +104,7 @@ let these scripts project them. Their output carries no free text from the item.
 | `issue_filter.py` | issue and PR listings; `--review-threads` for inline review threads | listings: numbers, URLs, dates, checked labels, a title hash, and booleans (security keyword, bug words, staff reply, injection marker). `--review-threads`: the PR number, a security-keyword boolean and a truncated flag |
 | `pr_filter.py` | PR listings | checked logins, masked head refs, `head_is_fork`, head SHAs, check names and states, enums |
 | `log_classify.py` | a failed CI log | a fixed failure class, caller-given job and step labels, and test names that resolve to tracked files |
-| `cred_filter.py` | a release-gate job log | each probe row's status, label and secret id, never its note |
+| `cred_filter.py` | a release-gate job log | each probe row's status, and its label and secret id only when they are in the `CREDENTIALS` catalogue (else `<other>`), never its note |
 | `read_untrusted.sh` with `reader_check.py` | any saved item and a brief | one checked verdict line: `ok <token>`, `ok SUMMARY`, `rejected: ...` or `could not check: ...` |
 
 Outside these scripts, use `gh ... --json <fields> --jq` projections of fields that
