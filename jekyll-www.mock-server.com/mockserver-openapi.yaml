@@ -103,7 +103,24 @@ paths:
           description: >-
             incorrect request format; an expectation that would take its namespace past
             maxExpectationsPerNamespace (nothing in the request is added); or, for a caller bound to several
-            namespaces by controlPlaneNamespaceMapping, an expectation that names no namespace
+            namespaces by controlPlaneNamespaceMapping, an expectation that names no namespace;
+            or a request matcher whose own schema cannot work, so none of the expectations is saved: a JSON Schema
+            that does not compile (such as a pattern that is not a regular expression), a type that is not a JSON
+            Schema type on a part every request must pass, a $ref on a part every request reaches that resolves to
+            nothing, names a document that may not be fetched or loops without moving into the request, or an XML
+            Schema that does not compile. A schema that compiles is refused only where every request the expectation
+            matches must pass it, not where it is negated, under an optional key, one of several values a MATCHING_KEY
+            key uses (including those of a negated key, which every other key matches), in one of several anyOf branches or a conditional branch, a path schema with path parameters, a
+            path parameter of an expectation with no path, or a value schema with "nullable": true at its root, which
+            a blank value matches. A negated value schema that is not a JSON object is refused as not compiling. The
+            text/plain body starts "invalid schema in expectation <id>, so it was not saved", or "so none of the <n>
+            expectations in this request was saved" for several, and lists each problem with where it is, such as
+            "httpRequest.body JSON schema $.type: ...". A header, cookie or parameter schema whose mistake the
+            expectation's own JSON schema already finds, such as an unknown type or a pattern that is not a regular
+            expression, gets the "incorrect expectation json format" 400 instead.
+            Any other schema mistake (an unknown keyword, a value the meta-schema rejects that matching ignores, an
+            unsupported $schema draft, or a broken type or $ref only some requests reach) is saved, and a WARN is
+            logged
         '403':
           description: >-
             the caller is bound to namespaces by controlPlaneNamespaceMapping and an expectation is in, or

@@ -747,6 +747,39 @@ public class ExpectationFileSystemPersistenceTest {
     }
 
     @Test
+    public void shouldBackUpAFileWithAnInvalidSchemaEntryEvenWhenNoSkipWasRecordedAtLoad() throws Exception {
+        // given - the file was never loaded through the initializer, so only the fallback check can see the entry
+        String oneInvalidSchema = "[" +
+            " { \"id\" : \"good-one\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+            " { \"id\" : \"bad-schema\", \"httpRequest\" : { \"path\" : \"/schema\", \"body\" : { \"type\" : \"JSON_SCHEMA\", \"jsonSchema\" : { \"type\" : \"objectt\" } } }, \"httpResponse\" : { \"statusCode\" : 200 } }" +
+            " ]";
+        File persisted = Files.createTempFile("persistedInvalidSchemaNotLoaded", ".json").toFile();
+        persisted.deleteOnExit();
+        Files.write(persisted.toPath(), oneInvalidSchema.getBytes(StandardCharsets.UTF_8));
+        Configuration configuration = configuration()
+            .persistExpectations(true)
+            .persistedExpectationsPath(persisted.getAbsolutePath())
+            .initializationJsonPath(persisted.getAbsolutePath());
+        MockServerLogger logger = new MockServerLogger(configuration, ExpectationFileSystemPersistenceTest.class);
+        ExpectationFileSystemPersistence persistence = null;
+        try {
+            persistence = new ExpectationFileSystemPersistence(configuration, logger, requestMatchers);
+
+            requestMatchers.add(new Expectation(request().withPath("/added")).withId("added").thenRespond(response().withStatusCode(202)), API);
+            awaitContent(persisted, "added");
+
+            java.util.List<File> backups = backupsOf(persisted);
+            assertThat(String.valueOf(backups), backups.size(), is(1));
+            assertThat(new String(Files.readAllBytes(backups.get(0).toPath()), StandardCharsets.UTF_8), is(oneInvalidSchema));
+            backups.forEach(File::deleteOnExit);
+        } finally {
+            if (persistence != null) {
+                persistence.stop();
+            }
+        }
+    }
+
+    @Test
     public void shouldBackUpTheFileWhenTheSpecOfASkippedExpectationBecomesReadableBeforeTheFirstSave() throws Exception {
         // given - the spec of one entry is missing when the file is loaded
         File directory = java.nio.file.Files.createTempDirectory("persistedWithLateSpec").toFile();

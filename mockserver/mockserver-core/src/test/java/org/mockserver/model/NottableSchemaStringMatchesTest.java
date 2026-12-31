@@ -51,6 +51,20 @@ public class NottableSchemaStringMatchesTest {
     }
 
     @Test
+    public void shouldMatchABlankValueWhenNullableIsTrueOrTheTextTrue() {
+        String nullableAsText = "{ \"type\": \"integer\", \"nullable\": \"true\" }";
+        assertThat(schemaString(nullableAsText).matches(""), is(true));
+        assertThat(schemaString(nullableAsText).matchesBlankValues(), is(true));
+        assertThat(schemaString(nullableAsText).matches("1"), is(true));
+        assertThat(schemaString("!" + nullableAsText).matches(""), is(false));
+        for (String notNullable : new String[]{"\"TRUE\"", "1", "false", "\"yes\""}) {
+            String schema = "{ \"type\": \"integer\", \"nullable\": " + notNullable + " }";
+            assertThat(schema, schemaString(schema).matches(""), is(false));
+            assertThat(schema, schemaString(schema).matchesBlankValues(), is(false));
+        }
+    }
+
+    @Test
     public void shouldMatchNumberMultiple() {
         String schema = "{" + NEW_LINE +
             "    \"type\"       : \"number\"," + NEW_LINE +

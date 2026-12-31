@@ -124,7 +124,7 @@ public class McpSchemaProblemsTest {
     @Test
     public void debugRequestMismatchHintsFromTheKindOfAHeaderSchemaThatCannotBeChecked() {
         httpState.add(new Expectation(request().withMethod("GET").withPath("/count")
-            .withHeader(header(string("X-Count"), schemaString("{\"$ref\":\"#/definitions/missing\"}")))).withId("count").thenRespond(response()));
+            .withHeader(header(string("X-Count"), schemaString("{\"if\":{\"minLength\":1},\"then\":{\"$ref\":\"#/definitions/missing\"}}")))).withId("count").thenRespond(response()));
         ObjectNode params = objectMapper.createObjectNode().put("method", "GET").put("path", "/count");
         params.putObject("headers").put("X-Count", "1");
 

@@ -259,6 +259,46 @@ public class ExpectationBlobStoreRestoreTest {
     }
 
     @Test
+    public void shouldRestoreTheOtherExpectationsAndBackUpTheDocumentWhenOneHasAnInvalidSchema() throws Exception {
+        String persistedExpectationsPath = temporaryPersistedExpectationsPath("restoreOneWithInvalidSchema");
+        InMemoryBlobStore blobStore = new InMemoryBlobStore();
+        // passes the expectation schema, but its body schema names no JSON Schema type, which PUT /mockserver/expectation refuses
+        String json = "[" +
+            " { \"id\" : \"good-one\", \"httpRequest\" : { \"path\" : \"/one\" }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+            " { \"id\" : \"bad-schema\", \"httpRequest\" : { \"path\" : \"/schema\", \"body\" : { \"type\" : \"JSON_SCHEMA\", \"jsonSchema\" : { \"type\" : \"objectt\" } } }, \"httpResponse\" : { \"statusCode\" : 200 } }," +
+            " { \"id\" : \"good-two\", \"httpRequest\" : { \"path\" : \"/two\" }, \"httpResponse\" : { \"statusCode\" : 201 } }" +
+            " ]";
+        blobStore.put(blobKeyFor(persistedExpectationsPath), json.getBytes(StandardCharsets.UTF_8), Collections.emptyMap());
+
+        CapturingMockServerLogger capturingLogger = new CapturingMockServerLogger();
+        ExpectationFileSystemPersistence persistence = null;
+        try {
+            persistence = new ExpectationFileSystemPersistence(persistenceConfiguration(persistedExpectationsPath), capturingLogger, requestMatchers, blobStore);
+
+            assertThat(activeExpectationIds(), contains("good-one", "good-two"));
+            assertThat(capturingLogger.messagesContaining("skipped 1 persisted expectation(s) at blob store key " + blobKeyFor(persistedExpectationsPath)), is(not(empty())));
+
+            // and - the first save, which drops the skipped entry, first copies the restored document once
+            requestMatchers.add(new Expectation(org.mockserver.model.HttpRequest.request().withPath("/added")).withId("added"), org.mockserver.mock.listeners.MockServerMatcherNotifier.Cause.API);
+            String backupPrefix = blobKeyFor(persistedExpectationsPath) + ".invalid-entries-";
+            long deadline = System.currentTimeMillis() + 20_000;
+            while (blobStore.list(backupPrefix).isEmpty() || !new String(blobStore.get(blobKeyFor(persistedExpectationsPath)).get().getData(), StandardCharsets.UTF_8).contains("added")) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw new AssertionError("timed out waiting for the save and its backup: " + blobStore.list(""));
+                }
+                Thread.sleep(50);
+            }
+            List<String> backups = blobStore.list(backupPrefix);
+            assertThat(backups.size(), is(1));
+            assertThat(new String(blobStore.get(backups.get(0)).get().getData(), StandardCharsets.UTF_8), is(json));
+        } finally {
+            if (persistence != null) {
+                persistence.stop();
+            }
+        }
+    }
+
+    @Test
     public void shouldRestoreTheOtherExpectationsAndBackUpTheDocumentWhenOneHasStepsRestWouldRefuse() throws Exception {
         String persistedExpectationsPath = temporaryPersistedExpectationsPath("restoreOneWithInvalidSteps");
         InMemoryBlobStore blobStore = new InMemoryBlobStore();

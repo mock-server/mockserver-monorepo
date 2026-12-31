@@ -923,6 +923,7 @@
                         <exclude>**/RegexStringMatcherTest.java</exclude>
                         <exclude>**/InetAddressValidatorTest.java</exclude>
                         <exclude>**/JsonSchemaValidatorRemoteRefTest.java</exclude>
+                        <exclude>**/JsonSchemaDefinitionCheckerRemoteRefTest.java</exclude>
                         <exclude>**/JsonSchemaValidatorErrorLimitTest.java</exclude>
                         <exclude>**/BoundedValidationErrorsTest.java</exclude>
                         <!-- Constructs a real HttpState (mutates ServiceChaosRegistry / Metrics / CrossProtocolEventBus singletons) -->
@@ -1186,6 +1187,7 @@
                                 <include>**/RegexStringMatcherTest.java</include>
                                 <include>**/InetAddressValidatorTest.java</include>
                                 <include>**/JsonSchemaValidatorRemoteRefTest.java</include>
+                                <include>**/JsonSchemaDefinitionCheckerRemoteRefTest.java</include>
                                 <include>**/JsonSchemaValidatorErrorLimitTest.java</include>
                                 <include>**/BoundedValidationErrorsTest.java</include>
                                 <include>**/HttpStateReadinessTest.java</include>

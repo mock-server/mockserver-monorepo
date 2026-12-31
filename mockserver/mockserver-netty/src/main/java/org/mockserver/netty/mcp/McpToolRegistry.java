@@ -37,6 +37,7 @@ import org.mockserver.matchers.Times;
 import org.mockserver.mock.CassetteRegistry;
 import org.mockserver.filters.TransportHeaderFilter;
 import org.mockserver.mock.Expectation;
+import org.mockserver.mock.ExpectationSchemaCheck;
 import org.mockserver.mock.HttpState;
 import org.mockserver.mock.MockMode;
 import org.mockserver.mock.mcp.McpToolSchemaGenerator;
@@ -2376,14 +2377,19 @@ public class McpToolRegistry {
                 return resultNode;
             } else {
                 // Make expectations persistent: use unlimited times and TTL
-                List<Expectation> addedExpectations = new ArrayList<>();
-                for (Expectation recordedExp : recordedExpectations) {
-                    Expectation persistentExp = new Expectation(
-                        recordedExp.getHttpRequest(),
+                Expectation[] persistentExpectations = new Expectation[recordedExpectations.length];
+                for (int i = 0; i < recordedExpectations.length; i++) {
+                    persistentExpectations[i] = new Expectation(
+                        recordedExpectations[i].getHttpRequest(),
                         Times.unlimited(),
                         TimeToLive.unlimited(),
                         0
-                    ).thenRespond(recordedExp.getHttpResponse());
+                    ).thenRespond(recordedExpectations[i].getHttpResponse());
+                }
+                // every entry before any add, so one invalid schema creates none of them
+                ExpectationSchemaCheck.checkAll(persistentExpectations);
+                List<Expectation> addedExpectations = new ArrayList<>();
+                for (Expectation persistentExp : persistentExpectations) {
                     addedExpectations.addAll(httpState.add(persistentExp));
                 }
 
@@ -2474,6 +2480,8 @@ public class McpToolRegistry {
 
             ExpectationSerializer.DeserializedExpectations deserialized = getExpectationSerializer().deserializeArrayWithCallerNamespaces(expectationJson, false);
             Expectation[] expectations = deserialized.expectations();
+            // every entry before any add, so one invalid schema creates none of them
+            ExpectationSchemaCheck.checkAll(expectations);
             List<Expectation> allResults = new ArrayList<>();
             for (Expectation exp : expectations) {
                 allResults.addAll(httpState.add(exp));
@@ -3732,7 +3740,9 @@ public class McpToolRegistry {
                 }
             }
 
-            // Add expectations with unlimited times and TTL for replay
+            // Add expectations with unlimited times and TTL for replay, checking every entry before any add, so one
+            // invalid schema creates none of them
+            ExpectationSchemaCheck.checkAll(expectations);
             List<Expectation> addedExpectations = new ArrayList<>();
             for (Expectation exp : expectations) {
                 addedExpectations.addAll(httpState.add(exp));
@@ -4336,7 +4346,8 @@ public class McpToolRegistry {
                 }
             }
 
-            // Register each expectation
+            // Register each expectation, checking every entry before any add
+            ExpectationSchemaCheck.checkAll(expectations);
             List<Expectation> allResults = new ArrayList<>();
             for (Expectation exp : expectations) {
                 allResults.addAll(httpState.add(exp));
@@ -4522,6 +4533,7 @@ public class McpToolRegistry {
 
             // Build and register expectations
             Expectation[] expectations = builder.build();
+            ExpectationSchemaCheck.checkAll(expectations);
             List<Expectation> allResults = new ArrayList<>();
             for (Expectation exp : expectations) {
                 allResults.addAll(httpState.add(exp));
@@ -5702,6 +5714,10 @@ public class McpToolRegistry {
     }
 
     private ObjectNode errorResult(String message, Throwable throwable) {
+        if (throwable instanceof ExpectationSchemaCheck.InvalidSchemaException) {
+            // the problems are in the caller's schema, so say what they are instead of logging a server error
+            return errorResult(message + ": " + throwable.getMessage());
+        }
         if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
             mockServerLogger.logEvent(
                 new LogEntry()

@@ -127,7 +127,7 @@ public class HttpStateDiagnosticsOpenApiSchemaTest {
             new Expectation(request().withMethod("POST").withPath("/api/type")
                 .withBody(jsonSchema("{\"oneOf\":[{\"required\":[\"card\"]},{\"required\":[\"iban\"]}]}"))).withId("one-of").thenRespond(response()),
             new Expectation(request().withMethod("POST").withPath("/api/type")
-                .withBody(jsonSchema("{\"$ref\":\"#/definitions/missing\"}"))).withId("undecided").thenRespond(response())
+                .withBody(jsonSchema("{\"if\":{\"type\":\"object\"},\"then\":{\"$ref\":\"#/definitions/missing\"}}"))).withId("undecided").thenRespond(response())
         );
         HttpRequest unmatched = request().withMethod("POST").withPath("/api/type").withBody(json("{\"id\":\"abc\"}"));
         logUnmatched(unmatched);

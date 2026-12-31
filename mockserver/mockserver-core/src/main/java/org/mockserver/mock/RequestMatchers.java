@@ -472,6 +472,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         if (expectation != null) {
             validateSteps(expectation);
             validateRespondBeforeBody(expectation);
+            ExpectationSchemaCheck.check(mockServerLogger, expectation);
             prepareStructuredOutput(expectation);
             final String expectationId = expectation.getId();
             // CONCURRENCY (issue #2579): register this id as an in-flight add BEFORE any
@@ -884,6 +885,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                         HttpRequestMatcher existing = httpRequestMatchersByKey.get(expectation.getId());
                         try {
                             validateSteps(expectation);
+                            ExpectationSchemaCheck.check(mockServerLogger, expectation);
                             if (existing != null) {
                                 if (existing.getExpectation() != null) {
                                     // propagate created time from previous entry to avoid re-ordering on update
@@ -902,9 +904,9 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                             unbuildable.add(expectation);
                             mockServerLogger.logEvent(
                                 new LogEntry()
-                                    .setLogLevel(Level.WARN)
+                                    .setLogLevel(rejected instanceof ExpectationSchemaCheck.InvalidSchemaException ? Level.ERROR : Level.WARN)
                                     .setMessageFormat("skipped expectation:{}from:{}as it is invalid or its request matcher could not be built, " + (existing != null ? "kept the stored version" : "nothing was added") + ", because:{}")
-                                    .setArguments(expectation.getId(), cause.getSource(), rejected.getMessage())
+                                    .setArguments(ExpectationSchemaCheck.id(expectation), cause.getSource(), rejected.getMessage())
                                     .setThrowable(rejected)
                             );
                         }

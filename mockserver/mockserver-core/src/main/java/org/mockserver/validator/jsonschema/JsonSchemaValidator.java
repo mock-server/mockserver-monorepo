@@ -184,7 +184,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         this.schema = schema;
         this.schemaJsonNode = getSchemaJsonNode();
         // strict JSON from the lenient parse, as the constructor given a parsed node does
-        this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(this.schemaJsonNode.toString(), InputFormat.JSON);
+        this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(loadable(this.schemaJsonNode.toString()), InputFormat.JSON);
     }
 
     private JsonSchemaValidator(MockServerLogger mockServerLogger, CompiledSchema compiled) {
@@ -221,7 +221,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
             throw new IllegalArgumentException("Schema must either be a path reference to a *.json file or a json string");
         }
         this.schemaJsonNode = getSchemaJsonNode();
-        this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(this.schema, InputFormat.JSON);
+        this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(loadable(this.schema), InputFormat.JSON);
     }
 
     public JsonSchemaValidator(MockServerLogger mockServerLogger, String schema, JsonNode schemaJsonNode) {
@@ -233,7 +233,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         // use the pre-parsed JsonNode serialized to strict JSON for schema loading,
         // because the raw schema string may contain non-JSON prefixes (e.g. "!" for notted schemas)
         String schemaJson = schemaJsonNode != null ? schemaJsonNode.toString() : this.schema;
-        this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(schemaJson, InputFormat.JSON);
+        this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(loadable(schemaJson), InputFormat.JSON);
     }
 
     public JsonSchemaValidator(MockServerLogger mockServerLogger, Class<?> type, String routePath, String mainSchemeFile, String... referenceFiles) {
@@ -246,6 +246,19 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         this.schema = schemaCache.get(mainSchemeFile);
         this.schemaJsonNode = getSchemaJsonNode();
         this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(this.schema, InputFormat.JSON);
+    }
+
+    /**
+     * {@code schemaJson} without its {@code $schema} when that names no draft the library has and could not be
+     * fetched, so the default draft applies (see {@link JsonSchemaDefinitionChecker#isUnloadableDialect}).
+     */
+    private String loadable(String schemaJson) {
+        if (schemaJsonNode instanceof ObjectNode && JsonSchemaDefinitionChecker.isUnloadableDialect(schemaJsonNode.get("$schema"), allowRemoteRefs())) {
+            ObjectNode withoutDialect = ((ObjectNode) schemaJsonNode).deepCopy();
+            withoutDialect.remove("$schema");
+            return withoutDialect.toString();
+        }
+        return schemaJson;
     }
 
     private static final SchemaRegistryConfig SCHEMA_REGISTRY_CONFIG = SchemaRegistryConfig.builder()
@@ -266,16 +279,21 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
     }
 
     private SchemaRegistry getSchemaRegistry(String metaSchemaValue) {
+        return createSchemaRegistry(registryVersion(metaSchemaValue), allowRemoteRefs());
+    }
+
+    // the default draft of the registry a schema with this $schema is compiled with
+    static SpecificationVersion registryVersion(String metaSchemaValue) {
         if (metaSchemaValue.contains("draft-03") || metaSchemaValue.contains("draft-04")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_4, allowRemoteRefs());
+            return SpecificationVersion.DRAFT_4;
         } else if (metaSchemaValue.contains("draft-05") || metaSchemaValue.contains("draft-06")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_6, allowRemoteRefs());
+            return SpecificationVersion.DRAFT_6;
         } else if (metaSchemaValue.contains("draft-07")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_7, allowRemoteRefs());
+            return SpecificationVersion.DRAFT_7;
         } else if (metaSchemaValue.contains("draft/2019-09")) {
-            return createSchemaRegistry(SpecificationVersion.DRAFT_2019_09, allowRemoteRefs());
+            return SpecificationVersion.DRAFT_2019_09;
         }
-        return createSchemaRegistry(DEFAULT_JSON_SCHEMA_VERSION, allowRemoteRefs());
+        return DEFAULT_JSON_SCHEMA_VERSION;
     }
 
     // SECURITY: schemes that the IriResourceLoader would fetch over the network or from
@@ -297,7 +315,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         return !localRefsOnly && isRemoteRefsAllowed();
     }
 
-    private static SchemaRegistry createSchemaRegistry(SpecificationVersion version, boolean allowRemoteRefs) {
+    static SchemaRegistry createSchemaRegistry(SpecificationVersion version, boolean allowRemoteRefs) {
         return SchemaRegistry.withDefaultDialect(version, builder -> {
             builder.schemaRegistryConfig(SCHEMA_REGISTRY_CONFIG);
             if (allowRemoteRefs) {
@@ -314,7 +332,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         });
     }
 
-    private static boolean isRemoteRef(AbsoluteIri absoluteIri) {
+    static boolean isRemoteRef(AbsoluteIri absoluteIri) {
         if (absoluteIri == null) {
             return false;
         }

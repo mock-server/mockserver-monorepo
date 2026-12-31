@@ -63,6 +63,8 @@ public class NottableSchemaString extends NottableMatcherString {
     private final Map<String, String> propertyTypes;
     private final String json;
     private final JsonSchemaValidator jsonSchemaValidator;
+    // why the schema could not be compiled: saving an expectation that holds it is refused, and matching with it is undecided
+    private final RuntimeException compileFailure;
 
     private static JsonNode convertToJsonNode(@Nonnull final String value, final String type, final String format) throws IOException {
         if ("null".equalsIgnoreCase(value)) {
@@ -140,7 +142,15 @@ public class NottableSchemaString extends NottableMatcherString {
         itemType = primitiveItemType(schemaJsonNode, type);
         propertyTypes = primitivePropertyTypes(schemaJsonNode, type);
         json = (Boolean.TRUE.equals(isNot()) ? NOT_CHAR : "") + schema;
-        jsonSchemaValidator = new JsonSchemaValidator(MOCK_SERVER_LOGGER, this.json, this.schemaJsonNode);
+        JsonSchemaValidator compiled = null;
+        RuntimeException failure = null;
+        try {
+            compiled = new JsonSchemaValidator(MOCK_SERVER_LOGGER, this.json, this.schemaJsonNode);
+        } catch (RuntimeException invalid) {
+            failure = invalid;
+        }
+        jsonSchemaValidator = compiled;
+        compileFailure = failure;
     }
 
     @Override
@@ -160,11 +170,17 @@ public class NottableSchemaString extends NottableMatcherString {
         itemType = primitiveItemType(schemaJsonNode, type);
         propertyTypes = primitivePropertyTypes(schemaJsonNode, type);
         json = (Boolean.TRUE.equals(isNot()) ? NOT_CHAR : "") + schema;
+        JsonSchemaValidator compiled = null;
+        RuntimeException failure = null;
         if (schemaJsonNode != null) {
-            jsonSchemaValidator = new JsonSchemaValidator(MOCK_SERVER_LOGGER, this.json, this.schemaJsonNode);
-        } else {
-            jsonSchemaValidator = null;
+            try {
+                compiled = new JsonSchemaValidator(MOCK_SERVER_LOGGER, this.json, this.schemaJsonNode);
+            } catch (RuntimeException invalid) {
+                failure = invalid;
+            }
         }
+        jsonSchemaValidator = compiled;
+        compileFailure = failure;
     }
 
     public boolean matches(MockServerLogger mockServerLogger, MatchDifference context, List<NottableString> json) {
@@ -297,11 +313,34 @@ public class NottableSchemaString extends NottableMatcherString {
         }
     }
 
+    /**
+     * Whether matching uses the schema: one whose root is not a JSON object is not used, so it matches every value, or none when negated.
+     */
+    public boolean usesSchema() {
+        return schemaJsonNode != null;
+    }
+
+    /**
+     * Whether the schema could not be compiled, so matching a non-blank value with it is undecided.
+     */
+    public boolean compileFailed() {
+        return compileFailure != null;
+    }
+
+    /**
+     * Whether a blank value matches without the schema being used, as {@code "nullable": true} at its root makes it.
+     */
+    public boolean matchesBlankValues() {
+        return schemaJsonNode != null && isNullable();
+    }
+
     private String validateWithoutReport(String json) {
         if (isNullable() && StringUtils.isBlank(json)) {
             return "";
         } else if (StringUtils.isBlank(json)) {
             return BLANK_NOT_NULLABLE;
+        } else if (compileFailure != null) {
+            throw compileFailure;
         } else {
             return jsonSchemaValidator.validateWithoutReport(json);
         }
@@ -321,6 +360,9 @@ public class NottableSchemaString extends NottableMatcherString {
         if (StringUtils.isBlank(json)) {
             report = SchemaProblemReport.of(SchemaProblem.problem(SchemaProblem.Kind.OTHER, BLANK_NOT_NULLABLE).build());
         } else {
+            if (compileFailure != null) {
+                throw compileFailure;
+            }
             UnaryOperator<String> foundValues = foundValues(context, key);
             report = jsonSchemaValidator.report(json, foundValues);
             if (report.has(SchemaProblem.Kind.NOT_JSON) && !json.startsWith("\"")) {

@@ -1290,6 +1290,10 @@ public class HttpState {
     private final ThreadLocal<RequestMatchers.NamespaceQuotaReservation> addingUnderReservation = new ThreadLocal<>();
 
     public List<Expectation> add(Expectation... expectations) {
+        if (expectations.length > 1) {
+            // refuses them all before any is saved; a caller that adds one at a time checks its whole batch itself
+            ExpectationSchemaCheck.checkAll(expectations);
+        }
         RequestMatchers.NamespaceQuotaReservation reservation = addingUnderReservation.get();
         List<Expectation> upsertedExpectations = new ArrayList<>();
         for (Expectation expectation : expectations) {
@@ -3125,6 +3129,8 @@ public class HttpState {
                 if (deserialized != null && (!namespaceBinding.isRestricted() || keepToBoundNamespaces(request, responseWriter, namespaceBinding, deserialized))) {
                     List<Expectation> upsertedExpectations = new ArrayList<>();
                     Set<String> skippedIds = new HashSet<>();
+                    // refuse the whole request before any entry is saved, as for an entry that is not valid JSON
+                    ExpectationSchemaCheck.checkAll(deserialized.expectations());
                     // held before any is added, so a batch that would fill a namespace adds none of its expectations;
                     // for a bound caller each add also re-checks, under the monitor, that its id is not another namespace's
                     boolean idTaken = false;

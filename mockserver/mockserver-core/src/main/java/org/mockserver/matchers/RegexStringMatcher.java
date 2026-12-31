@@ -289,6 +289,15 @@ public class RegexStringMatcher extends BodyMatcher<NottableString> {
     }
 
     /**
+     * Whether {@code matcherValue}, as the key of a key-value matcher, only matches a key equal to it ignoring case: not
+     * blank, not a regular expression, a numeric comparison or an accept directive, and pure ASCII.
+     */
+    public static boolean isLiteralKey(String matcherValue) {
+        return StringUtils.isNotBlank(matcherValue) && isPureAsciiLiteral(matcherValue)
+            && !NumericComparisonMatcher.isNumericComparison(matcherValue) && !AcceptHeaderMatcher.isAcceptDirective(matcherValue);
+    }
+
+    /**
      * Returns true when the string contains any regex metacharacter (any of:
      * {@code \ . [ ] { } ( ) * + ? ^ $ |}). A string with none of these characters cannot behave
      * as anything other than a literal when compiled as a pattern.

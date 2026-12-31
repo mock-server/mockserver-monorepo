@@ -4,6 +4,7 @@ import org.mockserver.file.FileReader;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.ObjectWithReflectiveEqualsHashCodeToString;
+import org.mockserver.validator.SchemaProblem;
 import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.Validator;
@@ -49,11 +50,42 @@ public class XmlSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStri
      */
     public XmlSchemaValidator(MockServerLogger mockServerLogger, String schema, String sourceUri) {
         this.mockServerLogger = mockServerLogger;
+        Compiled compiled = compile(schema, sourceUri);
+        if (compiled.schema == null) {
+            String message = INVALID_SCHEMA + (compiled.problems != null ? ", " + compiled.problems.text() : ": " + compiled.reason);
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.ERROR)
+                    .setMessageFormat("{}")
+                    .setArguments(message)
+                    .setThrowable(compiled.cause)
+            );
+            throw new IllegalArgumentException(message, compiled.cause);
+        }
+        this.schema = compiled.schema;
+    }
+
+    /**
+     * The schema compiled, or why it cannot be: its errors as a report, or a reason when it was not parsed.
+     */
+    private static final class Compiled {
+        private final Schema schema;
+        private final SchemaProblemReport problems;
+        private final String reason;
+        private final Exception cause;
+
+        private Compiled(Schema schema, SchemaProblemReport problems, String reason, Exception cause) {
+            this.schema = schema;
+            this.problems = problems;
+            this.reason = reason;
+            this.cause = cause;
+        }
+    }
+
+    private static Compiled compile(String schema, String sourceUri) {
         // every error is collected, but the schema is still rejected when there is any, as when parsing stopped at the first
         XmlSchemaProblems.Collector errors = XmlSchemaProblems.schemaErrors();
         Schema parsed = null;
-        Exception failure = null;
-        boolean tooDeep = false;
         try {
             synchronized (XmlSchemaValidator.class) {
                 if (schemaFactory == null) {
@@ -69,24 +101,15 @@ public class XmlSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStri
         } catch (SAXException | IOException e) {
             errors.stoppedBy(e);
         } catch (Exception e) {
-            failure = e;
+            return new Compiled(null, null, reason(e), e);
         } catch (StackOverflowError e) {
             // the factory stays usable; the error is not kept as the cause, since its thousand-frame trace would flood the log
-            tooDeep = true;
+            return new Compiled(null, null, TOO_DEEP, null);
         }
-        if (tooDeep || failure != null || errors.found() || parsed == null) {
-            String message = tooDeep ? INVALID_SCHEMA + ": " + TOO_DEEP : errors.found() ? INVALID_SCHEMA + ", " + errors.report().text() : INVALID_SCHEMA + ": " + reason(failure);
-            Exception cause = tooDeep ? null : failure != null ? failure : errors.firstException();
-            mockServerLogger.logEvent(
-                new LogEntry()
-                    .setLogLevel(Level.ERROR)
-                    .setMessageFormat("{}")
-                    .setArguments(message)
-                    .setThrowable(cause)
-            );
-            throw new IllegalArgumentException(message, cause);
+        if (errors.found()) {
+            return new Compiled(null, errors.report(), null, errors.firstException());
         }
-        this.schema = parsed;
+        return parsed != null ? new Compiled(parsed, null, null, null) : new Compiled(null, null, reason(null), null);
     }
 
     private static Schema newSchema(String schema, String sourceUri) throws SAXException, IOException {
@@ -129,6 +152,20 @@ public class XmlSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStri
         return escapeControlCharactersForLog(SchemaProblems.shorten(failure.getMessage(), SchemaProblems.MAX_MESSAGE_CHARACTERS));
     }
 
+    /**
+     * Why {@code schema} cannot be compiled, with the problems the constructor's message lists, or one problem giving
+     * its reason; compiled as the constructor compiles it, logging nothing.
+     *
+     * @return a valid report when it compiles; otherwise its problems, and in {@code getErrorCount()} how many in all
+     */
+    public static SchemaProblemReport compileProblems(String schema, String sourceUri) {
+        Compiled compiled = compile(schema, sourceUri);
+        if (compiled.schema != null) {
+            return SchemaProblemReport.valid();
+        }
+        return compiled.problems != null ? compiled.problems : SchemaProblemReport.of(SchemaProblem.problem(SchemaProblem.Kind.SCHEMA_INVALID, compiled.reason).schemaType(SchemaProblem.SchemaType.XML_SCHEMA).build());
+    }
+
     private static String resolveSchemaUri(String schemaPath) {
         java.net.URL resource = XmlSchemaValidator.class.getClassLoader().getResource(schemaPath);
         if (resource != null) {
@@ -141,7 +178,7 @@ public class XmlSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStri
         return schemaPath;
     }
 
-    private SchemaFactory buildSchemaFactory() throws SAXNotRecognizedException, SAXNotSupportedException {
+    private static SchemaFactory buildSchemaFactory() throws SAXNotRecognizedException, SAXNotSupportedException {
         SchemaFactory schemaFactory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
         schemaFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");

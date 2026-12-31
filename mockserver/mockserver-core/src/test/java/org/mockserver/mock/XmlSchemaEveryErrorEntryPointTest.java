@@ -23,8 +23,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -219,8 +221,11 @@ public class XmlSchemaEveryErrorEntryPointTest {
     public void anInvalidXmlSchemaShouldBeAnswered400WithWhatIsWrongWithIt() throws Exception {
         HttpResponse response = answer(request("/mockserver/expectation").withMethod("PUT").withBody(expectationMatching(INVALID_SCHEMA)));
 
+        // refused by the check made when an expectation is saved, which lists the same errors the matcher gives
         assertThat(response.getStatusCode(), is(400));
-        assertThat(response.getBodyAsString(), is(INVALID_SCHEMA_ANSWER));
+        assertThat(response.getBodyAsString(), startsWith("invalid schema in expectation "));
+        assertThat(response.getBodyAsString(), endsWith(", so it was not saved: 1 error:" + NEW_LINE
+            + " - httpRequest.body XML schema is invalid: " + INVALID_SCHEMA_ANSWER.substring(INVALID_SCHEMA_ANSWER.indexOf(" - ") + 3)));
     }
 
     @Test
@@ -264,6 +269,7 @@ public class XmlSchemaEveryErrorEntryPointTest {
         thread.join();
 
         assertThat(response.get().getStatusCode(), is(400));
-        assertThat(response.get().getBodyAsString(), is("the XML schema is invalid: it is nested too deeply to check: flatten it, for example by declaring the nested types as named top-level types"));
+        assertThat(response.get().getBodyAsString(), endsWith(", so it was not saved: 1 error:" + NEW_LINE
+            + " - httpRequest.body XML schema is invalid: it is nested too deeply to check: flatten it, for example by declaring the nested types as named top-level types"));
     }
 }
