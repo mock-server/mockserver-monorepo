@@ -230,9 +230,9 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
     void countExpansion(OpenAPIYamlCheck.Expansion expansion) {
         expandedCharacters = OpenAPISchemaExpansion.add(expandedCharacters, expansion.characters());
         expandedCollections = OpenAPISchemaExpansion.add(expandedCollections, expansion.collections());
-        long limit = limits.limit(documentCharacters, limits.referenceGrowth());
+        long limit = limits.aliasLimit(documentCharacters);
         if (expandedCharacters > limit) {
-            throw new OpenAPISpecTooLargeException("its documents' YAML aliases would expand them to more than " + limit + " characters together, " + limits.describe("maxOpenAPIReferenceGrowth", limits.referenceGrowth(), documentCharacters));
+            throw new OpenAPISpecTooLargeException("its documents' YAML aliases would grow them past an estimated " + limit + " bytes of memory to build together, " + limits.describeAliases(documentCharacters));
         }
         long collectionLimit = DeserializationUtils.getOptions().getMaxYamlReferences();
         if (expandedCollections > collectionLimit) {

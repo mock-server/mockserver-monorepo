@@ -31,6 +31,19 @@ public record OpenAPIExpansionLimits(long schemaGrowth, long referenceGrowth, lo
         return Math.max(minimumCharacters, OpenAPISchemaExpansion.multiply(size, growth));
     }
 
+    /**
+     * @return the most a spec's YAML aliases may expand it to, with each copy weighted as {@link OpenAPIYamlCheck}
+     * weighs it: the larger of the reference growth times its size and {@link OpenAPIYamlCheck#MINIMUM_FACTOR} times
+     * the minimum
+     */
+    long aliasLimit(long size) {
+        return Math.max(OpenAPISchemaExpansion.multiply(minimumCharacters, OpenAPIYamlCheck.MINIMUM_FACTOR), OpenAPISchemaExpansion.multiply(size, referenceGrowth));
+    }
+
+    String describeAliases(long size) {
+        return "counting each mapping, sequence, value and character an alias copies by about the memory it takes; that limit is the larger of maxOpenAPIReferenceGrowth (" + referenceGrowth + ") times its own size of " + size + " characters and " + OpenAPIYamlCheck.MINIMUM_FACTOR + " times minOpenAPIGrowthCharacters (" + minimumCharacters + "); raise maxOpenAPIReferenceGrowth or minOpenAPIGrowthCharacters to load it";
+    }
+
     String describe(String growthProperty, long growth, long size) {
         return "the larger of " + growthProperty + " (" + growth + ") times its own size of " + size + " characters and minOpenAPIGrowthCharacters (" + minimumCharacters + "); raise " + growthProperty + " or minOpenAPIGrowthCharacters to load it";
     }

@@ -1015,6 +1015,8 @@
                         <exclude>**/InProcessMockServerUnansweredStopDrainTest.java</exclude>
                         <!-- Measures retained heap with RetainedHeap, which needs nothing else allocating -->
                         <exclude>**/WireMockImporterRetainedHeapTest.java</exclude>
+                        <!-- Loads specs of up to 3 MB in JVMs it forks with a 512 MB heap each -->
+                        <exclude>**/OpenAPIYamlAliasHeapTest.java</exclude>
                     </excludes>
                 </configuration>
                 <executions>
@@ -1233,6 +1235,7 @@
                                 <include>**/InProcessMockServerResetTest.java</include>
                                 <include>**/InProcessMockServerUnansweredStopDrainTest.java</include>
                                 <include>**/WireMockImporterRetainedHeapTest.java</include>
+                                <include>**/OpenAPIYamlAliasHeapTest.java</include>
                             </includes>
                         </configuration>
                     </execution>

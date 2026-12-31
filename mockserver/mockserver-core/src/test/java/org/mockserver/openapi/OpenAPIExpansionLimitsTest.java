@@ -359,8 +359,42 @@ public class OpenAPIExpansionLimitsTest {
 
         // then
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> load(yaml, configuration()));
-        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would expand it to more than 2000000 characters"));
+        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would grow it past an estimated 32000000 bytes of memory to build"));
         assertThat(exception.getMessage(), containsString("maxOpenAPIReferenceGrowth"));
+    }
+
+    @Test
+    public void shouldCountACopiedValueByTheCharactersSwaggerParserWritesItAsInJson() throws Exception {
+        // given: swagger-parser writes each copy an alias makes out as JSON with a default ObjectMapper, and a
+        // character above U+00FF takes two bytes rather than one
+        ObjectMapper objectMapper = new ObjectMapper();
+        List<String> values = new ArrayList<>(List.of(new String(Character.toChars(0x1F600)), ""));
+        for (int character = 0; character <= Character.MAX_VALUE; character++) {
+            values.add("a" + (char) character);
+        }
+
+        // then
+        for (String value : values) {
+            long wide = value.chars().filter(character -> character > 0xFF).count();
+            assertThat("code point " + value.codePoints().max().orElse(-1), OpenAPIYamlCheck.copiedLength(value), is(objectMapper.writeValueAsString(value).length() - 2 + wide));
+        }
+    }
+
+    @Test
+    public void shouldWeighEachCharacterAReferenceKeepsAsTheReadCheckWeighsACopiedCharacter() {
+        // given: each character class the read check counts differently
+        List<String> characters = List.of("x", String.valueOf((char) 0x4E2D), new String(Character.toChars(0x1F600)), "\0", "\n", "\"");
+
+        for (String character : characters) {
+            String shorter = character.repeat(1_000);
+            String longer = character.repeat(2_000);
+
+            // when: a further build of a referenced document keeps a part holding the text
+            long added = OpenAPI31ResolutionBudget.weightedCharacters(Map.of("example", longer), Long.MAX_VALUE) - OpenAPI31ResolutionBudget.weightedCharacters(Map.of("example", shorter), Long.MAX_VALUE);
+
+            // then
+            assertThat("code point " + character.codePointAt(0), added, is(OpenAPIYamlCheck.COPIED_CHARACTER_WEIGHT * (OpenAPIYamlCheck.copiedLength(longer) - OpenAPIYamlCheck.copiedLength(shorter))));
+        }
     }
 
     @Test
@@ -407,7 +441,7 @@ public class OpenAPIExpansionLimitsTest {
 
         // then
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> load(yaml.toString(), configuration()));
-        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would expand it to more than 2000000 characters"));
+        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would grow it past an estimated 32000000 bytes of memory to build"));
     }
 
     @Test
@@ -446,7 +480,7 @@ public class OpenAPIExpansionLimitsTest {
 
         // then
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> load(main.toAbsolutePath().toString(), configuration()));
-        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would expand it to more than 2000000 characters"));
+        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would grow it past an estimated 32000000 bytes of memory to build"));
     }
 
     @Test
@@ -456,7 +490,7 @@ public class OpenAPIExpansionLimitsTest {
 
         // then
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> load(main.toAbsolutePath().toString(), configuration()));
-        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would expand it to more than 2000000 characters"));
+        assertThat(exception.getMessage(), startsWith("Unable to load API spec, its YAML aliases would grow it past an estimated 32000000 bytes of memory to build"));
     }
 
     private static String manyAliasedProperties(String header, String indent) {
@@ -788,7 +822,7 @@ public class OpenAPIExpansionLimitsTest {
         String logged = loadedWithinASmallHeap("aliasedEmptyMappings");
 
         // then
-        assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its YAML aliases would expand it to more than "));
+        assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its YAML aliases would grow it past an estimated "));
     }
 
     @Test
@@ -810,7 +844,7 @@ public class OpenAPIExpansionLimitsTest {
         String logged = loadedWithinASmallHeap("file", main.toString());
 
         // then
-        assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its documents' YAML aliases would expand them to more than "));
+        assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its documents' YAML aliases would grow them past an estimated "));
     }
 
     @Test
@@ -826,7 +860,7 @@ public class OpenAPIExpansionLimitsTest {
         String logged = loadedWithinASmallHeap("file", main.toString());
 
         // then
-        assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its documents' YAML aliases would expand them to more than "));
+        assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its documents' YAML aliases would grow them past an estimated "));
     }
 
     @Test
@@ -847,8 +881,9 @@ public class OpenAPIExpansionLimitsTest {
     }
 
     private void assertRejectedReadingOneDocumentUnderManyAddressesBesideSpellingsOfAnAliasedOne(int reads, int spellings) throws Exception {
-        // given: a document without aliases read under several addresses, beside an aliased part named by many references
-        String plain = "{\"S\":{\"type\":\"string\",\"description\":\"" + "x".repeat(50_000) + "\"}}";
+        // given: a document without aliases read under several addresses, beside an aliased part named by many references;
+        // the document is large enough that counting it on every read would raise the limit well past its minimum
+        String plain = "{\"S\":{\"type\":\"string\",\"description\":\"" + "x".repeat(1_000_000) + "\"}}";
         String aliased = "a: &a [" + IntStream.range(0, 1_000).mapToObj(mapping -> "{}").collect(Collectors.joining(", ")) + "]\n"
             + "X:\n  type: array\n  example: [" + IntStream.range(0, 50).mapToObj(alias -> "*a").collect(Collectors.joining(", ")) + "]\n";
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -873,7 +908,7 @@ public class OpenAPIExpansionLimitsTest {
             String logged = loadedWithinASmallHeap("file", main.toString());
 
             // then
-            assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its documents' YAML aliases would expand them to more than "));
+            assertThat(logged, containsString(SmallHeapProbe.REJECTED + "Unable to load API spec, its documents' YAML aliases would grow them past an estimated "));
         } finally {
             server.stop(0);
         }

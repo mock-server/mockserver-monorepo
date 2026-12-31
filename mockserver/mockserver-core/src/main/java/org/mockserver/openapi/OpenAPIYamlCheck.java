@@ -26,8 +26,13 @@ final class OpenAPIYamlCheck {
     // what swagger-parser reports when it stops at its own YAML limits and reads the document without its aliases
     private static final String ALIASES_PAST_LIMIT = "Number of aliases for non-scalar nodes exceeds the specified max";
     private static final String REFERENCES_PAST_LIMIT = "snake-yaml result exceeds max references";
-    // a mapping or sequence an alias copies is built as an object, which takes far more memory than its "{}" or "[]"
-    static final long COPIED_COLLECTION_CHARACTERS = 32L;
+    // swagger-parser builds what an alias copies several times over (SnakeYAML's objects, the JSON it writes them as,
+    // the tree it reads back, the model), so a copy is weighted by about the bytes of heap that takes
+    static final long COPIED_COLLECTION_CHARACTERS = 512L;
+    static final long COPIED_SCALAR_CHARACTERS = 64L;
+    static final long COPIED_CHARACTER_WEIGHT = 4L;
+    // a character the spec writes itself takes tens of bytes once built, so the alias minimum is scaled to match
+    static final long MINIMUM_FACTOR = 16L;
 
     private OpenAPIYamlCheck() {
     }
@@ -35,8 +40,7 @@ final class OpenAPIYamlCheck {
     /**
      * What a document builds once its aliases are copied.
      *
-     * @param characters  its characters, each mapping and sequence an alias copies counted as
-     *                    {@link #COPIED_COLLECTION_CHARACTERS}
+     * @param characters  its characters, each part an alias copies weighted as {@link #copied}
      * @param collections its mappings and sequences
      * @param aliasGrowth the characters its aliases add, counted in the same way, so 0 for a document without any;
      *                    swagger-parser builds a referenced document again for each part of it a reference names
@@ -66,11 +70,11 @@ final class OpenAPIYamlCheck {
         LoaderOptions loaderOptions = new LoaderOptions();
         loaderOptions.setCodePointLimit(Integer.MAX_VALUE);
         loaderOptions.setMaxAliasesForCollections(Integer.MAX_VALUE);
-        // each piece is {characters, mappings and sequences, those of them aliases copy}, once its aliases are copied
+        // each piece is {characters, mappings and sequences, what a copy of it weighs}, once its aliases are copied
         Map<String, long[]> anchored = new HashMap<>();
         Deque<long[]> open = new ArrayDeque<>();
         Deque<String> openAnchors = new ArrayDeque<>();
-        long limit = limits.limit(content.length(), limits.referenceGrowth());
+        long limit = limits.aliasLimit(content.length());
         long collectionLimit = DeserializationUtils.getOptions().getMaxYamlReferences();
         long[] root = {0, 0, 0};
         long unaliased = 0;
@@ -78,7 +82,7 @@ final class OpenAPIYamlCheck {
             for (Event event : new Yaml(loaderOptions).parse(new StringReader(content))) {
                 long[] piece = null;
                 if (event instanceof CollectionStartEvent start) {
-                    open.push(new long[]{2, 1, 0});
+                    open.push(new long[]{2, 1, COPIED_COLLECTION_CHARACTERS});
                     unaliased += 2;
                     openAnchors.push(start.getAnchor() != null ? start.getAnchor() : "");
                 } else if (event instanceof CollectionEndEvent && !open.isEmpty()) {
@@ -88,14 +92,15 @@ final class OpenAPIYamlCheck {
                         anchored.put(anchor, piece);
                     }
                 } else if (event instanceof ScalarEvent scalar) {
-                    piece = new long[]{scalar.getValue().length() + 3L, 0, 0};
-                    unaliased = OpenAPISchemaExpansion.add(unaliased, piece[0]);
+                    long characters = scalar.getValue().length() + 3L;
+                    piece = new long[]{characters, 0, copied(copiedLength(scalar.getValue()) + 3L)};
+                    unaliased = OpenAPISchemaExpansion.add(unaliased, characters);
                     if (scalar.getAnchor() != null) {
                         anchored.put(scalar.getAnchor(), piece);
                     }
                 } else if (event instanceof AliasEvent alias) {
-                    long[] named = anchored.getOrDefault(alias.getAnchor(), new long[]{3, 0, 0});
-                    piece = new long[]{named[0], named[1], named[1]};
+                    long[] named = anchored.getOrDefault(alias.getAnchor(), new long[]{3, 0, 3});
+                    piece = new long[]{named[2], named[1], named[2]};
                     unaliased += 3;
                 }
                 if (piece != null) {
@@ -103,8 +108,8 @@ final class OpenAPIYamlCheck {
                     parent[0] = OpenAPISchemaExpansion.add(parent[0], piece[0]);
                     parent[1] = OpenAPISchemaExpansion.add(parent[1], piece[1]);
                     parent[2] = OpenAPISchemaExpansion.add(parent[2], piece[2]);
-                    if (weighted(piece) > limit || weighted(root) > limit) {
-                        throw new OpenAPISpecTooLargeException("its YAML aliases would expand it to more than " + limit + " characters, " + limits.describe("maxOpenAPIReferenceGrowth", limits.referenceGrowth(), content.length()));
+                    if (piece[0] > limit || root[0] > limit) {
+                        throw new OpenAPISpecTooLargeException("its YAML aliases would grow it past an estimated " + limit + " bytes of memory to build, " + limits.describeAliases(content.length()));
                     }
                     if (piece[1] > collectionLimit || root[1] > collectionLimit) {
                         throw new OpenAPISpecTooLargeException("its YAML aliases would expand it to more than " + collectionLimit + " mappings and sequences, the most swagger-parser reads with its aliases; raise the maxYamlReferences system property to load it");
@@ -114,7 +119,7 @@ final class OpenAPIYamlCheck {
         } catch (YAMLException syntaxError) {
             // left for swagger-parser to report as before; everything read up to the error has been checked
         }
-        return new Expansion(weighted(root), root[1], Math.max(0, weighted(root) - unaliased));
+        return new Expansion(root[0], root[1], Math.max(0, root[0] - unaliased));
     }
 
     /**
@@ -137,11 +142,31 @@ final class OpenAPIYamlCheck {
     }
 
     /**
-     * @return the characters of a piece, each mapping and sequence an alias copies counted as
-     * {@link #COPIED_COLLECTION_CHARACTERS}
+     * @return what a copy of a scalar of {@code characters} weighs; a copied mapping or sequence weighs
+     * {@link #COPIED_COLLECTION_CHARACTERS} as well as what it holds
      */
-    private static long weighted(long[] piece) {
-        return OpenAPISchemaExpansion.add(piece[0], OpenAPISchemaExpansion.multiply(COPIED_COLLECTION_CHARACTERS, piece[2]));
+    private static long copied(long characters) {
+        return OpenAPISchemaExpansion.add(COPIED_SCALAR_CHARACTERS, OpenAPISchemaExpansion.multiply(COPIED_CHARACTER_WEIGHT, characters));
+    }
+
+    /**
+     * @return the characters a copy of {@code value} is counted as: those Jackson writes it as inside a JSON string,
+     * as swagger-parser writes each copy out as JSON (two for a quote, a backslash or a control character with a
+     * short escape, six for any other control character), and one more for each character above U+00FF, which takes
+     * two bytes rather than one; it also makes the rest of its string take two bytes a character, which the limits'
+     * measured ceiling allows for rather than this count
+     */
+    static long copiedLength(String value) {
+        long length = value.length();
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            if (character == '"' || character == '\\' || character > 0xFF) {
+                length += 1;
+            } else if (character < ' ') {
+                length += character == '\b' || character == '\t' || character == '\n' || character == '\f' || character == '\r' ? 1 : 5;
+            }
+        }
+        return length;
     }
 
     /**

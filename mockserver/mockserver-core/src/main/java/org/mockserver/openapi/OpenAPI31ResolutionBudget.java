@@ -2,6 +2,7 @@ package org.mockserver.openapi;
 
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.SerializableString;
 import com.fasterxml.jackson.core.util.JsonGeneratorDelegate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -388,14 +389,13 @@ final class OpenAPI31ResolutionBudget {
     }
 
     /**
-     * @return the characters {@code value} writes with each object and array counted as
-     * {@link OpenAPIYamlCheck#COPIED_COLLECTION_CHARACTERS}, as the YAML check counts a copied collection, or a count
-     * past {@code cap} as soon as it passes that
+     * @return what {@code value} weighs as the YAML check weighs a copy, from the characters it writes, its names and
+     * its objects and arrays, or a count past {@code cap} as soon as it passes that
      */
     static long weightedCharacters(Object value, long cap) {
-        CountingWriter counter = new CountingWriter(cap);
+        CountingWriter counter = new CountingWriter(cap, OpenAPIYamlCheck.COPIED_CHARACTER_WEIGHT);
         try {
-            JsonGenerator generator = new CollectionWeightingGenerator(Json31.mapper().writer().createGenerator(counter), counter);
+            JsonGenerator generator = new CopyWeightingGenerator(Json31.mapper().writer().createGenerator(counter), counter);
             Json31.mapper().writer().writeValue(generator, value);
             generator.flush();
         } catch (IOException | RuntimeException failure) {
@@ -895,7 +895,7 @@ final class OpenAPI31ResolutionBudget {
         @Override
         public void writeStartObject(Object forValue) throws IOException {
             if (forValue instanceof Schema) {
-                counter.add((int) SCHEMA_WORK_CHARACTERS);
+                counter.addWeight(SCHEMA_WORK_CHARACTERS);
             }
             delegate.writeStartObject(forValue);
         }
@@ -903,117 +903,160 @@ final class OpenAPI31ResolutionBudget {
         @Override
         public void writeStartObject(Object forValue, int size) throws IOException {
             if (forValue instanceof Schema) {
-                counter.add((int) SCHEMA_WORK_CHARACTERS);
+                counter.addWeight(SCHEMA_WORK_CHARACTERS);
             }
             delegate.writeStartObject(forValue, size);
         }
     }
 
     /**
-     * Adds to each object or array its writer counts the characters beyond its two brackets that a copied collection
-     * counts in the YAML check.
+     * Adds to what its writer counts the weight the YAML check gives each copied name, and each copied object and
+     * array beyond its two brackets; an array's values are not weighted, as a list of small values takes little heap.
      */
-    private static final class CollectionWeightingGenerator extends JsonGeneratorDelegate {
-        private static final int COLLECTION_EXTRA = (int) OpenAPIYamlCheck.COPIED_COLLECTION_CHARACTERS - 2;
+    private static final class CopyWeightingGenerator extends JsonGeneratorDelegate {
+        private static final long COLLECTION_EXTRA = OpenAPIYamlCheck.COPIED_COLLECTION_CHARACTERS - 2 * OpenAPIYamlCheck.COPIED_CHARACTER_WEIGHT;
+        private static final long NAME = OpenAPIYamlCheck.COPIED_SCALAR_CHARACTERS;
         private final CountingWriter counter;
 
-        private CollectionWeightingGenerator(JsonGenerator generator, CountingWriter counter) {
+        private CopyWeightingGenerator(JsonGenerator generator, CountingWriter counter) {
             super(generator, false);
             this.counter = counter;
         }
 
         @Override
         public void writeStartObject() throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeStartObject();
         }
 
         @Override
         public void writeStartObject(Object forValue) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeStartObject(forValue);
         }
 
         @Override
         public void writeStartObject(Object forValue, int size) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeStartObject(forValue, size);
         }
 
         @Override
         public void writeStartArray() throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeStartArray();
         }
 
         @Override
         public void writeStartArray(int size) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeStartArray(size);
         }
 
         @Override
         public void writeStartArray(Object forValue) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeStartArray(forValue);
         }
 
         @Override
         public void writeStartArray(Object forValue, int size) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeStartArray(forValue, size);
         }
 
         @Override
         public void writeArray(int[] array, int offset, int length) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeArray(array, offset, length);
         }
 
         @Override
         public void writeArray(long[] array, int offset, int length) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeArray(array, offset, length);
         }
 
         @Override
         public void writeArray(double[] array, int offset, int length) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeArray(array, offset, length);
         }
 
         @Override
         public void writeArray(String[] array, int offset, int length) throws IOException {
-            counter.add(COLLECTION_EXTRA);
+            counter.addWeight(COLLECTION_EXTRA);
             delegate.writeArray(array, offset, length);
+        }
+
+        @Override
+        public void writeFieldName(String name) throws IOException {
+            counter.addWeight(NAME);
+            delegate.writeFieldName(name);
+        }
+
+        @Override
+        public void writeFieldName(SerializableString name) throws IOException {
+            counter.addWeight(NAME);
+            delegate.writeFieldName(name);
         }
     }
 
     private static final class CountingWriter extends Writer {
         private final long cap;
+        private final long characterWeight;
         private long count;
 
         private CountingWriter(long cap) {
+            this(cap, 1);
+        }
+
+        private CountingWriter(long cap, long characterWeight) {
             this.cap = cap;
+            this.characterWeight = characterWeight;
         }
 
         @Override
         public void write(char[] buffer, int offset, int length) {
             add(length);
+            if (characterWeight > 1) {
+                for (int i = offset; i < offset + length; i++) {
+                    addWide(buffer[i]);
+                }
+            }
         }
 
         @Override
         public void write(String string, int offset, int length) {
             add(length);
+            if (characterWeight > 1) {
+                for (int i = offset; i < offset + length; i++) {
+                    addWide(string.charAt(i));
+                }
+            }
         }
 
         @Override
         public void write(int character) {
             add(1);
+            if (characterWeight > 1) {
+                addWide((char) character);
+            }
         }
 
         private void add(int length) {
-            count += length;
+            addWeight(characterWeight * length);
+        }
+
+        // a character above U+00FF takes two bytes rather than one, counted as OpenAPIYamlCheck.copiedLength counts it
+        private void addWide(char character) {
+            if (character > 0xFF) {
+                addWeight(characterWeight);
+            }
+        }
+
+        private void addWeight(long weight) {
+            count += weight;
             if (count > cap) {
                 throw new ResolutionTooLarge();
             }
