@@ -390,7 +390,7 @@
   },
   "dependencies": {
     "jsonc-parser": "^3.3.1",
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "overrides": {
     "js-yaml": "^4.1.1",
