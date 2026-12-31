@@ -906,7 +906,7 @@ public class WireMockImporter {
     /**
      * Resolves {@code bodyFileName} inside the {@code __files} directory, refusing a name that escapes it.
      */
-    private static Path resolveBodyFile(String bodyFileName, Path filesRoot, String locator, List<ImportWarning> warnings) {
+    private Path resolveBodyFile(String bodyFileName, Path filesRoot, String locator, List<ImportWarning> warnings) {
         if (filesRoot == null) {
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
                 "bodyFileName '" + escapeControlCharactersForLog(bodyFileName) + "' is not resolved because no files directory was given; pass the WireMock __files directory as filesDirectory, or inline the body"));
@@ -914,10 +914,11 @@ public class WireMockImporter {
         }
         Path file;
         try {
-            file = filesRoot.resolve(bodyFileName).normalize();
+            file = resolveInFilesDirectory(filesRoot, bodyFileName).normalize();
         } catch (InvalidPathException e) {
+            // on Windows the reason quotes the offending character, which can be a control character
             warnings.add(new ImportWarning(locator, "response.bodyFileName",
-                "bodyFileName is not a valid file name (" + e.getReason() + ") — response body omitted"));
+                "bodyFileName is not a valid file name (" + escapeControlCharactersForLog(e.getReason()) + ") — response body omitted"));
             return null;
         }
         if (!file.startsWith(filesRoot)) {
@@ -943,6 +944,11 @@ public class WireMockImporter {
             return null;
         }
         return canonicalFile;
+    }
+
+    // package-private so a test can stand in for a file system that rejects names, as Windows does
+    Path resolveInFilesDirectory(Path filesRoot, String bodyFileName) {
+        return filesRoot.resolve(bodyFileName);
     }
 
     private static Path canonicalRoot(Path filesRoot) {

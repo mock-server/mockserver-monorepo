@@ -13,6 +13,8 @@ import org.mockserver.model.HttpResponse;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -410,6 +412,28 @@ public class WireMockImportFidelityTest {
         String detail = result.getWarnings().get(0).getDetail();
         assertThat(detail, containsString("files\\nroot"));
         assertThat(detail, not(containsString("files\nroot")));
+    }
+
+    @Test
+    public void theReasonAFileSystemRejectsABodyFileNameForHasControlCharactersEscaped() throws Exception {
+        File files = temporaryFolder.newFolder("__files");
+        // the reason a Windows file system gives quotes the rejected character
+        String reason = "Illegal char <\n> at index 4: " + (char) 0x1b + "[31mC:\\files\\line\r";
+        WireMockImporter importer = new WireMockImporter() {
+            @Override
+            Path resolveInFilesDirectory(Path filesRoot, String bodyFileName) {
+                throw new InvalidPathException(bodyFileName, reason);
+            }
+        };
+        String stubs = "[ " + templatedFileStub("line\\nbreak.txt") + ", { \"request\": { \"urlPath\": \"/ok\" }, \"response\": { \"status\": 200, \"body\": \"ok\" } } ]";
+
+        ImportResult result = importer.importExpectations(stubs, ImportRedaction.Options.enabled(), files.getAbsolutePath());
+
+        assertThat(result.getExpectations(), hasSize(2));
+        assertThat(result.getExpectations().get(1).getHttpResponse().getBodyAsString(), is("ok"));
+        assertThat(result.getWarnings(), hasSize(1));
+        String detail = result.getWarnings().get(0).getDetail();
+        assertThat(detail, is("bodyFileName is not a valid file name (Illegal char <\\n> at index 4: \\u001b[31mC:\\files\\line\\r) — response body omitted"));
     }
 
     @Test

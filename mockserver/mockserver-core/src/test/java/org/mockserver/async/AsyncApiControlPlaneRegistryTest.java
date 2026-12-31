@@ -7,12 +7,17 @@ import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.HttpState;
+import org.mockserver.model.Headers;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.scheduler.Scheduler;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -154,6 +159,18 @@ public class AsyncApiControlPlaneRegistryTest {
      */
     @Test(timeout = 60_000)
     public void shouldAnswerTheNextRequestOnTheSameEventLoopWhileAnAsyncApiLoadWaits() throws Exception {
+        assertTheNextRequestOnTheSameEventLoopIsAnsweredWhileALoadWaits("/mockserver/asyncapi", "/mockserver/asyncapi");
+    }
+
+    /**
+     * The bare {@code /asyncapi} alias is the same route, so its load must not hold the event loop either.
+     */
+    @Test(timeout = 60_000)
+    public void shouldAnswerTheNextRequestOnTheSameEventLoopWhileAnAsyncApiLoadThroughTheBareAliasWaits() throws Exception {
+        assertTheNextRequestOnTheSameEventLoopIsAnsweredWhileALoadWaits("/asyncapi", "/asyncapi");
+    }
+
+    private void assertTheNextRequestOnTheSameEventLoopIsAnsweredWhileALoadWaits(String loadPath, String statusPath) throws Exception {
         CountDownLatch loading = new CountDownLatch(1);
         CountDownLatch finishLoad = new CountDownLatch(1);
         AsyncApiControlPlaneRegistry.getInstance().register(new AsyncApiControlPlane() {
@@ -195,11 +212,11 @@ public class AsyncApiControlPlaneRegistryTest {
         try {
             RecordingResponseWriter loadResponse = new RecordingResponseWriter();
             Future<Boolean> loadHandled = eventLoop.submit(() -> httpState.handle(
-                request("/mockserver/asyncapi").withMethod("PUT").withBody("{\"spec\":{}}"), loadResponse, false));
+                request(loadPath).withMethod("PUT").withBody("{\"spec\":{}}"), loadResponse, false));
             assertThat("the load reached the control plane", loading.await(10, TimeUnit.SECONDS), is(true));
 
             RecordingResponseWriter statusResponse = new RecordingResponseWriter();
-            eventLoop.submit(() -> httpState.handle(request("/mockserver/asyncapi").withMethod("GET"), statusResponse, false));
+            eventLoop.submit(() -> httpState.handle(request(statusPath).withMethod("GET"), statusResponse, false));
             HttpResponse status = statusResponse.response.get(5, TimeUnit.SECONDS);
             assertThat(status.getStatusCode(), is(200));
             assertThat("the load is still waiting", loadResponse.response.isDone(), is(false));
@@ -215,6 +232,108 @@ public class AsyncApiControlPlaneRegistryTest {
             httpState.stop();
             scheduler.shutdown();
         }
+    }
+
+    /**
+     * The bare {@code /asyncapi} alias loads on the scheduler, as {@code /mockserver/asyncapi} does, and answers each
+     * outcome with the same status, body and CORS headers.
+     */
+    @Test(timeout = 60_000)
+    public void shouldLoadThroughTheBareAliasOffTheEventLoopAndAnswerAsTheMainPathDoes() throws Exception {
+        List<Thread> loadThreads = new CopyOnWriteArrayList<>();
+        AsyncApiControlPlaneRegistry.getInstance().register(new AsyncApiControlPlane() {
+            @Override
+            public JsonNode load(String requestBody) {
+                loadThreads.add(Thread.currentThread());
+                if (requestBody.contains("invalid")) {
+                    throw new IllegalArgumentException("no channels");
+                }
+                if (requestBody.contains("broken")) {
+                    throw new IllegalStateException("broker gone");
+                }
+                return MAPPER.createObjectNode().put("loaded", true);
+            }
+
+            @Override
+            public JsonNode status() {
+                return MAPPER.createObjectNode().put("loaded", false);
+            }
+
+            @Override
+            public void reset() {
+            }
+
+            @Override
+            public String verify(String verificationJson) {
+                return null;
+            }
+
+            @Override
+            public String generateHttpExpectations(String requestBody) {
+                return "[]";
+            }
+        });
+        Configuration configuration = configuration();
+        MockServerLogger mockServerLogger = new MockServerLogger(configuration, AsyncApiControlPlaneRegistryTest.class);
+        Scheduler scheduler = new Scheduler(configuration, mockServerLogger);
+        HttpState httpState = new HttpState(configuration, mockServerLogger, scheduler);
+        ExecutorService eventLoop = Executors.newSingleThreadExecutor();
+        try {
+            Thread eventLoopThread = eventLoop.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+            Map<String, Integer> expectedStatus = new LinkedHashMap<>();
+            expectedStatus.put("{\"spec\":{}}", 201);
+            expectedStatus.put("{\"spec\":\"invalid\"}", 400);
+            expectedStatus.put("{\"spec\":\"broken\"}", 500);
+            expectedStatus.put("", 400);
+
+            for (Map.Entry<String, Integer> outcome : expectedStatus.entrySet()) {
+                loadThreads.clear();
+                HttpResponse main = putThroughTheEventLoop(httpState, eventLoop, "/mockserver/asyncapi", outcome.getKey());
+                HttpResponse alias = putThroughTheEventLoop(httpState, eventLoop, "/asyncapi", outcome.getKey());
+
+                assertThat("status for body " + outcome.getKey(), alias.getStatusCode(), is(outcome.getValue()));
+                assertThat("status for body " + outcome.getKey(), main.getStatusCode(), is(outcome.getValue()));
+                assertThat("body for body " + outcome.getKey(), withoutCorrelationId(alias.getBodyAsString()), is(withoutCorrelationId(main.getBodyAsString())));
+                assertThat("headers for body " + outcome.getKey(), withoutDeprecationNotice(alias), is(main.getHeaders()));
+                assertThat(alias.getFirstHeader("deprecated"), containsString("use \"/mockserver/asyncapi\" instead"));
+                assertThat(alias.getFirstHeader("Access-Control-Allow-Origin"), is("http://localhost:3000"));
+                for (Thread loadThread : loadThreads) {
+                    assertThat("each load runs off the event loop", loadThread, is(not(eventLoopThread)));
+                }
+                assertThat("both paths reached the control plane", loadThreads, hasSize(outcome.getKey().isEmpty() ? 0 : 2));
+            }
+
+            AsyncApiControlPlaneRegistry.getInstance().register(null);
+            HttpResponse main = putThroughTheEventLoop(httpState, eventLoop, "/mockserver/asyncapi", "{\"spec\":{}}");
+            HttpResponse alias = putThroughTheEventLoop(httpState, eventLoop, "/asyncapi", "{\"spec\":{}}");
+            assertThat(alias.getStatusCode(), is(501));
+            assertThat(alias.getBodyAsString(), is(main.getBodyAsString()));
+            assertThat(withoutDeprecationNotice(alias), is(main.getHeaders()));
+        } finally {
+            eventLoop.shutdownNow();
+            httpState.stop();
+            scheduler.shutdown();
+        }
+    }
+
+    // each unexpected failure is logged under its own correlation id
+    private static String withoutCorrelationId(String body) {
+        return body.replaceAll("correlation id: [0-9a-f-]{36}", "correlation id: <id>");
+    }
+
+    // the alias's only extra header is the notice that names the main path
+    private static Headers withoutDeprecationNotice(HttpResponse response) {
+        return response.clone().removeHeader("deprecated").getHeaders();
+    }
+
+    private static HttpResponse putThroughTheEventLoop(HttpState httpState, ExecutorService eventLoop, String path, String body) throws Exception {
+        HttpRequest put = request(path).withMethod("PUT")
+            .withHeader("Origin", "http://localhost:3000")
+            .withHeader("Host", "localhost:1080")
+            .withBody(body);
+        RecordingResponseWriter responseWriter = new RecordingResponseWriter();
+        assertThat(eventLoop.submit(() -> httpState.handle(put, responseWriter, false)).get(5, TimeUnit.SECONDS), is(true));
+        return responseWriter.response.get(10, TimeUnit.SECONDS);
     }
 
     private static class RecordingResponseWriter extends ResponseWriter {
