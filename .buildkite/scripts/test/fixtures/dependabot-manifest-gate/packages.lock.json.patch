@@ -1,0 +1,13 @@
+@@ -56,16 +56,16 @@
+       "System.Text.Json": {
+         "type": "Direct",
+-        "requested": "[10.0.14, )",
+-        "resolved": "10.0.14",
+-        "contentHash": "JSSLGJTJJDvS76VnLdY1X289rFcHuYApk7QGw0hCoP5wVR1mk7BvJbOYxQLXq4x1qK/Ml9OHa/AKaAbBVCfSSQ==",
++        "requested": "[10.0.15, )",
++        "resolved": "10.0.15",
++        "contentHash": "KUTJbYaWXRanRCxW46HMH/UnBpLuerq+xrnfWOep0JpUzPRfYdZ4X0DoMOFEkoZQUeFusPdVFLf92L8Agq+3Zg==",
+         "dependencies": {
+-          "System.IO.Pipelines": "10.0.14",
++          "System.IO.Pipelines": "10.0.15",
+           "System.Memory": "4.6.3"

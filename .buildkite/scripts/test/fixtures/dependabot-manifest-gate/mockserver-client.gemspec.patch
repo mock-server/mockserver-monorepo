@@ -1,0 +1,5 @@
+@@ -30,6 +30,6 @@
+   spec.add_dependency 'logger', '>= 1.0'
+-  spec.add_development_dependency 'webmock', '~> 3.19'
++  spec.add_development_dependency 'webmock', '~> 3.20'
+ end

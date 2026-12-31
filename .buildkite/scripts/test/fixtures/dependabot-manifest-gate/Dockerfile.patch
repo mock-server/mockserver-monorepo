@@ -1,0 +1,4 @@
+@@ -1,4 +1,4 @@
+-FROM --platform=$BUILDPLATFORM golang:1.25-alpine@sha256:a46b597173cd059fd95875cacd2bc7f3b7a8b13f636b5826ea65ea06afc33868 AS healthcheck
++FROM --platform=$BUILDPLATFORM golang:1.25.4-alpine@sha256:4b56aef44dee352ec8321ac447db1592909c029183a41be1c41375ca8b936549 AS healthcheck
+ WORKDIR /src

@@ -1,0 +1,12 @@
+@@ -112,7 +112,7 @@
+         <jackson.version>2.22.1</jackson.version>
+-        <netty.version>4.2.6.Final</netty.version>
++        <netty.version>4.2.7.Final</netty.version>
+         <slf4j.version>2.0.17</slf4j.version>
+@@ -480,8 +480,8 @@
+                 <artifactId>maven-surefire-plugin</artifactId>
+-                <!-- version 3.5.3 is the last to support forkCount 0 -->
+-                <version>3.5.3</version>
++                <!-- version 3.5.4 is the last to support forkCount 0 -->
++                <version>3.5.4</version>
+                 <configuration>

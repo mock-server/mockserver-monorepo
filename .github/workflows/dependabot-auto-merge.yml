@@ -21,6 +21,9 @@
 #   * No secrets.* — the API token comes from the job-scoped github.token context.
 #   * No third-party actions, so nothing to be compromised or SHA-drift.
 #   * Fails closed on every ambiguity (see the DECISION MATRIX in the run step).
+#   * Paths A and C must pass manifest_only_diff and json_docs_diff, path B
+#     digest_only_diff: deterministic checks of the diff at the head SHA, JSON
+#     files parsed whole. No model runs here, and refusals log fixed labels only.
 #
 # RELEASE-IN-FLIGHT GATE (see docs/infrastructure/ci-cd.md):
 #   Unattended merges STAND DOWN while a release is cutting from master — a
@@ -206,8 +209,29 @@ jobs:
           log()    { printf '%s\n' "$*"; }
           refuse() { log "  REFUSE (#$1): $2"; }
 
-          # Path B grouped form. $1 = paginated pulls/<n>/files, $2 = changed_files.
-          # Prints why and fails unless the diff only moves distroless digests.
+          # jq definitions both diff gates share: version order.
+          gate_jq_defs() {
+            # shellcheck disable=SC2016  # jq source, not shell
+            printf '%s' '
+              def vparts: if type == "string" then (capture("^v?(?<n>[0-9]+(?:[.][0-9]+)*)(?<r>.*)$") // null) else null end;
+              # -1, 0 or 1 by the leading numbers, then by the numbers of a suffix of the same shape (alpha.44,
+              # a Go pseudo-version time); null when the suffixes differ in shape, as 1.0.0-rc.1 and 1.0.0 do.
+              def vcmp($x; $y):
+                ($x | vparts) as $p | ($y | vparts) as $q
+                | if $p == null or $q == null then null
+                  else ([$p.n, $q.n] | map(split(".") | map(tonumber))) as [$a, $c]
+                  | ([$a, $c] | map(length) | max) as $l
+                  | ($a + [range($a | length; $l) | 0]) as $a | ($c + [range($c | length; $l) | 0]) as $c
+                  | ([$p.r, $q.r] | map(sub("(?<t>[0-9]{14})-[0-9a-f]{12}$"; .t))) as [$r, $s]
+                  | if $a < $c then -1 elif $a > $c then 1
+                    elif ($r | gsub("[0-9]+"; "0")) != ($s | gsub("[0-9]+"; "0")) then null
+                    else ([$r, $s] | map([scan("[0-9]+") | tonumber])) as [$u, $w]
+                    | if $u < $w then -1 elif $u > $w then 1 else 0 end end end;
+              def down_of: if . == null then "version-not-comparable" elif . == 1 then "version-downgrade" else empty end;'
+          }
+
+          # Path B. $1 = the files JSON from fetch_head_files, $2 = changed_files.
+          # Prints a fixed label (never PR text) and fails unless the diff only moves distroless digests.
           digest_only_diff() {
             local verdict
             verdict="$(jq -rs --arg changed_files "$2" --argjson max "$DIGEST_GROUP_MAX_FILES" '
@@ -218,30 +242,332 @@ jobs:
                 | [(.patch // "") | split("\n")[] | select(test("^[-+]"))] as $ch
                 | [$ch[] | select(startswith("-")) | .[1:]] as $rm
                 | [$ch[] | select(startswith("+")) | .[1:]] as $ad
-                | if ($name | split("/") | last | test("^Dockerfile$|^Dockerfile[.]|[.]Dockerfile$") | not) then "\($name) is not a Dockerfile"
-                  elif .status != "modified" then "\($name) is \(.status), not modified"
-                  elif (.patch // "") == "" then "\($name) has no patch (binary or too large)"
-                  elif ($ch | length) == 0 then "\($name) has no changed lines"
-                  elif any($ch[]; test("^(---|[+][+][+])")) then "\($name) has a diff header line"
-                  elif ($rm | length) != ($ad | length) then "\($name) removes \($rm | length) line(s) but adds \($ad | length)"
+                | if ($name | split("/") | last | test("^Dockerfile$|^Dockerfile[.]|[.]Dockerfile$") | not) then "not-a-dockerfile"
+                  elif .status != "modified" then "file-not-modified"
+                  elif (.patch // "") == "" then "file-has-no-patch"
+                  elif ($ch | length) == 0 then "file-has-no-changed-lines"
+                  elif any($ch[]; test("^(---|[+][+][+])")) then "diff-header-line"
+                  elif ($ad | length) != .additions or ($rm | length) != .deletions then "patch-incomplete"
+                  elif ($rm | length) != ($ad | length) then "unpaired-change"
                   else first(range(0; $rm | length) as $i | $rm[$i] as $r | $ad[$i] as $a
-                    | if ([$r, $a] | all(contains("distroless/")) | not) then "\($name): changed line does not name distroless/: +\($a)"
-                      elif ($r | dg | length) != 1 or ($a | dg | length) != 1 then "\($name): changed line does not carry exactly one @sha256 digest: -\($r) / +\($a)"
-                      elif ($r | gsub(sha; "")) != ($a | gsub(sha; "")) then "\($name): line differs by more than its digest: -\($r) / +\($a)"
-                      elif ($r | dg) == ($a | dg) then "\($name): changed line keeps the same digest: +\($a)"
+                    | if ([$r, $a] | all(contains("distroless/")) | not) then "line-not-distroless"
+                      elif ($r | dg | length) != 1 or ($a | dg | length) != 1 then "not-one-digest"
+                      elif ($r | gsub(sha; "")) != ($a | gsub(sha; "")) then "line-not-a-digest-change"
+                      elif ($r | dg) == ($a | dg) then "digest-unchanged"
                       else empty end)
                   end;
               (add // []) as $f
-              | [ if ($changed_files | test("^[0-9]+$") | not) then "the PR reports changed_files \"\($changed_files)\", not a count"
-                  elif ($f | length) != ($changed_files | tonumber) then "the files API listed \($f | length) file(s) but the PR changes \($changed_files)"
+              | [ if ($changed_files | test("^[0-9]+$") | not) then "changed-files-not-a-count"
+                  elif ($f | length) != ($changed_files | tonumber) then "file-count-mismatch"
                   else empty end,
-                  if ($f | length) == 0 then "the files API listed no files" else empty end,
-                  if ($f | length) > $max then "\($f | length) files exceed the \($max)-file limit" else empty end,
-                  ($f[] | file_reason)
+                  if ($f | length) == 0 then "no-files" else empty end,
+                  if ($f | length) > $max then "too-many-files" else empty end,
+                  ($f | to_entries[] | (.key + 1) as $n | .value | file_reason | "\(.) (file \($n))")
                 ] | if length == 0 then "OK" else .[0] end
-            ' <<<"$1")" || { printf '%s' "the files JSON could not be evaluated"; return 1; }
+            ' <<<"$1" 2>/dev/null)" || { printf '%s' "files-json-unparseable"; return 1; }
             [ "$verdict" = "OK" ] && return 0
             printf '%s' "$verdict"; return 1
+          }
+
+          # Paths A and C. $1 = the files JSON from fetch_head_files, $2 = changed_files, $3 = head ref.
+          # Prints a fixed label (never PR text) and fails unless every changed file is a
+          # manifest or lock file of the branch's ecosystem and every changed line is a
+          # version move from a canonical registry. See docs/infrastructure/ci-cd.md.
+          manifest_only_diff() {
+            local verdict
+            verdict="$(jq -rs --arg changed_files "$2" --arg head_ref "$3" "$(gate_jq_defs)"'
+              def ver: "(?<![A-Za-z0-9])v?[0-9]+(?:[.][0-9A-Za-z]+)*(?:[-+~_][0-9A-Za-z]+(?:[.][0-9A-Za-z]+)*)*";
+              def norm: gsub("(?<![0-9A-Za-z])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9A-Za-z])"; "H") | gsub(ver; "V");
+              def vtoks: gsub("sha256:[0-9a-f]{64}|(?<![0-9A-Za-z])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9A-Za-z])"; "") | [match(ver; "g").string];
+              def hosts: [match("[A-Za-z][A-Za-z0-9+.-]*://([^/\\s\"<>]+)"; "g").captures[0].string];
+              def lines: (.patch // "") | split("\n") | map(sub("\r$"; ""));
+              def changed: [lines[] | select(test("^[-+]"))];
+              def added: [lines[] | select(startswith("+")) | .[1:]];
+              def removed: [lines[] | select(startswith("-")) | .[1:]];
+              def eco_kinds: {maven: ["pom", "mvnw"], npm_and_yarn: ["npm", "npmlock"],
+                pip: ["pyproject", "pipreq"], bundler: ["gem"], go_modules: ["gomod", "gosum"],
+                cargo: ["cargo", "cargolock"], nuget: ["nuget", "nugetlock"],
+                github_actions: ["actions"], docker: ["docker"], terraform: ["terraform"]};
+              def kind:
+                (split("/") | last) as $b
+                | if $b == "pom.xml" then "pom"
+                  elif test("(^|/)[.]mvn/wrapper/maven-wrapper[.]properties$") then "mvnw"
+                  elif $b == "package.json" then "npm"
+                  elif $b == "package-lock.json" or $b == "npm-shrinkwrap.json" then "npmlock"
+                  elif $b == "pyproject.toml" then "pyproject"
+                  elif ($b | test("^requirements[A-Za-z0-9._-]*[.]txt$")) then "pipreq"
+                  elif $b == "Gemfile" or ($b | test("[.]gemspec$")) then "gem"
+                  elif $b == "go.mod" then "gomod"
+                  elif $b == "go.sum" then "gosum"
+                  elif $b == "Cargo.toml" then "cargo"
+                  elif $b == "Cargo.lock" then "cargolock"
+                  elif ($b | test("[.](cs|fs|vb)proj$")) or $b == "Directory.Build.props" or $b == "Directory.Packages.props" then "nuget"
+                  elif $b == "packages.lock.json" then "nugetlock"
+                  elif test("^[.]github/workflows/[^/]+[.]ya?ml$") or ($b | test("^action[.]ya?ml$")) then "actions"
+                  elif ($b | test("^Dockerfile$|^Dockerfile[.]|[.]Dockerfile$")) then "docker"
+                  elif ($b | test("[.]tf$")) then "terraform"
+                  else null end;
+              # A manifest line may change only by its version tokens; these select the lines that may change.
+              def selector: {
+                pom: "^\\s*<([A-Za-z0-9_.-]*[Vv]ersion)>[^<>]*</\\1>\\s*$|^\\s*<!--[^<>]*-->\\s*$",
+                mvnw: "^distributionUrl=https://repo[.]maven[.]apache[.]org/maven2/org/apache/maven/apache-maven/([0-9][0-9A-Za-z.-]*)/apache-maven-\\1-bin[.]zip$|^wrapperUrl=https://repo[.]maven[.]apache[.]org/maven2/org/apache/maven/wrapper/maven-wrapper/([0-9][0-9A-Za-z.-]*)/maven-wrapper-\\2[.]jar$|^wrapperVersion=[0-9][0-9A-Za-z.-]*$|^distributionSha256Sum=[0-9a-f]{64}$",
+                pyproject: "^\\s*\"[A-Za-z0-9][A-Za-z0-9._-]*(\\[[A-Za-z0-9._, -]*\\])?\\s*(===|==|>=|<=|~=|!=|>|<)\\s*[0-9][^\"@;]*\",?\\s*$|^\\s*[A-Za-z0-9][A-Za-z0-9._-]*\\s*=\\s*\"[~^>=<!*0-9][^\"]*\"\\s*$",
+                gem: "^\\s*(gem|spec[.]add_(runtime_|development_)?dependency)[ (]\\s*[\u0027\"][A-Za-z0-9._-]+[\u0027\"](\\s*,\\s*[\u0027\"][~><=! ]*[0-9][^\u0027\"]*[\u0027\"])*\\s*[)]?\\s*$",
+                cargo: "^\\s*[A-Za-z0-9_-]+\\s*=\\s*\"[~^>=<*0-9][^\"]*\"\\s*$|^\\s*[A-Za-z0-9_-]+\\s*=\\s*[{]\\s*version\\s*=\\s*\"[~^>=<*0-9][^\"]*\"(\\s*,\\s*(features\\s*=\\s*\\[[^\\]]*\\]|default-features\\s*=\\s*(true|false)|optional\\s*=\\s*(true|false)))*\\s*[}]\\s*$",
+                nuget: "^\\s*<(PackageReference|PackageVersion|GlobalPackageReference)\\s+(Include|Update)=\"[^\"]+\"\\s+Version=\"[^\"]*\"\\s*/?>\\s*$",
+                actions: "^\\s*(-\\s+)?uses:\\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}(\\s+#\\s*v?[0-9][0-9A-Za-z.+-]*)?\\s*$",
+                docker: "(?i)^\\s*FROM\\s+(--platform=[^\\s]+\\s+)?[a-z0-9][a-z0-9._/:-]*(@sha256:[0-9a-f]{64})?(\\s+AS\\s+[a-z0-9._-]+)?\\s*$",
+                terraform: "^\\s*version\\s*=\\s*\"[~><=!, 0-9.]*\"\\s*$"};
+              # The name part of a manifest line, which must stay identical: version masking would hide a digit change in it.
+              def ident($k):
+                if $k == "docker" then
+                  (capture("(?i)^\\s*FROM\\s+(?<p>--platform=\\S+\\s+)?(?<r>\\S+)(?<s>\\s+AS\\s+\\S+)?\\s*$") // {p: null, r: "", s: null})
+                  | (.r | sub("@sha256:[0-9a-f]{64}$"; "")) as $r
+                  | [.p, (if ($r | test(":[^/]*$")) then ($r | sub(":[^/]*$"; "")) else $r end), .s]
+                else
+                  ({pom: "^\\s*<(?<x>[A-Za-z0-9_.-]+)>", mvnw: "^(?<x>[A-Za-z0-9]+)=",
+                    pyproject: "^\\s*\"?(?<x>[A-Za-z0-9][A-Za-z0-9._-]*)", gem: "[\u0027\"](?<x>[A-Za-z0-9._-]+)[\u0027\"]",
+                    cargo: "^\\s*(?<x>[A-Za-z0-9_-]+)\\s*=", nuget: "(Include|Update)=\"(?<x>[^\"]+)\"",
+                    actions: "uses:\\s+(?<x>[^@\\s]+)@"}[$k]) as $re
+                  | if $re then (capture($re) // {x: null}).x else "" end
+                end;
+              def common_label:
+                if test("git[+]|git://|git@[A-Za-z0-9.-]+:|(^|[^A-Za-z])(git|github|gitlab|bitbucket|gist):") then "git-source"
+                elif test("(^|[^A-Za-z])(file|link):") then "local-source"
+                else empty end;
+              def paired($k; $sel):
+                removed as $rm | added as $ad
+                | if ($rm | length) != ($ad | length) then "unpaired-change"
+                  else first(range(0; $rm | length) as $i | $rm[$i] as $r | $ad[$i] as $a
+                    | if ([$r, $a] | all(test($sel)) | not) then "line-not-a-version-change"
+                      elif ($r | ident($k)) != ($a | ident($k)) then "line-not-a-version-change"
+                      elif ($r | norm) != ($a | norm) then "line-not-a-version-change"
+                      elif ($r | hosts) != ($a | hosts) then "url-host-changed"
+                      else first(($r | vtoks) as $x | ($a | vtoks) as $y | range(0; $x | length)
+                        | select($x[.] != $y[.]) as $j | vcmp($x[$j]; $y[$j]) | down_of) end)
+                  end;
+              def lock_rule: {
+                gosum: "^[A-Za-z0-9._~/-]+ v[0-9][0-9A-Za-z.+-]*(/go[.]mod)? h1:[A-Za-z0-9+/]{43}=$",
+                gomod: "^\\s*(require\\s+)?[A-Za-z0-9._~/-]+\\s+v[0-9][0-9A-Za-z.+-]*(\\s*//\\s*indirect)?\\s*$|^\\s*require\\s*[(]$|^\\s*[)]$|^go [0-9]+([.][0-9]+){1,2}$|^toolchain go[0-9]+([.][0-9]+){1,2}$|^$",
+                cargolock: "^\\[\\[package\\]\\]$|^name = \"[A-Za-z0-9_-]+\"$|^version = (\"[0-9][0-9A-Za-z.+-]*\"|[0-9]+)$|^source = \"(registry[+]https://github[.]com/rust-lang/crates[.]io-index|sparse[+]https://index[.]crates[.]io/)\"$|^checksum = \"[0-9a-f]{64}\"$|^dependencies = \\[$|^ \"[A-Za-z0-9_-]+( [0-9][0-9A-Za-z.+-]*)?( [(](registry[+]https://github[.]com/rust-lang/crates[.]io-index|sparse[+]https://index[.]crates[.]io/)[)])?\",$|^\\]$|^$",
+                pipreq: "^[A-Za-z0-9][A-Za-z0-9._-]*(\\[[A-Za-z0-9._,-]*\\])?==[0-9][0-9A-Za-z.+!-]*( \\\\)?$|^\\s+--hash=sha256:[0-9a-f]{64}( \\\\)?$|^\\s*#.*$|^$"};
+              # Pairs removed and added lock lines by name (.m) so their versions (.v) can be ordered;
+              # a Cargo.lock version line is paired with the replacement directly below it.
+              def lock_pair: {
+                gomod: "^\\s*(require\\s+)?(?<m>[A-Za-z0-9._~/-]+)\\s+(?<v>v[0-9][0-9A-Za-z.+-]*)",
+                pipreq: "^(?<m>[A-Za-z0-9][A-Za-z0-9._-]*)(\\[[A-Za-z0-9._,-]*\\])?==(?<v>[0-9][0-9A-Za-z.+!-]*)"};
+              def kind_label($k):
+                if lock_rule[$k] then (lock_rule[$k] as $re | (added[], (select($k == "gomod") | removed[])) | select(test($re) | not) | if $k == "cargolock" and test("^source") then "registry-host" else "unexpected-lock-line" end),
+                  (lock_pair[$k] as $re | select($re) | [removed[] | capture($re)] as $o
+                    | first(added[] | capture($re) as $n | $o[] | select(.m == $n.m) | vcmp(.v; $n.v) | down_of)),
+                  (select($k == "cargolock") | lines as $l | first(range(1; $l | length) as $i
+                    | ($l[$i - 1] | capture("^-version = \"(?<v>[^\"]+)\"$")) as $o
+                    | ($l[$i] | capture("^[+]version = \"(?<v>[^\"]+)\"$")) | vcmp($o.v; .v) | down_of))
+                else paired($k; selector[$k]) end;
+              def file_label($kinds):
+                (.filename | kind) as $k
+                | first(
+                    if $k == null then "unknown-file"
+                    elif any($kinds[]; . == $k) | not then "file-outside-ecosystem"
+                    elif .status != "modified" then "file-not-modified"
+                    elif (.patch // "") == "" then "file-has-no-patch"
+                    elif (changed | length) == 0 then "file-has-no-changed-lines"
+                    elif any(changed[]; test("^(---|[+][+][+])")) then "diff-header-line"
+                    elif (added | length) != .additions or (removed | length) != .deletions then "patch-incomplete"
+                    # JSON files are compared whole, parsed, by json_docs_diff; their lines carry no structure.
+                    elif $k == "npm" or $k == "npmlock" or $k == "nugetlock" then empty
+                    else (added[] | common_label), kind_label($k) end);
+              (add // []) as $f
+              | ($head_ref | split("/")) as $seg
+              | (if $seg[0] == "dependabot" then eco_kinds[$seg[1] // ""] else null end) as $kinds
+              | [ if ($f | type) != "array" then "files-json-unparseable"
+                  elif ($changed_files | test("^[0-9]+$") | not) then "changed-files-not-a-count"
+                  elif ($f | length) != ($changed_files | tonumber) then "file-count-mismatch"
+                  elif ($f | length) == 0 then "no-files"
+                  elif $kinds == null then "ecosystem-unknown"
+                  else ($f | to_entries[] | .key as $i | .value | file_label($kinds) | "\(.) (file \($i + 1))") end
+                ] | if length == 0 then "OK" else .[0] end
+            ' <<<"$1" 2>/dev/null)" || { printf '%s' "files-json-unparseable"; return 1; }
+            [ "$verdict" = "OK" ] && return 0
+            printf '%s' "$verdict"; return 1
+          }
+
+          # Compares a JSON manifest or lock file parsed at the merge base ($2) and the head SHA ($3), so
+          # no binding rests on line order. $1 = npm, npmlock or nugetlock. Prints a fixed label, or nothing.
+          json_doc_label() {
+            local f s p out
+            for f in "$2" "$3"; do
+              [ -s "$f" ] || { printf '%s' "json-not-fetched"; return 0; }
+              # jq keeps the last of two equal keys, as npm does; a parsed tree with fewer leaves than
+              # the token stream means a key was given twice, so refuse rather than guess which one counts.
+              s="$(jq -n --stream '[inputs | select(length == 2)] | length' "$f" 2>/dev/null)" &&
+                p="$(jq -s 'if length == 1 and (.[0] | type) == "object"
+                  then [.[0] | paths((type != "object" and type != "array") or length == 0)] | length else -1 end' "$f" 2>/dev/null)" &&
+                [ -n "$s" ] && [ "$s" = "$p" ] || { printf '%s' "json-duplicate-key-or-unparseable"; return 0; }
+            done
+            out="$(jq -rn --arg k "$1" --slurpfile b "$2" --slurpfile h "$3" "$(gate_jq_defs)"'
+              def spec_label:
+                if test("^npm:(@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+@[^:/]*$") then empty
+                elif test("^[a-z]+:") and (test("^npm:") | not) and (test("^https?:") | not) then "non-registry-source"
+                elif test("^https?:") then "tarball-source"
+                elif test("^([.]|~/|/)|[.](tgz|tar[.]gz|tar)$") then "local-source"
+                elif test("[:/]") then "git-source"
+                else empty end;
+              def nm: "(@[A-Za-z0-9][A-Za-z0-9._~-]*/)?[A-Za-z0-9][A-Za-z0-9._~-]*";
+              def is($re): if type == "string" then test($re) else false end;
+              def maps: "dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides", "resolutions";
+              def semver: "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$";
+              # A changed dependency range keeps its operator and alias target and does not go down.
+              def range_label($o; $n):
+                def spec: capture("^(?<a>npm:\(nm)@)?(?<o>\\^|~|>=|=)?(?<v>[0-9]+([.][0-9]+){0,2}(-[0-9A-Za-z.-]+)?)$") // null;
+                ($o | if type == "string" then spec else null end) as $p | ($n | if type == "string" then spec else null end) as $q
+                | if $p == null or $q == null then "dependency-spec-not-a-range"
+                  elif $p.a != $q.a then "alias-entry"
+                  elif $p.o != $q.o then "range-operator-changed"
+                  else vcmp($p.v; $q.v) | down_of end;
+              # package.json, or a lock file root entry: only dependency ranges may change.
+              def manifest_label($o; $n):
+                if ($o | del(.[maps])) != ($n | del(.[maps])) then "manifest-field-changed"
+                else first(maps as $m | ($o[$m] // {}) as $x | ($n[$m] // {}) as $y
+                  | if ([$x | paths] | sort) != ([$y | paths] | sort) then "dependency-added-or-removed"
+                    else $y | paths(scalars) as $q | select(($x | getpath($q)) != ($y | getpath($q)))
+                      | range_label($x | getpath($q); $y | getpath($q)) end) end;
+              def lock_free: "version", "resolved", "integrity", "dependencies", "optionalDependencies", "peerDependencies",
+                "peerDependenciesMeta", "engines", "license", "funding", "deprecated", "os", "cpu", "libc", "dev",
+                "optional", "peer", "devOptional", "workspaces";
+              def copies($p): [$p | to_entries[] | select(.key != "" and (.value | type) == "object")
+                | {k: .key, n: (.value.name // (.key | sub("^(.*/)?node_modules/"; ""))), v: .value.version}];
+              # An added or changed npm lock entry: $k its key, $o the base entry or null, $e the head entry.
+              def entry_label($k; $o; $e):
+                ($k | sub("^(.*/)?node_modules/"; "")) as $kn
+                | if ($e | type) != "object" then "unexpected-lock-entry"
+                  else ($e.name // $kn) as $n
+                  | if ($k | test("^node_modules/\(nm)(/node_modules/\(nm))*$") | not) or ($n | type) != "string" or ($n | test("^\(nm)$") | not) then "lock-entry-key"
+                  elif $e | has("link") then "local-source"
+                  elif any($e | keys[]; IN(lock_free, "name", "bin", "hasInstallScript") | not) then "lock-field-unknown"
+                  elif (if $o == null then $e | has("hasInstallScript") else $e.hasInstallScript != $o.hasInstallScript end) then "install-script"
+                  elif (if $o == null then $e | has("bin") else $e.bin != $o.bin end) then "bin-entry"
+                  elif (if $o == null then $n != $kn else $e.name != $o.name end) then "alias-entry"
+                  elif $e.version | is(semver) | not then "version-not-semver"
+                  elif $e.resolved | is("^https://registry[.]npmjs[.]org/") | not then "registry-host"
+                  elif $e.resolved != "https://registry.npmjs.org/\($n)/-/\($n | split("/") | last)-\($e.version).tgz" then "resolved-not-bound"
+                  elif $e.integrity | is("^sha512-[A-Za-z0-9+/]{86}==$") | not then "integrity-not-sha512"
+                  elif $o != null and $o.version == $e.version and $o.integrity != $e.integrity then "integrity-changed"
+                  elif $o != null and ([vcmp($o.version; $e.version) | down_of] | length) > 0 then vcmp($o.version; $e.version) | down_of
+                  else first(("dependencies", "optionalDependencies", "peerDependencies") as $m | $e[$m] // {}
+                    | if type != "object" then "dependency-spec-not-a-range"
+                      else to_entries[] | select(($o[$m] // {})[.key] != .value) | .value
+                        | if type != "string" then "dependency-spec-not-a-range" else spec_label end end) end end;
+              # An added or changed NuGet lock entry.
+              def nuget_label($o; $e):
+                if ($e | type) != "object" then "unexpected-lock-entry"
+                elif any($e | keys[]; IN("type", "requested", "resolved", "contentHash", "dependencies") | not) then "lock-field-unknown"
+                elif ($e.type | IN("Direct", "Transitive", "CentralTransitive") | not) or ($o != null and $o.type != $e.type) then "unexpected-lock-entry"
+                elif $e.resolved | is("^[0-9]+([.][0-9]+){1,3}(-[0-9A-Za-z.-]+)?$") | not then "version-not-semver"
+                elif $e.contentHash | is("^[A-Za-z0-9+/]{86}==$") | not then "integrity-not-sha512"
+                elif $o != null and $o.resolved == $e.resolved and $o.contentHash != $e.contentHash then "integrity-changed"
+                elif $o != null and ([vcmp($o.resolved; $e.resolved) | down_of] | length) > 0 then vcmp($o.resolved; $e.resolved) | down_of
+                elif any(($e.requested // ""), (($e.dependencies // {}) | if type == "object" then .[] else 0 end);
+                  is("^[^:/\\\\]*$") | not) then "non-registry-source"
+                else empty end;
+              $b[0] as $b | $h[0] as $h
+              | first(
+                if $k == "npm" then manifest_label($b; $h)
+                elif $k == "npmlock" then
+                  if ($b.packages | type) != "object" or ($h.packages | type) != "object"
+                    or ($b.packages[""] | type) != "object" or ($h.packages[""] | type) != "object" then "unexpected-lock-entry"
+                  elif $h.lockfileVersion != 3 then "lock-version-unsupported"
+                  elif ($b | del(.packages, .version)) != ($h | del(.packages, .version)) then "lock-top-level-changed"
+                  # The version of the project itself, which npm writes into the lock, is never fetched.
+                  elif $b.version != $h.version and ($h.version | is(semver) | not) then "version-not-semver"
+                  elif $h.packages[""].version != $h.version and $h.packages[""].version != $b.packages[""].version
+                    then "lock-top-level-changed"
+                  else (if $b.version != $h.version then vcmp($b.version; $h.version) | down_of else empty end),
+                    manifest_label($b.packages[""] | del(.version); $h.packages[""] | del(.version)),
+                    ($h.packages | to_entries[] | select(.key != "" and $b.packages[.key] != .value)
+                      | entry_label(.key; $b.packages[.key]; .value)),
+                    # No copy of a package may be added below every copy the base had, nor removed when only
+                    # lower copies remain: either moves a dependent to an older version. Unorderable counts as lower.
+                    (copies($b.packages) as $bc | copies($h.packages) as $hc
+                      | ($hc[] | . as $x | select($b.packages | has($x.k) | not) | [$bc[] | select(.n == $x.n)]
+                          | select(length > 0 and all(.[]; vcmp(.v; $x.v) | . == 1 or . == null)) | "older-copy-added"),
+                        ($bc[] | . as $x | select($h.packages | has($x.k) | not) | [$hc[] | select(.n == $x.n)]
+                          | select(length > 0 and all(.[]; vcmp($x.v; .v) | . == 1 or . == null)) | "removed-entry-downgrade")) end
+                elif $k == "nugetlock" then
+                  if ($b.dependencies | type) != "object" or ($h.dependencies | type) != "object" then "unexpected-lock-entry"
+                  elif ($b | del(.dependencies)) != ($h | del(.dependencies)) or ($b.dependencies | keys) != ($h.dependencies | keys)
+                    then "lock-top-level-changed"
+                  else $h.dependencies | to_entries[] | .key as $t | .value
+                    | if type != "object" or ($b.dependencies[$t] | type) != "object" then "unexpected-lock-entry"
+                      else to_entries[] | select($b.dependencies[$t][.key] != .value)
+                        | if (.key | test("^[A-Za-z0-9_][A-Za-z0-9._-]*$") | not) then "lock-entry-key"
+                          else nuget_label($b.dependencies[$t][.key]; .value) end end end
+                else "json-kind-unknown" end)
+            ' 2>/dev/null)" || out="json-unparseable"
+            printf '%s' "$out"
+          }
+
+          # Paths A and C. $1 = the files JSON, $2 = a directory holding <n>.base and <n>.head for each
+          # JSON file n (1-based). Prints "label (file n)" and fails if a JSON file is not version-only.
+          json_docs_diff() {
+            local list n k label
+            list="$(jq -r 'to_entries[] | select(.value.filename | strings | test("[.]json$"))
+              | "\(.key + 1) \({"package.json": "npm", "package-lock.json": "npmlock", "npm-shrinkwrap.json": "npmlock",
+                  "packages.lock.json": "nugetlock"}[.value.filename | split("/") | last] // "other")"' <<<"$1" 2>/dev/null)" \
+              || { printf '%s' "files-json-unparseable"; return 1; }
+            while read -r n k; do
+              [ -n "$n" ] || continue
+              label="$(json_doc_label "$k" "$2/$n.base" "$2/$n.head")"
+              [ -z "$label" ] || { printf '%s (file %s)' "$label" "$n"; return 1; }
+            done <<<"$list"
+          }
+
+          # Saves each JSON file of the PR, at merge base $2 and head SHA $3, as <n>.base and <n>.head in $4.
+          # $1 = the files JSON. Files are read by commit SHA; the head copy must be the blob compare listed.
+          # The contents API returns no content above 1 MB, so such a file is never saved and is refused.
+          fetch_json_docs() {
+            local n want path side ref
+            jq -r 'to_entries[] | select(.value.filename | strings | test("[.]json$"))
+              | "\(.key + 1) \(.value.sha // "none") \(.value.filename | split("/") | map(@uri) | join("/"))"' <<<"$1" 2>/dev/null |
+            while read -r n want path; do
+              for side in base head; do
+                ref="$2"; [ "$side" = head ] && ref="$3"
+                gh api "repos/$REPO/contents/${path}?ref=${ref}" 2>/dev/null \
+                  | jq -er --arg want "$want" --arg side "$side" \
+                    'select(.type == "file" and .encoding == "base64" and ($side == "base" or .sha == $want)) | .content' \
+                  | base64 -d >"$4/$n.$side" 2>/dev/null || rm -f "$4/$n.$side"
+              done
+            done
+          }
+
+          # Prints the files of the PR at exactly the head SHA the checks and the merge use. $1 = PR JSON,
+          # $2 = what to print instead (default .files). The compare endpoint is pinned to both SHAs,
+          # so a push during the sweep cannot swap the files.
+          fetch_head_files() {
+            local base head
+            base="$(jq -r '.base.sha // ""' <<<"$1")"; head="$(jq -r '.head.sha // ""' <<<"$1")"
+            grep -Eq '^[0-9a-f]{40}$' <<<"$base" && grep -Eq '^[0-9a-f]{40}$' <<<"$head" || return 1
+            gh api "repos/$REPO/compare/${base}...${head}" --jq "${2:-.files}" 2>/dev/null
+          }
+
+          # Runs manifest_only_diff for path A or C. $1 = PR, $2 = PR JSON, $3 = head ref.
+          require_manifest_only() {
+            local files_json merge_base docs label rc=0
+            if ! files_json="$(fetch_head_files "$2")" || ! merge_base="$(fetch_head_files "$2" '.merge_base_commit.sha')" \
+              || ! grep -Eq '^[0-9a-f]{40}$' <<<"$merge_base" || ! docs="$(mktemp -d)"; then
+              refuse "$1" "manifest-only gate: files-api-error — fail closed"; return 1
+            fi
+            if ! label="$(manifest_only_diff "$files_json" "$(jq -r '.changed_files // ""' <<<"$2")" "$3")"; then rc=1
+            else
+              fetch_json_docs "$files_json" "$merge_base" "$(jq -r '.head.sha' <<<"$2")" "$docs"
+              label="$(json_docs_diff "$files_json" "$docs")" || rc=1
+            fi
+            rm -rf "${docs:?}"
+            if [ "$rc" -ne 0 ]; then
+              case "$label" in *[!a-z0-9\ \(\)-]*|'') label="unprintable-verdict" ;; esac
+              refuse "$1" "manifest-only gate: ${label} — fail closed"; return 1
+            fi
+            log "  manifest-only gate: OK"
           }
 
           # Hold an OTHERWISE-ELIGIBLE PR because a release is in flight. Never
@@ -301,11 +627,11 @@ jobs:
 
             # Gate: author is Dependabot.
             if [ "$user" != "dependabot[bot]" ]; then
-              refuse "$pr" "author is '$user', not dependabot[bot]"; return 1
+              refuse "$pr" "author is not dependabot[bot]"; return 1
             fi
             # Gate: PR is open.
             if [ "$state" != "open" ]; then
-              refuse "$pr" "state is '$state', not open"; return 1
+              refuse "$pr" "PR is not open"; return 1
             fi
             # Gate: not a draft.
             if [ "$draft" = "true" ]; then
@@ -313,7 +639,7 @@ jobs:
             fi
             # Gate: head is a branch in THIS repo, not a fork.
             if [ -z "$head_repo" ] || [ "$head_repo" != "$base_repo" ]; then
-              refuse "$pr" "head repo '$head_repo' != base '$base_repo' (fork/deleted)"; return 1
+              refuse "$pr" "head repo is not the base repo (fork/deleted)"; return 1
             fi
             # Gate: the PR is accepted by exactly one of three paths — (A) a
             # minor/patch GROUP branch, (B) a distroless DIGEST branch whose TITLE
@@ -322,9 +648,13 @@ jobs:
             # title parses to a single within-major version bump. Majors and tag
             # changes match none of them (see the regexes/comment above). Paths A and
             # B are branch-structural; path C is decided from the body+title signals
-            # because security updates never land on an A/B-shaped branch.
+            # because security updates never land on an A/B-shaped branch. A and C
+            # also need manifest_only_diff to pass, and B digest_only_diff.
             if grep -Eq -- "$GROUP_BRANCH_REGEX" <<<"$head_ref"; then
-              : # (A) accepted — structural major-exclusion via group membership
+              # (A) structural major-exclusion via group membership, then the diff gate.
+              if ! require_manifest_only "$pr" "$prjson" "$head_ref"; then
+                return 1
+              fi
             elif grep -Eq -- "$DIGEST_BRANCH_REGEX" <<<"$head_ref"; then
               # (B) branch looks like a distroless digest bump; require the PR title
               # to ALSO be a digest-bump title. Two independent Dependabot-generated
@@ -333,16 +663,18 @@ jobs:
               if ! grep -Eq -- "$DIGEST_TITLE_REGEX" <<<"$title"; then
                 # Not the ungrouped title: only the grouped form can still pass.
                 if ! grep -Eq -- "$DIGEST_GROUP_BRANCH_REGEX" <<<"$head_ref" || ! grep -Eq -- "$DIGEST_GROUP_TITLE_REGEX" <<<"$title"; then
-                  refuse "$pr" "branch '$head_ref' looks like a digest bump but title '$title' is not a digest-bump title — fail closed"; return 1
+                  refuse "$pr" "branch looks like a digest bump but the title is not a digest-bump title — fail closed"; return 1
                 fi
-                if ! files_json="$(gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" 2>/dev/null)"; then
-                  refuse "$pr" "API error fetching the PR's files (fail closed)"; return 1
-                fi
-                if ! diff_reason="$(digest_only_diff "$files_json" "$(jq -r '.changed_files // ""' <<<"$prjson")")"; then
-                  refuse "$pr" "grouped distroless PR is not digest-only: $diff_reason — fail closed"; return 1
-                fi
-                log "  (B) grouped distroless digest bump, diff is digest-only (accepted)"
               fi
+              # Both forms: the diff itself must only move distroless digests.
+              if ! files_json="$(fetch_head_files "$prjson")"; then
+                refuse "$pr" "API error fetching the PR's files (fail closed)"; return 1
+              fi
+              if ! diff_reason="$(digest_only_diff "$files_json" "$(jq -r '.changed_files // ""' <<<"$prjson")")"; then
+                case "$diff_reason" in *[!a-z0-9\ \(\)-]*|'') diff_reason="unprintable-verdict" ;; esac
+                refuse "$pr" "distroless PR is not digest-only: $diff_reason — fail closed"; return 1
+              fi
+              log "  (B) distroless digest bump, diff is digest-only (accepted)"
             elif grep -qF -- "$SECURITY_BODY_MARKER" <<<"$body"; then
               # (C) Dependabot SECURITY update (body carries the security-fix footer).
               # Accept ONLY a single within-major version bump, with the major bound
@@ -355,7 +687,7 @@ jobs:
               #      unexpected shape. Either way, fail closed.
               npairs="$(printf '%s' "$title" | grep -oE "$VERSION_PAIR_REGEX" | wc -l | tr -d '[:space:]')"
               if [ "$npairs" != "1" ]; then
-                refuse "$pr" "security PR title '$title' has ${npairs} parseable version pair(s) (need exactly 1) — fail closed"; return 1
+                refuse "$pr" "security PR title has ${npairs} parseable version pair(s) (need exactly 1) — fail closed"; return 1
               fi
               sec_pair="$(printf '%s' "$title" | grep -oE "$VERSION_PAIR_REGEX" | head -1)"
               sec_from="$(printf '%s' "$sec_pair" | sed -E 's/.* from ([0-9.]+) to ([0-9.]+)$/\1/')"
@@ -379,9 +711,12 @@ jobs:
                   refuse "$pr" "0.x security bump ${sec_from} -> ${sec_to} crosses a 0.x minor (${from_minor} -> ${to_minor}), which is breaking under semver — fail closed"; return 1
                 fi
               fi
+              if ! require_manifest_only "$pr" "$prjson" "$head_ref"; then
+                return 1
+              fi
               log "  (C) security update within-major: ${sec_from} -> ${sec_to} (accepted)"
             else
-              refuse "$pr" "branch '$head_ref' is neither a *-minor-and-patch group nor a distroless digest bump, and the PR is not a Dependabot security update (major/tag/ungrouped)"; return 1
+              refuse "$pr" "branch is neither a *-minor-and-patch group nor a distroless digest bump, and the PR is not a Dependabot security update (major/tag/ungrouped)"; return 1
             fi
 
             # Gate: mergeable. GitHub computes this asynchronously; retry while null.
@@ -429,26 +764,31 @@ jobs:
             # branches, so treating skipped as failure would merge nothing). Every
             # other value — failure/cancelled/timed_out/action_required/stale/
             # startup_failure, a null conclusion, or anything unrecognised — fails.
+            # Names and contexts are PR-controlled text, so the log names each by its number only.
+            crn=0
             while IFS="$(printf '\t')" read -r name status conclusion; do
               [ -z "$name" ] && continue
+              crn=$((crn+1))
               if [ "$status" != "completed" ]; then
-                log "    check-run '$name': status=$status → NOT COMPLETE"; problems=$((problems+1)); continue
+                log "    check-run #$crn: status=$status → NOT COMPLETE"; problems=$((problems+1)); continue
               fi
               case "$conclusion" in
                 success)         success=$((success+1)) ;;
-                skipped|neutral) log "    check-run '$name': $conclusion (non-blocking)" ;;
-                *)               log "    check-run '$name': conclusion=$conclusion → PROBLEM"; problems=$((problems+1)) ;;
+                skipped|neutral) log "    check-run #$crn: $conclusion (non-blocking)" ;;
+                *)               log "    check-run #$crn: conclusion=$conclusion → PROBLEM"; problems=$((problems+1)) ;;
               esac
-            done < <(jq -r '.check_runs[] | [.name, .status, (.conclusion // "null")] | @tsv' <<<"$cr")
+            done < <(jq -r '.check_runs[] | [.name, (.status | tostring | gsub("[^a-z_]"; "")), (.conclusion // "null" | tostring | gsub("[^a-z_]"; ""))] | @tsv' <<<"$cr")
 
             # Commit Statuses: require state=success; anything else fails closed.
+            stn=0
             while IFS="$(printf '\t')" read -r ctx cstate; do
               [ -z "$ctx" ] && continue
+              stn=$((stn+1))
               case "$cstate" in
                 success) success=$((success+1)) ;;
-                *)       log "    status '$ctx': state=$cstate → PROBLEM"; problems=$((problems+1)) ;;
+                *)       log "    status #$stn: state=$cstate → PROBLEM"; problems=$((problems+1)) ;;
               esac
-            done < <(jq -r '.statuses[] | [.context, .state] | @tsv' <<<"$st")
+            done < <(jq -r '.statuses[] | [.context, (.state | tostring | gsub("[^a-z_]"; ""))] | @tsv' <<<"$st")
 
             if [ "$problems" -gt 0 ]; then
               refuse "$pr" "$problems check(s) not green — fail closed"; return 1

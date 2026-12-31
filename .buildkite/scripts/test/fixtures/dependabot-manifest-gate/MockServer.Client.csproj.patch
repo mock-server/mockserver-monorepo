@@ -1,0 +1,5 @@
+@@ -12,7 +12,7 @@
+   <ItemGroup>
+-    <PackageReference Include="System.Text.Json" Version="10.0.14" />
++    <PackageReference Include="System.Text.Json" Version="10.0.15" />
+     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">

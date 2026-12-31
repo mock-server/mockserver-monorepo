@@ -1,0 +1,5 @@
+@@ -24,7 +24,7 @@
+ dependencies = [
+-  "websockets >= 15.0.1",
++  "websockets >= 15.0.2",
+ ]

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net8.0": {
+      "System.Text.Json": {
+        "type": "Direct",
+        "requested": "[10.0.0, )",
+        "resolved": "10.0.0",
+        "contentHash": "QJAuOgZti4MGr/X6aPKP1VGYcaSb9Y5cpgwMUyDKY+PFkQl8TsCWcdjanmxP3So1puPy7fn2exwtE0n+tUa/fA==",
+        "dependencies": {
+          "System.Text.Encodings.Web": "10.0.0"
+        }
+      },
+      "System.Text.Encodings.Web": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "UvWnjPDr4ZS0uKNQ2L7nSeQEgsYy/7ZN4R16W+HGg/noCzKEQsnik49+MoRA26y+WtXF3v25O0hIRCBPz1pP1w=="
+      }
+    }
+  }
+}

@@ -27,8 +27,12 @@ eval "$fn"
 OLD=a46b597173cd059fd95875cacd2bc7f3b7a8b13f636b5826ea65ea06afc33868
 NEW=4b56aef44dee352ec8321ac447db1592909c029183a41be1c41375ca8b936549
 IMG="FROM gcr.io/distroless/java-base-debian13"
-# A file object: $1 filename, $2 status, $3 patch (diff body lines, \n-separated).
-file_obj() { jq -nc --arg f "$1" --arg s "$2" --arg p "$3" '{filename: $f, status: $s, patch: $p}'; }
+# A file object: $1 filename, $2 status, $3 patch (diff body lines, \n-separated), with its line counts.
+file_obj() {
+  jq -nc --arg f "$1" --arg s "$2" --arg p "$3" '{filename: $f, status: $s, patch: $p,
+    additions: [$p | split("\n")[] | select(startswith("+"))] | length,
+    deletions: [$p | split("\n")[] | select(startswith("-"))] | length}'
+}
 hunk() { printf '@@ -231,7 +231,7 @@ RUN go build\n # runtime image\n%s\n LABEL x=y' "$1"; }
 DIGEST_HUNK="$(hunk "-$IMG:nonroot@sha256:$OLD
 +$IMG:nonroot@sha256:$NEW")"
@@ -64,6 +68,9 @@ expect_diff "added line that names distroless but is not a digest move" fail 1 \
 +$IMG:nonroot@sha256:$NEW
 +# distroless/ note")")]"
 expect_diff "zero changed lines" fail 1 "[$(file_obj docker/Dockerfile modified "$(hunk " context only")")]"
+if [ "$(digest_only_diff "$(file_obj docker/Dockerfile modified "$DIGEST_HUNK" | jq -c '[.deletions += 1]')" 1)" = "patch-incomplete (file 1)" ]; then
+  ok "patch shorter than its deletion count (refused: patch-incomplete)"
+else bad "a patch shorter than its deletion count is no longer refused as patch-incomplete"; fi
 expect_diff "no files listed" fail 0 "[]"
 expect_diff "files API truncated (PR reports more files)" fail 2 "[$(file_obj docker/Dockerfile modified "$DIGEST_HUNK")]"
 expect_diff "changed_files missing" fail "" "[$(file_obj docker/Dockerfile modified "$DIGEST_HUNK")]"

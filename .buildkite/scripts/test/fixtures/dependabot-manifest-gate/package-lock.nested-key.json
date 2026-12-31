@@ -1,0 +1,87 @@
+{
+  "name": "fixture-ui",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "fixture-ui",
+      "version": "1.0.0",
+      "license": "Apache-2.0",
+      "dependencies": {
+        "lodash": "^4.17.20",
+        "string-width-cjs": "npm:string-width@^4.2.0"
+      },
+      "devDependencies": {
+        "esbuild": "^0.25.0",
+        "js-yaml": "^4.1.0"
+      }
+    },
+    "node_modules/lodash": {
+      "version": "4.17.21",
+      "node_modules/evil": {
+        "version": "1.0.0"
+      },
+      "resolved": "https://registry.npmjs.org/evil/-/evil-1.0.0.tgz",
+      "integrity": "sha512-PPYK+/XlLlmmQPYWLhRfrJPlGKVUQMcHYPs6S1Z16MIVt8TR0+7ZBrDF/DZidYV6wpHjF4o/OWf+CFR8L0aeeg==",
+      "license": "MIT"
+    },
+    "node_modules/string-width-cjs": {
+      "name": "string-width",
+      "version": "4.2.3",
+      "resolved": "https://registry.npmjs.org/string-width/-/string-width-4.2.3.tgz",
+      "integrity": "sha512-29keFu9AI+v4bGbhC6xC/RnbKfAMICyWkTCsUskWxuFVQICUF62Y0rJcDuN2V8kspgkIXliv/EErNMfk/7pAHw==",
+      "license": "MIT",
+      "dependencies": {
+        "emoji-regex": "^8.0.0"
+      }
+    },
+    "node_modules/esbuild": {
+      "version": "0.25.0",
+      "resolved": "https://registry.npmjs.org/esbuild/-/esbuild-0.25.0.tgz",
+      "integrity": "sha512-sMUgLEFNSm+zLSiETlItD52/63SNNxIyaUiSVGpUiPbPpb7yl7dNxSKkPkC5G6uIDiEtiVmHEkTdKVpy7QRN6w==",
+      "dev": true,
+      "hasInstallScript": true,
+      "license": "MIT",
+      "bin": {
+        "esbuild": "bin/esbuild"
+      },
+      "engines": {
+        "node": ">=18"
+      },
+      "optionalDependencies": {
+        "@esbuild/linux-x64": "0.25.0"
+      }
+    },
+    "node_modules/@esbuild/linux-x64": {
+      "version": "0.25.0",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.25.0.tgz",
+      "integrity": "sha512-serawv/4pEwsHv9IuCTD6FmsUdQSkct1i0eBvxJp++2xOmHWDEOi+spH1ZqdSj2ihYfYtKU0owPxNT3Wb9KnBg==",
+      "cpu": [
+        "x64"
+      ],
+      "dev": true,
+      "license": "MIT",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/js-yaml": {
+      "version": "4.1.0",
+      "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-4.1.0.tgz",
+      "integrity": "sha512-e0t08EbJPXBSlujNKGxsnsrQ9+wa9ZQTt2Jqgb/wemFRGagU3HxyX1i2HbPUCVmBYSkbC1ha/0pCFYI6BF/yAg==",
+      "dev": true,
+      "license": "MIT",
+      "bin": {
+        "js-yaml": "bin/js-yaml.js"
+      },
+      "dependencies": {
+        "argparse": "^2.0.1"
+      },
+      "funding": {
+        "url": "https://github.com/sponsors/example"
+      }
+    }
+  }
+}

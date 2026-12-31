@@ -24,7 +24,7 @@ that matter most for that artefact (spec §14.3). This raises signal (probe what
 actually breaks this artefact type) and cuts noise (don't force-fit irrelevant
 generic concerns) — but a profile may never excuse skipping a baseline lens.
 
-**Profile set version: 1.5** (2026-12-27). Changes to the baseline or any profile
+**Profile set version: 1.6** (2026-12-31). Changes to the baseline or any profile
 require a version bump and a control-integrity review ([[control-integrity]]); the
 version applied is recorded in the decision log.
 
@@ -206,6 +206,32 @@ Rules:
     it only after its check is CLEAN.
   - This session's own work is tested as normal during the commit workflow.
 - A SUSPECT check is escalated to the owner. An agent never resolves it alone.
+- **Recorded exception: unattended Dependabot merges.** The PRs that
+  `.github/workflows/dependabot-auto-merge.yml` merges get no agent review, so
+  this check does not run on them. Deterministic diff gates run instead, on the
+  files at the head SHA that is merged. On paths A (`*-minor-and-patch` groups)
+  and C (within-major security bumps) a manifest-only gate requires that only
+  manifests and lock files of the branch's ecosystem change; and that in the
+  other files each changed line keeps its name, moves only a version, never to
+  a lower one, and adds no git or local source. Each `package.json`, npm lock
+  file and NuGet `packages.lock.json` is instead parsed at the merge base and
+  the head SHA and compared: a file that does not parse or repeats a key is
+  refused; a `package.json` may change only its dependency ranges; and each
+  added or changed npm lock entry must resolve on registry.npmjs.org to its own
+  name and version, and gain or change no install script flag, `bin` or alias.
+  On path B, in both its forms, every changed line must move only a distroless
+  digest. The reason: on these diffs an agent sees only version and lock-file
+  lines, not the package bytes, so its check adds little, and a model in that
+  workflow would read untrusted text next to a token that can merge. The gates
+  accept, among others listed in ci-cd.md, any published package that nobody
+  has reviewed: an update can bring one in under any name, it auto-merges,
+  `npm ci` installs it, and no cooldown applies to it. The owner accepted this
+  on 2026-12-31. They also accept install-time code that a lock file does not
+  declare (such as a `binding.gyp`), most removed lock lines and entries, a new
+  `go.mod` requirement and a moved action SHA. The 7-day cooldown on version
+  updates covers only a hijacked release of a package already in use. Any
+  review of a Dependabot or Snyk PR still applies this check. See
+  `docs/infrastructure/ci-cd.md` → Dependabot auto-merge.
 
 ## Lens 6 Principles: Inoperability
 
