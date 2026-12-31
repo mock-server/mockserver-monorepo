@@ -15,6 +15,7 @@ import org.mockserver.mock.OpenRecordedStreams;
 import org.mockserver.mock.listeners.MockServerMatcherNotifier;
 import org.mockserver.netty.unification.ClientTlsHandshakeFailureLog;
 import org.mockserver.scheduler.Scheduler;
+import org.mockserver.stop.InFlightRequests;
 import org.mockserver.stop.Stoppable;
 
 import java.net.BindException;
@@ -279,35 +280,10 @@ public abstract class LifeCycle implements Stoppable {
     }
 
     /**
-     * Wait up to {@code stopDrainMillis} for in-flight requests to complete. When the timeout is 0
-     * draining is disabled and this returns immediately (pre-7.2 behaviour). If the timeout elapses
-     * with requests still in flight a warning is logged and shutdown proceeds anyway.
+     * Wait up to {@code stopDrainMillis} for in-flight requests to complete, as {@link InFlightRequests#drain} describes.
      */
     private void drainInFlightRequests() {
-        long drainMillis = configuration != null
-            ? configuration.stopDrainMillis()
-            : org.mockserver.configuration.ConfigurationProperties.stopDrainMillis();
-        if (drainMillis <= 0 || requestsInFlight.get() <= 0) {
-            return;
-        }
-        long deadline = System.currentTimeMillis() + drainMillis;
-        while (requestsInFlight.get() > 0 && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        int remaining = requestsInFlight.get();
-        if (remaining > 0 && mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
-            mockServerLogger.logEvent(
-                new LogEntry()
-                    .setType(SERVER_CONFIGURATION)
-                    .setLogLevel(WARN)
-                    .setMessageFormat("graceful shutdown drain timeout of " + drainMillis + "ms elapsed with " + remaining + " request(s) still in flight, proceeding with shutdown")
-            );
-        }
+        InFlightRequests.drain(configuration, requestsInFlightSupplier, mockServerLogger);
     }
 
     public CompletableFuture<String> stopAsync() {

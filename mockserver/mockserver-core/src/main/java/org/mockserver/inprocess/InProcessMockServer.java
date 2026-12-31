@@ -25,6 +25,7 @@ import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.PortBindingSerializer;
 import org.mockserver.socket.NettyTransport;
 import org.mockserver.socket.tls.NettySslContextFactory;
+import org.mockserver.stop.InFlightRequests;
 import org.mockserver.verify.Verification;
 import org.mockserver.verify.VerificationSequence;
 import org.mockserver.verify.VerificationTimes;
@@ -38,6 +39,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_TYPE;
 import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
@@ -93,7 +95,10 @@ public class InProcessMockServer implements Closeable {
     // created on the first forward only, as the Netty server does, so a pure-mock instance starts no event loop
     private volatile EventLoopGroup forwardClientGroup;
     private final Object forwardClientGroupLock = new Object();
+    // set under forwardClientGroupLock once close() has taken the group to stop; a forward during the drain still gets one
+    private boolean forwardClientGroupStopped;
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final InFlightRequests inFlightRequests = new InFlightRequests();
 
     public InProcessMockServer() {
         this(null);
@@ -264,9 +269,11 @@ public class InProcessMockServer implements Closeable {
     }
 
     /**
-     * Stops the scheduler and its executors, the event log, the forward client's event loop if a forward created it
-     * and, last, any extensions, in reverse start order. Their threads end once idle; a delayed response still
-     * pending is completed when its delay elapses, and its thread ends then. Every other method then throws
+     * Waits up to {@code stopDrainMillis} for the requests still being handled (a delayed response, a forward) to be
+     * answered, as the Netty server's stop does, so they are recorded before the state stops. Then stops the scheduler
+     * and its executors, the event log, the forward client's event loop if a forward created it and, last, any
+     * extensions, in reverse start order. Their threads end once idle; a delayed response still pending after the
+     * drain is completed when its delay elapses, and its thread ends then. Every other method then throws
      * {@link IllegalStateException}.
      */
     @Override
@@ -275,12 +282,14 @@ public class InProcessMockServer implements Closeable {
             return;
         }
         try {
+            inFlightRequests.drain(configuration, mockServerLogger);
             httpState.stop();
         } finally {
             scheduler.shutdown();
             final EventLoopGroup forwardGroupToStop;
             synchronized (forwardClientGroupLock) {
                 forwardGroupToStop = forwardClientGroup;
+                forwardClientGroupStopped = true;
             }
             try {
                 if (forwardGroupToStop != null) {
@@ -305,8 +314,8 @@ public class InProcessMockServer implements Closeable {
                     configuration.clientNioEventLoopThreadCount(),
                     new Scheduler.SchedulerThreadFactory(getClass().getSimpleName() + "-forwardClientEventLoop"),
                     configuration.useNativeTransport());
-                if (closed.get()) {
-                    // close() may already have passed its teardown of this group; never leave one running
+                if (forwardClientGroupStopped) {
+                    // close() has already passed its teardown of this group; never leave one running
                     created.shutdownGracefully(0, 0, MILLISECONDS);
                 }
                 forwardClientGroup = created;
@@ -319,16 +328,26 @@ public class InProcessMockServer implements Closeable {
         if (originalRequest == null) {
             throw new IllegalArgumentException("request must not be null");
         }
-        requireOpen();
-        // a copy, so the correlation id and timestamp set on it never leak into a request object the caller reuses
-        HttpRequest request = originalRequest.clone();
-        if (request.isKeepAlive() == null) {
-            // what an HTTP/1.1 client sends unless it asks otherwise
-            request.withKeepAlive(true);
+        // counted before the closed check, so close() either refuses this request or waits for its response
+        inFlightRequests.started();
+        final HttpRequest request;
+        final InProcessResponseWriter responseWriter;
+        try {
+            requireOpen();
+            // a copy, so the correlation id and timestamp set on it never leak into a request object the caller reuses
+            request = originalRequest.clone();
+            if (request.isKeepAlive() == null) {
+                // what an HTTP/1.1 client sends unless it asks otherwise
+                request.withKeepAlive(true);
+            }
+            responseWriter = httpState.dataPlaneHooks() == null
+                ? new InProcessResponseWriter(configuration, mockServerLogger)
+                : TransformingInProcessResponseWriter.create(configuration, mockServerLogger, httpState, synchronous);
+        } catch (RuntimeException | Error notStarted) {
+            inFlightRequests.finished();
+            throw notStarted;
         }
-        InProcessResponseWriter responseWriter = httpState.dataPlaneHooks() == null
-            ? new InProcessResponseWriter(configuration, mockServerLogger)
-            : TransformingInProcessResponseWriter.create(configuration, mockServerLogger, httpState, synchronous);
+        ((ResponseFuture) responseWriter.response).countIn(inFlightRequests);
         boolean dataPlane = false;
         try {
             // warDeployment: control-plane requests are answered before handle() returns, as a servlet needs
@@ -350,14 +369,20 @@ public class InProcessMockServer implements Closeable {
                 }
             }
         } catch (Throwable throwable) {
-            if (dataPlane && httpState.dataPlaneHooks() != null) {
-                // untransformed, and only if no response or earlier failure has claimed the exchange
-                TransformingWriter.failUnanswered(mockServerLogger, responseWriter, request, throwable);
-            } else if (dataPlane) {
-                String message = ControlPlaneFailureResponse.logUnexpectedFailure(mockServerLogger, request, throwable);
-                responseWriter.writeResponse(request, ControlPlaneFailureResponse.dataPlaneFailureResponse(message), false);
-            } else {
-                ControlPlaneFailureResponse.write(mockServerLogger, responseWriter, request, throwable);
+            try {
+                if (dataPlane && httpState.dataPlaneHooks() != null) {
+                    // untransformed, and only if no response or earlier failure has claimed the exchange
+                    TransformingWriter.failUnanswered(mockServerLogger, responseWriter, request, throwable);
+                } else if (dataPlane) {
+                    String message = ControlPlaneFailureResponse.logUnexpectedFailure(mockServerLogger, request, throwable);
+                    responseWriter.writeResponse(request, ControlPlaneFailureResponse.dataPlaneFailureResponse(message), false);
+                } else {
+                    ControlPlaneFailureResponse.write(mockServerLogger, responseWriter, request, throwable);
+                }
+            } catch (RuntimeException | Error unanswered) {
+                // no response is coming, so this request must not hold close() for stopDrainMillis
+                ((ResponseFuture) responseWriter.response).leaveInFlight();
+                throw unanswered;
             }
         }
         return responseWriter.response;
@@ -403,9 +428,52 @@ public class InProcessMockServer implements Closeable {
         return request.getMethod("") + " " + request.getPath();
     }
 
+    /**
+     * A request's response, which takes the request out of the in-flight count when it completes, before any dependent
+     * runs, so a dependent that calls {@link #close()} is not waiting on its own request. The count doubles as the
+     * once-only flag, so the future is no larger than a plain {@link CompletableFuture}.
+     */
+    private static final class ResponseFuture extends CompletableFuture<HttpResponse> {
+
+        private static final AtomicReferenceFieldUpdater<ResponseFuture, InFlightRequests> IN_FLIGHT =
+            AtomicReferenceFieldUpdater.newUpdater(ResponseFuture.class, InFlightRequests.class, "inFlight");
+
+        private volatile InFlightRequests inFlight;
+
+        void countIn(InFlightRequests inFlightRequests) {
+            inFlight = inFlightRequests;
+        }
+
+        void leaveInFlight() {
+            InFlightRequests counted = IN_FLIGHT.getAndSet(this, null);
+            if (counted != null) {
+                counted.finished();
+            }
+        }
+
+        @Override
+        public boolean complete(HttpResponse value) {
+            leaveInFlight();
+            return super.complete(value);
+        }
+
+        @Override
+        public boolean completeExceptionally(Throwable failure) {
+            leaveInFlight();
+            return super.completeExceptionally(failure);
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            leaveInFlight();
+            return super.cancel(mayInterruptIfRunning);
+        }
+    }
+
     private static class InProcessResponseWriter extends ResponseWriter {
 
-        private final CompletableFuture<HttpResponse> response = new CompletableFuture<>();
+        // declared as the plain type the writer's field gate pins (DataPlaneHooksAbsentCostTest); always a ResponseFuture
+        private final CompletableFuture<HttpResponse> response = new ResponseFuture();
 
         InProcessResponseWriter(Configuration configuration, MockServerLogger mockServerLogger) {
             super(configuration, mockServerLogger);

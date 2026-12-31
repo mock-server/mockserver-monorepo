@@ -1011,6 +1011,8 @@
                         <exclude>**/TemplateFileContentCacheTest.java</exclude>
                         <!-- reset() resets the process-wide registries (rate limits, chaos, quotas) every HttpState shares -->
                         <exclude>**/InProcessMockServerResetTest.java</exclude>
+                        <!-- Sets the process-wide MockServerLogger log event listener, through Configuration.logEventListener -->
+                        <exclude>**/InProcessMockServerUnansweredStopDrainTest.java</exclude>
                         <!-- Measures retained heap with RetainedHeap, which needs nothing else allocating -->
                         <exclude>**/WireMockImporterRetainedHeapTest.java</exclude>
                     </excludes>
@@ -1229,6 +1231,7 @@
                                 <include>**/CustomKeyAndCertificateFactorySupplierTest.java</include>
                                 <include>**/TemplateFileContentCacheTest.java</include>
                                 <include>**/InProcessMockServerResetTest.java</include>
+                                <include>**/InProcessMockServerUnansweredStopDrainTest.java</include>
                                 <include>**/WireMockImporterRetainedHeapTest.java</include>
                             </includes>
                         </configuration>

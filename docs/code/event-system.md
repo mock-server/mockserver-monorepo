@@ -963,6 +963,29 @@ file from a log the stop is clearing. The log itself clears its entries last: af
 `EventLog-Query` pool and waits (up to 2 seconds) for scans still reading its entries, because `clear()` empties each
 `LogEntry` they hold.
 
+A `reset()`, or a `clear()` below `INFO` (which removes entries rather than marking them deleted), can run while a
+scan, such as this file's write, still reads its snapshot. Neither empties the entries it removes while such a scan
+runs. Each snapshot scan counts itself, on the consumer thread, in the current scan generation (`ScanGeneration`).
+A removal hands the removed entries to that generation and starts a new one. The generations are chained: each new
+one also holds a count for its predecessor. So a generation's entries are emptied only when its own scans and every
+older generation have finished, and a second removal during one long scan cannot empty entries that scan holds. With
+no scan running they are emptied at once, as before. Nothing waits for this, so a reset or clear takes no longer.
+The cost is retention: while one scan runs, every entry removed after it began stays reachable until it finishes,
+which is bounded by how long that scan lasts, not by the heap budget. The dashboard's live walks (`retrieveLogEntriesInReverseForUI`,
+`retrieveLogEntryById`) read the deque directly, not a snapshot, so they are not counted. Head eviction (a full log)
+still empties an entry at once. Only the scan is counted. A retrieve that hands the `LogEntry` objects out of its scan
+(`type=LOGS`, `format=LOG_ENTRIES`, `/explain`) formats them after its count is released, so a reset in that window can
+still empty an entry it is formatting, as before this change.
+
+Every stop path waits for the requests still being served before `HttpState.stop()`, because an exchange answered
+after the final write is never recorded. The Netty `LifeCycle`, the WAR servlets (`MockServerServlet`,
+`ProxyServlet`) and `InProcessMockServer.close()` share `org.mockserver.stop.InFlightRequests.drain`, bounded by
+`stopDrainMillis`. A servlet counts each `service()` call. `InProcessMockServer` counts each request from before its
+closed check until its response future (`ResponseFuture`) completes; the future leaves the count before it runs any
+dependent, so a callback on the response that calls `close()` does not wait for its own request. The count reference
+doubles as the once-only flag, so the future is no larger than a plain `CompletableFuture`. A servlet container normally waits for running `service()` calls
+before `destroy()`, so this drain matters there only when the container's own wait runs out.
+
 ## Scheduler
 
 The `Scheduler` manages async task execution with a `ScheduledThreadPoolExecutor`:

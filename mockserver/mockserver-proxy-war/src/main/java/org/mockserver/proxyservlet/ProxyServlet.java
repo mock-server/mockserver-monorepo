@@ -23,6 +23,7 @@ import org.mockserver.servlet.ServletDataPlaneAuthentication;
 import org.mockserver.servlet.responsewriter.CoreDataPlaneWriters;
 import org.mockserver.servlet.responsewriter.ServletResponseWriter;
 import org.mockserver.socket.tls.NettySslContextFactory;
+import org.mockserver.stop.InFlightRequests;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
 import jakarta.servlet.http.HttpServlet;
@@ -63,6 +64,7 @@ public class ProxyServlet extends HttpServlet implements ServletContextListener 
     private HttpActionHandler actionHandler;
     private final EventLoopGroup workerGroup;
     private final ExtensionRegistry extensionRegistry;
+    private final InFlightRequests inFlightRequests = new InFlightRequests();
 
     @SuppressWarnings("WeakerAccess")
     public ProxyServlet() {
@@ -130,7 +132,9 @@ public class ProxyServlet extends HttpServlet implements ServletContextListener 
     }
 
     private void shutdown() {
-        // first: the scheduler and the worker group stop below, before httpStateHandler.stop() would answer a pending
+        // as the Netty server's stop: the requests still being served are recorded before anything below stops
+        inFlightRequests.drain(configuration, mockServerLogger);
+        // then: the scheduler and the worker group stop below, before httpStateHandler.stop() would answer a pending
         // request filter or response transformer call with its 503
         this.httpStateHandler.stopDataPlaneHooks();
         this.scheduler.shutdown();
@@ -145,6 +149,15 @@ public class ProxyServlet extends HttpServlet implements ServletContextListener 
 
     @Override
     public void service(HttpServletRequest httpServletRequest, HttpServletResponse httpServletResponse) {
+        inFlightRequests.started();
+        try {
+            serve(httpServletRequest, httpServletResponse);
+        } finally {
+            inFlightRequests.finished();
+        }
+    }
+
+    private void serve(HttpServletRequest httpServletRequest, HttpServletResponse httpServletResponse) {
 
         // what a response transformer is told; set once the request's Host has been checked
         AtomicBoolean proxying = new AtomicBoolean(true);

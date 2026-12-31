@@ -296,11 +296,18 @@ public class CircularConcurrentLinkedDeque<E> extends ConcurrentLinkedDeque<E> {
 
     @Override
     public void clear() {
+        clear(onEvictCallback);
+    }
+
+    /**
+     * As {@link #clear()}, but each removed element goes to {@code removed} instead of the eviction callback.
+     */
+    public void clear(Consumer<? super E> removed) {
         E evicted;
         while ((evicted = super.poll()) != null) {
             count.decrementAndGet();
-            if (onEvictCallback != null) {
-                onEvictCallback.accept(evicted);
+            if (removed != null) {
+                removed.accept(evicted);
             }
         }
         // drained — reset the byte accounting in one shot (avoids relying on per-element weights of
@@ -339,6 +346,21 @@ public class CircularConcurrentLinkedDeque<E> extends ConcurrentLinkedDeque<E> {
         if (super.remove(e)) {
             count.decrementAndGet();
             totalBytes.addAndGet(-weight);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * As {@link #removeItem(Object)}, but the element goes to {@code removed}, once it is removed, instead of the
+     * eviction callback.
+     */
+    public boolean removeItem(E e, Consumer<? super E> removed) {
+        long weight = weigher != null ? weigher.applyAsLong(e) : 0;
+        if (super.remove(e)) {
+            count.decrementAndGet();
+            totalBytes.addAndGet(-weight);
+            removed.accept(e);
             return true;
         }
         return false;

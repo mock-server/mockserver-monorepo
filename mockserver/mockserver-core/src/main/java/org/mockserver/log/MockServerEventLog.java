@@ -55,6 +55,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
@@ -215,6 +216,8 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
     // an unbounded queue: independent queries then run on separate threads rather than serialising on the
     // one consumer. Daemon threads (SchedulerThreadFactory) so they never block JVM shutdown.
     private ExecutorService logQueryExecutor;
+    // The scans whose snapshots may hold the retained entries. Read and replaced only on the disruptor consumer thread.
+    private ScanGeneration scanGeneration = new ScanGeneration();
     // The ringBufferSize the disruptor was actually built with. An LMAX ring is a fixed
     // power-of-two array sized at construction, so this is the value in force for the lifetime of
     // the disruptor regardless of later configuration mutation — see getRingBufferSizeInForce().
@@ -647,7 +650,10 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
      * verify. The snapshot is a new list of the SAME {@link LogEntry} references; those entries are
      * effectively immutable after {@code processLogEntry}'s {@code cloneAndClear} (the only later mutation
      * is a {@code clear()} tombstone flag, a benign concurrent-clear race that was already undefined in
-     * ordering), so the off-thread scan reads stable state.
+     * ordering), so the off-thread scan reads stable state. An entry {@link #reset()} or {@link #clear}
+     * removes is emptied only once every scan started before the removal has finished (see
+     * {@link #releaseWhenScansFinish}); head eviction still empties an entry at once. Only the scan is
+     * covered: a caller that keeps the entries and reads them after {@code scan} returns is not.
      *
      * @param descending capture the snapshot newest-first (for the reverse-order UI / unmatched queries)
      * @param scan       the O(n) body to run off the consumer thread against the snapshot
@@ -667,9 +673,69 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                     // per-entry match that follows off-thread.
                     snapshot = new ArrayList<>(eventLog);
                 }
-                runOffConsumer(() -> scan.accept(snapshot));
+                final ScanGeneration generation = scanGeneration;
+                generation.scanStarted();
+                runOffConsumer(() -> {
+                    try {
+                        scan.accept(snapshot);
+                    } finally {
+                        generation.scanFinished();
+                    }
+                });
             })
         );
+    }
+
+    /**
+     * Empties entries that reset() or clear() took out of the log, but not before every scan that may still hold them
+     * has finished. Runs on the consumer thread and never waits: the generations are chained, so these entries are
+     * emptied once this generation's scans and every older generation have finished, by whichever finishes last.
+     */
+    private void releaseWhenScansFinish(List<LogEntry> removed) {
+        if (removed.isEmpty()) {
+            return;
+        }
+        final ScanGeneration finishing = scanGeneration;
+        scanGeneration = finishing.next = new ScanGeneration(2);
+        finishing.close(removed);
+    }
+
+    /**
+     * The scans started between two calls of {@link #releaseWhenScansFinish}. It holds one count for itself until it
+     * is closed and, after the first generation, one for its predecessor until that is released, so it reaches zero
+     * only once it is closed, its own scans have finished and every older generation has been released.
+     */
+    private static final class ScanGeneration {
+
+        private final AtomicInteger open;
+        private volatile List<LogEntry> removed;
+        private volatile ScanGeneration next;
+
+        ScanGeneration() {
+            this(1);
+        }
+
+        private ScanGeneration(int open) {
+            this.open = new AtomicInteger(open);
+        }
+
+        void scanStarted() {
+            open.incrementAndGet();
+        }
+
+        void scanFinished() {
+            // a loop, not recursion, so a long chain released at once cannot overflow the stack
+            ScanGeneration generation = this;
+            while (generation != null && generation.open.decrementAndGet() == 0) {
+                generation.removed.forEach(LogEntry::clear);
+                generation = generation.next;
+            }
+        }
+
+        void close(List<LogEntry> removed) {
+            this.removed = removed;
+            scanFinished();
+        }
     }
 
     /**
@@ -1064,7 +1130,9 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 // fresh round of eviction after this reset is reported again. Do the same for the drop
                 // taint and its warn latches so a suite that reset()s between tests is not left
                 // permanently unable to prove absence (or silent) after one round of drops.
-                eventLog.clear();
+                List<LogEntry> removed = new ArrayList<>(eventLog.size());
+                eventLog.clear(removed::add);
+                releaseWhenScansFinish(removed);
                 evictedLogEntryWarned.set(false);
                 evictedCountReportedToMetrics.set(0);
                 clearDropTaint();
@@ -1102,6 +1170,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 // an empty HTTP filter too: a request one would not match, such as a DNS query, must be cleared
                 final boolean clearEverything = RequestMatchers.isUnfiltered(requestDefinition);
                 HttpRequestMatcher requestMatcher = clearEverything ? null : matcherBuilder.transformsToMatcher(requestDefinition);
+                List<LogEntry> removed = markAsDeletedOnly ? Collections.emptyList() : new ArrayList<>();
                 // Only the single Disruptor handler thread mutates eventLog (add via processLogEntry,
                 // removeItem/eviction here), and this consumer runs on that same thread, so there is no
                 // concurrent writer to guard against — iterate the deque directly rather than copying up
@@ -1130,10 +1199,11 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                         if (markAsDeletedOnly) {
                             logEntry.setDeleted(true);
                         } else {
-                            eventLog.removeItem(logEntry);
+                            eventLog.removeItem(logEntry, removed::add);
                         }
                     }
                 }
+                releaseWhenScansFinish(removed);
                 if (clearEverything) {
                     // "Clear everything" declares the whole recorded history irrelevant, exactly as
                     // reset() does, so it must also clear the eviction taint — otherwise a suite that
