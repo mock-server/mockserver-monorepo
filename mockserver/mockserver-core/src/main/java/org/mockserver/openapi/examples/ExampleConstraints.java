@@ -399,9 +399,9 @@ final class ExampleConstraints {
     // --- objects ---
 
     /**
-     * @return the property names to generate, in declaration order: all of them, or, when the ones
-     * {@code direction} keeps are more than {@code maxProperties}, the required ones and then the first others
-     * up to it; the caller still leaves out those {@code direction} excludes
+     * @return the property names to generate, in declaration order: all of them, or, when the ones the example
+     * keeps (see {@link ExampleBuilder#omittedFromExample}) are more than {@code maxProperties}, the required ones and
+     * then the first others up to it; the caller still leaves out those it omits
      */
     static Collection<String> propertyNames(Schema<?> schema, Map<String, Schema> properties, ExampleBuilder.Direction direction) {
         Integer maxProperties = schema.getMaxProperties();
@@ -410,7 +410,7 @@ final class ExampleConstraints {
         }
         List<String> names = new ArrayList<>();
         for (Map.Entry<String, Schema> entry : properties.entrySet()) {
-            if (!ExampleBuilder.excludedByDirection(entry.getValue(), direction)) {
+            if (!ExampleBuilder.omittedFromExample(entry.getValue(), direction)) {
                 names.add(entry.getKey());
             }
         }

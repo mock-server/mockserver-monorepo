@@ -2,6 +2,7 @@ package org.mockserver.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import org.apache.commons.lang3.StringUtils;
@@ -134,7 +135,7 @@ public class NottableSchemaString extends NottableMatcherString {
         super(schema, not, parameterStyle, schemaType);
         if (isNotBlank(schema)) {
             schemaJsonNode = getSchemaJsonNode(getValue());
-            type = getNodeValue(schemaJsonNode, TYPE);
+            type = singleType(schemaJsonNode);
         } else {
             schemaJsonNode = null;
             type = null;
@@ -162,7 +163,7 @@ public class NottableSchemaString extends NottableMatcherString {
         super(schema);
         if (isNotBlank(schema)) {
             schemaJsonNode = getSchemaJsonNode(getValue());
-            type = getNodeValue(schemaJsonNode, TYPE);
+            type = singleType(schemaJsonNode);
         } else {
             schemaJsonNode = null;
             type = null;
@@ -403,6 +404,23 @@ public class NottableSchemaString extends NottableMatcherString {
     private static String keyName(MatchDifference context) {
         NottableString key = SubSetMatcher.schemaValueKey();
         return key == null ? null : SchemaProblems.shorten(key.getValue(), SchemaProblems.MAX_VALUE_CHARACTERS);
+    }
+
+    /**
+     * @return the schema's one type, which a value read from a request is written as; for an OpenAPI 3.1 type list such
+     * as {@code ["integer", "null"]}, the one type besides {@code "null"}
+     */
+    private static String singleType(ObjectNode schema) {
+        JsonNode schemaType = schema != null ? schema.get(TYPE) : null;
+        if (schemaType instanceof ArrayNode types && types.size() == 2) {
+            if ("null".equals(types.get(1).textValue())) {
+                return types.get(0).textValue();
+            }
+            if ("null".equals(types.get(0).textValue())) {
+                return types.get(1).textValue();
+            }
+        }
+        return getNodeValue(schema, TYPE);
     }
 
     @SuppressWarnings("SameParameterValue")

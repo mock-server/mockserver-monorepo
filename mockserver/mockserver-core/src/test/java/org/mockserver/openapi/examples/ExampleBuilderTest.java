@@ -1023,4 +1023,52 @@ public class ExampleBuilderTest {
         assertThat(example.get("first"), is(nullValue()));
         assertThat(example.get("second"), is(nullValue()));
     }
+
+    @Test
+    public void shouldGiveAnOpenApi31FalseSchemaNoValueThoughTheParserTypesIt() {
+        // swagger-parser types a boolean property schema as an object, which must not give it the value {}
+        assertThat(build(typedFalse()), is(nullValue()));
+
+        Schema<?> array = new JsonSchema().items(typedFalse());
+        array.setTypes(new java.util.LinkedHashSet<>(List.of("array")));
+        assertThat(((ArrayExample) build(array)).getItems(), is(empty()));
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes"})
+    public void shouldLeaveAnOpenApi31FalsePropertyOutOfTheObjectAndItsMaxPropertiesCount() {
+        Map<String, Schema> properties = new java.util.LinkedHashMap<>();
+        properties.put("none", typedFalse());
+        properties.put("a", new StringSchema());
+        properties.put("b", new StringSchema());
+        Schema<?> object = new JsonSchema().maxProperties(2);
+        object.setTypes(new java.util.LinkedHashSet<>(List.of("object")));
+        object.setProperties(properties);
+
+        ObjectExample example = (ObjectExample) build(object);
+
+        assertThat(example.keySet(), containsInAnyOrder("a", "b"));
+    }
+
+    @Test
+    public void shouldGiveNoExampleToAnObjectThatRequiresAnOpenApi31FalsePropertyButStillToAnArray() {
+        Map<String, Schema> properties = new java.util.LinkedHashMap<>();
+        properties.put("none", typedFalse());
+        Schema<?> object = new JsonSchema().required(List.of("none"));
+        object.setTypes(new java.util.LinkedHashSet<>(List.of("object")));
+        object.setProperties(properties);
+        assertThat(build(object), is(nullValue()));
+
+        // required applies only to an object, so an array beside it can still be given a value
+        Schema<?> array = new JsonSchema().items(new JsonSchema().types(new java.util.LinkedHashSet<>(List.of("string")))).required(List.of("none"));
+        array.setTypes(new java.util.LinkedHashSet<>(List.of("array")));
+        array.setProperties(properties);
+        assertThat(build(array), is(instanceOf(ArrayExample.class)));
+    }
+
+    private static Schema<?> typedFalse() {
+        Schema<?> schema = new JsonSchema().booleanSchemaValue(false);
+        schema.setTypes(new java.util.LinkedHashSet<>(List.of("object")));
+        return schema;
+    }
 }

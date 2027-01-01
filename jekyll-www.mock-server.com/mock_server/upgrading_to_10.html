@@ -1,6 +1,6 @@
 ---
 title: Upgrading to MockServer 10.0.0
-description: Every breaking change in MockServer 10.0.0 — who is affected and what to change, covering verify with no count, graceful shutdown draining and stopDrainMillis, invalid schema matchers, the Node, Rust and Go clients, and Datafaker 3 response templates.
+description: Every breaking change in MockServer 10.0.0 — who is affected and what to change, covering verify with no count, graceful shutdown draining and stopDrainMillis, invalid schema matchers, the Node, Rust and Go clients, OpenAPI 3.1 additionalProperties: false, and Datafaker 3 response templates.
 shortTitle: Upgrading to 10.0.0
 layout: page
 pageOrder: 2.9
@@ -10,7 +10,7 @@ sitemap:
   priority: 0.8
   changefreq: 'monthly'
   lastmod: 2026-12-28T08:00:00+00:00
-keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, mockserver migration guide, node mockserver-client breaking change, datafaker 3 migration, mockserver go module v10, stopDrainMillis, graceful shutdown"
+keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, mockserver migration guide, node mockserver-client breaking change, datafaker 3 migration, mockserver go module v10, stopDrainMillis, graceful shutdown, openapi 3.1 additionalProperties"
 ---
 
 <p><em>Applies to: MockServer 10.0.0 &mdash; see the <span class="inline_code">changelog.md</span> 10.0.0 section. Last updated: 2026-12-28.</em></p>
@@ -28,10 +28,11 @@ keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, m
   <li>Rust client: <span class="inline_code">HttpRequest</span> gains new fields, so a struct literal built without <span class="inline_code">..Default::default()</span> no longer compiles.</li>
   <li>Response templates: Datafaker 3 removes several <span class="inline_code">faker</span> template methods (date, currency, username/password, some finance and country ID-number methods, and <span class="inline_code">aviation.flight</span> with a string: in Velocity any string but <span class="inline_code">'ICAO'</span> or <span class="inline_code">'IATA'</span>, in JavaScript any string).</li>
   <li>Go client: the module path moves from <span class="inline_code">/v9</span> to <span class="inline_code">/v10</span>.</li>
+  <li>OpenAPI: in an OpenAPI 3.1 spec, <span class="inline_code">additionalProperties: false</span> and the other <span class="inline_code">true</span> and <span class="inline_code">false</span> schemas are now enforced when matching, verifying and validating, as <span class="inline_code">additionalProperties: false</span> already was for OpenAPI 3.0.</li>
 </ul>
 
 <p style="background-color: #f8f9fa; border-left: 4px solid #9c0000; padding: 12px; margin-bottom: 16px;">
-    <strong>Most of these changes only need an action if you call <span class="inline_code">verify</span> with no count, match with a JSON Schema or XML Schema that cannot work, use the Node, Rust or Go client, use a response template that calls a removed <span class="inline_code">faker</span> method, or depend on how quickly the server stops on SIGTERM or <span class="inline_code">PUT /mockserver/stop</span>.</strong> Check the table below against what you use.
+    <strong>Most of these changes only need an action if you call <span class="inline_code">verify</span> with no count, match with a JSON Schema or XML Schema that cannot work, use the Node, Rust or Go client, use a response template that calls a removed <span class="inline_code">faker</span> method, depend on how quickly the server stops on SIGTERM or <span class="inline_code">PUT /mockserver/stop</span>, or use an OpenAPI 3.1 spec with <span class="inline_code">additionalProperties: false</span> or another <span class="inline_code">false</span> schema.</strong> Check the table below against what you use.
 </p>
 
 <p>MockServer 10.0.0 is a major release. This page lists every <span class="inline_code">BREAKING</span> entry from the <a href="https://github.com/mock-server/mockserver-monorepo/blob/master/changelog.md" target="_blank" rel="noopener noreferrer">changelog</a>, with the exact behaviour that changed and how to migrate. See also the <a href="/mock_server/upgrading.html">index of every upgrade guide</a>.</p>
@@ -63,6 +64,7 @@ keywords: "mockserver upgrade, mockserver breaking changes, mockserver 10.0.0, m
         <tr><td><a href="#go_module_path">Go module path moves to <span class="inline_code">/v10</span></a></td><td>Go users of <span class="inline_code">mockserver-client-go</span> or <span class="inline_code">mockserver-testcontainers</span>'s Go module</td><td>Update the import path and run <span class="inline_code">go get .../v10</span></td></tr>
         <tr><td><a href="#datafaker_3">Datafaker 3 removes some faker template methods</a></td><td>Anyone whose response template or <span class="inline_code">faker.expression(...)</span> calls a removed method, such as <span class="inline_code">faker.date</span>, <span class="inline_code">faker.currency</span> or a country-specific <span class="inline_code">faker.idNumber</span> method</td><td>Use the method's replacement (see below); re-record any fixture that pins seeded <span class="inline_code">faker</span> output</td></tr>
         <tr><td><a href="#openapi_validation_error_wording">OpenAPI validation errors and verification summaries name where each schema problem is</a></td><td>Anyone whose test, script or tool matches on the text of an OpenAPI validation error (a validating forward, a contract test, a traffic validation, the MCP <span class="inline_code">verify_traffic_against_openapi</span> and <span class="inline_code">run_contract_test</span> tools, the <span class="inline_code">400</span> an OpenAPI-backed expectation returns under <span class="inline_code">validateRequestsAgainstOpenApiSpec</span>, the result and <span class="inline_code">502</span> of <span class="inline_code">openAPIResponseValidation</span> with <span class="inline_code">enforceResponseValidationForMocks</span>, and the validation proxy's <span class="inline_code">400</span> and <span class="inline_code">502</span> under <span class="inline_code">validateProxyOpenAPISpec</span>), or on the field list in a verification failure</td><td>Match on the part (such as <span class="inline_code">request body</span>) and location (such as <span class="inline_code">$.id</span>), not on <span class="inline_code">validation error</span> or the number of entries (see below)</td></tr>
+        <tr><td><a href="#openapi_31_boolean_schemas">OpenAPI 3.1 <span class="inline_code">additionalProperties: false</span> and other <span class="inline_code">true</span> and <span class="inline_code">false</span> schemas are now enforced</a></td><td>Anyone whose OpenAPI 3.1 spec has <span class="inline_code">additionalProperties: false</span>, a property whose schema is <span class="inline_code">false</span>, or <span class="inline_code">items: false</span>, and whose requests or responses do not fit it, when they use OpenAPI expectations, the validation proxy, <span class="inline_code">openAPIResponseValidation</span> or <span class="inline_code">enforceResponseValidationForMocks</span>, or verify, retrieve or clear with an <span class="inline_code">openAPIDefinition</span></td><td>Declare any extra property in the spec or allow it with <span class="inline_code">additionalProperties: true</span> or a schema, and change a <span class="inline_code">false</span> property or <span class="inline_code">items: false</span> to the schema the values should have. A few values that fit the spec can now be refused too, when <span class="inline_code">anyOf</span> or <span class="inline_code">oneOf</span> branches use tuples, <span class="inline_code">minContains</span> or <span class="inline_code">unevaluated*</span>, a <span class="inline_code">oneOf</span> has a <span class="inline_code">type: 'null'</span> branch, or a <span class="inline_code">$ref</span> has keywords beside it: see the section for what to change</td></tr>
     </tbody>
 </table>
 
@@ -391,6 +393,37 @@ let request = HttpRequest {
 <h3>A verification failure names the kind and location of each schema problem</h3>
 
 <p>When a verification fails, its summary lists the fields in which each closest request differs. A field that failed a JSON Schema now also names each problem's kind and location, but never the value: <span class="inline_code">differs in: body (type@$.id, required@$.name)</span> instead of <span class="inline_code">differs in: body</span>. At most three problems are named, then how many more there are.</p>
+
+<a id="openapi_31" class="anchor" href="#openapi_31">&nbsp;</a>
+
+<h2>OpenAPI 3.1 schemas</h2>
+
+<a id="openapi_31_boolean_schemas" class="anchor" href="#openapi_31_boolean_schemas">&nbsp;</a>
+
+<h3>OpenAPI 3.1 additionalProperties: false and other true and false schemas are now enforced</h3>
+
+<p>In an OpenAPI 3.1 specification, <span class="inline_code">additionalProperties: false</span> used to be ignored, so an object could hold properties its schema does not declare. MockServer now applies it as it already did for OpenAPI 3.0: to query, path, header and cookie parameters, to parameters defined with <span class="inline_code">content</span>, and to request and response bodies. It also reads the other <span class="inline_code">true</span> and <span class="inline_code">false</span> schemas of a 3.1 specification as the specification defines them. A property whose schema is <span class="inline_code">false</span> must be absent, an array with <span class="inline_code">items: false</span> must be empty, and a property whose schema is <span class="inline_code">true</span> may hold any value, where before it could hold only an object. A tuple, an array with <span class="inline_code">prefixItems</span>, is read as before unless its schema declares the JSON Schema 2020-12 <span class="inline_code">$schema</span>, and so are the <span class="inline_code">true</span> and <span class="inline_code">false</span> schemas of a schema that declares draft 4 to 7. A body or parameter whose whole schema is <span class="inline_code">false</span> is still not enforced.</p>
+
+<p>A few values that do fit the specification can now be refused too. For example, in each of these cases a <span class="inline_code">false</span> schema that MockServer used to ignore had been hiding a check MockServer already gets wrong:</p>
+<ul>
+  <li><strong>Alternatives.</strong> A value that fits one branch of an <span class="inline_code">anyOf</span> or <span class="inline_code">oneOf</span> used to be accepted through another branch, whose <span class="inline_code">additionalProperties: false</span> or other <span class="inline_code">false</span> schema was ignored. It is now refused if the branch it really fits uses one of these: a <span class="inline_code">prefixItems</span> tuple whose <span class="inline_code">items</span> is a schema, which MockServer applies to every item, the first ones included; <span class="inline_code">contains</span> with <span class="inline_code">minContains: 0</span>, where MockServer still wants one matching item; or <span class="inline_code">unevaluatedProperties</span>, <span class="inline_code">unevaluatedItems</span> or <span class="inline_code">dependentSchemas</span> inside a <span class="inline_code">not</span>, which MockServer does not check.</li>
+  <li><strong>A <span class="inline_code">oneOf</span> that now fits twice.</strong> A <span class="inline_code">oneOf</span> value must fit exactly one branch. A branch that uses those keywords, or is a lone <span class="inline_code">type: 'null'</span> (which MockServer treats as allowing anything), can accept more than it should, so now that the other branches' <span class="inline_code">false</span> schemas count, a value can fit two branches and be refused. A <span class="inline_code">not</span> around such a branch can flip the same way.</li>
+  <li><strong><span class="inline_code">$ref</span> with keywords beside it.</strong> MockServer replaces the referenced schema's keywords, such as <span class="inline_code">properties</span> or <span class="inline_code">prefixItems</span>, with the ones beside the <span class="inline_code">$ref</span>, instead of adding them. If the referenced schema has <span class="inline_code">additionalProperties: false</span>, a property only it declares is now refused when matching and when validating requests and responses.</li>
+  <li><strong>Recursive schemas.</strong> A value in a branch that reaches a recursive component, which MockServer cannot yet check past its recursion, is no longer hidden by another branch.</li>
+  <li><strong>Draft 4 to 7.</strong> In a schema that declares draft 4 to 7, whose <span class="inline_code">false</span> schemas are still ignored, a type list now accepts <span class="inline_code">null</span>, so a <span class="inline_code">oneOf</span> can fit two branches.</li>
+  <li><strong><span class="inline_code">const: null</span> in responses.</strong> Response validation drops <span class="inline_code">const: null</span>, so a <span class="inline_code">oneOf</span> that uses it can fit two branches there.</li>
+</ul>
+
+<p>For the alternatives and a <span class="inline_code">oneOf</span> that fits twice, add <span class="inline_code">$schema: https://json-schema.org/draft/2020-12/schema</span> to the schema, so MockServer reads every one of those keywords as the specification means, or use <span class="inline_code">anyOf</span> where branches can overlap. For a <span class="inline_code">$ref</span> with keywords beside it, write <span class="inline_code">allOf: [{$ref: '...'}, {properties: ...}]</span> instead.</p>
+
+<p>If your requests or responses do not fit your specification, or hit one of the cases above, you will now see:</p>
+<ul>
+  <li>a <span class="inline_code">404</span> where an OpenAPI expectation used to answer;</li>
+  <li>a validation error, or a <span class="inline_code">400</span> or <span class="inline_code">502</span> from the validation proxy or under <span class="inline_code">enforceResponseValidationForMocks</span>;</li>
+  <li>a verification that no longer finds the request.</li>
+</ul>
+
+<p><strong>To migrate:</strong> make the specification describe the traffic it accepts. Declare an extra property, or allow extra properties with <span class="inline_code">additionalProperties: true</span> or with a schema for their values. Change a property's <span class="inline_code">false</span> schema, or an array's <span class="inline_code">items: false</span>, to the schema its values should have. The examples MockServer generates from a 3.1 specification leave out a property whose schema is <span class="inline_code">false</span>, so generated expectations and contract tests need no change for it.</p>
 
 <a id="see_also" class="anchor" href="#see_also">&nbsp;</a>
 

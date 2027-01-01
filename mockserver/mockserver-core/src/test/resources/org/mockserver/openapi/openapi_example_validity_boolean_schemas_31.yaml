@@ -1,0 +1,56 @@
+---
+# OpenAPI 3.1 schemas holding the boolean schemas true and false, whose generated examples must still be valid.
+# ExampleValidityCorpusTest generates and validates every operation here.
+openapi: 3.1.0
+info:
+  version: 1.0.0
+  title: Example Validity Boolean Schemas
+paths:
+  /items:
+    post:
+      operationId: postItem
+      parameters:
+        - name: filter
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            type: object
+            properties:
+              min: {type: string}
+              none: false
+            additionalProperties: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Item'
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+components:
+  schemas:
+    Item:
+      type: object
+      properties:
+        s: {type: string}
+        none: false
+        any: true
+        empty:
+          type: array
+          items: false
+        tags:
+          type: array
+          items:
+            type: object
+            properties:
+              x: false
+              y: {type: string}
+            required: [y]
+      required: [s, empty, tags]
+      additionalProperties: false

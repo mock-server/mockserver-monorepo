@@ -2553,6 +2553,7 @@ Full guide: https://www.mock-server.com/mock_server/upgrading_to_10.html
 - Rust client: `HttpRequest` gains new fields, so a struct literal built without `..Default::default()` no longer compiles.
 - Response templates: Datafaker 3 removes several `faker` template methods (`faker.date`, `faker.currency`, `faker.internet.password`/`username`, some finance and country ID-number methods, `faker.aviation.flight` with a string: in Velocity any string but `'ICAO'` or `'IATA'`, in JavaScript any string) — each has a documented replacement.
 - Go client: the module path moves from `/v9` to `/v10`; run `go get` on the `.../mockserver-client-go/v10` path and update the imports.
+- OpenAPI: in an OpenAPI 3.1 spec, `additionalProperties: false` and the other `true` and `false` schemas are now enforced when matching, verifying and validating, as `additionalProperties: false` already was for OpenAPI 3.0; declare an extra property or allow it with `additionalProperties: true` or a schema, or change a `false` property or `items: false` to the schema its values should have.
 
 ### MockServer 9.0.0 – 9.4.1
 

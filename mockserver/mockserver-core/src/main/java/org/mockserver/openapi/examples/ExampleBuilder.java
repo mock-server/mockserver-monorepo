@@ -402,7 +402,8 @@ public class ExampleBuilder {
     }
 
     private static Example fromPropertyAtLocation(String name, Schema<?> property, Map<String, Schema> definitions, Map<String, Example> processedModels, Set<String> modelsStartedProcessing, StringBuilder location, SampleDataGenerator generator, GenerationOptions generationOptions, Direction direction) {
-        if (property == null) {
+        // a false schema, such as items: false, allows no value, nor does an object that requires a false property
+        if (property == null || isFalseSchema(property) || requiresAFalseProperty(property)) {
             return null;
         }
         GenerationBudget budget = generationOptions.getBudget();
@@ -708,7 +709,7 @@ public class ExampleBuilder {
                 if (objectSchema.getProperties() != null) {
                     for (String propertyname : ExampleConstraints.propertyNames(objectSchema, objectSchema.getProperties(), direction)) {
                         Schema<?> inner = objectSchema.getProperties().get(propertyname);
-                        if (excludedByDirection(inner, direction)) {
+                        if (omittedFromExample(inner, direction)) {
                             continue;
                         }
                         budget.countCharacters(propertyname.length());
@@ -786,7 +787,7 @@ public class ExampleBuilder {
                     if (composedSchema.getProperties() != null) {
                         Map<String, Schema> ownProperties = composedSchema.getProperties();
                         for (Map.Entry<String, Schema> entry : ownProperties.entrySet()) {
-                            if (excludedByDirection(entry.getValue(), direction)) {
+                            if (omittedFromExample(entry.getValue(), direction)) {
                                 continue;
                             }
                             budget.countCharacters(entry.getKey().length());
@@ -886,7 +887,7 @@ public class ExampleBuilder {
                     Map<String, Schema> properties = property.getProperties();
                     for (String propertyKey : ExampleConstraints.propertyNames(property, properties, direction)) {
                         Schema inner = properties.get(propertyKey);
-                        if (excludedByDirection(inner, direction)) {
+                        if (omittedFromExample(inner, direction)) {
                             continue;
                         }
                         budget.countCharacters(propertyKey.length());
@@ -1072,14 +1073,38 @@ public class ExampleBuilder {
         return "string".equals(type) || "integer".equals(type) || "number".equals(type) || "boolean".equals(type);
     }
 
+    /** @return whether the schema is the OpenAPI 3.1 boolean schema {@code false} */
+    private static boolean isFalseSchema(Schema<?> schema) {
+        return schema != null && Boolean.FALSE.equals(schema.getBooleanSchemaValue());
+    }
+
+    private static boolean requiresAFalseProperty(Schema<?> schema) {
+        if (schema.getRequired() == null || schema.getProperties() == null) {
+            return false;
+        }
+        // required only applies to an object, so a schema typed as something else can still have a value
+        if (schema.getTypes() != null ? !schema.getTypes().contains("object") : schema.getType() != null && !"object".equals(schema.getType())) {
+            return false;
+        }
+        for (String required : schema.getRequired()) {
+            if (isFalseSchema(schema.getProperties().get(required))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * Whether a property must be omitted from the example given the generation {@link Direction}:
-     * {@code readOnly} properties are excluded from {@link Direction#REQUEST} examples and
-     * {@code writeOnly} properties from {@link Direction#RESPONSE} examples (per the OpenAPI spec).
-     * {@link Direction#UNSPECIFIED} (and a {@code null} direction) never excludes, preserving the
+     * Whether a property must be omitted from the example: an OpenAPI 3.1 {@code false} schema allows no value, and
+     * given the generation {@link Direction}, {@code readOnly} properties are excluded from {@link Direction#REQUEST}
+     * examples and {@code writeOnly} properties from {@link Direction#RESPONSE} examples (per the OpenAPI spec).
+     * {@link Direction#UNSPECIFIED} (and a {@code null} direction) never excludes by direction, preserving the
      * historic behaviour where direction is unknown.
      */
-    static boolean excludedByDirection(Schema<?> propertySchema, Direction direction) {
+    static boolean omittedFromExample(Schema<?> propertySchema, Direction direction) {
+        if (isFalseSchema(propertySchema)) {
+            return true;
+        }
         if (propertySchema == null || direction == null || direction == Direction.UNSPECIFIED) {
             return false;
         }
@@ -1113,7 +1138,7 @@ public class ExampleBuilder {
             Set<String> names = new LinkedHashSet<>();
             for (Map.Entry<String, Schema> entry : ownProperties.entrySet()) {
                 boolean required = member.getRequired().contains(entry.getKey()) || (composedSchema.getRequired() != null && composedSchema.getRequired().contains(entry.getKey()));
-                if (required && !excludedByDirection(entry.getValue(), direction)) {
+                if (required && !omittedFromExample(entry.getValue(), direction)) {
                     names.add(entry.getKey());
                 }
             }
@@ -1931,7 +1956,7 @@ public class ExampleBuilder {
                 if (property.getProperties() != null) {
                     Map<String, Schema> properties = (Map<String, Schema>) property.getProperties();
                     for (String propertyKey : ExampleConstraints.propertyNames(property, properties, direction)) {
-                        if (excludedByDirection(properties.get(propertyKey), direction)) {
+                        if (omittedFromExample(properties.get(propertyKey), direction)) {
                             continue;
                         }
                         budget.countCharacters(propertyKey.length());

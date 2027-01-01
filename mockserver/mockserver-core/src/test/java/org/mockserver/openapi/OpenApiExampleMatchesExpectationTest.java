@@ -1,5 +1,6 @@
 package org.mockserver.openapi;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.junit.Test;
@@ -9,6 +10,7 @@ import org.mockserver.matchers.HttpRequestMatcher;
 import org.mockserver.matchers.MatcherBuilder;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpRequest;
+import org.mockserver.model.HttpResponse;
 import org.mockserver.model.OpenAPIDefinition;
 import org.mockserver.templates.engine.mustache.MustacheTemplateEngine;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
@@ -22,6 +24,7 @@ import static org.hamcrest.Matchers.emptyOrNullString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.mockserver.model.HttpRequest.request;
+import static org.mockserver.model.HttpResponse.response;
 
 /**
  * The example request {@link OpenAPIConverter#buildExampleRequests} generates for an operation, with reserved characters
@@ -260,8 +263,226 @@ public class OpenApiExampleMatchesExpectationTest {
                 String object = contentParameterSpec(version, in, "{type: object, properties: {n: {type: integer}, m: {type: integer}}, required: [n, m]}");
                 assertThat(version + " " + in, expectation(object).matches(contentParameterRequest(in, "{\"n\":1,\"m\":\"x\"}")), is(false));
                 assertThat(version + " " + in, expectation(object).matches(contentParameterRequest(in, "{\"n\":1}")), is(false));
+                String closed = contentParameterSpec(version, in, "{type: object, properties: {min: {type: string}}, additionalProperties: false}");
+                assertThat(version + " " + in, expectation(closed).matches(contentParameterRequest(in, "{\"min\":\"a\",\"max\":\"b\"}")), is(false));
+                assertThat(version + " " + in, expectation(closed).matches(contentParameterRequest(in, "{\"min\":\"a\"}")), is(true));
+                String typedOthers = contentParameterSpec(version, in, "{type: object, properties: {min: {type: string}}, additionalProperties: {type: integer}}");
+                assertThat(version + " " + in, expectation(typedOthers).matches(contentParameterRequest(in, "{\"min\":\"a\",\"max\":\"b\"}")), is(false));
+                assertThat(version + " " + in, expectation(typedOthers).matches(contentParameterRequest(in, "{\"min\":\"a\",\"max\":1}")), is(true));
             }
         }
+    }
+
+    @Test
+    public void shouldNotMatchAnObjectParameterWithAPropertyThatAdditionalPropertiesFalseForbids() {
+        String schema = "{type: object, properties: {min: {type: string}}, additionalProperties: false}";
+        for (String version : new String[]{"3.0.3", "3.1.0"}) {
+            for (Object[] location : STYLED_OBJECTS) {
+                assertStyledObject(version, location, schema, null, true);
+                assertStyledObject(version, location, schema, "b", false);
+            }
+            assertParameterRoundTrip(version, "query", "deepObject", true, schema, "{min: 'a'}");
+            assertParameterRoundTrip(version, "header", "simple", true, schema, "{min: 'a'}");
+            assertRoundTrip(version, "simple", true, schema, "{min: 'a'}", "/items/min=a");
+        }
+    }
+
+    @Test
+    public void shouldMatchAnObjectParameterWhoseOtherPropertiesFitAnAdditionalPropertiesSchema() {
+        String schema = "{type: object, properties: {min: {type: string}}, additionalProperties: {type: string, enum: [b]}}";
+        for (String version : new String[]{"3.0.3", "3.1.0"}) {
+            for (Object[] location : STYLED_OBJECTS) {
+                assertStyledObject(version, location, schema, null, true);
+                assertStyledObject(version, location, schema, "b", true);
+                assertStyledObject(version, location, schema, "c", false);
+            }
+        }
+    }
+
+    @Test
+    public void shouldMatchAndValidateABodyByTheBooleanSchemasOfItsOpenApi31Schema() {
+        String closed = "{type: object, properties: {min: {type: string}}, additionalProperties: false}";
+        assertBody(closed, "{\"min\":\"a\"}", true);
+        assertBody(closed, "{\"min\":\"a\",\"max\":\"b\"}", false);
+        // swagger-parser types a boolean property schema as an object too, which must not decide what it allows
+        String forbidden = "{type: object, properties: {min: {type: string}, none: false}}";
+        assertBody(forbidden, "{\"min\":\"a\"}", true);
+        assertBody(forbidden, "{\"min\":\"a\",\"none\":{}}", false);
+        String anything = "{type: object, properties: {min: {type: string}, any: true}, additionalProperties: false}";
+        assertBody(anything, "{\"min\":\"a\",\"any\":\"b\"}", true);
+        assertBody(anything, "{\"min\":\"a\",\"max\":\"b\"}", false);
+
+        String oneOf = "{oneOf: [false, {type: object, properties: {min: {type: string}}, required: [min]}]}";
+        assertBody(oneOf, "{\"min\":\"a\"}", true);
+        assertBody(oneOf, "{\"max\":\"b\"}", false);
+    }
+
+    @Test
+    public void shouldGenerateExamplesThatFitTheBooleanSchemasOfTheirOpenApi31Spec() {
+        String item = "{type: object, properties: {s: {type: string}, none: false, any: true, empty: {type: array, items: false},"
+            + " tags: {type: array, items: {type: object, properties: {x: false, y: {type: string}}, required: [y]}}},"
+            + " required: [s, empty, tags], additionalProperties: false}";
+        String spec = bodySpec(item).replace("      requestBody:\n", "      parameters:\n"
+            + "        - {name: p, in: query, required: true, style: deepObject, explode: true, schema: {type: object, properties: {min: {type: string}, none: false}, additionalProperties: false}}\n"
+            + "      requestBody:\n");
+        HttpRequest request = new OpenAPIConverter(LOGGER).buildExampleRequests(spec).get("op");
+        JsonNode body = jsonTree(request.getBodyAsString());
+        assertThat(body.toString(), body.has("none"), is(false));
+        assertThat(body.toString(), body.get("empty").toString(), is("[]"));
+        assertThat(body.toString(), body.get("tags").get(0).has("x"), is(false));
+        assertThat(request.toString(), request.getQueryStringParameters() != null && request.getQueryStringParameters().containsEntry("p[none]"), is(false));
+        assertThat(request.toString(), request.getQueryStringParameters().containsEntry("p[min]"), is(true));
+        assertThat(request.toString(), expectation(spec).matches(request.clone()), is(true));
+        assertThat(OpenAPIRequestValidator.validate(spec, request.clone(), LOGGER, "/items"), is(empty()));
+        HttpResponse response = new OpenAPIConverter(LOGGER).buildExpectations(spec, null).get(0).getHttpResponse();
+        assertThat(response.getBodyAsString(), jsonTree(response.getBodyAsString()).has("none"), is(false));
+        assertThat(OpenAPIResponseValidator.validate(spec, "op", response, LOGGER), is(empty()));
+        // no object can hold a required property whose schema is false, so none is generated
+        String impossible = bodySpec("{type: object, properties: {s: {type: string}, none: false}, required: [s, none]}");
+        assertThat(new OpenAPIConverter(LOGGER).buildExpectations(impossible, null).get(0).getHttpResponse().getBodyAsString(), is(emptyOrNullString()));
+    }
+
+    @Test
+    public void shouldKeepAcceptingWhatAnOpenApi31TupleAllowsThoughTheValidatorReadsDraft7() {
+        // draft 7 does not read prefixItems or minContains, so items: false and contains: false beside them stay unread
+        String closed = "{type: array, prefixItems: [{type: string}], items: false}";
+        assertBody(closed, "[\"x\"]", true);
+        assertBody(closed, "[]", true);
+        // draft 7 applies items to the first item too, so the booleans below it stay unread
+        assertBody("{type: array, prefixItems: [{type: object}], items: {type: object, properties: {a: false}}}", "[{\"a\":{}}]", true);
+        assertBody("{type: array, prefixItems: [{type: string}], additionalItems: false}", "[\"x\",1]", true);
+        assertBody("{type: array, items: {type: string}, contains: false, minContains: 0}", "[\"x\"]", true);
+        assertBody("{type: array, prefixItems: [{type: string}, {type: [number, 'null']}], items: false}", "[\"x\",null]", true);
+        // a known gap, in the upgrade guide and backlog row E26: draft 7 still wants one contains match, which the
+        // ignored items: false of the other branch used to hide; declaring 2020-12 reads minContains
+        String counted = "{anyOf: [{type: array, items: false}, {type: array, contains: {enum: [x]}, minContains: 0}]}";
+        assertBody(counted, "[\"y\"]", false);
+        assertBody("{$schema: 'https://json-schema.org/draft/2020-12/schema', " + counted.substring(1), "[\"y\"]", true);
+        // a declared 2020-12 schema is read as 2020-12, so its tuple is checked
+        String declared = "{$schema: 'https://json-schema.org/draft/2020-12/schema', type: array, prefixItems: [{type: string}], items: false}";
+        assertBody(declared, "[\"x\"]", true);
+        assertBody(declared, "[\"x\",1]", false);
+        // draft 7 ignores the $ref siblings swagger-parser merges in, so a schema declaring it is read as before
+        String spec = bodySpec("{$schema: 'http://json-schema.org/draft-07/schema#', $ref: '#/components/schemas/C', properties: {a: false}}")
+            + "components:\n  schemas:\n    C: {type: object, properties: {c: {type: string}}}\n";
+        HttpRequest request = request().withMethod("POST").withPath("/items").withHeader("content-type", "application/json").withBody("{\"a\":{}}");
+        assertThat(expectation(spec).matches(request.clone()), is(true));
+        assertThat(OpenAPIRequestValidator.validate(spec, request.clone(), LOGGER, "/items"), is(empty()));
+    }
+
+    @Test
+    public void shouldGenerateAnExampleThatFitsAnArrayDeclaringAnOlderDraftBesidePrefixItems() {
+        // prefixItems is not a 2019-09 keyword, so items applies to every item
+        String spec = bodySpec("{$schema: 'https://json-schema.org/draft/2019-09/schema', type: array, prefixItems: [{type: integer}], items: {type: string}}");
+        HttpRequest request = new OpenAPIConverter(LOGGER).buildExampleRequests(spec).get("op");
+        assertThat(request.getBodyAsString(), expectation(spec).matches(request.clone()), is(true));
+        assertThat(OpenAPIRequestValidator.validate(spec, request.clone(), LOGGER, "/items"), is(empty()));
+    }
+
+    @Test
+    public void shouldAcceptNullWhereAnOpenApi31TypeListIncludesNull() {
+        String object = "{type: object, properties: {x: {type: [string, 'null']}, d: {type: [string, 'null'], format: date-time}, "
+            + "e: {type: [string, 'null'], enum: [a, null]}, c: {type: [integer, 'null'], const: null}, n: {type: [integer, 'null']}}}";
+        assertBody(object, "{\"x\":null,\"d\":null,\"e\":null,\"c\":null,\"n\":null}", true);
+        assertBody(object, "{\"x\":\"a\",\"d\":\"2024-01-01T00:00:00Z\",\"e\":\"a\",\"n\":1}", true);
+        assertBody(object, "{\"x\":1}", false);
+        assertBody(object, "{\"n\":\"1\"}", false);
+        assertBody(object, "{\"e\":\"b\"}", false);
+        assertBody(object, "{\"c\":1}", false);
+        // as in JSON Schema, an enum without null still refuses null
+        assertBody("{type: object, properties: {e: {type: [string, 'null'], enum: [a]}}}", "{\"e\":null}", false);
+        assertBody("{type: [array, 'null'], items: {type: integer}}", "null", true);
+        assertBody("{type: [array, 'null'], items: {type: integer}}", "[1]", true);
+        assertBody("{type: [array, 'null'], items: {type: integer}}", "\"x\"", false);
+        // a value in the right branch of closed alternatives, which a wrong branch used to hide
+        String closed = "{anyOf: [{type: object, properties: {name: {type: [string, 'null']}, meow: {type: boolean}}, additionalProperties: false}, "
+            + "{type: object, properties: {bark: {type: boolean}}, additionalProperties: false}]}";
+        assertBody(closed, "{\"name\":null,\"meow\":true}", true);
+        assertBody(closed, "{\"name\":1,\"meow\":true}", false);
+        assertBody(closed.replace("anyOf", "oneOf"), "{\"name\":null,\"meow\":true}", true);
+    }
+
+    @Test
+    public void shouldAcceptNullThroughReferencedOpenApi31SchemasAndInTheirGeneratedExamples() {
+        String components = "components:\n  schemas:\n"
+            + "    Cat: {type: object, properties: {kind: {type: string}, name: {type: [string, 'null']}, meow: {type: boolean}}, required: [kind], additionalProperties: false}\n"
+            + "    Dog: {type: object, properties: {kind: {type: string}, bark: {type: boolean}}, required: [kind], additionalProperties: false}\n";
+        for (String schema : new String[]{
+            "{oneOf: [{$ref: '#/components/schemas/Cat'}, {$ref: '#/components/schemas/Dog'}], discriminator: {propertyName: kind}}",
+            "{type: object, properties: {pet: {anyOf: [{$ref: '#/components/schemas/Cat'}, {$ref: '#/components/schemas/Dog'}]}}}",
+            "{type: object, properties: {pet: {$ref: '#/components/schemas/Cat'}}}"}) {
+            String spec = bodySpec(schema) + components;
+            String cat = "{\"kind\":\"Cat\",\"name\":null,\"meow\":true}";
+            String body = schema.startsWith("{oneOf") ? cat : "{\"pet\":" + cat + "}";
+            HttpRequest request = request().withMethod("POST").withPath("/items").withHeader("content-type", "application/json").withBody(body);
+            assertThat(schema, expectation(spec).matches(request.clone()), is(true));
+            assertThat(schema, OpenAPIRequestValidator.validate(spec, request.clone(), LOGGER, "/items"), is(empty()));
+            if (schema.contains("Of:")) {
+                // a oneOf or anyOf gets no example, or an empty object, that fits it yet: backlog row E25
+                continue;
+            }
+            HttpRequest example = new OpenAPIConverter(LOGGER).buildExampleRequests(spec).get("op");
+            assertThat(schema + " " + example.getBodyAsString(), expectation(spec).matches(example.clone()), is(true));
+            assertThat(schema + " " + example.getBodyAsString(), OpenAPIRequestValidator.validate(spec, example.clone(), LOGGER, "/items"), is(empty()));
+        }
+    }
+
+    @Test
+    public void shouldReadAParameterWhoseOpenApi31TypeListIncludesNullAsItsOtherType() {
+        for (String in : new String[]{"query", "header"}) {
+            String integer = parameterSpec("3.1.0", in, null, null, "{type: [integer, 'null']}", "1");
+            assertThat(in, expectation(integer).matches(withParameter(in, "1")), is(true));
+            assertThat(in, expectation(integer).matches(withParameter(in, "x")), is(false));
+            // a string is still read as a string, though it spells a number
+            String string = parameterSpec("3.1.0", in, null, null, "{type: ['null', string]}", "a");
+            assertThat(in, expectation(string).matches(withParameter(in, "123")), is(true));
+            boolean query = "query".equals(in);
+            String array = parameterSpec("3.1.0", in, query ? "form" : null, query ? false : null, "{type: [array, 'null'], items: {type: integer}}", "[1]");
+            assertThat(in, expectation(array).matches(withParameter(in, "1,2")), is(true));
+            assertThat(in, expectation(array).matches(withParameter(in, "1,x")), is(false));
+            String content = contentParameterSpec("3.1.0", in, "{type: object, properties: {n: {type: [integer, 'null']}}}");
+            assertThat(in, expectation(content).matches(contentParameterRequest(in, "{\"n\":null}")), is(true));
+            assertThat(in, expectation(content).matches(contentParameterRequest(in, "{\"n\":\"x\"}")), is(false));
+        }
+    }
+
+    private static HttpRequest withParameter(String in, String value) {
+        HttpRequest request = request().withMethod("GET").withPath("/items");
+        return "query".equals(in) ? request.withQueryStringParameter("p", value) : request.withHeader("p", value);
+    }
+
+    /** @return a 3.1 spec whose operation {@code op} has the schema as its request body and its 200 response body */
+    private static String bodySpec(String schema) {
+        return "openapi: 3.1.0\n"
+            + "info: {title: t, version: '1'}\n"
+            + "paths:\n"
+            + "  /items:\n"
+            + "    post:\n"
+            + "      operationId: op\n"
+            + "      requestBody:\n"
+            + "        required: true\n"
+            + "        content:\n"
+            + "          application/json:\n"
+            + "            schema: " + schema + "\n"
+            + "      responses:\n"
+            + "        '200':\n"
+            + "          description: ok\n"
+            + "          content:\n"
+            + "            application/json:\n"
+            + "              schema: " + schema + "\n";
+    }
+
+    /**
+     * Checks that the body matches the expectation from a 3.1 spec whose request and response body have the schema,
+     * and passes request and response validation, exactly when {@code fits}.
+     */
+    private static void assertBody(String schema, String body, boolean fits) {
+        String spec = bodySpec(schema);
+        String description = body + " for " + schema;
+        HttpRequest request = request().withMethod("POST").withPath("/items").withHeader("content-type", "application/json").withBody(body);
+        assertThat("match of " + description, expectation(spec).matches(request.clone()), is(fits));
+        assertThat("request validation of " + description, OpenAPIRequestValidator.validate(spec, request.clone(), LOGGER, "/items").isEmpty(), is(fits));
+        assertThat("response validation of " + description, OpenAPIResponseValidator.validate(spec, "op", response().withStatusCode(200).withHeader("content-type", "application/json").withBody(body), LOGGER).isEmpty(), is(fits));
     }
 
     @Test
@@ -318,6 +539,58 @@ public class OpenApiExampleMatchesExpectationTest {
         assertRoundTrip("3.0.3", style, explode, schema, example, expectedPath);
     }
 
+    // an object parameter in each location and style: in, style, explode
+    private static final Object[][] STYLED_OBJECTS = {
+        {"path", "simple", true},
+        {"path", "simple", false},
+        {"query", "deepObject", true},
+        {"query", "form", false},
+        {"header", "simple", true},
+        {"header", "simple", false},
+        {"cookie", "form", false},
+    };
+
+    /**
+     * Checks that the request holding object parameter {@code {min: a}}, plus property {@code max} when it is given,
+     * matches the expectation from the spec, and passes request validation, exactly when {@code fits}.
+     */
+    private static void assertStyledObject(String version, Object[] location, String schema, String max, boolean fits) {
+        String in = (String) location[0];
+        String style = (String) location[1];
+        Boolean explode = (Boolean) location[2];
+        String spec = "path".equals(in) ? spec(version, style, explode, schema, "{min: 'a'}") : parameterSpec(version, in, style, explode, schema, "{min: 'a'}");
+        String exploded = "min=a" + (max != null ? ",max=" + max : "");
+        String flat = "min,a" + (max != null ? ",max," + max : "");
+        String value = explode ? exploded : flat;
+        HttpRequest request = request().withMethod("GET").withPath("/items");
+        switch (in) {
+            case "path":
+                request.withPath("/items/" + value);
+                break;
+            case "query":
+                if ("deepObject".equals(style)) {
+                    request.withQueryStringParameter("p[min]", "a");
+                    if (max != null) {
+                        request.withQueryStringParameter("p[max]", max);
+                    }
+                } else {
+                    request.withQueryStringParameter("p", value);
+                }
+                break;
+            case "header":
+                request.withHeader("p", value);
+                break;
+            default:
+                request.withCookie("p", value);
+        }
+        String description = version + " " + in + " style=" + style + " explode=" + explode + " " + schema + " " + request;
+        assertThat("match of " + description, expectation(spec).matches(request.clone()), is(fits));
+        if (!"cookie".equals(in)) {
+            // request validation does not read a cookie object, backlog row E24
+            assertThat("validation of " + description, OpenAPIRequestValidator.validate(spec, request.clone(), LOGGER, "path".equals(in) ? "/items/{p}" : "/items").isEmpty(), is(fits));
+        }
+    }
+
     /**
      * Checks the generated path, then that it matches the generated expectation twice on the same request object, as
      * a match writes the decoded path parameters back onto the request, and that it passes validation.
@@ -369,6 +642,14 @@ public class OpenApiExampleMatchesExpectationTest {
             assertThat("request as sent after " + description, matched, is(request));
         }
         assertThat("schema check of " + description, new JsonSchemaValidator(LOGGER, schemaJson(schema)).isValid(value, false), is(emptyOrNullString()));
+    }
+
+    private static JsonNode jsonTree(String json) {
+        try {
+            return new ObjectMapper().readTree(json);
+        } catch (IOException exception) {
+            throw new IllegalArgumentException(json, exception);
+        }
     }
 
     private static String schemaJson(String yamlSchema) {
