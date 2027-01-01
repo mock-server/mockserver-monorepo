@@ -381,12 +381,12 @@
     "publish:openvsx": "ovsx publish -p $OVSX_PAT"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/vscode": "~1.80.0",
     "@types/ws": "^8.18.2",
     "@vscode/vsce": "^4.1.1",
-    "ovsx": "^1.4.0",
-    "typescript": "^7.0.2"
+    "ovsx": "^1.5.0",
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "jsonc-parser": "^3.3.1",
