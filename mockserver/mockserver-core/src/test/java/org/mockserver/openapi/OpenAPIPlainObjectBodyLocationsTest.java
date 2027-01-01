@@ -13,11 +13,14 @@ import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import org.junit.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.core.Is.is;
 
 /**
@@ -27,12 +30,12 @@ import static org.hamcrest.core.Is.is;
 public class OpenAPIPlainObjectBodyLocationsTest {
 
     private static final int CHAIN = 20_000;
-    // a walk repeated per reference takes tens of seconds here; one walk per chain takes milliseconds
-    private static final long GENEROUS_MILLIS = 5_000;
 
     @Test
     public void shouldFollowALongResponseChainOnceForEveryResponseThatRefersToIt() {
         Components components = new Components();
+        CountingMap<ApiResponse> responses = new CountingMap<>();
+        components.setResponses(responses);
         for (int i = 0; i < CHAIN - 1; i++) {
             components.addResponses("R" + i, new ApiResponse().$ref("#/components/responses/R" + (i + 1)));
         }
@@ -42,12 +45,14 @@ public class OpenAPIPlainObjectBodyLocationsTest {
             paths.addPathItem("/p" + i, new PathItem().get(new Operation().responses(new ApiResponses().addApiResponse("200", new ApiResponse().$ref("#/components/responses/R0")))));
         }
 
-        assertFoundOnePerPathQuickly(new OpenAPI().components(components).paths(paths));
+        assertFoundWalkingEachLinkOnce(new OpenAPI().components(components).paths(paths), CHAIN, responses, CHAIN);
     }
 
     @Test
     public void shouldFollowALongPathItemChainOnceForEveryPathThatRefersToIt() {
         Components components = new Components();
+        CountingMap<PathItem> pathItems = new CountingMap<>();
+        components.setPathItems(pathItems);
         for (int i = 0; i < CHAIN - 1; i++) {
             components.addPathItem("P" + i, new PathItem().$ref("#/components/pathItems/P" + (i + 1)));
         }
@@ -57,12 +62,15 @@ public class OpenAPIPlainObjectBodyLocationsTest {
             paths.addPathItem("/p" + i, new PathItem().$ref("#/components/pathItems/P0"));
         }
 
-        assertFoundOnePerPathQuickly(new OpenAPI().components(components).paths(paths));
+        assertFoundWalkingEachLinkOnce(new OpenAPI().components(components).paths(paths), CHAIN, pathItems, CHAIN);
     }
 
     @Test
+    @SuppressWarnings("rawtypes")
     public void shouldFollowALongSchemaChainOnceForEveryMediaTypeThatRefersToIt() {
         Components components = new Components();
+        CountingMap<Schema> schemas = new CountingMap<>();
+        components.setSchemas(schemas);
         int depth = 10_000;
         for (int i = 0; i < depth - 1; i++) {
             components.addSchemas("S" + i, new Schema<>().$ref("#/components/schemas/S" + (i + 1)));
@@ -75,23 +83,29 @@ public class OpenAPIPlainObjectBodyLocationsTest {
             paths.addPathItem("/p" + i, new PathItem().get(new Operation().responses(new ApiResponses().addApiResponse("200", new ApiResponse().content(new Content().addMediaType("application/json", ownMediaType))))));
         }
 
-        assertFoundQuickly(new OpenAPI().components(components).paths(paths), mediaTypes);
+        assertFoundWalkingEachLinkOnce(new OpenAPI().components(components).paths(paths), mediaTypes, schemas, depth);
     }
 
     private static ApiResponse plainObjectResponse() {
         return new ApiResponse().content(new Content().addMediaType("application/json", new MediaType().schema(new ObjectSchema().required(List.of("a")))));
     }
 
-    private static void assertFoundOnePerPathQuickly(OpenAPI openAPI) {
-        assertFoundQuickly(openAPI, CHAIN);
-    }
-
-    private static void assertFoundQuickly(OpenAPI openAPI, int expectedLocations) {
-        long start = System.nanoTime();
+    /** a walk repeated per reference looks each link up once per reference, so links times references in all */
+    private static void assertFoundWalkingEachLinkOnce(OpenAPI openAPI, int expectedLocations, CountingMap<?> chain, long links) {
         Set<OpenAPIParser.PlainObjectBodyLocation> locations = OpenAPIParser.plainObjectBodyLocations(openAPI);
-        long millis = (System.nanoTime() - start) / 1_000_000;
 
         assertThat(locations.size(), is(expectedLocations));
-        assertThat(millis, lessThan(GENEROUS_MILLIS));
+        assertThat(chain.lookups, allOf(greaterThan(0L), lessThanOrEqualTo(links)));
+    }
+
+    /** the components of one kind, counting how often a chain's link is looked up */
+    private static final class CountingMap<V> extends LinkedHashMap<String, V> {
+        private long lookups;
+
+        @Override
+        public V get(Object key) {
+            lookups++;
+            return super.get(key);
+        }
     }
 }

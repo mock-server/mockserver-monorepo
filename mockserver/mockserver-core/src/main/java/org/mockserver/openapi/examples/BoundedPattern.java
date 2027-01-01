@@ -31,6 +31,8 @@ final class BoundedPattern {
     // the longest "n,m" of a counted repeat that is analysed, past which the repeat counts as unbounded
     private static final int MAX_REPEAT_BOUNDS_LENGTH = 40;
     private static final Map<String, Optional<Compiled>> COMPILED = new ConcurrentHashMap<>();
+    // for tests only, per thread so no other thread's work is counted: checks refused up front, and checks run
+    private static final ThreadLocal<long[]> COUNTS = ThreadLocal.withInitial(() -> new long[2]);
 
     /** a compiled pattern with its {@link #repetitionCost} */
     record Compiled(Pattern pattern, long repetitionCost) {
@@ -112,10 +114,12 @@ final class BoundedPattern {
         }
         long withoutReading = saturatedMultiply(compiled.repetitionCost(), value.length() + 1L);
         if (withoutReading > limit) {
+            COUNTS.get()[0]++;
             reads.spend(limit);
             return null;
         }
         CountedSequence counted = new CountedSequence(value, limit, Math.max(1, compiled.repetitionCost()), new long[1]);
+        COUNTS.get()[1]++;
         try {
             return compiled.pattern().matcher(counted).find();
         } catch (ReadsExceeded | StackOverflowError unknown) {
@@ -124,6 +128,16 @@ final class BoundedPattern {
         } finally {
             reads.spend(Math.min(Math.max(counted.used[0], withoutReading), limit));
         }
+    }
+
+    /** for tests: @return how many checks this thread has refused, and charged in full, without running java.util.regex */
+    static long checksRefusedUpFront() {
+        return COUNTS.get()[0];
+    }
+
+    /** for tests: @return how many checks this thread has run with java.util.regex */
+    static long checksRun() {
+        return COUNTS.get()[1];
     }
 
     /**

@@ -31,6 +31,8 @@ public class SampleDataGenerator {
     private static final Map<String, Long> PATTERN_GENERATION_WORK = new ConcurrentHashMap<>();
     /** the most nodes generating one string may visit: a few per character of the largest value a run allows */
     static final long MAX_GENERATION_WORK = 4 * GenerationBudget.DEFAULT_MAX_CHARACTERS;
+    // for tests only, per thread so no other thread's work is counted: generations refused for their work
+    private static final ThreadLocal<long[]> COUNTS = ThreadLocal.withInitial(() -> new long[1]);
 
     private final Faker faker;
     private final Random random;
@@ -133,6 +135,7 @@ public class SampleDataGenerator {
         }
         if (generationWork(pattern) > MAX_GENERATION_WORK) {
             // RgxGen runs every counted repeat in full, so nested repeats of an empty group loop without generating
+            COUNTS.get()[0]++;
             return null;
         }
         try {
@@ -143,6 +146,11 @@ public class SampleDataGenerator {
         } catch (RuntimeException | StackOverflowError unsupportedPattern) {
             return null;
         }
+    }
+
+    /** for tests: @return how many times this thread has refused to generate a pattern over {@link #MAX_GENERATION_WORK} */
+    static long generationsRefused() {
+        return COUNTS.get()[0];
     }
 
     /**

@@ -8,7 +8,10 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.openapi.examples.ExampleWorkCounts;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -177,30 +180,38 @@ public class ExampleConstraintConformanceTest {
         }
     }
 
-    // a pattern whose steps without reading are just under one check, retried at each of 2001 starting places
+    // nested repeats of an empty group: the pattern check refuses to run it, and RgxGen visits about a million nodes to generate it
     private static final String JUST_UNDER_ONE_CHECK = "{\"type\":\"string\",\"pattern\":\"(?:(?:){1000}){998}z$\",\"minLength\":2000}";
+    // steps without reading just under one check, so the check may run it, but not at each of its 2001 starting places
+    private static final String LOOPS_JUST_UNDER_ONE_CHECK = "{\"type\":\"string\",\"pattern\":\"(?:){999990}z$\",\"minLength\":2000}";
 
     @Test(timeout = 30_000)
     public void shouldImportManyOperationsWhosePatternsLoopWithoutReading() throws Exception {
         StringBuilder paths = new StringBuilder();
         for (int operation = 0; operation < 40; operation++) {
             paths.append(operation > 0 ? "," : "").append("\"/x").append(operation).append("\":{\"get\":{\"operationId\":\"x").append(operation)
-                .append("\",\"responses\":{\"200\":{\"description\":\"ok\",\"content\":{\"application/json\":{\"schema\":").append(JUST_UNDER_ONE_CHECK).append("}}}}}}");
+                .append("\",\"responses\":{\"200\":{\"description\":\"ok\",\"content\":{\"application/json\":{\"schema\":").append(LOOPS_JUST_UNDER_ONE_CHECK).append("}}}}}}");
         }
         String spec = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{" + paths + "}}";
-        long start = System.nanoTime();
+        long refusedBefore = ExampleWorkCounts.patternChecksRefusedUpFront();
+        long runBefore = ExampleWorkCounts.patternChecksRun();
         assertThat(new OpenAPIConverter(QUIET_LOGGER, Configuration.configuration()).buildExpectations(spec, null), hasSize(40));
-        assertThat((System.nanoTime() - start) / 1_000_000, lessThan(5_000L));
+        // java.util.regex loops a million times at each starting place before it reads, so each check is charged in full and never run
+        assertThat(ExampleWorkCounts.patternChecksRun() - runBefore, is(0L));
+        assertThat(ExampleWorkCounts.patternChecksRefusedUpFront() - refusedBefore, greaterThanOrEqualTo(40L));
     }
 
     // 980 characters outside Latin-1, each its own item when java.util.regex matches a code point against the class
     private static final String LARGE_CLASS = java.util.stream.IntStream.range(0x4e00, 0x4e00 + 980)
         .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
 
+    // a billion RgxGen steps that generate nothing, too few for the time limits below to catch, so it is counted
+    private static final String PAST_THE_GENERATION_CAP = "{\"type\":\"string\",\"pattern\":\"(?:(?:(?:){1000}){1000}){1000}y\",\"minLength\":10}";
+
     private static final List<String> BACKTRACKING_SCHEMAS = List.of(
         "{\"type\":\"array\",\"minItems\":3,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"^([A-Za-z]+ ?){1,50}$\",\"default\":\"Lorem ipsum dolor sit amet consectetur adip\"}}",
         "{\"type\":\"string\",\"pattern\":\"^([a-z]+ ?){1,40}\\\\.$\",\"minLength\":5000}",
-        "{\"type\":\"string\",\"pattern\":\"(?:(?:(?:){1000}){1000}){1000}y\",\"minLength\":10}",
+        PAST_THE_GENERATION_CAP,
         "{\"type\":\"array\",\"minItems\":3,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"format\":\"email\",\"default\":\"a@" + "b.".repeat(50_000) + "c d\"}}",
         JUST_UNDER_ONE_CHECK,
         "{\"type\":\"array\",\"minItems\":5,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"(?:(?:){1000}){998}z$\",\"default\":\"aaaaz\"}}",
@@ -223,30 +234,54 @@ public class ExampleConstraintConformanceTest {
         return schema.contains("\"format\":\"email\"") ? 1_000L : 5_000L;
     }
 
+    // these schemas each reach a different bound, so no one count covers them; CPU time, unlike wall time, is not inflated by a busy machine
+    private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
+
+    private static long cpuMillisSince(long startNanos) {
+        return (THREADS.getCurrentThreadCpuTime() - startNanos) / 1_000_000;
+    }
+
     @Test(timeout = 30_000)
     public void shouldImportSchemasWhosePatternsBacktrackExponentially() throws Exception {
+        assertThat(THREADS.isCurrentThreadCpuTimeSupported(), is(true));
         for (String schema : BACKTRACKING_SCHEMAS) {
             for (boolean realistic : List.of(false, true)) {
-                long start = System.nanoTime();
+                long start = THREADS.getCurrentThreadCpuTime();
                 String spec = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/x\":{\"get\":{\"operationId\":\"x\",\"responses\":{\"200\":{\"description\":\"ok\","
                     + "\"content\":{\"application/json\":{\"schema\":" + schema + "}}}}}}}}";
                 List<Expectation> expectations = new OpenAPIConverter(QUIET_LOGGER, Configuration.configuration().generateRealisticExampleValues(realistic)).buildExpectations(spec, null);
                 assertThat(expectations, hasSize(1));
                 assertThat(expectations.get(0).getHttpResponse().getBodyAsString(), not(emptyOrNullString()));
-                assertThat(schema, (System.nanoTime() - start) / 1_000_000, lessThan(timeLimitMillis(schema)));
+                assertThat(schema, cpuMillisSince(start), lessThan(timeLimitMillis(schema)));
             }
         }
     }
 
     @Test(timeout = 30_000)
     public void shouldSynthesizeSchemasWhosePatternsBacktrackExponentially() {
+        assertThat(THREADS.isCurrentThreadCpuTimeSupported(), is(true));
         for (String schema : BACKTRACKING_SCHEMAS) {
             for (boolean realistic : List.of(false, true)) {
-                long start = System.nanoTime();
+                long start = THREADS.getCurrentThreadCpuTime();
                 String body = new JsonSchemaResponseSynthesizer(QUIET_LOGGER, Configuration.configuration().generateRealisticExampleValues(realistic)).synthesizeResponse(schema);
                 assertThat(body, not(emptyOrNullString()));
-                assertThat(schema, (System.nanoTime() - start) / 1_000_000, lessThan(timeLimitMillis(schema)));
+                assertThat(schema, cpuMillisSince(start), lessThan(timeLimitMillis(schema)));
             }
+        }
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldRefuseToGenerateAPatternWhoseRepeatsLoopPastTheCap() throws Exception {
+        String spec = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/x\":{\"get\":{\"operationId\":\"x\",\"responses\":{\"200\":{\"description\":\"ok\","
+            + "\"content\":{\"application/json\":{\"schema\":" + PAST_THE_GENERATION_CAP + "}}}}}}}}";
+        for (boolean realistic : List.of(false, true)) {
+            Configuration configuration = Configuration.configuration().generateRealisticExampleValues(realistic);
+            long refusedBefore = ExampleWorkCounts.patternGenerationsRefused();
+            assertThat(new OpenAPIConverter(QUIET_LOGGER, configuration).buildExpectations(spec, null), hasSize(1));
+            assertThat(ExampleWorkCounts.patternGenerationsRefused() - refusedBefore, greaterThanOrEqualTo(1L));
+            refusedBefore = ExampleWorkCounts.patternGenerationsRefused();
+            assertThat(new JsonSchemaResponseSynthesizer(QUIET_LOGGER, configuration).synthesizeResponse(PAST_THE_GENERATION_CAP), not(emptyOrNullString()));
+            assertThat(ExampleWorkCounts.patternGenerationsRefused() - refusedBefore, greaterThanOrEqualTo(1L));
         }
     }
 
@@ -262,12 +297,15 @@ public class ExampleConstraintConformanceTest {
         }
         String spec = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{" + paths + "},\"components\":{\"schemas\":{\"L\":"
             + "{\"type\":\"array\",\"minItems\":90000,\"items\":{\"type\":\"string\",\"pattern\":\"^(?:(?:" + classes + ")y?){1,2}$\",\"minLength\":200}}}}}";
-        long start = System.nanoTime();
+        long parsedBefore = ExampleWorkCounts.lengthFitPatternsParsed();
+        long compiledBefore = ExampleWorkCounts.lengthFitPatternsCompiled();
         List<Expectation> expectations = new OpenAPIConverter(QUIET_LOGGER, Configuration.configuration()).buildExpectations(spec, null);
         assertThat(expectations, hasSize(20));
         assertThat(JSON.readTree(expectations.get(0).getHttpResponse().getBodyAsString()).size(), is(90000));
-        // 1,800,000 refused fits of one pattern, which must not parse it again for each item
-        assertThat((System.nanoTime() - start) / 1_000_000, lessThan(10_000L));
+        // 1,800,000 refused fits of one pattern, which must not parse it again for each item; a test on another
+        // thread that clears the shared pattern cache can make it parse again, but only once per clear
+        assertThat(ExampleWorkCounts.lengthFitPatternsParsed() - parsedBefore, lessThan(1_000L));
+        assertThat(ExampleWorkCounts.lengthFitPatternsCompiled() - compiledBefore, is(0L));
     }
 
     @Test
