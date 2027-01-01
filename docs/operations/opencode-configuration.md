@@ -625,7 +625,7 @@ Plugins require the `@opencode-ai/plugin` npm package (defined in `.opencode/pac
 
 ### Chrome DevTools MCP
 
-The `browser-auth` skill documents how to use the Chrome DevTools MCP server to interact with authenticated web UIs (Buildkite, AWS Console, GitHub). This enables skills like `terraform-tfvars` to extract Buildkite agent tokens directly from the Buildkite UI.
+The `browser-auth` skill documents how to use the Chrome DevTools MCP server to interact with authenticated web UIs (Buildkite, AWS Console, GitHub).
 
 ### Bash sandbox (Claude Code)
 

@@ -81,6 +81,7 @@ Comprehensive internal documentation is maintained in `docs/`. **Always consult 
 | [docs/code/cli.md](docs/code/cli.md) | Before modifying the command-line interface or `org.mockserver.cli.Main` |
 | [docs/code/configuration-reference.md](docs/code/configuration-reference.md) | Before adding a configuration property or changing property resolution order or the equivalent property forms |
 | [docs/operations/build-system.md](docs/operations/build-system.md) | Before changing Maven config, plugins, or build scripts |
+| [docs/operations/local-secret-files.md](docs/operations/local-secret-files.md) | Before setting up a new laptop, or when a local secret/credential file is missing or needs rebuilding |
 | [docs/infrastructure/ci-cd.md](docs/infrastructure/ci-cd.md) | Before modifying Buildkite or GitHub Actions pipelines |
 | [docs/infrastructure/aws-infrastructure.md](docs/infrastructure/aws-infrastructure.md) | Before investigating AWS, Terraform, or Buildkite agent issues |
 | [docs/infrastructure/docker.md](docs/infrastructure/docker.md) | Before modifying Dockerfiles, images, or Compose configs |

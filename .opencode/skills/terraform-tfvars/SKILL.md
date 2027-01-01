@@ -2,9 +2,8 @@
 name: terraform-tfvars
 description: >
   Creates the terraform.tfvars file for the Buildkite build agent Terraform
-  stack. Documents how to retrieve the Buildkite agent token from Buildkite UI
-  (via Chrome DevTools MCP) and AWS SSM Parameter Store, validate tokens, and
-  populate the tfvars file. Use when users say "create tfvars", "set up
+  stack: which values it needs and where each comes from. The agent token is not
+  one of them, because run.sh loads it from SSM. Use when users say "create tfvars", "set up
   terraform variables", "deploy buildkite agents", "configure buildkite token",
   or need to recreate the terraform.tfvars after a fresh checkout.
 
@@ -13,64 +12,23 @@ description: >
 # Create terraform.tfvars for Buildkite Agents
 
 The Terraform stack at `terraform/buildkite-agents/` deploys Buildkite build
-agents to AWS. It requires a `terraform.tfvars` file containing the Buildkite
-agent registration token. This file is **gitignored and must NEVER be
-committed**.
+agents to AWS. It requires a `terraform.tfvars` file holding an account ID and
+an email address. This file is **gitignored and must NEVER be committed**.
 
 ## Prerequisites
 
 - **AWS CLI** installed and **SSO session active** (`aws sso login --profile mockserver-build`)
-- **Chrome DevTools MCP** configured with `--autoConnect` (for Buildkite UI retrieval)
-- **Buildkite org admin access** (to view agent tokens)
 
-## Token Retrieval
+## The Agent Token Is Not in This File
 
-The Buildkite agent token can be retrieved from two sources. Always retrieve
-from **both** and compare to ensure consistency.
+`terraform/buildkite-agents/run.sh` loads the Buildkite agent token itself: it reads the
+SecureString `/buildkite/buildkite/agent-token` from SSM in `eu-west-2` and passes it to
+Terraform as `TF_VAR_buildkite_agent_token`. Never write the token into `terraform.tfvars`,
+never print it, and do not open it in a browser. The `terraform/buildkite-pipelines` stack
+creates the token and publishes it to that parameter.
 
-### Source 1: AWS SSM Parameter Store (Authoritative)
-
-The token is stored as a SecureString in the legacy us-east-1 region:
-
-```bash
-export DYLD_LIBRARY_PATH="/opt/homebrew/opt/expat/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-export AWS_CA_BUNDLE="${NODE_EXTRA_CA_CERTS:-}"
-
-aws ssm get-parameter \
-  --name /buildkite/buildkite/agent-token \
-  --region us-east-1 \
-  --profile mockserver-build \
-  --with-decryption \
-  --query 'Parameter.Value' \
-  --output text
-```
-
-This is the authoritative source — it's the same token the legacy
-CloudFormation stack uses and has been validated in production.
-
-### Source 2: Buildkite UI (via Chrome DevTools MCP)
-
-Navigate to the Buildkite agents page and extract the token:
-
-1. Ensure the user is logged into Buildkite in Chrome
-2. Navigate: `navigate_page(url="https://buildkite.com/organizations/mockserver/agents")`
-3. Take a snapshot: `take_snapshot()`
-4. Look for the "Agent Token" section
-5. Click "Reveal Agent Token" if the token is hidden
-6. Extract the token value from the snapshot or via `evaluate_script()`
-
-See the `browser-auth` skill for detailed Chrome MCP patterns.
-
-### Token Validation
-
-Compare both values:
-- If they **match**: Use the token — it's verified correct
-- If they **differ**: The SSM token is authoritative (it's what agents
-  currently use in production). The Buildkite UI may show a different token
-  if the org has multiple tokens. Verify which token is associated with the
-  `default` queue.
-- If SSM retrieval **fails**: Use the Buildkite UI token, but verify with
-  the user that it's the correct one for the `default` queue.
+If `run.sh` cannot load it, check the AWS login (`aws sso login --profile mockserver-build`)
+before anything else.
 
 ## Create terraform.tfvars
 
@@ -82,7 +40,9 @@ cp terraform/buildkite-agents/terraform.tfvars.example \
    terraform/buildkite-agents/terraform.tfvars
 ```
 
-Then set `buildkite_agent_token` in `terraform/buildkite-agents/terraform.tfvars`.
+Then set `website_account_id` and `alert_email` in it. The example's `alert_email` is a
+placeholder: applying it replaces the real address on the alert and budget notifications.
+Take both values from the owner's own copy (see `docs/operations/local-secret-files.md`).
 
 **CRITICAL COST REQUIREMENT:** Verify `min_size = 0` (MUST always be zero):
 ```bash
@@ -96,13 +56,14 @@ Minimal required change:
 
 ```hcl
 # NEVER commit this file — it is gitignored.
-# Token retrieved from AWS SSM: /buildkite/buildkite/agent-token (us-east-1)
-
-buildkite_agent_token = "<TOKEN_VALUE>"
+# The agent token is not set here: run.sh loads it from SSM.
 
 # AWS account ID of the mockserver-website account, from ~/mockserver-aws-ids.md.
 # Never commit it; never print it in a session transcript.
 website_account_id = "<WEBSITE_ACCOUNT_ID>"
+
+# Where alerts and budget notices go. Never leave the example's placeholder here.
+alert_email = "<ALERT_EMAIL>"
 ```
 
 `website_account_id` is required (no default). Copy it from `~/mockserver-aws-ids.md`
@@ -114,7 +75,8 @@ grant on `mockserver-release-website` in `build-secrets.tf`.
 
 | Variable | Source of truth | Description |
 |----------|-----------------|-------------|
-| `buildkite_agent_token` | `terraform.tfvars` | Buildkite agent registration token (sensitive) |
+| `buildkite_agent_token` | SSM, loaded by `run.sh` | Buildkite agent registration token (sensitive); never in `terraform.tfvars` |
+| `alert_email` | `terraform.tfvars` | Address for alert and budget notifications |
 | `region` | `variables.tf` / `terraform.tfvars` | AWS region for the agent stack |
 | `instance_types` | `variables.tf` / `terraform.tfvars` | EC2 instance types (comma-separated) |
 | `min_size` | `variables.tf` / `terraform.tfvars` | **CRITICAL: MUST be `0`** for scale-to-zero cost control — NEVER set to non-zero |
@@ -127,18 +89,22 @@ overrides from `terraform/buildkite-agents/terraform.tfvars.example`.
 
 ## Deploy
 
-After creating `terraform.tfvars`, deploy with:
+After creating `terraform.tfvars`, plan first. For an existing stack the plan must say
+"No changes"; anything else means a value in the new file is wrong:
 
 ```bash
 cd terraform/buildkite-agents
-./run.sh apply
+./run.sh plan
 ```
+
+Apply only a plan the owner has approved (`./run.sh apply`).
 
 The `run.sh` wrapper handles:
 - AWS SSO authentication check (prompts to login if expired)
 - Corporate TLS proxy (`AWS_CA_BUNDLE` from `NODE_EXTRA_CA_CERTS`)
 - macOS pyexpat workaround (`DYLD_LIBRARY_PATH`)
-- `terraform init` + `terraform apply`
+- Loading the agent token from SSM
+- `terraform init`, then `plan` or `apply`
 
 Review the Terraform plan and type `yes` to confirm.
 
@@ -163,5 +129,7 @@ After deployment, verify agents are working:
 - **NEVER** log the token value in CI/CD output
 - The token is marked `sensitive = true` in `variables.tf` — Terraform will
   redact it from plan/apply output
-- If the token is compromised, regenerate it in Buildkite and update both
-  SSM Parameter Store and `terraform.tfvars`
+- If the token is compromised, Terraform replaces it. With the owner's approval of each plan:
+  in `terraform/buildkite-pipelines`, `terraform apply -replace=buildkite_cluster_agent_token.agents`
+  creates a new token, revokes the old one and rewrites the SSM parameter; then
+  `./run.sh apply` here gives it to the agents. Never edit the SSM parameter by hand.
