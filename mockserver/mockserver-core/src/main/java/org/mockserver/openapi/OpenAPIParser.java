@@ -13,7 +13,6 @@ import io.swagger.v3.parser.core.extensions.SwaggerParserExtension;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
-import io.swagger.v3.parser.util.ResolverFully;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
@@ -37,6 +36,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -82,9 +82,35 @@ public class OpenAPIParser {
      * A parse made without a check, or with other checks, must never answer a parse for a server whose checks differ:
      * forwardProxyBlockPrivateNetworks and the forwardProxyAllowedHosts / forwardProxyDeniedHosts lists are part of
      * the key. An inline JSON Schema parse logs its problems differently from a spec load, so that is part of the key
-     * too, as are the expansion limits a spec was checked against.
+     * too, as are the expansion limits a spec was checked against. {@code configuration} is not part of the key: a
+     * parse reads its CPU time limit from it only when it runs, so a cache hit reads nothing more, and a spec that
+     * loaded under one limit is served under another.
      */
-    private record CacheKey(String specUrlOrPayload, boolean blockPrivateNetworks, @Nullable ForwardTargetHostPolicy hostPolicy, boolean inlineJsonSchema, OpenAPIExpansionLimits limits) {
+    private record CacheKey(String specUrlOrPayload, boolean blockPrivateNetworks, @Nullable ForwardTargetHostPolicy hostPolicy, boolean inlineJsonSchema, OpenAPIExpansionLimits limits, @Nullable Configuration configuration) {
+
+        @Override
+        public boolean equals(Object other) {
+            return this == other || other instanceof CacheKey key
+                && blockPrivateNetworks == key.blockPrivateNetworks
+                && inlineJsonSchema == key.inlineJsonSchema
+                && Objects.equals(specUrlOrPayload, key.specUrlOrPayload)
+                && Objects.equals(hostPolicy, key.hostPolicy)
+                && Objects.equals(limits, key.limits);
+        }
+
+        @Override
+        public int hashCode() {
+            // written out, as a record's own is, so a cache hit allocates nothing to hash its key
+            int hash = Objects.hashCode(specUrlOrPayload);
+            hash = 31 * hash + Boolean.hashCode(blockPrivateNetworks);
+            hash = 31 * hash + Objects.hashCode(hostPolicy);
+            hash = 31 * hash + Boolean.hashCode(inlineJsonSchema);
+            return 31 * hash + Objects.hashCode(limits);
+        }
+
+        long loadCpuSeconds() {
+            return OpenAPIExpansionLimits.loadCpuSeconds(configuration);
+        }
     }
 
     /**
@@ -145,7 +171,7 @@ public class OpenAPIParser {
      * {@code cache} is false, for a caller that caches its own result and so needs no copy of the parse kept.
      */
     static OpenAPI buildOpenAPIForInlineJsonSchema(String wrappedJsonSchema, MockServerLogger mockServerLogger, @Nullable Configuration configuration, boolean cache) {
-        CacheKey cacheKey = new CacheKey(wrappedJsonSchema, InetAddressValidator.isEnabled(configuration), InetAddressValidator.hostPolicy(configuration), true, OpenAPIExpansionLimits.of(configuration));
+        CacheKey cacheKey = new CacheKey(wrappedJsonSchema, InetAddressValidator.isEnabled(configuration), InetAddressValidator.hostPolicy(configuration), true, OpenAPIExpansionLimits.of(configuration), configuration);
         if (!cache || wrappedJsonSchema == null) {
             return parseGuarded(cacheKey, mockServerLogger).openAPI();
         }
@@ -196,8 +222,8 @@ public class OpenAPIParser {
 
     private static LoadedSpec parseGuarded(CacheKey key, MockServerLogger mockServerLogger) {
         return SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> key.specUrlOrPayload() == null
-            ? parseOpenAPI(null, mockServerLogger, key.inlineJsonSchema(), key.limits())
-            : BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits())));
+            ? parseOpenAPI(null, mockServerLogger, key.inlineJsonSchema(), key.limits(), key.loadCpuSeconds())
+            : BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits(), key.loadCpuSeconds())));
     }
 
     private static LoadedSpec loadOpenAPI(String specUrlOrPayload, MockServerLogger mockServerLogger, @Nullable Configuration configuration, boolean inlineJsonSchema) {
@@ -205,13 +231,13 @@ public class OpenAPIParser {
         ForwardTargetHostPolicy hostPolicy = InetAddressValidator.hostPolicy(configuration);
         OpenAPIExpansionLimits limits = OpenAPIExpansionLimits.of(configuration);
         if (specUrlOrPayload == null) {
-            return SpecFetchGuard.whileParsing(blockPrivateNetworks, hostPolicy, () -> parseOpenAPI(null, mockServerLogger, inlineJsonSchema, limits));
+            return SpecFetchGuard.whileParsing(blockPrivateNetworks, hostPolicy, () -> parseOpenAPI(null, mockServerLogger, inlineJsonSchema, limits, OpenAPIExpansionLimits.loadCpuSeconds(configuration)));
         }
         // getOrCompute parses an absent key once, and racing callers wait for and share that one OpenAPI. A
         // previous get-then-put allowed two threads to each parse and then mutate (operationId dedup) their own
         // copy and clobber the cache, racing on the shared instance.
-        CacheKey cacheKey = new CacheKey(specUrlOrPayload, blockPrivateNetworks, hostPolicy, inlineJsonSchema, limits);
-        return openAPILRUCache.getOrCompute(cacheKey, key -> SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits()))));
+        CacheKey cacheKey = new CacheKey(specUrlOrPayload, blockPrivateNetworks, hostPolicy, inlineJsonSchema, limits, configuration);
+        return openAPILRUCache.getOrCompute(cacheKey, key -> SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits(), key.loadCpuSeconds()))));
     }
 
     /** where an operation's response body is, which a spec's resolution keeps though it may replace the objects there */
@@ -386,7 +412,7 @@ public class OpenAPIParser {
      * it merges; this resolves as it does but keeps that enum in {@link ExampleBuilder#ENUM_EXTENSION}, for examples
      * only. An OpenAPI 3.1 spec keeps it, and is resolved as swagger-parser does.
      */
-    static final class EnumKeepingResolver extends ResolverFully {
+    static final class EnumKeepingResolver extends CheckedOpenAPIV3Parser.TimedResolver {
         EnumKeepingResolver(ParseOptions parseOptions) {
             super(parseOptions);
         }
@@ -413,12 +439,12 @@ public class OpenAPIParser {
         }
     }
 
-    private static LoadedSpec parseOpenAPI(String specUrlOrPayload, MockServerLogger mockServerLogger, boolean inlineJsonSchema, OpenAPIExpansionLimits limits) {
+    private static LoadedSpec parseOpenAPI(String specUrlOrPayload, MockServerLogger mockServerLogger, boolean inlineJsonSchema, OpenAPIExpansionLimits limits, long loadCpuSeconds) {
         List<String> errorMessage = new ArrayList<>();
         SwaggerParseResult swaggerParseResult;
         CheckedOpenAPIV3Parser openAPIV3Parser = new CheckedOpenAPIV3Parser(limits);
         try {
-            swaggerParseResult = OpenAPI31ResolutionBudget.whileParsing(limits, () -> readSpec(specUrlOrPayload, errorMessage, openAPIV3Parser));
+            swaggerParseResult = OpenAPI31ResolutionBudget.whileParsing(limits, loadCpuSeconds, () -> readSpec(specUrlOrPayload, errorMessage, openAPIV3Parser));
         } catch (OpenAPISpecTooLargeException tooLarge) {
             throw new IllegalArgumentException(OPEN_API_LOAD_ERROR + ", " + tooLarge.getMessage(), tooLarge);
         } catch (StackOverflowError tooDeep) {

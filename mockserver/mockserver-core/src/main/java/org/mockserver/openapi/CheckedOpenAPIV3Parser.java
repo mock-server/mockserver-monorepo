@@ -1,6 +1,7 @@
 package org.mockserver.openapi;
 
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.OpenAPIResolver;
 import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
@@ -125,13 +126,47 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
     }
 
     void resolveFully(SwaggerParseResult result, ParseOptions options) {
-        resolveFully(result, options, new ResolverFully(options));
+        resolveFully(result, options, new TimedResolver(options));
     }
 
     private void resolveFully(SwaggerParseResult result, ParseOptions options, ResolverFully resolverFully) {
         if (options.isResolveFully() && refused == null) {
             OpenAPICombinatorCheck.check(result.getOpenAPI(), this);
-            resolverFully.resolveFully(result.getOpenAPI());
+            try {
+                resolverFully.resolveFully(result.getOpenAPI());
+            } catch (OpenAPISpecTooLargeException outOfCpuTime) {
+                throw refuse(outOfCpuTime);
+            }
+        }
+    }
+
+    /**
+     * Refuses the spec, so nothing more is read or built, once the load has used more CPU time than it may.
+     */
+    private void refuseIfOutOfCpuTime() {
+        OpenAPISpecTooLargeException outOfCpuTime = OpenAPI31ResolutionBudget.cpuTimeRefusal();
+        if (outOfCpuTime != null) {
+            refuse(outOfCpuTime);
+        }
+    }
+
+    /**
+     * swagger-parser's full resolution, which checks the load's CPU time as it resolves each schema, and stops once
+     * that is used up. Otherwise it resolves exactly as swagger-parser's does.
+     */
+    static class TimedResolver extends ResolverFully {
+        TimedResolver(ParseOptions options) {
+            super(options);
+        }
+
+        @Override
+        @SuppressWarnings("rawtypes")
+        public Schema resolveSchema(Schema schema) {
+            OpenAPISpecTooLargeException outOfCpuTime = OpenAPI31ResolutionBudget.cpuTimeRefusal();
+            if (outOfCpuTime != null) {
+                throw outOfCpuTime;
+            }
+            return super.resolveSchema(schema);
         }
     }
 
@@ -301,6 +336,7 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
 
         @Override
         public String get(Object location) {
+            parser.refuseIfOutOfCpuTime();
             return parser.isRefused() ? "{}" : super.get(location);
         }
 
@@ -379,6 +415,7 @@ final class CheckedOpenAPIV3Parser extends OpenAPIV3Parser {
 
         @Override
         public Object put(String reference, Object built) {
+            documents.parser.refuseIfOutOfCpuTime();
             if (reference != null) {
                 documents.built(reference, built);
             }

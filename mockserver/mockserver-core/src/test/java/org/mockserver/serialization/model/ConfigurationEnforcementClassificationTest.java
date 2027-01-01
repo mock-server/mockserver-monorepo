@@ -124,6 +124,8 @@ public class ConfigurationEnforcementClassificationTest {
             "org.mockserver.openapi.OpenAPIExpansionLimitsTest#shouldUseTheLimitsSetOnTheConfiguration");
         ENFORCEMENT_VERIFIED.put("maxOpenAPIReferenceGrowth",
             "org.mockserver.openapi.OpenAPIExpansionLimitsTest#shouldUseTheReferenceLimitSetOnTheConfiguration");
+        ENFORCEMENT_VERIFIED.put("maxOpenAPILoadCpuSeconds",
+            "org.mockserver.mock.HttpStateOpenAPISizeLimitTest#shouldRefuseOpenAPIImportThatUsesMoreCpuTimeThanTheConfigurationAllows");
         ENFORCEMENT_VERIFIED.put("minOpenAPIGrowthCharacters",
             "org.mockserver.openapi.OpenAPIExpansionLimitsTest#shouldLetEverySpecGrowToTheMinimumSetOnTheConfiguration");
         // certificate-hardening SAN cap: the enforcement site addSubjectAlternativeName(..) reads

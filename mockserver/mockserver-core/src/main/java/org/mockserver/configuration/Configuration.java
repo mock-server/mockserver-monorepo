@@ -326,6 +326,7 @@ public class Configuration {
     private volatile Long maxOpenAPISchemaGrowth;
     private volatile Long maxOpenAPIReferenceGrowth;
     private volatile Long minOpenAPIGrowthCharacters;
+    private volatile Long maxOpenAPILoadCpuSeconds;
     private volatile Double openAPICacheHeapPercentage;
     private volatile Boolean watchInitializationJson;
     private volatile Long watchInitializationJsonPollPeriodMillis;
@@ -4959,6 +4960,30 @@ public class Configuration {
      */
     public Configuration minOpenAPIGrowthCharacters(Long minOpenAPIGrowthCharacters) {
         this.minOpenAPIGrowthCharacters = requireOneOrMore("minOpenAPIGrowthCharacters", minOpenAPIGrowthCharacters);
+        return this;
+    }
+
+    public Long maxOpenAPILoadCpuSeconds() {
+        if (maxOpenAPILoadCpuSeconds == null) {
+            return ConfigurationProperties.maxOpenAPILoadCpuSeconds();
+        }
+        return maxOpenAPILoadCpuSeconds;
+    }
+
+    /**
+     * <p>The most CPU time, in seconds, loading one OpenAPI specification may use on the thread loading it; a
+     * specification that takes longer is rejected when it is loaded, with 400 for a control-plane request. Time spent
+     * waiting, such as for a referenced document to download, does not count. 0 turns the limit off.</p>
+     *
+     * <p>The default is 120</p>
+     *
+     * @param maxOpenAPILoadCpuSeconds 0 or more
+     */
+    public Configuration maxOpenAPILoadCpuSeconds(Long maxOpenAPILoadCpuSeconds) {
+        if (maxOpenAPILoadCpuSeconds != null && maxOpenAPILoadCpuSeconds < 0) {
+            throw new IllegalArgumentException("maxOpenAPILoadCpuSeconds must be 0 or more, got: " + maxOpenAPILoadCpuSeconds);
+        }
+        this.maxOpenAPILoadCpuSeconds = maxOpenAPILoadCpuSeconds;
         return this;
     }
 

@@ -378,6 +378,8 @@ public class ConfigurationProperties {
     private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_REFERENCE_GROWTH = new AtomicReference<>();
     private static final String MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS = "mockserver.minOpenAPIGrowthCharacters";
     private static final AtomicReference<String> REPORTED_INVALID_MIN_OPENAPI_GROWTH_CHARACTERS = new AtomicReference<>();
+    private static final String MOCKSERVER_MAX_OPENAPI_LOAD_CPU_SECONDS = "mockserver.maxOpenAPILoadCpuSeconds";
+    private static final AtomicReference<String> REPORTED_INVALID_MAX_OPENAPI_LOAD_CPU_SECONDS = new AtomicReference<>();
     private static final String MOCKSERVER_OPENAPI_CACHE_HEAP_PERCENTAGE = "mockserver.openAPICacheHeapPercentage";
     private static final AtomicReference<String> REPORTED_INVALID_OPENAPI_CACHE_HEAP_PERCENTAGE = new AtomicReference<>();
     private static final String MOCKSERVER_WATCH_INITIALIZATION_JSON = "mockserver.watchInitializationJson";
@@ -5973,6 +5975,32 @@ public class ConfigurationProperties {
 
     public static long minOpenAPIGrowthCharacters() {
         return readPositiveLongOnceReported(MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS, "MOCKSERVER_MIN_OPENAPI_GROWTH_CHARACTERS", org.mockserver.openapi.OpenAPIExpansionLimits.DEFAULT_MINIMUM_CHARACTERS, REPORTED_INVALID_MIN_OPENAPI_GROWTH_CHARACTERS);
+    }
+
+    /**
+     * <p>The most CPU time, in seconds, loading one OpenAPI specification may use on the thread loading it; a
+     * specification that takes longer is rejected when it is loaded. Time spent waiting, such as for a referenced
+     * document to download, does not count. 0 turns the limit off. A value below 0, or not a whole number, is read as
+     * the default.</p>
+     *
+     * <p>The default is 120</p>
+     *
+     * @param maxOpenAPILoadCpuSeconds 0 or more
+     */
+    public static void maxOpenAPILoadCpuSeconds(long maxOpenAPILoadCpuSeconds) {
+        setProperty(MOCKSERVER_MAX_OPENAPI_LOAD_CPU_SECONDS, "" + maxOpenAPILoadCpuSeconds);
+    }
+
+    public static long maxOpenAPILoadCpuSeconds() {
+        long defaultValue = org.mockserver.openapi.OpenAPIExpansionLimits.DEFAULT_LOAD_CPU_SECONDS;
+        String value = readPropertyHierarchically(PROPERTIES, MOCKSERVER_MAX_OPENAPI_LOAD_CPU_SECONDS, "MOCKSERVER_MAX_OPENAPI_LOAD_CPU_SECONDS", "" + defaultValue);
+        return readOnceReported(value, text -> {
+            long parsed = Long.parseLong(text.trim());
+            if (parsed < 0) {
+                throw new IllegalArgumentException("below 0");
+            }
+            return parsed;
+        }, defaultValue, REPORTED_INVALID_MAX_OPENAPI_LOAD_CPU_SECONDS, invalid -> reportInvalidValue(MOCKSERVER_MAX_OPENAPI_LOAD_CPU_SECONDS, invalid, "whole numbers of 0 or more", defaultValue));
     }
 
     /**

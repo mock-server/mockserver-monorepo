@@ -15,6 +15,7 @@ public record OpenAPIExpansionLimits(long schemaGrowth, long referenceGrowth, lo
     public static final long DEFAULT_SCHEMA_GROWTH = 64L;
     public static final long DEFAULT_REFERENCE_GROWTH = 64L;
     public static final long DEFAULT_MINIMUM_CHARACTERS = 2_000_000L;
+    public static final long DEFAULT_LOAD_CPU_SECONDS = 120L;
 
     static OpenAPIExpansionLimits defaults() {
         return new OpenAPIExpansionLimits(DEFAULT_SCHEMA_GROWTH, DEFAULT_REFERENCE_GROWTH, DEFAULT_MINIMUM_CHARACTERS);
@@ -25,6 +26,14 @@ public record OpenAPIExpansionLimits(long schemaGrowth, long referenceGrowth, lo
             return new OpenAPIExpansionLimits(ConfigurationProperties.maxOpenAPISchemaGrowth(), ConfigurationProperties.maxOpenAPIReferenceGrowth(), ConfigurationProperties.minOpenAPIGrowthCharacters());
         }
         return new OpenAPIExpansionLimits(configuration.maxOpenAPISchemaGrowth(), configuration.maxOpenAPIReferenceGrowth(), configuration.minOpenAPIGrowthCharacters());
+    }
+
+    /**
+     * @return the most CPU time, in seconds, loading a spec may use (0 for no limit); read only when a spec is parsed,
+     * and not part of the parsed-spec cache key, so a cached spec is served whatever the limit is now
+     */
+    static long loadCpuSeconds(@Nullable Configuration configuration) {
+        return configuration == null ? ConfigurationProperties.maxOpenAPILoadCpuSeconds() : configuration.maxOpenAPILoadCpuSeconds();
     }
 
     long limit(long size, long growth) {

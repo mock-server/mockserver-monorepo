@@ -4,6 +4,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.openapi.OpenAPILoadCpuLimitTest;
 import org.mockserver.openapi.OpenAPIParser;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -32,6 +33,7 @@ import static org.mockserver.model.HttpRequest.request;
 public class HttpStateOpenAPISizeLimitTest {
 
     private HttpState httpState;
+    private Scheduler scheduler;
     private ScheduledExecutorService schedulerExecutor;
 
     private static String reusedAtEveryLevel(String openapi, int levels) {
@@ -47,7 +49,7 @@ public class HttpStateOpenAPISizeLimitTest {
 
     @Before
     public void createHttpState() {
-        Scheduler scheduler = mock(Scheduler.class);
+        scheduler = mock(Scheduler.class);
         schedulerExecutor = Executors.newScheduledThreadPool(2);
         when(scheduler.getExecutorService()).thenReturn(schedulerExecutor);
         httpState = new HttpState(configuration(), new MockServerLogger(HttpStateOpenAPISizeLimitTest.class), scheduler);
@@ -89,6 +91,23 @@ public class HttpStateOpenAPISizeLimitTest {
         // then
         assertThat(response.getStatusCode(), is(400));
         assertThat(response.getBodyAsString(), startsWith("Unable to load API spec, resolving its $ref references would build more than"));
+        assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null), empty());
+    }
+
+    // the mock scheduler loads on the test thread, so the timeout fails the test if the limit stops working
+    @Test(timeout = 120_000)
+    public void shouldRefuseOpenAPIImportThatUsesMoreCpuTimeThanTheConfigurationAllows() throws InterruptedException {
+        // given: a server that allows 1 second of CPU time, and a spec that takes minutes of it to load in full
+        httpState.stop();
+        httpState = new HttpState(configuration().maxOpenAPILoadCpuSeconds(1L), new MockServerLogger(HttpStateOpenAPISizeLimitTest.class), scheduler);
+        String spec = OpenAPILoadCpuLimitTest.nestedOneOfsOfMissingDocuments(50, 80);
+
+        // when
+        HttpResponse response = handle(request("/mockserver/openapi").withMethod("PUT").withBody("{\"specUrlOrPayload\":" + spec + "}"));
+
+        // then
+        assertThat(response.getStatusCode(), is(400));
+        assertThat(response.getBodyAsString(), is("Unable to load API spec, loading it used more than maxOpenAPILoadCpuSeconds (1) seconds of CPU time; raise maxOpenAPILoadCpuSeconds, or set it to 0 for no limit, to load it"));
         assertThat(httpState.getRequestMatchers().retrieveActiveExpectations(null), empty());
     }
 

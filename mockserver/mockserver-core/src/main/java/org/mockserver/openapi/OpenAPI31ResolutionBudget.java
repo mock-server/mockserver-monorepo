@@ -48,6 +48,10 @@ import static org.apache.commons.lang3.StringUtils.isBlank;
  * multiple. Past either limit, resolving stops
  * doing work and the spec is refused once the parse returns.
  *
+ * <p>The CPU time the whole load has used on its thread is checked, by {@link OpenAPILoadCpuLimit}, wherever work is
+ * counted, before each {@code $id} search and at each object that search visits; past its limit too, resolving stops
+ * and the spec is refused.</p>
+ *
  * <p>The documents a spec references are read through the same loader swagger-parser uses and are parsed with
  * MockServer's YAML limits, then handed to swagger-parser as JSON, so their size is known and counted.</p>
  *
@@ -78,6 +82,8 @@ final class OpenAPI31ResolutionBudget {
     static volatile LongConsumer comparisonObserver;
 
     private final OpenAPIExpansionLimits limits;
+    private final OpenAPILoadCpuLimit cpu;
+    private OpenAPISpecTooLargeException cpuRefusal;
     private final Map<JsonNode, Long> fragmentCharacters = new IdentityHashMap<>();
     private final Map<Object, Long> sharedCharacters = new IdentityHashMap<>();
     private final Map<Object, Long> comparedCharacters = new IdentityHashMap<>();
@@ -93,8 +99,34 @@ final class OpenAPI31ResolutionBudget {
     private OpenAPISpecTooLargeException refused;
     private CheckedOpenAPIV3Parser documents;
 
-    private OpenAPI31ResolutionBudget(OpenAPIExpansionLimits limits) {
+    private OpenAPI31ResolutionBudget(OpenAPIExpansionLimits limits, long loadCpuSeconds) {
         this.limits = limits;
+        this.cpu = OpenAPILoadCpuLimit.start(loadCpuSeconds);
+    }
+
+    /**
+     * @return the refusal of the load on this thread once it has used more CPU time than it may, else null
+     */
+    static OpenAPISpecTooLargeException cpuTimeRefusal() {
+        OpenAPI31ResolutionBudget budget = CURRENT.get();
+        return budget != null && budget.outOfCpuTime(budget.cpu.passed()) ? budget.cpuRefusal : null;
+    }
+
+    /**
+     * Refuses the spec once {@code passed}, which stops resolution as past either limit.
+     *
+     * @return whether the load has used more CPU time than it may
+     */
+    private boolean outOfCpuTime(boolean passed) {
+        if (passed && cpuRefusal == null) {
+            cpuRefusal = cpu.refusal();
+            refuse(cpuRefusal);
+        }
+        return cpuRefusal != null;
+    }
+
+    private boolean outOfCpuTime() {
+        return outOfCpuTime(!exceeded && cpu.passed());
     }
 
     /**
@@ -115,14 +147,15 @@ final class OpenAPI31ResolutionBudget {
     }
 
     /**
-     * Runs {@code parse} with the 3.1 resolution it triggers on this thread counted.
+     * Runs {@code parse} with the 3.1 resolution it triggers on this thread counted, and the CPU time it uses on this
+     * thread limited to {@code loadCpuSeconds} (0 for no limit).
      *
      * @throws IllegalArgumentException when resolving went past the limit
      */
-    static <T> T whileParsing(OpenAPIExpansionLimits limits, Supplier<T> parse) {
+    static <T> T whileParsing(OpenAPIExpansionLimits limits, long loadCpuSeconds, Supplier<T> parse) {
         install();
         OpenAPI31ResolutionBudget outer = CURRENT.get();
-        OpenAPI31ResolutionBudget budget = new OpenAPI31ResolutionBudget(limits);
+        OpenAPI31ResolutionBudget budget = new OpenAPI31ResolutionBudget(limits, loadCpuSeconds);
         CURRENT.set(budget);
         T parsed;
         try {
@@ -187,7 +220,7 @@ final class OpenAPI31ResolutionBudget {
      * @return whether the characters fit, which they no longer do once the limit has been passed
      */
     private boolean charge(long characters) {
-        if (!exceeded) {
+        if (!exceeded && !outOfCpuTime()) {
             long total = OpenAPISchemaExpansion.add(charged, characters);
             if (total > limit()) {
                 exceeded = true;
@@ -441,7 +474,7 @@ final class OpenAPI31ResolutionBudget {
         @Override
         @SuppressWarnings({"rawtypes", "unchecked"})
         public Schema traverseSchema(Schema schema, ReferenceVisitor visitor, List<String> inheritedIds) {
-            if (budget.exceeded && schema != null) {
+            if ((budget.exceeded || budget.outOfCpuTime()) && schema != null) {
                 return emptyCopy(schema, (Class<Schema>) schema.getClass());
             }
             return super.traverseSchema(schema, visitor, inheritedIds);
@@ -690,6 +723,7 @@ final class OpenAPI31ResolutionBudget {
 
         @Override
         public Object get(Object key) {
+            budget.outOfCpuTime();
             Object shared = super.get(key);
             if (shared instanceof TakenCopy copy) {
                 shared = budget.build(copy);
@@ -734,12 +768,12 @@ final class OpenAPI31ResolutionBudget {
          */
         @Override
         public boolean contains(Object value) {
-            return budget.exceeded || indexOf(byAddedHash.get(Objects.hashCode(value)), value) >= 0;
+            return budget.exceeded || budget.outOfCpuTime() || indexOf(byAddedHash.get(Objects.hashCode(value)), value) >= 0;
         }
 
         @Override
         public boolean add(Object value) {
-            if (budget.exceeded) {
+            if (budget.exceeded || budget.outOfCpuTime()) {
                 return false;
             }
             List<Object> entries = byAddedHash.computeIfAbsent(Objects.hashCode(value), hash -> new ArrayList<>(1));
@@ -806,11 +840,17 @@ final class OpenAPI31ResolutionBudget {
             if (!(key instanceof String) || searchingIds) {
                 return false;
             }
+            if (budget.exceeded || budget.outOfCpuTime(budget.cpu.passedNow())) {
+                // the spec is refused, so neither search nor read
+                put((String) key, "{");
+                return true;
+            }
             searchingIds = true;
             try {
-                new IdsTraverser(context).traverse(context.getOpenApi(), null);
+                new TimedIdSearch(context, budget).traverse(context.getOpenApi(), null);
             } catch (Exception ignored) {
-                // swagger-parser ignores a failed $id search the same way, and goes on to read the document
+                // swagger-parser ignores a failed $id search the same way, and goes on to read the document; a search
+                // stopped for CPU time leaves the spec refused, so the document is not read
             } finally {
                 searchingIds = false;
             }
@@ -878,6 +918,47 @@ final class OpenAPI31ResolutionBudget {
             } catch (JsonProcessingException jsonProcessingException) {
                 return "{";
             }
+        }
+    }
+
+    /**
+     * swagger-parser's {@code $id} search, which checks the load's CPU time at each object it visits, and at each copy
+     * it takes, and stops once that is used up: one search walks, hashes and copies the whole spec as resolved so far,
+     * so it can take seconds by itself. Otherwise it searches exactly as swagger-parser's does.
+     */
+    private static final class TimedIdSearch extends IdsTraverser {
+        private final transient OpenAPI31ResolutionBudget budget;
+
+        private TimedIdSearch(DereferencerContext context, OpenAPI31ResolutionBudget budget) {
+            super(context);
+            this.budget = budget;
+            this.visiting = new TimedVisits(this);
+        }
+
+        private void stopIfOutOfCpuTime() {
+            if (budget.outOfCpuTime()) {
+                throw new ResolutionTooLarge();
+            }
+        }
+
+        @Override
+        public <T> T deepcopy(T entity, Class<T> clazz) {
+            stopIfOutOfCpuTime();
+            return super.deepcopy(entity, clazz);
+        }
+    }
+
+    private static final class TimedVisits extends HashSet<Object> {
+        private final transient TimedIdSearch search;
+
+        private TimedVisits(TimedIdSearch search) {
+            this.search = search;
+        }
+
+        @Override
+        public boolean contains(Object value) {
+            search.stopIfOutOfCpuTime();
+            return super.contains(value);
         }
     }
 

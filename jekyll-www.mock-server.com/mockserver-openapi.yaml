@@ -386,7 +386,7 @@ paths:
                               description: "what to change, for common causes"
                               type: string
         '400':
-          description: incorrect request format, a spec that cannot be loaded, an invalid responseBody value, an invalid specKey, or two specs in one request with the same specKey
+          description: incorrect request format, a spec that cannot be loaded (including one over the OpenAPI size limits, or one whose load used more CPU time than maxOpenAPILoadCpuSeconds allows), an invalid responseBody value, an invalid specKey, or two specs in one request with the same specKey
         '406':
           description: invalid expectation
       requestBody:

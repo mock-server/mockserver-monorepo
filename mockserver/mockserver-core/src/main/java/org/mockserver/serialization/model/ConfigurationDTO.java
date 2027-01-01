@@ -130,6 +130,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Long maxOpenAPISchemaGrowth;
     private Long maxOpenAPIReferenceGrowth;
     private Long minOpenAPIGrowthCharacters;
+    private Long maxOpenAPILoadCpuSeconds;
     private Double openAPICacheHeapPercentage;
     private Boolean watchInitializationJson;
     private Long watchInitializationJsonPollPeriodMillis;
@@ -551,6 +552,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.maxOpenAPISchemaGrowth = configuration.maxOpenAPISchemaGrowth();
             this.maxOpenAPIReferenceGrowth = configuration.maxOpenAPIReferenceGrowth();
             this.minOpenAPIGrowthCharacters = configuration.minOpenAPIGrowthCharacters();
+            this.maxOpenAPILoadCpuSeconds = configuration.maxOpenAPILoadCpuSeconds();
             this.openAPICacheHeapPercentage = configuration.openAPICacheHeapPercentage();
             this.watchInitializationJson = configuration.watchInitializationJson();
             this.watchInitializationJsonPollPeriodMillis = configuration.watchInitializationJsonPollPeriodMillis();
@@ -964,6 +966,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         if (minOpenAPIGrowthCharacters != null && minOpenAPIGrowthCharacters < 1) {
             throw new IllegalArgumentException("minOpenAPIGrowthCharacters must be 1 or more, got: " + minOpenAPIGrowthCharacters);
         }
+        if (maxOpenAPILoadCpuSeconds != null && maxOpenAPILoadCpuSeconds < 0) {
+            throw new IllegalArgumentException("maxOpenAPILoadCpuSeconds must be 0 or more, got: " + maxOpenAPILoadCpuSeconds);
+        }
         if (openAPICacheHeapPercentage != null && !(openAPICacheHeapPercentage > 0 && openAPICacheHeapPercentage <= 100)) {
             throw new IllegalArgumentException("openAPICacheHeapPercentage must be above 0 and at most 100, got: " + openAPICacheHeapPercentage);
         }
@@ -1116,6 +1121,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
         configuration.maxOpenAPISchemaGrowth(maxOpenAPISchemaGrowth);
         configuration.maxOpenAPIReferenceGrowth(maxOpenAPIReferenceGrowth);
         configuration.minOpenAPIGrowthCharacters(minOpenAPIGrowthCharacters);
+        configuration.maxOpenAPILoadCpuSeconds(maxOpenAPILoadCpuSeconds);
         configuration.openAPICacheHeapPercentage(openAPICacheHeapPercentage);
         configuration.watchInitializationJson(watchInitializationJson);
         configuration.watchInitializationJsonPollPeriodMillis(watchInitializationJsonPollPeriodMillis);
@@ -1862,6 +1868,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (minOpenAPIGrowthCharacters != null) {
             target.minOpenAPIGrowthCharacters(minOpenAPIGrowthCharacters);
+        }
+        if (maxOpenAPILoadCpuSeconds != null) {
+            target.maxOpenAPILoadCpuSeconds(maxOpenAPILoadCpuSeconds);
         }
         if (openAPICacheHeapPercentage != null) {
             target.openAPICacheHeapPercentage(openAPICacheHeapPercentage);
@@ -3558,6 +3567,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setMinOpenAPIGrowthCharacters(Long minOpenAPIGrowthCharacters) {
         this.minOpenAPIGrowthCharacters = minOpenAPIGrowthCharacters;
+        return this;
+    }
+
+    public Long getMaxOpenAPILoadCpuSeconds() {
+        return maxOpenAPILoadCpuSeconds;
+    }
+
+    public ConfigurationDTO setMaxOpenAPILoadCpuSeconds(Long maxOpenAPILoadCpuSeconds) {
+        this.maxOpenAPILoadCpuSeconds = maxOpenAPILoadCpuSeconds;
         return this;
     }
 

@@ -14,7 +14,8 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.junit.Assert.assertThrows;
 
 /**
- * maxOpenAPISchemaGrowth, maxOpenAPIReferenceGrowth, minOpenAPIGrowthCharacters and openAPICacheHeapPercentage: their
+ * maxOpenAPISchemaGrowth, maxOpenAPIReferenceGrowth, minOpenAPIGrowthCharacters, maxOpenAPILoadCpuSeconds and
+ * openAPICacheHeapPercentage: their
  * defaults, every way of setting them, and the handling of a bad value. Mutates system properties, so it runs in the
  * sequential phase.
  */
@@ -24,7 +25,8 @@ public class OpenAPIExpansionLimitsConfigurationTest {
     private static final String REFERENCE_GROWTH = "mockserver.maxOpenAPIReferenceGrowth";
     private static final String MINIMUM = "mockserver.minOpenAPIGrowthCharacters";
     private static final String CACHE_HEAP_PERCENTAGE = "mockserver.openAPICacheHeapPercentage";
-    private static final String[] KEYS = {SCHEMA_GROWTH, REFERENCE_GROWTH, MINIMUM, CACHE_HEAP_PERCENTAGE};
+    private static final String LOAD_CPU_SECONDS = "mockserver.maxOpenAPILoadCpuSeconds";
+    private static final String[] KEYS = {SCHEMA_GROWTH, REFERENCE_GROWTH, MINIMUM, CACHE_HEAP_PERCENTAGE, LOAD_CPU_SECONDS};
 
     @Before
     @After
@@ -154,6 +156,36 @@ public class OpenAPIExpansionLimitsConfigurationTest {
             clearCacheEntry(CACHE_HEAP_PERCENTAGE);
 
             assertThat(invalid, new Configuration().openAPICacheHeapPercentage(), is(12.5));
+        }
+    }
+
+    @Test
+    public void shouldSetTheLoadCpuSecondsEveryWayWithZeroForNoLimit() {
+        assertThat(new Configuration().maxOpenAPILoadCpuSeconds(), is(120L));
+        assertThat(ConfigurationProperties.maxOpenAPILoadCpuSeconds(), is(120L));
+
+        ConfigurationProperties.maxOpenAPILoadCpuSeconds(0);
+        assertThat(System.getProperty(LOAD_CPU_SECONDS), is("0"));
+        assertThat(new Configuration().maxOpenAPILoadCpuSeconds(), is(0L));
+
+        Configuration configuration = new Configuration().maxOpenAPILoadCpuSeconds(30L);
+        assertThat(new ConfigurationDTO(configuration).buildObject().maxOpenAPILoadCpuSeconds(), is(30L));
+        Configuration updated = new Configuration();
+        new ConfigurationDTO().setMaxOpenAPILoadCpuSeconds(45L).applyTo(updated);
+        assertThat(updated.maxOpenAPILoadCpuSeconds(), is(45L));
+    }
+
+    @Test
+    public void shouldRefuseANegativeLoadCpuSecondsAndReadAnInvalidOneAsTheDefault() throws Exception {
+        assertThat(assertThrows(IllegalArgumentException.class, () -> new Configuration().maxOpenAPILoadCpuSeconds(-1L)).getMessage(),
+            is("maxOpenAPILoadCpuSeconds must be 0 or more, got: -1"));
+        assertThat(assertThrows(IllegalArgumentException.class, () -> new ConfigurationDTO().setMaxOpenAPILoadCpuSeconds(-1L).buildObject()).getMessage(),
+            startsWith("maxOpenAPILoadCpuSeconds must be 0 or more"));
+        for (String invalid : new String[]{"-1", "two minutes", "1.5"}) {
+            System.setProperty(LOAD_CPU_SECONDS, invalid);
+            clearCacheEntry(LOAD_CPU_SECONDS);
+
+            assertThat(invalid, new Configuration().maxOpenAPILoadCpuSeconds(), is(120L));
         }
     }
 
