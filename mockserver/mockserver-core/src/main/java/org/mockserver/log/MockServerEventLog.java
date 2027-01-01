@@ -57,6 +57,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -216,8 +217,9 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
     // an unbounded queue: independent queries then run on separate threads rather than serialising on the
     // one consumer. Daemon threads (SchedulerThreadFactory) so they never block JVM shutdown.
     private ExecutorService logQueryExecutor;
-    // The scans whose snapshots may hold the retained entries. Read and replaced only on the disruptor consumer thread.
-    private ScanGeneration scanGeneration = new ScanGeneration();
+    // The scans and reads that may hold the retained entries. Replaced only on the disruptor consumer thread; openRead
+    // also reads it from the caller's thread.
+    private volatile ScanGeneration scanGeneration = new ScanGeneration();
     // The ringBufferSize the disruptor was actually built with. An LMAX ring is a fixed
     // power-of-two array sized at construction, so this is the value in force for the lifetime of
     // the disruptor regardless of later configuration mutation — see getRingBufferSizeInForce().
@@ -653,7 +655,8 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
      * ordering), so the off-thread scan reads stable state. An entry {@link #reset()} or {@link #clear}
      * removes is emptied only once every scan started before the removal has finished (see
      * {@link #releaseWhenScansFinish}); head eviction still empties an entry at once. Only the scan is
-     * covered: a caller that keeps the entries and reads them after {@code scan} returns is not.
+     * covered: a caller that keeps the entries and reads them after {@code scan} returns opens a
+     * {@link #openRead() read} first.
      *
      * @param descending capture the snapshot newest-first (for the reverse-order UI / unmatched queries)
      * @param scan       the O(n) body to run off the consumer thread against the snapshot
@@ -687,9 +690,58 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
     }
 
     /**
-     * Empties entries that reset() or clear() took out of the log, but not before every scan that may still hold them
-     * has finished. Runs on the consumer thread and never waits: the generations are chained, so these entries are
-     * emptied once this generation's scans and every older generation have finished, by whichever finishes last.
+     * Whether no query scan is running or waiting to run, so the count each scan holds has been released.
+     */
+    @com.google.common.annotations.VisibleForTesting
+    boolean queryScansIdle() {
+        ThreadPoolExecutor executor = (ThreadPoolExecutor) logQueryExecutor;
+        return executor.getActiveCount() == 0 && executor.getQueue().isEmpty();
+    }
+
+    /**
+     * Opens a read for a caller that keeps the entries a query hands it, such as a retrieve that formats them after
+     * the query returns. Until the read is closed, an entry that reset() or clear() removes stays intact, so every
+     * query started after this call is read as that query found the log. A removed entry is still gone from every
+     * later query at once, and is emptied when the last scan or read that may hold it finishes, or
+     * {@code maxFutureTimeoutInMillis} after its removal if one is still open then. Never waits, on any thread.
+     */
+    public LogRead openRead() {
+        while (true) {
+            ScanGeneration generation = scanGeneration;
+            if (generation.tryJoin()) {
+                return new LogRead(generation);
+            }
+            // already released, so already replaced: join the current one
+        }
+    }
+
+    /**
+     * A read opened by {@link #openRead()}. Closing it more than once, or after its deadline, does nothing.
+     */
+    public static final class LogRead implements AutoCloseable {
+
+        private static final AtomicReferenceFieldUpdater<LogRead, ScanGeneration> HELD = AtomicReferenceFieldUpdater.newUpdater(LogRead.class, ScanGeneration.class, "held");
+        private volatile ScanGeneration held;
+
+        private LogRead(ScanGeneration held) {
+            this.held = held;
+        }
+
+        @Override
+        public void close() {
+            ScanGeneration generation = HELD.getAndSet(this, null);
+            if (generation != null) {
+                generation.scanFinished();
+            }
+        }
+    }
+
+    /**
+     * Empties entries that reset() or clear() took out of the log, but not before every scan and read that may still
+     * hold them has finished. Runs on the consumer thread and never waits: the generations are chained, so these
+     * entries are emptied once this generation's scans and reads and every older generation have finished, by
+     * whichever finishes last. If any is still open, a deadline empties them anyway, so a stuck reader cannot keep
+     * a cleared log, or the credentials it may hold, in memory for ever.
      */
     private void releaseWhenScansFinish(List<LogEntry> removed) {
         if (removed.isEmpty()) {
@@ -698,18 +750,32 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         final ScanGeneration finishing = scanGeneration;
         scanGeneration = finishing.next = new ScanGeneration(2);
         finishing.close(removed);
+        if (finishing.isHeld()) {
+            ScheduledExecutorService executor = getScheduler() != null ? getScheduler().getExecutorService() : null;
+            if (executor != null) {
+                finishing.deadline = Scheduler.scheduleUnlessShutDown(executor, finishing::releaseAtDeadline, configuration.maxFutureTimeoutInMillis(), TimeUnit.MILLISECONDS);
+                if (!finishing.isHeld()) {
+                    finishing.cancelDeadline();
+                }
+            }
+        }
     }
 
     /**
-     * The scans started between two calls of {@link #releaseWhenScansFinish}. It holds one count for itself until it
-     * is closed and, after the first generation, one for its predecessor until that is released, so it reaches zero
-     * only once it is closed, its own scans have finished and every older generation has been released.
+     * The scans and reads started between two calls of {@link #releaseWhenScansFinish}. It holds one count for itself
+     * until it is closed and, after the first generation, one for its predecessor until that is released, so it
+     * reaches zero only once it is closed, its own scans and reads have finished and every older generation has been
+     * released. Its deadline releases it at once, whatever is still open.
      */
     private static final class ScanGeneration {
+
+        // far enough below zero that the finishes still to come never bring it back to zero
+        private static final int RELEASED_AT_DEADLINE = Integer.MIN_VALUE / 2;
 
         private final AtomicInteger open;
         private volatile List<LogEntry> removed;
         private volatile ScanGeneration next;
+        private volatile ScheduledFuture<?> deadline;
 
         ScanGeneration() {
             this(1);
@@ -723,18 +789,60 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             open.incrementAndGet();
         }
 
+        /**
+         * Joins this generation unless it has already been released, from any thread.
+         */
+        boolean tryJoin() {
+            int count;
+            do {
+                count = open.get();
+                if (count <= 0) {
+                    return false;
+                }
+            } while (!open.compareAndSet(count, count + 1));
+            return true;
+        }
+
+        boolean isHeld() {
+            return open.get() > 0;
+        }
+
         void scanFinished() {
-            // a loop, not recursion, so a long chain released at once cannot overflow the stack
-            ScanGeneration generation = this;
-            while (generation != null && generation.open.decrementAndGet() == 0) {
-                generation.removed.forEach(LogEntry::clear);
-                generation = generation.next;
+            if (open.decrementAndGet() == 0) {
+                release();
             }
         }
 
         void close(List<LogEntry> removed) {
             this.removed = removed;
             scanFinished();
+        }
+
+        void releaseAtDeadline() {
+            if (open.getAndSet(RELEASED_AT_DEADLINE) > 0) {
+                release();
+            }
+        }
+
+        void cancelDeadline() {
+            ScheduledFuture<?> scheduled = deadline;
+            if (scheduled != null) {
+                scheduled.cancel(false);
+            }
+        }
+
+        private void release() {
+            // a loop, not recursion, so a long chain released at once cannot overflow the stack; each released
+            // generation lets go of its entries and successor, so a read closed late holds only an empty generation
+            ScanGeneration generation = this;
+            do {
+                ScanGeneration successor = generation.next;
+                generation.removed.forEach(LogEntry::clear);
+                generation.removed = null;
+                generation.next = null;
+                generation.cancelDeadline();
+                generation = successor;
+            } while (generation != null && generation.open.decrementAndGet() == 0);
         }
     }
 
@@ -1629,39 +1737,45 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         // weakly consistent and safe to traverse while other threads append, and retained entries are
         // effectively immutable after cloneAndClear, so the scan reads stable state. It still runs off
         // the consumer thread so the per-entry match / mapping never blocks log ingestion.
+        // the walk opens a read, so a reset or clear while it maps an entry cannot empty that entry
         runOffConsumer(() -> {
-            HttpRequestMatcher httpRequestMatcher = filterMatcher(requestDefinition);
-            Stream<LogEntry> reverseStream = StreamSupport.stream(
-                Spliterators.spliteratorUnknownSize(eventLog.descendingIterator(), Spliterator.ORDERED),
-                false);
-            consumer.accept(
-                reverseStream
-                    // cheap predicate before the expensive request matcher — see #2359
-                    .filter(logEntryPredicate)
-                    .filter(logItem -> logItem.matches(httpRequestMatcher))
-                    .map(logEntryMapper)
-            );
+            try (LogRead ignored = openRead()) {
+                HttpRequestMatcher httpRequestMatcher = filterMatcher(requestDefinition);
+                Stream<LogEntry> reverseStream = StreamSupport.stream(
+                    Spliterators.spliteratorUnknownSize(eventLog.descendingIterator(), Spliterator.ORDERED),
+                    false);
+                consumer.accept(
+                    reverseStream
+                        // cheap predicate before the expensive request matcher — see #2359
+                        .filter(logEntryPredicate)
+                        .filter(logItem -> logItem.matches(httpRequestMatcher))
+                        .map(logEntryMapper)
+                );
+            }
         });
     }
 
     /**
      * The retained, not deleted, entry with this {@link LogEntry#id()}, or {@code null} once it has been evicted
-     * or cleared. Scans newest first off the consumer thread, as the dashboard's walk does.
+     * or cleared. Scans newest first off the consumer thread, as the dashboard's walk does. A caller that reads the
+     * entry after {@code consumer} returns opens a {@link #openRead() read} first.
      */
     public void retrieveLogEntryById(String id, Consumer<LogEntry> consumer) {
         runOffConsumer(() -> {
-            LogEntry found = null;
-            if (id != null) {
-                Iterator<LogEntry> entries = eventLog.descendingIterator();
-                while (entries.hasNext()) {
-                    LogEntry entry = entries.next();
-                    if (entry != null && !entry.isDeleted() && id.equals(entry.id())) {
-                        found = entry;
-                        break;
+            try (LogRead ignored = openRead()) {
+                LogEntry found = null;
+                if (id != null) {
+                    Iterator<LogEntry> entries = eventLog.descendingIterator();
+                    while (entries.hasNext()) {
+                        LogEntry entry = entries.next();
+                        if (entry != null && !entry.isDeleted() && id.equals(entry.id())) {
+                            found = entry;
+                            break;
+                        }
                     }
                 }
+                consumer.accept(found);
             }
-            consumer.accept(found);
         });
     }
 

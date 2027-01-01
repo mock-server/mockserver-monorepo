@@ -1855,6 +1855,13 @@ public class HttpState {
     }
 
     private HttpResponse explain(HttpRequest request, List<RequestDefinition> quoted) {
+        // the explanation reads the entries after the query returns them
+        try (MockServerEventLog.LogRead ignored = mockServerLog.openRead()) {
+            return explainReadingLog(request, quoted);
+        }
+    }
+
+    private HttpResponse explainReadingLog(HttpRequest request, List<RequestDefinition> quoted) {
         final String timestamp = java.time.Instant.now().toString();
         com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
         try {
@@ -2020,6 +2027,12 @@ public class HttpState {
      * @param limit         how many of the most recent failures, capped at {@value #EXPLAIN_FORWARD_FAILURES_MAX}
      */
     public HttpResponse explainForwardFailures(String correlationId, int limit) throws Exception {
+        try (MockServerEventLog.LogRead ignored = mockServerLog.openRead()) {
+            return explainForwardFailuresReadingLog(correlationId, limit);
+        }
+    }
+
+    private HttpResponse explainForwardFailuresReadingLog(String correlationId, int limit) throws Exception {
         final String timestamp = java.time.Instant.now().toString();
         com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
         CompletableFuture<List<LogEntry>> failuresFuture = new CompletableFuture<>();
@@ -2074,6 +2087,13 @@ public class HttpState {
      *                       place of any the request names and without global expectations; null otherwise
      */
     private HttpResponse retrieve(HttpRequest request, String boundNamespace) {
+        // a retrieve that returns the log entries themselves formats them after the query returns them
+        try (MockServerEventLog.LogRead ignored = mockServerLog.openRead()) {
+            return retrieveReadingLog(request, boundNamespace);
+        }
+    }
+
+    private HttpResponse retrieveReadingLog(HttpRequest request, String boundNamespace) {
         final String logCorrelationId = UUIDService.getNonSecureUUID();
         CompletableFuture<HttpResponse> httpResponseFuture = new CompletableFuture<>();
         HttpResponse response = response().withStatusCode(OK.code());
@@ -8054,6 +8074,12 @@ public class HttpState {
      * The dashboard caps bodies in its update frames and fetches a full one with this when asked.
      */
     private HttpResponse handleLogEntryBodyGet(HttpRequest request) {
+        try (MockServerEventLog.LogRead ignored = mockServerLog.openRead()) {
+            return logEntryBodyReadingLog(request);
+        }
+    }
+
+    private HttpResponse logEntryBodyReadingLog(HttpRequest request) {
         String id = request.getFirstQueryStringParameter("id");
         String part = request.getFirstQueryStringParameter("part");
         if (isBlank(id) || !("request".equals(part) || "response".equals(part))) {

@@ -1008,12 +1008,29 @@ A removal hands the removed entries to that generation and starts a new one. The
 one also holds a count for its predecessor. So a generation's entries are emptied only when its own scans and every
 older generation have finished, and a second removal during one long scan cannot empty entries that scan holds. With
 no scan running they are emptied at once, as before. Nothing waits for this, so a reset or clear takes no longer.
-The cost is retention: while one scan runs, every entry removed after it began stays reachable until it finishes,
-which is bounded by how long that scan lasts, not by the heap budget. The dashboard's live walks (`retrieveLogEntriesInReverseForUI`,
-`retrieveLogEntryById`) read the deque directly, not a snapshot, so they are not counted. Head eviction (a full log)
-still empties an entry at once. Only the scan is counted. A retrieve that hands the `LogEntry` objects out of its scan
-(`type=LOGS`, `format=LOG_ENTRIES`, `/explain`) formats them after its count is released, so a reset in that window can
-still empty an entry it is formatting, as before this change.
+
+A reader that keeps the `LogEntry` objects after its query returns them, to format its reply, counts itself in the
+same generations with `MockServerEventLog.openRead()`, closing the `LogRead` when the reply is built. `HttpState`
+opens one around `retrieve` (`type=LOGS`, every `format=LOG_ENTRIES`), `explain`, `explainForwardFailures` and
+`/logEntryBody`; the dashboard's live walks (`retrieveLogEntriesInReverseForUI`, `retrieveLogEntryById`) open one
+for the walk. `openRead` joins the current generation from the caller's thread with a compare-and-set that refuses
+a generation already released, so it never waits and needs no ring event; every query started after it is covered,
+because later generations are chained behind the one it joined. Readers that map entries to other objects inside
+the scan (verification, `REQUESTS`/`REQUEST_RESPONSES`/`RECORDED_EXPECTATIONS` in the other formats, HAR and the
+other exports) need no read: `LogEntry.clear()` drops the entry's references but never changes the requests,
+responses or expectations they point to. Nothing changes on the write path.
+
+The cost is retention: while a scan or read is open, every entry removed after it began stays reachable until it
+finishes. Removed entries are hidden from every later query and walk at once, but may hold credentials, so this is
+bounded. When a removal leaves its generation still held, it schedules a deadline on the `Scheduler`,
+`maxFutureTimeoutInMillis` after the removal (cancelled when the generation is released normally). At the deadline
+the generation is released whatever is still open: its entries are emptied and its hold on its successor is dropped,
+so a successor that nothing else holds is emptied too, while one that a newer scan or read still holds keeps its
+entries until that finishes. A stuck reader, or one whose client went away, keeps at most an empty generation. So
+entries removed by a reset during a long read stay in memory until that read closes or the deadline passes. A reader still formatting then can see
+emptied entries, as before this change. A synchronous (test) `Scheduler` has no executor, so there is no deadline.
+A released generation drops its entry list and successor, so a read closed late holds nothing else. Head eviction (a
+full log) still empties an entry at once, and `stop()` empties every retained entry after its bounded wait.
 
 Every stop path waits for the requests still being served before `HttpState.stop()`, because an exchange answered
 after the final write is never recorded. The Netty `LifeCycle`, the WAR servlets (`MockServerServlet`,
