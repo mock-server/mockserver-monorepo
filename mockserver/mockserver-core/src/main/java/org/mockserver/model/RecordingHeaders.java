@@ -3,8 +3,9 @@ package org.mockserver.model;
 import java.util.List;
 
 /**
- * The log-only headers MockServer adds to the copy of a forwarded response it records. They are never sent to a
- * client; a fixture made from a recording must not carry them, and a recording must not take them from the upstream.
+ * The log-only headers MockServer adds to the copy of a forwarded response, or of a mocked LLM stream, it records. They
+ * are never sent to a client; a fixture made from a recording must not carry them, and a recording must not take them
+ * from the upstream.
  */
 public final class RecordingHeaders {
 
@@ -20,8 +21,15 @@ public final class RecordingHeaders {
     /** The milliseconds from the start of the forward to the first chunk, on the clock of {@link #RESPONSE_TIME}. */
     public static final String FIRST_CHUNK_DELAY = "x-mockserver-first-chunk-delay-ms";
     public static final String RESPONSE_TIME = "x-mockserver-response-time-ms";
+    /**
+     * Marks a mocked LLM reply that was streamed and is recorded in its codec's whole (non-streamed) form, as a call
+     * that was not streamed is; unlike {@link #STREAMED} the body is not the stream's bytes.
+     */
+    public static final String STREAMED_WHOLE_FORM = "x-mockserver-streamed-whole-form";
+    /** Why a recorded mocked stream holds only its head, sent with {@link #STREAM_TRUNCATED}, such as {@code client-closed}. */
+    public static final String STREAM_INCOMPLETE_REASON = "x-mockserver-stream-incomplete-reason";
 
-    public static final List<String> ALL = List.of(STREAMED, STREAM_TRUNCATED, STREAM_CLOSED_BY_CLIENT, STREAM_CLOSED_BY_STOP, CHUNK_DELAYS, CHUNK_SIZES, FIRST_CHUNK_DELAY, RESPONSE_TIME);
+    public static final List<String> ALL = List.of(STREAMED, STREAM_TRUNCATED, STREAM_CLOSED_BY_CLIENT, STREAM_CLOSED_BY_STOP, CHUNK_DELAYS, CHUNK_SIZES, FIRST_CHUNK_DELAY, RESPONSE_TIME, STREAMED_WHOLE_FORM, STREAM_INCOMPLETE_REASON);
 
     private RecordingHeaders() {
     }

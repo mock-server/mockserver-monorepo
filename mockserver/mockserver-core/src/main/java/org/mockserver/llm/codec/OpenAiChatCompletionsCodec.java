@@ -668,6 +668,11 @@ public class OpenAiChatCompletionsCodec implements ProviderCodec {
         return configured != null && !configured.isEmpty() ? configured : "call_" + randomId(24);
     }
 
+    @Override
+    public Completion withToolCallIds(Completion completion, HttpRequest request) {
+        return ProviderCodec.withToolCallIds(completion, () -> "call_" + randomId(24));
+    }
+
     private static String mapFinishReason(String stopReason, boolean hasToolCalls, String toolChoice) {
         // When the request forces a tool call (tool_choice=required) and a tool is available,
         // OpenAI returns finish_reason "tool_calls" regardless of any configured stop reason.

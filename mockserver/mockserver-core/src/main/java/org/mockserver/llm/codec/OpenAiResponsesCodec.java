@@ -205,6 +205,11 @@ public class OpenAiResponsesCodec implements ProviderCodec {
         return value != null ? value : 0;
     }
 
+    @Override
+    public Completion withToolCallIds(Completion completion, HttpRequest request) {
+        return ProviderCodec.withToolCallIds(completion, () -> "call_" + randomId(24));
+    }
+
     /** Output items in API order: optional reasoning, then the assistant message, then one per tool call. */
     private static List<OutputItem> outputItems(Completion completion) {
         List<OutputItem> items = new ArrayList<>();

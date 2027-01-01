@@ -643,6 +643,15 @@ public class HttpLlmResponseActionHandler {
      * @return list of SSE events to be sent through the SSE handler
      */
     public List<SseEvent> handleStreaming(HttpLlmResponse httpLlmResponse, HttpRequest request) {
+        return handleStreaming(httpLlmResponse, request, false).getEvents();
+    }
+
+    /**
+     * The events of a streamed LLM reply, and with {@code withWholeForm} the same reply as its codec encodes it when
+     * it is not streamed, for the log. Tool calls are given their ids before either is encoded, so both name the
+     * same calls; the whole form is encoded without recording usage, spans or state a second time.
+     */
+    public StreamedLlmResponse handleStreaming(HttpLlmResponse httpLlmResponse, HttpRequest request, boolean withWholeForm) {
         Provider provider = httpLlmResponse.getProvider();
         ProviderCodecRegistry registry = ProviderCodecRegistry.getInstance();
         ProviderCodec codecInstance = registry.lookup(provider)
@@ -653,6 +662,9 @@ public class HttpLlmResponseActionHandler {
         Completion completion = modelManagement
             ? httpLlmResponse.getCompletion()
             : withGeneratedCompletionIfConfigured(httpLlmResponse.getCompletion(), codecInstance, request);
+        if (withWholeForm) {
+            completion = codecInstance.withToolCallIds(completion, request);
+        }
         String model = httpLlmResponse.getModel();
         StreamingPhysics physics = completion.getStreamingPhysics();
 
@@ -668,10 +680,61 @@ public class HttpLlmResponseActionHandler {
             recordCompletionSpan(provider, model, request, completion);
             HttpActionHandler.recordLlmUsageMetrics(provider, model, completion);
         }
+        HttpResponse wholeForm = withWholeForm ? wholeFormOrNull(codecInstance, completion, httpLlmResponse, request) : null;
         // Rate-limit headers are intentionally not applied on the streaming path: it
         // returns SSE events rather than an HttpResponse, and a quota breach is
         // surfaced as a non-streaming error before streaming begins.
-        return applyStreamingChaos(events, httpLlmResponse.getChaos());
+        List<SseEvent> sent = applyStreamingChaos(events, httpLlmResponse.getChaos());
+        return new StreamedLlmResponse(sent, wholeForm, withWholeForm ? streamingChaosAlteration(events, sent, httpLlmResponse.getChaos()) : null);
+    }
+
+    private HttpResponse wholeFormOrNull(ProviderCodec codec, Completion completion, HttpLlmResponse httpLlmResponse, HttpRequest request) {
+        try {
+            HttpResponse encoded = codec.encode(completion, httpLlmResponse.getModel(), request);
+            applyAzureContentFilterAnnotations(encoded, httpLlmResponse.getProvider(), httpLlmResponse.getContentFilter());
+            return encoded;
+        } catch (Exception e) {
+            // the log then records only the stream's head; encoding for the log must never affect the stream
+            return null;
+        }
+    }
+
+    private static String streamingChaosAlteration(List<SseEvent> events, List<SseEvent> sent, LlmChaosProfile chaos) {
+        if (sent == events || chaos == null) {
+            return null;
+        }
+        boolean malformed = Boolean.TRUE.equals(chaos.getMalformedSse());
+        if (sent.size() - (malformed ? 1 : 0) < events.size()) {
+            return MockedStreamRecording.CHAOS_TRUNCATED;
+        }
+        return malformed ? MockedStreamRecording.CHAOS_MALFORMED_EVENT : null;
+    }
+
+    /** A streamed LLM reply: the events to send, and for the log its whole form and any chaos that changed them. */
+    public static final class StreamedLlmResponse {
+        private final List<SseEvent> events;
+        private final HttpResponse wholeForm;
+        private final String alteration;
+
+        StreamedLlmResponse(List<SseEvent> events, HttpResponse wholeForm, String alteration) {
+            this.events = events;
+            this.wholeForm = wholeForm;
+            this.alteration = alteration;
+        }
+
+        public List<SseEvent> getEvents() {
+            return events;
+        }
+
+        /** The reply as its codec encodes it unstreamed, or {@code null} when not asked for or it could not be encoded. */
+        public HttpResponse getWholeForm() {
+            return wholeForm;
+        }
+
+        /** Why chaos means the events are not the whole reply, or {@code null} when they are. */
+        public String getAlteration() {
+            return alteration;
+        }
     }
 
     /**

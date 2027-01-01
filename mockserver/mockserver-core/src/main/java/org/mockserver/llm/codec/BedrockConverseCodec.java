@@ -438,7 +438,16 @@ public class BedrockConverseCodec implements ProviderCodec {
         if (id != null && !id.isEmpty()) {
             return id;
         }
+        return newToolUseId();
+    }
+
+    private static String newToolUseId() {
         return "tooluse_" + UUIDService.getNonSecureUUID().replace("-", "").substring(0, 22);
+    }
+
+    @Override
+    public Completion withToolCallIds(Completion completion, HttpRequest request) {
+        return ProviderCodec.withToolCallIds(completion, BedrockConverseCodec::newToolUseId);
     }
 
     private static ObjectNode blockIndex(int index) {

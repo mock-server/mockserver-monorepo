@@ -34,6 +34,33 @@ public interface ProviderCodec {
     }
 
     /**
+     * The completion with an id, in this codec's format, on each tool call this codec would otherwise generate one
+     * for, so two encodings of one reply (a stream, and the whole reply logged for it) name the same calls. A codec
+     * that sends no id for a tool call given none returns the completion unchanged, as does this default.
+     */
+    default Completion withToolCallIds(Completion completion, HttpRequest request) {
+        return completion;
+    }
+
+    /**
+     * A copy of {@code completion} whose tool calls without an id have one from {@code newId}, or the completion
+     * itself when every tool call has one; never changes the completion it is given.
+     */
+    static Completion withToolCallIds(Completion completion, java.util.function.Supplier<String> newId) {
+        List<ToolUse> toolCalls = completion != null ? completion.getToolCalls() : null;
+        if (toolCalls == null || toolCalls.stream().allMatch(toolCall -> toolCall != null && toolCall.getId() != null && !toolCall.getId().isEmpty())) {
+            return completion;
+        }
+        List<ToolUse> withIds = new java.util.ArrayList<>(toolCalls.size());
+        for (ToolUse toolCall : toolCalls) {
+            withIds.add(toolCall == null || (toolCall.getId() != null && !toolCall.getId().isEmpty())
+                ? toolCall
+                : ToolUse.toolUse(toolCall.getName()).withArguments(toolCall.getArguments()).withId(newId.get()));
+        }
+        return completion.mutableCopy().withToolCalls(withIds);
+    }
+
+    /**
      * Whether the request only loads or unloads a model, which the provider answers without
      * generating anything (Ollama), so there is no completion to trace, count or check.
      */

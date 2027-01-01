@@ -416,6 +416,7 @@ public class HttpState {
     private org.mockserver.persistence.RecordedExpectationFileSystemPersistence recordedExpectationFileSystemPersistence;
     private org.mockserver.persistence.RecordedRequestsFileSystemPersistence recordedRequestsFileSystemPersistence;
     private final OpenRecordedStreams openRecordedStreams = new OpenRecordedStreams();
+    private final org.mockserver.mock.action.http.OpenMockedStreams openMockedStreams = new org.mockserver.mock.action.http.OpenMockedStreams();
     private ExpectationFileWatcher expectationFileWatcher;
     // mockserver
     private final RequestMatchers requestMatchers;
@@ -1869,6 +1870,8 @@ public class HttpState {
                 return explainError(objectMapper, BAD_REQUEST.code(), "explain requires a correlationId, as ?correlationId=<id> or a body {\"correlationId\":\"<id>\"}", null, timestamp);
             }
 
+            // read before the entries: a stream leaves the open set only after its response entry is published
+            String openStreamExpectationId = openMockedStreams.expectationIdOf(correlationId);
             CompletableFuture<List<LogEntry>> entriesFuture = new CompletableFuture<>();
             mockServerLog.retrieveLogEntriesByCorrelationId(correlationId, entriesFuture::complete);
             List<LogEntry> entries = entriesFuture.get(configuration.maxFutureTimeoutInMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -1902,6 +1905,9 @@ public class HttpState {
                 } else if (entry.getType() == LogEntry.LogMessageType.EXPECTATION_RESPONSE) {
                     arrivalRespondedWithoutExpectation = true;
                 }
+            }
+            if (arrivalExpectationId == null && openStreamExpectationId != null) {
+                arrivalExpectationId = openStreamExpectationId;
             }
             if (requestEntry == null) {
                 return explainError(objectMapper, NOT_FOUND.code(), "no request is recorded with this correlationId; it may never have been received, or it has been cleared or evicted from the event log (see maxLogEntries)", correlationId, timestamp);
@@ -8152,9 +8158,18 @@ public class HttpState {
     }
 
     /**
+     * @return the mocked LLM streams whose response entry is not yet logged
+     */
+    public org.mockserver.mock.action.http.OpenMockedStreams getOpenMockedStreams() {
+        return openMockedStreams;
+    }
+
+    /**
      * End and record every recorded stream still open, waiting at most {@code timeoutMillis}; see {@code recordOpenStreamsOnStop}.
      */
     public void completeOpenRecordedStreams(long timeoutMillis) {
+        // every stop path calls this first, so a mocked stream that the stop closes is logged as ended by it
+        openMockedStreams.stopping();
         int notRecorded = openRecordedStreams.completeAllOnStop(timeoutMillis);
         if (notRecorded > 0 && mockServerLogger.isEnabledForInstance(Level.WARN)) {
             mockServerLogger.logEvent(
@@ -8765,6 +8780,8 @@ public class HttpState {
         try {
             // while the event loops still run and before the recorded-expectations file's last write
             completeOpenRecordedStreams(OpenRecordedStreams.STOP_WAIT_MILLIS);
+            // after the drain, before the event log stops: a mocked stream still open would otherwise have no entry
+            openMockedStreams.cutAllOnStop();
             // then, while the scheduler and event loops can still carry each pending call's 503
             stopDataPlaneHooks();
             if (extensionAdminRoutes != null) {

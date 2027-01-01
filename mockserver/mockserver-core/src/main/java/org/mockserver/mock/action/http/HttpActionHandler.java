@@ -930,20 +930,28 @@ public class HttpActionHandler {
                         );
                     } else {
                         scheduler.schedule(rejectableIfDelayed(() -> {
+                            // the event log drops load-generated traffic, so its stream is not recorded
+                            final MockedStreamRecording recording = request.isLoadGenerated() ? null : new MockedStreamRecording(mockServerLogger, httpStateHandler.getOpenMockedStreams(), request, action);
                             try {
-                                mockServerLogger.logEvent(
-                                    new LogEntry()
-                                        .setType(EXPECTATION_RESPONSE)
-                                        .setLogLevel(Level.INFO)
-                                        .setCorrelationId(request.getLogCorrelationId())
-                                        .setHttpRequest(request)
-                                        .setExpectationId(action.getExpectationId())
-                                        .setMessageFormat("returning streaming LLM response for request:{}for action:{}from expectation:{}")
-                                        .setArguments(request, action, action.getExpectationId())
-                                );
+                                if (recording == null || mockServerLogger.isEnabledForInstance(Level.INFO)) {
+                                    // a recorded stream's EXPECTATION_RESPONSE entry is logged when it ends, so it is counted once
+                                    mockServerLogger.logEvent(
+                                        new LogEntry()
+                                            .setType(recording == null ? EXPECTATION_RESPONSE : INFO)
+                                            .setLogLevel(Level.INFO)
+                                            .setCorrelationId(request.getLogCorrelationId())
+                                            .setHttpRequest(request)
+                                            .setExpectationId(action.getExpectationId())
+                                            .setMessageFormat("returning streaming LLM response for request:{}for action:{}from expectation:{}")
+                                            .setArguments(request, action, action.getExpectationId())
+                                    );
+                                }
+                                final HttpLlmResponseActionHandler.StreamedLlmResponse streamed = streamedChaosBlock != null
+                                    ? null
+                                    : getHttpLlmResponseActionHandler().handleStreaming(llmAction, request, recording != null);
                                 java.util.List<SseEvent> sseEvents = streamedChaosBlock != null
                                     ? streamedChaosBlock
-                                    : getHttpLlmResponseActionHandler().handleStreaming(llmAction, request);
+                                    : streamed.getEvents();
                                 if (streamedChaosBlock != null || (!sseEvents.isEmpty()
                                     && llmAction.getChaos() != null
                                     && (llmAction.getChaos().getTruncateMode() == org.mockserver.model.LlmChaosProfile.TruncateMode.MID_STREAM
@@ -972,7 +980,13 @@ public class HttpActionHandler {
                                     .withHeader("content-type", contentType)
                                     .withHeader("cache-control", "no-cache")
                                     .withEvents(sseEvents);
-                                getHttpSseResponseActionHandler().handle(sseResponse, ctx, request, streamingFormat, responseWriter.respondingDirectly(), expectation);
+                                if (recording != null) {
+                                    // a streamed content-filter block's whole form is the block the call gets when it is not streamed
+                                    recording.streaming(sseResponse,
+                                        streamed != null ? streamed.getWholeForm() : chaosOutcome.getErrorResponse(),
+                                        streamed != null ? streamed.getAlteration() : null);
+                                }
+                                getHttpSseResponseActionHandler().handle(sseResponse, ctx, request, streamingFormat, responseWriter.respondingDirectly(), expectation, recording);
                             } catch (Throwable throwable) {
                                 if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                                     mockServerLogger.logEvent(
@@ -984,6 +998,9 @@ public class HttpActionHandler {
                                             .setMessageFormat(throwable.getMessage())
                                             .setThrowable(throwable)
                                     );
+                                }
+                                if (recording != null) {
+                                    recording.cut(MockedStreamRecording.MOCKSERVER_ERROR);
                                 }
                                 ctx.close();
                             } finally {

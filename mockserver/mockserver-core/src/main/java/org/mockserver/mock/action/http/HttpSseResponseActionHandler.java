@@ -1,6 +1,7 @@
 package org.mockserver.mock.action.http;
 
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.*;
 import io.netty.channel.ChannelFutureListener;
@@ -90,6 +91,14 @@ public class HttpSseResponseActionHandler {
      *                             templated events as a namespaced expectation's template ({@link org.mockserver.templates.engine.TemplateRenderScope})
      */
     public void handle(HttpSseResponse httpSseResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, StreamingFormat format, Runnable responseEnded, Expectation renderingExpectation) {
+        handle(httpSseResponse, ctx, request, format, responseEnded, renderingExpectation, null);
+    }
+
+    /**
+     * As {@link #handle(HttpSseResponse, ChannelHandlerContext, org.mockserver.model.HttpRequest, StreamingFormat, Runnable, Expectation)},
+     * telling {@code recording}, when not null, how the stream ended so it can log the response once.
+     */
+    void handle(HttpSseResponse httpSseResponse, ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, StreamingFormat format, Runnable responseEnded, Expectation renderingExpectation, MockedStreamRecording recording) {
         int statusCode = httpSseResponse.getStatusCode() != null ? httpSseResponse.getStatusCode() : 200;
         DefaultHttpResponse initialResponse = new DefaultHttpResponse(
             HttpVersion.HTTP_1_1,
@@ -141,6 +150,11 @@ public class HttpSseResponseActionHandler {
         Http2StreamIds.stampFromRequest(initialResponse, request);
 
         ctx.writeAndFlush(initialResponse);
+        Runnable ended = responseEnded;
+        if (recording != null) {
+            recording.headWritten(ctx.channel());
+            ended = recording.endingWith(responseEnded);
+        }
         if (format == StreamingFormat.JSON_ARRAY) {
             ctx.writeAndFlush(chunkContent(JSON_ARRAY_OPEN, request));
         }
@@ -149,9 +163,9 @@ public class HttpSseResponseActionHandler {
         AtomicBoolean elementWritten = format == StreamingFormat.JSON_ARRAY ? new AtomicBoolean() : null;
         List<SseEvent> events = httpSseResponse.getEvents();
         if (events != null && !events.isEmpty()) {
-            scheduleEvents(events, 0, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
+            scheduleEvents(events, 0, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, ended);
         } else {
-            endCompletedStream(ctx, httpSseResponse, request, format, streamBreakpoint, responseEnded);
+            endCompletedStream(ctx, httpSseResponse, request, format, streamBreakpoint, ended);
         }
     }
 
@@ -185,7 +199,7 @@ public class HttpSseResponseActionHandler {
             return;
         }
         if (!ctx.channel().isActive()) {
-            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, MockedStreamRecording.CLIENT_CLOSED);
             return;
         }
 
@@ -234,7 +248,7 @@ public class HttpSseResponseActionHandler {
                             .setThrowable(e)
                     );
                 }
-                finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+                finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, MockedStreamRecording.MOCKSERVER_ERROR);
             }
         };
 
@@ -248,26 +262,35 @@ public class HttpSseResponseActionHandler {
     private void applyDecision(StreamFrameDecision decision, byte[] chunkBytes, List<SseEvent> events, int index, ChannelHandlerContext ctx,
                                HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, Expectation renderingExpectation, StreamingFormat format, AtomicBoolean elementWritten, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
         if (!ctx.channel().isActive()) {
-            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, MockedStreamRecording.CLIENT_CLOSED);
             return;
         }
         switch (decision.getAction()) {
             case MODIFY:
+                altered(responseEnded, MockedStreamRecording.BREAKPOINT_MODIFIED);
                 writeChunk(decision.getReplacementBody(), null, events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
             case DROP:
+                altered(responseEnded, MockedStreamRecording.BREAKPOINT_DROPPED);
                 scheduleEvents(events, index + 1, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
             case INJECT:
+                altered(responseEnded, MockedStreamRecording.BREAKPOINT_INJECTED);
                 writeChunk(chunkBytes, decision.getInjectedBody(), events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
             case CLOSE:
-                finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+                finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, MockedStreamRecording.BREAKPOINT_CLOSED);
                 break;
             case CONTINUE:
             default:
                 writeChunk(chunkBytes, null, events, index, ctx, httpSseResponse, request, renderingExpectation, format, elementWritten, streamBreakpoint, responseEnded);
                 break;
+        }
+    }
+
+    private static void altered(Runnable responseEnded, String reason) {
+        if (responseEnded instanceof MockedStreamRecording) {
+            ((MockedStreamRecording) responseEnded).altered(reason);
         }
     }
 
@@ -320,7 +343,7 @@ public class HttpSseResponseActionHandler {
                                 .setArguments(index + 1, causeDescription(future.cause()), request)
                         );
                     }
-                    finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+                    finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, MockedStreamRecording.CLIENT_CLOSED);
                 } else {
                     if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
                         mockServerLogger.logEvent(
@@ -333,7 +356,7 @@ public class HttpSseResponseActionHandler {
                                 .setThrowable(future.cause())
                         );
                     }
-                    finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+                    finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, MockedStreamRecording.WRITE_FAILED);
                 }
             });
         } catch (Exception e) {
@@ -348,7 +371,7 @@ public class HttpSseResponseActionHandler {
                         .setThrowable(e)
                 );
             }
-            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, MockedStreamRecording.MOCKSERVER_ERROR);
         }
     }
 
@@ -385,20 +408,29 @@ public class HttpSseResponseActionHandler {
             return;
         }
         if (httpSseResponse.getCloseDelay() == null) {
-            closeJsonArray(ctx, request, format);
-            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+            closeJsonArray(ctx, request, format, responseEnded);
+            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, null);
             return;
         }
         scheduler.schedule(() -> {
-            closeJsonArray(ctx, request, format);
-            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded);
+            closeJsonArray(ctx, request, format, responseEnded);
+            finishStream(ctx, httpSseResponse, request, streamBreakpoint, responseEnded, null);
         }, false, httpSseResponse.getCloseDelay());
     }
 
     /** Ends a {@link StreamingFormat#JSON_ARRAY} stream that ran to completion with its closing bracket. */
-    private static void closeJsonArray(ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, StreamingFormat format) {
+    private static void closeJsonArray(ChannelHandlerContext ctx, org.mockserver.model.HttpRequest request, StreamingFormat format, Runnable responseEnded) {
         if (format == StreamingFormat.JSON_ARRAY && ctx.channel().isActive()) {
-            ctx.writeAndFlush(chunkContent(JSON_ARRAY_CLOSE, request));
+            ChannelFuture written = ctx.writeAndFlush(chunkContent(JSON_ARRAY_CLOSE, request));
+            if (responseEnded instanceof MockedStreamRecording) {
+                MockedStreamRecording recording = (MockedStreamRecording) responseEnded;
+                // completes before the end-of-body write's listener, which then logs only the head
+                written.addListener(future -> {
+                    if (!future.isSuccess()) {
+                        recording.altered(clientGoneException(future.cause()) ? MockedStreamRecording.CLIENT_CLOSED : MockedStreamRecording.WRITE_FAILED);
+                    }
+                });
+            }
         }
     }
 
@@ -416,7 +448,14 @@ public class HttpSseResponseActionHandler {
         return separated;
     }
 
-    private void finishStream(ChannelHandlerContext ctx, HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, StreamBreakpoint streamBreakpoint, Runnable responseEnded) {
+    /**
+     * @param cutReason why the stream ended before its last event was sent, or {@code null} when every event was
+     *                  sent, in which case a recorded stream is logged whole only once its end-of-body write succeeds
+     */
+    private void finishStream(ChannelHandlerContext ctx, HttpSseResponse httpSseResponse, org.mockserver.model.HttpRequest request, StreamBreakpoint streamBreakpoint, Runnable responseEnded, String cutReason) {
+        if (responseEnded instanceof MockedStreamRecording && (cutReason != null || !ctx.channel().isActive())) {
+            ((MockedStreamRecording) responseEnded).cut(cutReason != null ? cutReason : MockedStreamRecording.CLIENT_CLOSED);
+        }
         if (streamBreakpoint != null) {
             ctx.channel().closeFuture().removeListener(streamBreakpoint.releaseOnClose);
             StreamFrameBreakpointRegistry.getInstance().evictStream(streamBreakpoint.streamId);
@@ -435,6 +474,7 @@ public class HttpSseResponseActionHandler {
                 ? new StreamAddressedHttpContent(Unpooled.EMPTY_BUFFER, request.getStreamId(), true)
                 : LastHttpContent.EMPTY_LAST_CONTENT;
             ctx.writeAndFlush(terminal).addListener(future -> {
+                endOfBodyWritten(responseEnded, future);
                 responseEnded.run();
                 // END_STREAM has already closed this stream. On HTTP/2 ctx is the stream's own child
                 // channel; we deliberately do NOT call ctx.close() here - the stream is finished by
@@ -462,6 +502,18 @@ public class HttpSseResponseActionHandler {
                     ctx.read();
                 }
             });
+        }
+    }
+
+    /** Logs a recorded stream, already logged if it was cut, whole when its end of body was written. */
+    private static void endOfBodyWritten(Runnable responseEnded, io.netty.util.concurrent.Future<?> future) {
+        if (responseEnded instanceof MockedStreamRecording) {
+            MockedStreamRecording recording = (MockedStreamRecording) responseEnded;
+            if (future.isSuccess()) {
+                recording.complete();
+            } else {
+                recording.cut(clientGoneException(future.cause()) ? MockedStreamRecording.CLIENT_CLOSED : MockedStreamRecording.WRITE_FAILED);
+            }
         }
     }
 

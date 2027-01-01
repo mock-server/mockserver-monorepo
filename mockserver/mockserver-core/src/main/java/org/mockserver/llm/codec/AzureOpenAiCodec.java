@@ -47,6 +47,11 @@ public class AzureOpenAiCodec implements ProviderCodec {
     }
 
     @Override
+    public Completion withToolCallIds(Completion completion, HttpRequest request) {
+        return delegate.withToolCallIds(completion, request);
+    }
+
+    @Override
     public ParsedConversation decode(HttpRequest request) {
         return delegate.decode(request);
     }

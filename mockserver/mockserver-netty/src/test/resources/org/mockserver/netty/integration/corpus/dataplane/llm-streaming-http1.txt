@@ -240,7 +240,7 @@ data: {"candidates":[{"content":{"parts":[],"role":"model"},"finishReason":"STOP
     "logLevel" : "INFO",
     "epochTime" : <epochTime>,
     "timestamp" : "<timestamp>",
-    "type" : "EXPECTATION_RESPONSE",
+    "type" : "INFO",
     "correlationId" : "<correlation-1>",
     "port" : <port:mockserver>,
     "httpRequest" : {
@@ -307,6 +307,110 @@ data: {"candidates":[{"content":{"parts":[],"role":"model"},"finishReason":"STOP
       "   llm-streaming"
     ],
     "arguments" : [
+      "POST /v1beta/models/gemini-2.0-flash:streamGenerateContent",
+      {
+        "completion" : {
+          "streaming" : true,
+          "streamingPhysics" : {
+            "jitter" : 0.0,
+            "tokensPerSecond" : 20
+          },
+          "text" : "streamed corpus reply"
+        },
+        "model" : "gemini-2.0-flash",
+        "provider" : "GEMINI"
+      },
+      "llm-streaming"
+    ]
+  },
+  {
+    "logLevel" : "INFO",
+    "epochTime" : <epochTime>,
+    "timestamp" : "<timestamp>",
+    "type" : "EXPECTATION_RESPONSE",
+    "correlationId" : "<correlation-1>",
+    "port" : <port:mockserver>,
+    "httpRequest" : {
+      "method" : "POST",
+      "path" : "/v1beta/models/gemini-2.0-flash:streamGenerateContent",
+      "queryStringParameters" : {
+        "alt" : [
+          "sse"
+        ]
+      },
+      "headers" : {
+        "Host" : [
+          "localhost"
+        ],
+        "Content-Type" : [
+          "application/json"
+        ],
+        "Content-Length" : [
+          "54"
+        ]
+      },
+      "keepAlive" : true,
+      "secure" : false,
+      "protocol" : "HTTP_1_1",
+      "localAddress" : "127.0.0.1:<port:mockserver>",
+      "remoteAddress" : "127.0.0.1:<port:client>",
+      "body" : {
+        "contents" : [
+          {
+            "role" : "user",
+            "parts" : [
+              {
+                "text" : "Hi"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "httpResponse" : {
+      "statusCode" : 200,
+      "headers" : {
+        "x-mockserver-streamed-whole-form" : [
+          "true"
+        ],
+        "content-type" : [
+          "application/json"
+        ]
+      },
+      "body" : "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"streamed corpus reply\"}],\"role\":\"model\"},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":0,\"candidatesTokenCount\":0,\"totalTokenCount\":0},\"modelVersion\":\"gemini-2.0-flash\"}"
+    },
+    "expectationId" : "llm-streaming",
+    "messageFormat" : "returning response:{}for request:{}for action:{}from expectation:{}",
+    "message" : [
+      "returning response:",
+      "",
+      "   200",
+      "",
+      " for request:",
+      "",
+      "   POST /v1beta/models/gemini-2.0-flash:streamGenerateContent",
+      "",
+      " for action:",
+      "",
+      "   {",
+      "      \"completion\" : {",
+      "         \"streaming\" : true,",
+      "         \"streamingPhysics\" : {",
+      "            \"jitter\" : 0.0,",
+      "            \"tokensPerSecond\" : 20",
+      "         },",
+      "         \"text\" : \"streamed corpus reply\"",
+      "      },",
+      "      \"model\" : \"gemini-2.0-flash\",",
+      "      \"provider\" : \"GEMINI\"",
+      "   }",
+      "",
+      " from expectation:",
+      "",
+      "   llm-streaming"
+    ],
+    "arguments" : [
+      "200",
       "POST /v1beta/models/gemini-2.0-flash:streamGenerateContent",
       {
         "completion" : {

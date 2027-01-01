@@ -121,6 +121,11 @@ public class BedrockCodec implements ProviderCodec {
     }
 
     @Override
+    public Completion withToolCallIds(Completion completion, HttpRequest request) {
+        return isConverse(request) ? converse.withToolCallIds(completion, request) : delegate.withToolCallIds(completion, request);
+    }
+
+    @Override
     public HttpResponse encode(Completion completion, String model) {
         Usage usage = completion != null ? completion.getUsage() : null;
         HttpResponse response = delegate.encode(completion, model)

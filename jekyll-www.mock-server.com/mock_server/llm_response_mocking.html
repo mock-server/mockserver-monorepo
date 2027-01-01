@@ -768,6 +768,32 @@ data: [DONE]</code></pre>
     A non-streaming response always includes <span class="inline_code">usage</span>.
 </p>
 
+<h3>What the log shows for a streamed reply</h3>
+
+<p>
+    When a streamed reply ends, MockServer logs it as one response, in the form the provider returns when not
+    streaming: the whole message, with the same tool-call ids the client received. So the dashboard, retrieving
+    requests and responses, and response verification treat a streamed call like any other. This logged response
+    carries the header <span class="inline_code">x-mockserver-streamed-whole-form: true</span>. Its message id and
+    timestamps are generated again, so they differ from the ones in the stream.
+</p>
+
+<p>
+    A reply is logged whole only once its last byte was written. If the client left early, a chaos setting or a
+    breakpoint cut or changed the stream, an error stopped it, or MockServer stopped while it was open, the log keeps
+    only the status and headers, marked <span class="inline_code">x-mockserver-stream-truncated: true</span> with the
+    reason in <span class="inline_code">x-mockserver-stream-incomplete-reason</span> (for example
+    <span class="inline_code">client-closed</span>, <span class="inline_code">chaos-truncated</span> or
+    <span class="inline_code">mockserver-stopped</span>). A streamed call is counted once by verification, when its
+    stream ends; while it is still open, explain reports the expectation serving it.
+</p>
+
+<p>
+    Because streamed calls now have a logged response, the MCP tools <span class="inline_code">verify_cost_budget</span>
+    and <span class="inline_code">verify_structured_output</span> count them, and exports of requests and responses
+    (HAR, OpenAPI, Postman, Bruno) show a streamed call as its whole JSON reply with these headers.
+</p>
+
 <a id="probabilistic_generation" class="anchor" href="#probabilistic_generation">&nbsp;</a>
 <h2>Probabilistic Response Generation</h2>
 

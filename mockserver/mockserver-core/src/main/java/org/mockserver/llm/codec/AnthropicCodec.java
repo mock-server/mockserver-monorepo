@@ -538,4 +538,9 @@ public class AnthropicCodec implements ProviderCodec {
         String configured = toolCall.getId();
         return configured != null && !configured.isEmpty() ? configured : "toolu_" + randomBase62(24);
     }
+
+    @Override
+    public Completion withToolCallIds(Completion completion, HttpRequest request) {
+        return ProviderCodec.withToolCallIds(completion, () -> "toolu_" + randomBase62(24));
+    }
 }
