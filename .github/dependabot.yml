@@ -35,6 +35,11 @@ updates:
       # Ignores that guard a dependency declared only in a sibling MODULE pom (e.g. infinispan-core
       # in mockserver-state-infinispan) are NOT inherited and must NOT be mirrored.
       #
+      # gson must stay at the version protobuf-java-util depends on (docs/operations/security.md):
+      # raise it by hand together with protobuf.version. Listed by update type, not by version, so
+      # Dependabot still raises it for a security advisory.
+      - dependency-name: "com.google.code.gson:gson"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       # checkstyle 13.x requires Java 21 runtime; we target Java 17.
       # Pin the ceiling below 13.0.0 — this is stricter than ignoring only
       # semver-major bumps and keeps us on the Java-17-compatible 12.x line.
@@ -116,6 +121,11 @@ updates:
       # directories' parent chain. examples/java's own kotlin-stdlib pins must keep updating.
       # No netty-tcnative-boringssl-static ignore, for the reason given in the /mockserver entry.
       #
+      # gson must stay at the version protobuf-java-util depends on (docs/operations/security.md):
+      # raise it by hand together with protobuf.version. Listed by update type, not by version, so
+      # Dependabot still raises it for a security advisory.
+      - dependency-name: "com.google.code.gson:gson"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       # checkstyle 13.x requires Java 21 runtime; we target Java 17.
       # Pin the ceiling below 13.0.0 — this is stricter than ignoring only
       # semver-major bumps and keeps us on the Java-17-compatible 12.x line.
