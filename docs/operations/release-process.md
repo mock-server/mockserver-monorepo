@@ -33,7 +33,7 @@ If you want to override the recommendation, fine — but be deliberate about it.
 ./scripts/release/test-all.sh --quick
 ```
 
-Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, the offline schema publish test, `test-schema-publish.sh`, the website tfvars test, `test-website-tfvars.sh`, the secret staging folder test, `test-release-staging.sh`, and the stubbed legacy `latest` tag test, `test-docker-legacy-latest.sh`, always run). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
+Runs every component in dry-run mode locally. Takes ~5 min (Maven Central / maven-plugin / javadoc are skipped under `--quick`; the stubbed Central Portal quota-guard test, `test-central-portal-guard.sh`, the offline schema publish test, `test-schema-publish.sh`, the website tfvars test, `test-website-tfvars.sh`, the secret staging folder test, `test-release-staging.sh`, the credential check's GPG probe test, `test-gpg-probe.sh`, and the stubbed legacy `latest` tag test, `test-docker-legacy-latest.sh`, always run). The full run is `./scripts/release/test-all.sh`; it runs the whole Maven test suite, as the release does, so allow an hour or more. Working tree must be clean afterwards — if you see modifications, that's a bug in a dry-run, fix it before triggering CI.
 
 ### 3. Trigger a dry-run on Buildkite (recommended for major releases)
 

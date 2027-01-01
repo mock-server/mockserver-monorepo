@@ -103,8 +103,9 @@ chmod 700 "$WORKDIR"
 # EXIT scrubs on every normal/error path; INT/TERM scrub AND abort (130), so a
 # Ctrl-C stops immediately with nothing left on disk rather than continuing into
 # a deleted WORKDIR.
-trap 'rm -rf "$WORKDIR"' EXIT
-trap 'rm -rf "$WORKDIR"; exit 130' INT TERM
+# stop_probe_gpg_agents (below) first stops any gpg-agent a probe started.
+trap 'stop_probe_gpg_agents; rm -rf "$WORKDIR"' EXIT
+trap 'stop_probe_gpg_agents; rm -rf "$WORKDIR"; exit 130' INT TERM
 
 # Create a tracked temp file / dir inside WORKDIR (never in the shared $TMPDIR).
 new_tmp()    { mktemp "$WORKDIR/f.XXXXXX"; }
@@ -437,33 +438,142 @@ probe_ghcr() {
   esac
 }
 
+# gpg-agent listens on unix sockets in its home, and a socket path longer than sun_path
+# (104 bytes on macOS, 108 on Linux, with the NUL) cannot be bound. The key stays in
+# WORKDIR, whose path the checkout makes long, and only the sockets move, through
+# GnuPG's %Assuan% redirect files, to a fresh 0700 folder under HOME, which the agent
+# sandbox cannot write (a socket planted there could receive the key).
+GPG_SOCKET_NAMES=(S.gpg-agent S.gpg-agent.extra S.gpg-agent.browser S.gpg-agent.ssh S.keyboxd S.dirmngr S.scdaemon)
+GPG_SOCKET_PATH_MAX=103  # the macOS limit; Linux allows 107
+GPG_SOCKET_NAME_MAX=19   # S.gpg-agent.browser
+# gpg's words for an agent it could not reach or start. Any other failure, including an
+# error the agent returns about the key itself, is about the key data.
+GPG_AGENT_UNREACHABLE="can't connect|cannot connect|no (gpg-)?agent running|IPC (connect|call)|file name too long|failed to start|error running .*gpg-agent|connection refused|timeout"
+
+# Usage: gpg_fit_sockets GNUPGHOME — makes every agent socket path fit, redirecting them
+# into a short folder when needed. On failure prints the reason and returns 1.
+gpg_fit_sockets() {
+  local gh="$1" socketdir name sd
+  socketdir="$(gpgconf --homedir "$gh" --list-dirs socketdir 2>/dev/null)"
+  [[ -n "$socketdir" ]] || { echo "gpgconf could not name the agent's socket folder"; return 1; }
+  (( ${#socketdir} + 1 + GPG_SOCKET_NAME_MAX <= GPG_SOCKET_PATH_MAX )) && return 0
+  [[ "$socketdir" == "$gh" ]] || { echo "the agent's socket folder $socketdir is too long for a unix socket"; return 1; }
+  if [[ -z "${HOME:-}" ]] || (( ${#HOME} + 24 + GPG_SOCKET_NAME_MAX > GPG_SOCKET_PATH_MAX )); then
+    echo "its socket paths would be $(( ${#socketdir} + 1 + GPG_SOCKET_NAME_MAX )) bytes, and HOME (${HOME:-unset}) is too long for a short socket folder"; return 1
+  fi
+  if ! sd="$(mktemp -d "$HOME/.mockserver-gpg.XXXXXX" 2>/dev/null)" || ! chmod 700 "$sd"; then
+    echo "could not create a short socket folder in $HOME"; return 1
+  fi
+  printf '%s\n' "$sd" > "$gh/.socket-folder"
+  for name in "${GPG_SOCKET_NAMES[@]}"; do
+    printf '%%Assuan%%\nsocket=%s/%s\n' "$sd" "$name" > "$gh/$name"
+  done
+}
+
+# Usage: gpg_reason FILE PATTERN GNUPGHOME — the first line of gpg's stderr in FILE that
+# matches PATTERN (else its last line), as one short line with the home path elided.
+gpg_reason() {
+  local line
+  line="$(grep -m1 -iE "$2" "$1" 2>/dev/null || tail -n1 "$1" 2>/dev/null)"
+  line="$(sed -E 's/^gpg[a-z-]*: //' <<<"$line" | tr -d '\t\r')"
+  line="${line//"$3"/<gpg home>}"
+  printf '%s' "${line:0:200}"
+  [[ -n "$line" ]] || printf 'gpg gave no reason'
+}
+
+# Usage: gpg_stop_home GNUPGHOME — stops the agent (and scdaemon) of that home and
+# removes its short socket folder. Safe on a home with no agent.
+gpg_stop_home() {
+  local gh="$1" sd="" pid="" _
+  [[ -f "$gh/.socket-folder" ]] && sd="$(cat "$gh/.socket-folder")"
+  [[ -f "$gh/.agent-pid" ]] && pid="$(cat "$gh/.agent-pid")"
+  gpgconf --homedir "$gh" --kill all >/dev/null 2>&1
+  if [[ "$pid" =~ ^[0-9]+$ ]]; then
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+      kill -0 "$pid" 2>/dev/null || break
+      (( _ == 10 )) && kill "$pid" 2>/dev/null
+      sleep 0.2
+    done
+  fi
+  if [[ -n "$sd" && "$sd" == "$HOME"/.mockserver-gpg.* && "${sd#"$HOME"/.mockserver-gpg.}" != */* \
+        && -d "$sd" && ! -L "$sd" ]]; then
+    rm -rf "$sd"
+  fi
+  return 0
+}
+
+# Usage: gpg_verdict GNUPGHOME JSON — the gpg probe's work in a fresh home; prints
+# STATUS<TAB>NOTE. MALFORMED means bad key data; a problem with the host, the agent or
+# its sockets is INDETERMINATE, with gpg's own reason.
+gpg_verdict() {
+  local gh="$1" json="$2" keyfile="$1/key.gpg" passfile="$1/pass" err="$1/err" out why keyid tool
+  if ! secret_field "$json" key | base64 -d > "$keyfile" 2>/dev/null || [[ ! -s "$keyfile" ]]; then
+    printf 'MALFORMED\tkey field is not valid base64\n'; return
+  fi
+  # --list-packets parses the key without an agent, so bad data is told apart from a bad host.
+  if ! grep -q '^:secret key packet:' < <(GNUPGHOME="$gh" gpg --batch --list-packets "$keyfile" 2>/dev/null); then
+    printf 'MALFORMED\tkey is not an OpenPGP secret key\n'; return
+  fi
+  for tool in gpgconf gpg-connect-agent; do
+    command -v "$tool" >/dev/null 2>&1 \
+      || { printf 'INDETERMINATE\t%s not installed on this host (a minimal gnupg has no agent)\n' "$tool"; return; }
+  done
+  why="$(gpg_fit_sockets "$gh")" || { printf 'INDETERMINATE\tgpg-agent cannot run here: %s\n' "$why"; return; }
+  out="$(gpg-connect-agent --homedir "$gh" 'getinfo pid' /bye 2>"$err")"
+  if [[ "$out" =~ (^|$'\n')D\ ([0-9]+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[2]}" > "$gh/.agent-pid"
+  else
+    printf 'INDETERMINATE\tgpg-agent did not start: %s\n' "$(gpg_reason "$err" "can't|cannot|error|fail|denied|too long|in use" "$gh")"; return
+  fi
+  # Passphrase to a private file read via --passphrase-file, never on argv.
+  secret_field "$json" passphrase > "$passfile"
+  if ! GNUPGHOME="$gh" gpg --batch --import "$keyfile" >/dev/null 2>"$err"; then
+    if grep -qiE "$GPG_AGENT_UNREACHABLE" "$err"; then
+      printf 'INDETERMINATE\tgpg could not use its agent: %s\n' "$(gpg_reason "$err" "$GPG_AGENT_UNREACHABLE" "$gh")"
+    else
+      printf 'MALFORMED\tkey did not import: %s\n' "$(gpg_reason "$err" 'failed|error|invalid' "$gh")"
+    fi
+    return
+  fi
+  keyid="$(GNUPGHOME="$gh" gpg --batch --list-secret-keys --with-colons 2>/dev/null | awk -F: '/^sec:/{print $5; exit}')"
+  [[ -n "$keyid" ]] || { printf 'MALFORMED\timported but no secret key present\n'; return; }
+  if printf 'x' | GNUPGHOME="$gh" gpg --batch --yes --pinentry-mode loopback \
+        --passphrase-file "$passfile" -u "$keyid" -o /dev/null -s - 2>"$err"; then
+    printf 'VALID\tkey imported and passphrase unlocked it (test-sign)\n'
+  elif grep -qiE 'bad passphrase|no passphrase' "$err"; then
+    printf 'REJECTED\tkey imported but passphrase did not unlock it\n'
+  elif grep -qiE 'unusable|expired|revoked' "$err"; then
+    printf 'REJECTED\tkey imported but cannot sign: %s\n' "$(gpg_reason "$err" 'unusable|expired|revoked' "$gh")"
+  elif grep -qiE "$GPG_AGENT_UNREACHABLE" "$err"; then
+    printf 'INDETERMINATE\ttest-sign could not use the agent: %s\n' "$(gpg_reason "$err" "$GPG_AGENT_UNREACHABLE" "$gh")"
+  else
+    printf 'MALFORMED\tkey imported but cannot sign: %s\n' "$(gpg_reason "$err" 'fail|error|bad' "$gh")"
+  fi
+}
+
+# Usage: stop_probe_gpg_agents — stops every agent a gpg probe started under WORKDIR.
+# The EXIT trap runs it, so an interrupted probe leaves no agent or socket folder.
+stop_probe_gpg_agents() {
+  local h
+  for h in "$WORKDIR"/gnupg.*; do
+    [[ -d "$h" ]] && gpg_stop_home "$h"
+  done
+  return 0
+}
+
 # GPG signing key — base64-encoded in the secret. Import into a throwaway
 # keyring to prove it parses, then a loopback test-sign of one byte to /dev/null
 # to prove the passphrase unlocks it. No network, nothing published.
 probe_gpg() {
-  local json="$1" gh keyfile passfile keyid rc
+  local json="$1" gh out
   command -v gpg >/dev/null 2>&1 || { printf 'INDETERMINATE\tgpg not installed on this host\n'; return; }
   [[ -z "$(secret_field "$json" key)" ]] && { printf 'MALFORMED\tmissing key field\n'; return; }
-  gh="$(new_tmpdir)"; chmod 700 "$gh"; keyfile="$gh/key.gpg"; passfile="$gh/pass"
-  secret_field "$json" key | base64 -d > "$keyfile" 2>/dev/null
-  # Passphrase to a private file read via --passphrase-file, never on argv.
-  secret_field "$json" passphrase > "$passfile"
-  if ! GNUPGHOME="$gh" gpg --batch --import "$keyfile" >/dev/null 2>&1; then
-    rm -rf "$gh"; printf 'MALFORMED\tkey did not import (not a valid base64 GPG key)\n'; return
-  fi
-  keyid="$(GNUPGHOME="$gh" gpg --batch --list-secret-keys --with-colons 2>/dev/null | awk -F: '/^sec:/{print $5; exit}')"
-  if [[ -z "$keyid" ]]; then
-    rm -rf "$gh"; printf 'MALFORMED\timported but no secret key present\n'; return
-  fi
-  printf 'x' | GNUPGHOME="$gh" gpg --batch --yes --pinentry-mode loopback \
-        --passphrase-file "$passfile" -u "$keyid" -o /dev/null -s - 2>/dev/null
-  rc=$?
+  gh="$(mktemp -d "$WORKDIR/gnupg.XXXXXX")" || { printf 'INDETERMINATE\tcould not create a gpg home in %s\n' "$WORKDIR"; return; }
+  chmod 700 "$gh"
+  out="$(gpg_verdict "$gh" "$json")"
+  gpg_stop_home "$gh"
   rm -rf "$gh"
-  if [[ $rc -eq 0 ]]; then
-    printf 'VALID\tkey imported and passphrase unlocked it (test-sign)\n'
-  else
-    printf 'REJECTED\tkey imported but passphrase did not unlock it\n'
-  fi
+  if [[ -n "$out" ]]; then printf '%s\n' "$out"; else printf 'INDETERMINATE\tthe gpg probe gave no verdict\n'; fi
 }
 
 # cosign image-signing key — encrypted private key. Derive its public key to

@@ -293,6 +293,23 @@ if [[ -z "$ONLY" || "$ONLY" == *"release-staging"* ]]; then
   fi
 fi
 
+# The credential check's GPG probe, with a throwaway key: a checkout path as deep as the
+# release queue's, bad key data, an agent that cannot start, and clean-up. No AWS.
+if [[ -z "$ONLY" || "$ONLY" == *"gpg-probe"* ]]; then
+  echo ""
+  echo "────────────────────────────────────────────────────────────"
+  echo "▶  gpg-probe"
+  echo "────────────────────────────────────────────────────────────"
+  if "$SCRIPT_DIR/test-gpg-probe.sh" > "$LOGS_DIR/gpg-probe.log" 2>&1; then
+    results_pass+=("gpg-probe")
+    echo "✓ PASS"
+  else
+    results_fail+=("gpg-probe")
+    echo "✗ FAIL — last lines:"
+    tail -15 "$LOGS_DIR/gpg-probe.log" | sed 's/^/  │ /'
+  fi
+fi
+
 # The legacy jamesdbloom/mockserver:latest copy and its preflight push probe, against stub
 # docker, aws and curl. No network or Docker.
 if [[ -z "$ONLY" || "$ONLY" == *"docker-legacy-latest-checks"* ]]; then

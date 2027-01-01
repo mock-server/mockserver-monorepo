@@ -201,6 +201,20 @@ steps:
         - exit_status: 255  # agent forced shutdown
           limit: 2
 
+  # The release credential check's GPG probe, with a throwaway key: a checkout path as deep
+  # as the release queue's (the agent socket must not pass the unix socket path limit),
+  # bad key data, an agent that cannot start, and clean-up of the agent it starts.
+  - label: ":key: release credential GPG probe checks"
+    if: "build.source != 'schedule'"
+    command: "scripts/release/test-gpg-probe.sh"
+    timeout_in_minutes: 5
+    retry:
+      automatic:
+        - exit_status: -1   # agent lost (e.g. Spot reclamation)
+          limit: 2
+        - exit_status: 255  # agent forced shutdown
+          limit: 2
+
   # The release step that moves jamesdbloom/mockserver:latest (components/docker-legacy-latest.sh)
   # and the preflight probe of its push permission, against stub docker and curl.
   - label: ":docker: release legacy latest tag checks"

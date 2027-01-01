@@ -752,8 +752,11 @@ does not change them.
     (`RELEASE_STAGING_DIR` in `_lib.sh`): the GPG key and passphrase, the Sonatype credentials and
     netrc, the cosign and GHCR credentials, every `in_docker --secret-env` value, the credential
     check's work folder, the Maven deploy logs, and `release-outputs.env`. `denyWrite` covers it, and
-    the scripts refuse to stage there if it is a link. Sandboxed commands can still read it while a
-    release runs, and a release step that stages a secret, including a dry run that calls
+    the scripts refuse to stage there if it is a link. The GPG probe's gpg-agent sockets are the
+    one exception: a socket path cannot be that long, so they go in a fresh `0700`
+    `~/.mockserver-gpg.*` folder, which the sandbox cannot write because it is in the home
+    folder. Sandboxed commands can still read `.release-staging/` while a release runs, and a
+    release step that stages a secret, including a dry run that calls
     `in_docker --secret-env`, is refused inside the sandbox: run it from the owner's terminal.
   - `check-sandbox.sh` writes unsandboxed only inside its run folder `~/.cfg-sandbox-eval.*`,
     including its probe and settings copies, its control run's `TMPDIR`, and the folder that run
