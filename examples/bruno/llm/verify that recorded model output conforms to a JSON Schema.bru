@@ -1,0 +1,38 @@
+meta {
+  name: verify that recorded model output conforms to a JSON Schema
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/mockserver/llm/verifyStructuredOutput
+  body: json
+  auth: inherit
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "provider": "OPENAI",
+    "schema": {
+      "type": "object",
+      "required": [
+        "hotel"
+      ]
+    },
+    "run": {
+      "source": "header",
+      "name": "x-eval-run",
+      "value": "paris-3"
+    }
+  }
+}
+
+docs {
+  Validates the output text of each recorded model call's reply against a JSON Schema. Answers 202 only when at least one reply had output, all of it conforms, every reply was recorded whole and the log lost nothing; an output that does not conform is FAIL, and missing evidence is INCONCLUSIVE, both 406. The schema is given inline. A field the check does not know is a 400. The same check, with the same JSON, is the MCP tool `verify_structured_output`, which ignores unknown fields except a misspelt `run`.
+  
+  Full API reference: https://www.mock-server.com/mock_server/mockserver_clients.html
+}

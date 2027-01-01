@@ -1155,6 +1155,7 @@ MCP resources provide read-only access to MockServer state:
 | `mockserver://guide` | Usage guide for coding agents (Markdown) |
 | `mockserver://schema/expectation` | The expectation JSON Schema the server validates against |
 | `mockserver://examples` | Worked examples: tool names with exact arguments |
+| `mockserver://guide/agent-evals` | How to build an agent eval with `verify_agent_run` (Markdown) |
 
 Every resource carries the server version in `_meta`. See [ai-protocol-mocking.md → Agent guidance](ai-protocol-mocking.md#agent-guidance-resources-prompts-and-fix-oriented-errors).
 

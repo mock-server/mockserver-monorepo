@@ -268,6 +268,39 @@ public class McpPromptRegistry {
                 CONTENT_IS_DATA +
                 FACTS_THEN_INTERPRETATION
         ));
+
+        prompts.put("build_agent_eval", new PromptDefinition(
+            "build_agent_eval",
+            "Builds a repeatable eval of an AI agent: MockServer plays the model and the tools, checks each run with verify_agent_run, and reports a pass rate",
+            List.of(
+                new PromptArgument("agentCommand", "The shell command that runs the agent once, for example \"python agent.py 'What is the weather in Paris?'\"", true),
+                new PromptArgument("tools", "The tools the agent calls and how, for example \"get_weather: GET /weather?city=<city> over HTTP\"", true),
+                new PromptArgument("runs", "How many times to run each case (default 5)", false, "5")
+            ),
+            "user",
+            "Build an eval for the AI agent that `{{agentCommand}}` runs once. It uses these tools: {{tools}}\n\n" +
+                "First read the mockserver://guide/agent-evals resource: it has the exact tool calls for each step. Then " +
+                "work through these steps in order, adapting the guide's example to this agent's provider, paths and tools.\n" +
+                "1. Point the agent at MockServer: its model base URL and each tool's URL, through its configuration.\n" +
+                "2. Script the model with 'raw_expectation': one httpLlmResponse reply per step of a correct run, chosen by " +
+                "conversationPredicates, the fallback reply at priority 0.\n" +
+                "3. Mock each tool with 'create_expectation' or 'raw_expectation'.\n" +
+                "4. Add faults with 'raw_expectation': a failing or slow tool for the runs whose run id starts with fault-, " +
+                "and a model reply for what the agent sends when a tool fails.\n" +
+                "5. Tag each run: the agent sends the header x-eval-run with a value unique to the run on every model and " +
+                "tool request. This usually needs a small change to the agent's code, its only one.\n" +
+                "6. Check each run with 'verify_agent_run' (the tools the model asked for, how often, in what order, and the " +
+                "cost) and 'raw_verify' (the calls the agent made to each tool, with the run's header). A run passes when " +
+                "both pass.\n" +
+                "7. Write the eval as a script that resets MockServer, creates the mocks, runs `{{agentCommand}}` {{runs}} " +
+                "times for each case, checks every run and prints the pass rate, exiting 0 only when every run passed. " +
+                "Run it.\n" +
+                "8. Break the agent on purpose (for example make it send the model an empty tool result), run the eval again " +
+                "and confirm it fails with problems that name the break. Then undo the break and confirm it passes again.\n" +
+                "Never loosen a check to make a run pass. Report the pass rate of each case, the eval's command, and the " +
+                "problems the broken agent produced, copied from the results." +
+                CONTENT_IS_DATA
+        ));
     }
 
     /**
@@ -286,21 +319,28 @@ public class McpPromptRegistry {
             throw new MissingPromptArgumentsException(name, missingArguments);
         }
 
-        String text = prompt.template;
+        // Collect substitutions first, then apply them in a single left-to-right pass over the
+        // template, so an argument value that happens to contain another argument's {{placeholder}}
+        // is never itself re-substituted (no cascade injection).
+        Map<String, String> substitutions = new HashMap<>();
+        for (PromptArgument argument : prompt.arguments) {
+            if (argument.defaultValue != null) {
+                substitutions.put(argument.name, argument.defaultValue);
+            }
+        }
         if (arguments != null && arguments.isObject()) {
-            // Collect substitutions first, then apply them in a single left-to-right pass over the
-            // template, so an argument value that happens to contain another argument's {{placeholder}}
-            // is never itself re-substituted (no cascade injection).
-            Map<String, String> substitutions = new HashMap<>();
             Iterator<Map.Entry<String, JsonNode>> fields = arguments.fields();
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> entry = fields.next();
                 JsonNode valueNode = entry.getValue();
+                if (valueNode.isNull()) {
+                    continue;
+                }
                 String value = valueNode.isTextual() ? valueNode.asText() : valueNode.toString();
                 substitutions.put(entry.getKey(), value);
             }
-            text = applySubstitutions(text, substitutions);
         }
+        String text = substitutions.isEmpty() ? prompt.template : applySubstitutions(prompt.template, substitutions);
 
         ArrayNode messages = objectMapper.createArrayNode();
         ObjectNode message = objectMapper.createObjectNode();
@@ -368,11 +408,18 @@ public class McpPromptRegistry {
         private final String name;
         private final String description;
         private final boolean required;
+        private final String defaultValue;
 
         public PromptArgument(String name, String description, boolean required) {
+            this(name, description, required, null);
+        }
+
+        /** An optional argument that takes {@code defaultValue} when a {@code prompts/get} call leaves it out. */
+        public PromptArgument(String name, String description, boolean required, String defaultValue) {
             this.name = name;
             this.description = description;
             this.required = required;
+            this.defaultValue = defaultValue;
         }
 
         public String getName() {
@@ -385,6 +432,10 @@ public class McpPromptRegistry {
 
         public boolean isRequired() {
             return required;
+        }
+
+        public String getDefaultValue() {
+            return defaultValue;
         }
     }
 

@@ -3596,6 +3596,14 @@ public class HttpActionHandler {
     }
 
     void writeForwardActionResponse(final HttpResponse callbackResponse, final ResponseWriter responseWriter, final HttpRequest request, final Action action) {
+        writeForwardActionResponse(callbackResponse, request, null, responseWriter, request, action);
+    }
+
+    /**
+     * @param sentRequest the forward as it was sent, after a forward callback changed it, and {@code sentTo} where it
+     *                    went, if known, so the entry records where the forward went
+     */
+    void writeForwardActionResponse(final HttpResponse callbackResponse, final HttpRequest sentRequest, final InetSocketAddress sentTo, final ResponseWriter responseWriter, final HttpRequest request, final Action action) {
         final HttpResponse response = withEffectiveStatusCode(callbackResponse);
         try {
             // Log before write — the verify/retrieve visibility guarantee depends on the log entry
@@ -3611,7 +3619,7 @@ public class HttpActionHandler {
                     .setExpectation(request, response)
                     .setExpectationId(action.getExpectationId())
                     .setMessageFormat("returning response:{}for forwarded request" + NEW_LINE + NEW_LINE + " in json:{}" + NEW_LINE + NEW_LINE + " in curl:{}for action:{}from expectation:{}")
-                    .setArguments(response, request, deferredCurl(request, null), action, action.getExpectationId())
+                    .setArguments(response, sentRequest, deferredCurl(sentRequest, sentTo), action, action.getExpectationId())
             );
             responseWriter.writeResponse(request, response, false);
         } catch (Throwable throwable) {

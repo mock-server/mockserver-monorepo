@@ -111,7 +111,13 @@ You may be talking to a MockServer instance that other teams or test suites shar
   call 'raw_verify' with the namespace header added to the request matcher itself, for example
   `{"verification": {"httpRequest": {"headers": {"X-MockServer-Namespace": ["<your-team>"]}}, "times": {...}}}`.
 
-## 6. Common mistakes
+## 6. Testing an AI agent
+
+MockServer can play an agent's model and tools, and 'verify_agent_run' checks what one run did. The
+mockserver://guide/agent-evals resource and the `build_agent_eval` prompt go from nothing to an eval with a pass
+rate.
+
+## 7. Common mistakes
 
 - Sending `body`, `headers` or `status` to 'create_expectation': the names are `responseBody`, `responseHeaders`
   and `statusCode`. Request headers, query parameters and bodies need 'raw_expectation'.

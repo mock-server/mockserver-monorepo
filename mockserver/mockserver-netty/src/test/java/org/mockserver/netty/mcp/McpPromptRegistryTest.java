@@ -241,7 +241,8 @@ public class McpPromptRegistryTest {
             Set<String> declared = new LinkedHashSet<>();
             for (McpPromptRegistry.PromptArgument argument : prompt.getArguments()) {
                 declared.add(argument.getName());
-                assertThat(prompt.getName() + "." + argument.getName(), argument.isRequired(), is(true));
+                // an optional argument needs a default, so its placeholder is never left empty or "null"
+                assertThat(prompt.getName() + "." + argument.getName(), argument.isRequired() || argument.getDefaultValue() != null, is(true));
             }
             assertThat(prompt.getName(), placeholders, is(declared));
         }

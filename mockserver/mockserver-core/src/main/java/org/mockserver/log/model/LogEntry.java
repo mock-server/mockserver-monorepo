@@ -1121,6 +1121,22 @@ public class LogEntry implements EventTranslator<LogEntry> {
     }
 
     /**
+     * The curl-command argument a forwarded request's entry holds, which records where the forward was sent; null
+     * when the entry has none.
+     */
+    @JsonIgnore
+    public DeferredLogArgument forwardArgument() {
+        if (arguments != null) {
+            for (Object argument : arguments) {
+                if (argument instanceof DeferredLogArgument) {
+                    return (DeferredLogArgument) argument;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * The log arguments, with bodies rendered and secrets redacted.
      * <p>
      * Redaction matters here and not only on {@link #getHttpUpdatedRequests}: these arguments reach

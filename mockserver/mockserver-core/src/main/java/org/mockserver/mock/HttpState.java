@@ -945,6 +945,15 @@ public class HttpState {
         return mockServerLogger;
     }
 
+    private final org.mockserver.llm.analysis.AgentRunChecks agentRunChecks = new org.mockserver.llm.analysis.AgentRunChecks(this);
+
+    /**
+     * The agent-run checks the REST endpoints under {@code /mockserver/llm/} and the MCP tools share.
+     */
+    public org.mockserver.llm.analysis.AgentRunChecks getAgentRunChecks() {
+        return agentRunChecks;
+    }
+
     public void clear(HttpRequest request) {
         clear(request, null);
     }
@@ -3900,6 +3909,15 @@ public class HttpState {
                 } else {
                     canHandle.complete(true);
                 }
+
+            } else if (request.matches("PUT", PATH_PREFIX + "/llm/verifyAgentRun") || request.matches("PUT", PATH_PREFIX + "/llm/verifyToolCall")
+                || request.matches("PUT", PATH_PREFIX + "/llm/verifyCostBudget") || request.matches("PUT", PATH_PREFIX + "/llm/verifyStructuredOutput")
+                || request.matches("PUT", PATH_PREFIX + "/llm/explainAgentRun")) {
+
+                if (controlPlaneRequestAuthenticated(request, responseWriter)) {
+                    writeWhenComplete(request, responseWriter, warDeployment, checkAgentRun(request, warDeployment));
+                }
+                canHandle.complete(true);
 
             } else if (request.matches("PUT", PATH_PREFIX + "/verifySLO", "/verifySLO")) {
 
@@ -7788,7 +7806,8 @@ public class HttpState {
     }
 
     private static final java.util.Set<String> CONTROL_PLANE_READ_PUTS = new java.util.HashSet<>(java.util.Arrays.asList(
-        "retrieve", "verify", "verifySequence", "verifySLO", "diff", "explainUnmatched", "explain", "debugMismatch", "lint", "files/retrieve", "files/list"
+        "retrieve", "verify", "verifySequence", "verifySLO", "diff", "explainUnmatched", "explain", "debugMismatch", "lint", "files/retrieve", "files/list",
+        "llm/diffRuns", "llm/verifyAgentRun", "llm/verifyToolCall", "llm/verifyCostBudget", "llm/verifyStructuredOutput", "llm/explainAgentRun"
     ));
 
     /**
@@ -7962,6 +7981,12 @@ public class HttpState {
         java.util.Map.entry("retrieve", "Retrieved recorded requests, expectations or logs"),
         java.util.Map.entry("verify", "Verified received requests"),
         java.util.Map.entry("verifySequence", "Verified a sequence of received requests"),
+        java.util.Map.entry("llm/diffRuns", "Compared two recorded agent runs"),
+        java.util.Map.entry("llm/verifyAgentRun", "Verified an agent run"),
+        java.util.Map.entry("llm/verifyToolCall", "Verified an agent's tool calls"),
+        java.util.Map.entry("llm/verifyCostBudget", "Verified an agent run's cost"),
+        java.util.Map.entry("llm/verifyStructuredOutput", "Verified recorded structured output"),
+        java.util.Map.entry("llm/explainAgentRun", "Explained an agent run"),
         java.util.Map.entry("mode", "Changed the server mode"),
         java.util.Map.entry("stop", "Stopped MockServer")
     );
@@ -9182,6 +9207,32 @@ public class HttpState {
      */
     private static boolean loadsAsyncApiSpec(HttpRequest request) {
         return request.matches("PUT", PATH_PREFIX + "/asyncapi", "/asyncapi");
+    }
+
+    // reading and decoding a run's log entries blocks, so it runs on the scheduler, never on an event loop
+    private CompletableFuture<HttpResponse> checkAgentRun(HttpRequest request, boolean warDeployment) {
+        if (warDeployment) {
+            try {
+                return CompletableFuture.completedFuture(agentRunChecks.handle(request));
+            } catch (Throwable throwable) {
+                return CompletableFuture.failedFuture(throwable);
+            }
+        }
+        CompletableFuture<HttpResponse> response = new CompletableFuture<>();
+        try {
+            // an Error is answered too, so the caller is never left waiting
+            runOffTheEventLoop(() -> {
+                try {
+                    response.complete(agentRunChecks.handle(request));
+                } catch (Throwable throwable) {
+                    response.completeExceptionally(throwable);
+                }
+            });
+        } catch (RejectedExecutionException stopping) {
+            response.complete(response().withStatusCode(SERVICE_UNAVAILABLE.code())
+                .withBody(errorJson("unable to schedule agent run check: " + stopping.getMessage()), MediaType.JSON_UTF_8));
+        }
+        return response;
     }
 
     private void dispatchOffTheEventLoop(HttpRequest request, ResponseWriter responseWriter) {

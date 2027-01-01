@@ -2,10 +2,14 @@ package org.mockserver.llm.cost;
 
 import org.mockserver.model.Provider;
 
+import java.math.BigDecimal;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Estimated cost calculation for LLM API usage.
@@ -209,6 +213,218 @@ public final class LlmPricing {
     );
 
     private LlmPricing() {
+    }
+
+    /** A token for where the rates come from: MockServer's built-in table of provider list prices. */
+    public static final String PRICE_SOURCE = "BUILT_IN";
+    /** The month of the table's most recent capture, as an ISO 8601 year and month. */
+    public static final String PRICES_AS_OF = "2026-10";
+
+    // what may follow a table prefix in a model id that is still that model: a date, a version, an alias
+    private static final Pattern EXACT_SUFFIX = Pattern.compile("(?:-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}|latest|\\d{3}|v\\d+(?::\\d+)?|[01]))*(?:@[a-z0-9._-]+)?");
+    private static final List<List<Map.Entry<String, PricingEntry>>> ALL_TABLES = Arrays.asList(ANTHROPIC_PRICING, OPENAI_PRICING, GEMINI_PRICING,
+        MISTRAL_PRICING, XAI_PRICING, DEEPSEEK_PRICING, GROQ_PRICING, VERTEX_GEMINI_PRICING, VERTEX_LLAMA_PRICING);
+    // above this many prompt tokens a model may be billed at long-context rates the table does not hold
+    static final long LONG_CONTEXT_TOKENS = 200_000L;
+    // Anthropic API entries billed at one rate at any prompt length: "Claude 4.6 and later models (except Claude
+    // Haiku 5.5) ... include the full 1M token context window at standard pricing", platform.claude.com/docs/en/
+    // about-claude/pricing#long-context-pricing, checked 2027-01-01. Bedrock and Vertex AI set their own prices.
+    private static final Set<String> ANTHROPIC_FLAT_AT_ANY_LENGTH = Set.of(
+        "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6");
+
+    /**
+     * Prompt-cache rates as multiples of a model's input rate. Anthropic (and Claude on Bedrock) bills a cache write at
+     * 1.25 times the input rate for a 5-minute cache and 2 times for a 1-hour one, and a cache read at 0.025 to 0.1 times, and
+     * counts neither in its input tokens. OpenAI and Gemini count cached tokens in their input tokens and bill them at
+     * the input rate or less; they report no cache writes this table can price.
+     */
+    public static final class CacheRates {
+        private final BigDecimal writeLow;
+        private final BigDecimal writeHigh;
+        private final BigDecimal readLow;
+        private final BigDecimal readHigh;
+        private final boolean inputIncludesCachedTokens;
+
+        CacheRates(BigDecimal writeLow, BigDecimal writeHigh, BigDecimal readLow, BigDecimal readHigh, boolean inputIncludesCachedTokens) {
+            this.writeLow = writeLow;
+            this.writeHigh = writeHigh;
+            this.readLow = readLow;
+            this.readHigh = readHigh;
+            this.inputIncludesCachedTokens = inputIncludesCachedTokens;
+        }
+
+        /** The least a cache-write token costs, as a multiple of the input rate; null when not known. */
+        public BigDecimal getWriteLow() {
+            return writeLow;
+        }
+
+        /** The most a cache-write token costs, as a multiple of the input rate; null when not known. */
+        public BigDecimal getWriteHigh() {
+            return writeHigh;
+        }
+
+        public BigDecimal getReadLow() {
+            return readLow;
+        }
+
+        public BigDecimal getReadHigh() {
+            return readHigh;
+        }
+
+        /** Whether the provider's input token count already includes the cached tokens. */
+        public boolean isInputIncludesCachedTokens() {
+            return inputIncludesCachedTokens;
+        }
+    }
+
+    // a cache read is 0.025 to 0.1 times the input rate, by model
+    private static final CacheRates ANTHROPIC_CACHE = new CacheRates(new BigDecimal("1.25"), new BigDecimal("2"), new BigDecimal("0.025"), new BigDecimal("0.1"), false);
+    private static final CacheRates INPUT_INCLUDES_CACHE = new CacheRates(null, null, BigDecimal.ZERO, BigDecimal.ONE, true);
+
+    /**
+     * The provider's prompt-cache rates, or null when its cache billing is not known (a router passes on its
+     * upstream's, which it may count in its prompt tokens).
+     */
+    public static CacheRates cacheRates(Provider provider) {
+        if (provider == null) {
+            return null;
+        }
+        switch (provider) {
+            case ANTHROPIC:
+            case BEDROCK:
+                return ANTHROPIC_CACHE;
+            case OPENROUTER:
+            case ORCAROUTER:
+                return null;
+            default:
+                return INPUT_INCLUDES_CACHE;
+        }
+    }
+
+    /**
+     * The least and the most a call can have cost, in exact decimals, or null when the model has no price.
+     */
+    public static final class CostRange {
+        private final BigDecimal low;
+        private final BigDecimal high;
+        private final String approximateReason;
+        private final String unboundedReason;
+
+        CostRange(BigDecimal low, BigDecimal high, String approximateReason, String unboundedReason) {
+            this.low = low;
+            this.high = high;
+            this.approximateReason = approximateReason;
+            this.unboundedReason = unboundedReason;
+        }
+
+        public BigDecimal getLow() {
+            return low;
+        }
+
+        /** The most the call can have cost; null when no upper bound is known ({@link #getUnboundedReason()}). */
+        public BigDecimal getHigh() {
+            return high;
+        }
+
+        /** Why the rate is an estimate and not a list price; null when it is a list price. */
+        public String getApproximateReason() {
+            return approximateReason;
+        }
+
+        public String getUnboundedReason() {
+            return unboundedReason;
+        }
+    }
+
+    /**
+     * The cost of one call as a range, or null when the model has no price. The range covers prompt-cache tokens at
+     * {@link #cacheRates(Provider)}; it has no upper bound when cache writes have no known rate, or when the prompt
+     * passes {@link #longContextThresholdTokens(Provider, String, boolean)}.
+     *
+     * @param vertexAiHost whether the call was sent to Vertex AI, whose Gemini rates differ; true as well for a Claude
+     *                     call not known to have gone to the Anthropic API, so the API's flat long-context rates do not apply
+     */
+    public static CostRange costRangeUsd(Provider provider, String model, boolean vertexAiHost, long inputTokens, long outputTokens, long cacheReadTokens, long cacheWriteTokens) {
+        PricingEntry rates = vertexAiHost ? getVertexAiPricing(provider, model) : getPricing(provider, model);
+        if (rates == null) {
+            return null;
+        }
+        BigDecimal input = BigDecimal.valueOf(rates.getInputPerMillion()).movePointLeft(6);
+        BigDecimal output = BigDecimal.valueOf(rates.getOutputPerMillion()).movePointLeft(6);
+        BigDecimal base = input.multiply(BigDecimal.valueOf(inputTokens)).add(output.multiply(BigDecimal.valueOf(outputTokens)));
+        BigDecimal low = base;
+        BigDecimal high = base;
+        String unbounded = null;
+        CacheRates cache = cacheRates(provider);
+        if (cache == null) {
+            if (cacheReadTokens > 0 || cacheWriteTokens > 0) {
+                unbounded = "the price table does not hold " + provider + "'s prompt-cache rates";
+            }
+        } else if (cache.isInputIncludesCachedTokens()) {
+            BigDecimal cached = input.multiply(BigDecimal.valueOf(Math.min(cacheReadTokens, inputTokens)));
+            low = low.subtract(cached.multiply(BigDecimal.ONE.subtract(cache.getReadLow())));
+            high = high.subtract(cached.multiply(BigDecimal.ONE.subtract(cache.getReadHigh())));
+            if (cacheWriteTokens > 0) {
+                unbounded = "the price table holds no cache-write rate for " + provider;
+            }
+        } else {
+            BigDecimal reads = input.multiply(BigDecimal.valueOf(cacheReadTokens));
+            BigDecimal writes = input.multiply(BigDecimal.valueOf(cacheWriteTokens));
+            low = low.add(reads.multiply(cache.getReadLow())).add(writes.multiply(cache.getWriteLow()));
+            high = high.add(reads.multiply(cache.getReadHigh())).add(writes.multiply(cache.getWriteHigh()));
+        }
+        Long threshold = longContextThresholdTokens(provider, model, vertexAiHost);
+        long prompt = inputTokens + (cache != null && !cache.isInputIncludesCachedTokens() ? cacheReadTokens + cacheWriteTokens : 0);
+        if (threshold != null && prompt > threshold && unbounded == null) {
+            unbounded = "the prompt of " + prompt + " tokens passes " + threshold + ", and the price table does not record that " + model
+                + " is billed at one rate at any prompt length";
+        }
+        String approximate = null;
+        if (rates.isApproximate()) {
+            approximate = "the price table marks its rate for " + model + " as approximate";
+        } else if (provider != Provider.OLLAMA && !isExactMatch(model, rates)) {
+            approximate = "the price table has no entry for " + model + " itself, only for a model whose name it starts with";
+        }
+        return new CostRange(low, unbounded == null ? high : null, approximate, unbounded);
+    }
+
+    /**
+     * Whether a model id names the table entry it was priced at exactly, allowing a date, version or alias after the
+     * entry's prefix, rather than only starting with it (o3-pro is not o3).
+     */
+    static boolean isExactMatch(String model, PricingEntry entry) {
+        if (model == null) {
+            return false;
+        }
+        String id = model.toLowerCase(Locale.ROOT);
+        id = id.substring(id.lastIndexOf('/') + 1).replaceFirst("^anthropic\\.", "");
+        for (List<Map.Entry<String, PricingEntry>> table : ALL_TABLES) {
+            for (Map.Entry<String, PricingEntry> candidate : table) {
+                if (candidate.getValue() == entry && id.startsWith(candidate.getKey())) {
+                    return EXACT_SUFFIX.matcher(id.substring(candidate.getKey().length())).matches();
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The prompt size above which the table cannot price a call, or null when the model is billed at one rate at any
+     * prompt length. Every model has the threshold unless its provider's pricing page says its rate is flat.
+     */
+    public static Long longContextThresholdTokens(Provider provider, String model, boolean vertexAiHost) {
+        if (provider == Provider.OLLAMA) {
+            return null;
+        }
+        if (provider == Provider.ANTHROPIC && !vertexAiHost && model != null) {
+            String id = model.toLowerCase(Locale.ROOT);
+            for (Map.Entry<String, PricingEntry> candidate : ANTHROPIC_PRICING) {
+                if (id.startsWith(candidate.getKey())) {
+                    return ANTHROPIC_FLAT_AT_ANY_LENGTH.contains(candidate.getKey()) ? null : LONG_CONTEXT_TOKENS;
+                }
+            }
+        }
+        return LONG_CONTEXT_TOKENS;
     }
 
     private static Map.Entry<String, PricingEntry> entry(String prefix, PricingEntry pricing) {

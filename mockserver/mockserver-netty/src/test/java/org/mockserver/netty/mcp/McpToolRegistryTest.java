@@ -84,6 +84,7 @@ public class McpToolRegistryTest {
         assertThat(tools.containsKey("create_llm_conversation"), is(true));
         assertThat(tools.containsKey("verify_tool_call"), is(true));
         assertThat(tools.containsKey("explain_agent_run"), is(true));
+        assertThat(tools.containsKey("verify_agent_run"), is(true));
         assertThat(tools.containsKey("detect_llm_drift"), is(true));
         assertThat(tools.containsKey("mock_adversarial_llm_response"), is(true));
         assertThat(tools.containsKey("run_mcp_contract_test"), is(true));
@@ -104,7 +105,7 @@ public class McpToolRegistryTest {
         assertThat(tools.containsKey("test_template"), is(true));
         assertThat(tools.containsKey("lint_expectations"), is(true));
         assertThat(tools.containsKey("suggest_expectation_fix"), is(true));
-        assertThat(tools.size(), is(46));
+        assertThat(tools.size(), is(47));
     }
 
     @Test
@@ -1807,13 +1808,14 @@ public class McpToolRegistryTest {
 
     @Test
     public void shouldPassWhenCostWithinBudget() throws Exception {
-        // 1M input + 1M output @ claude-sonnet-4 ($3 in / $15 out) = $18.00
+        // 100K input + 1M output @ claude-sonnet-4 ($3 in / $15 out) = $15.30; a prompt over 200K tokens has no upper bound
         httpState.log(new LogEntry()
             .setType(FORWARDED_REQUEST)
             .setLogLevel(org.slf4j.event.Level.INFO)
-            .setHttpRequest(request().withMethod("POST").withPath("/v1/messages"))
+            .setCorrelationId("cost-1")
+            .setHttpRequest(anthropicCall("hi"))
             .setHttpResponse(response().withStatusCode(200).withBody(
-                "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"usage\":{\"input_tokens\":1000000,\"output_tokens\":1000000}}"))
+                "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"usage\":{\"input_tokens\":100000,\"output_tokens\":1000000}}"))
             .setMessageFormat("returning response:{}for forwarded request")
             .setArguments(response().withStatusCode(200)));
         Thread.sleep(500);
@@ -1825,25 +1827,32 @@ public class McpToolRegistryTest {
         params.put("maxCostUsd", 20.0);
         JsonNode result = toolRegistry.callTool("verify_cost_budget", params);
 
-        assertThat(result.has("error"), is(false));
-        assertThat(result.path("checked").asInt(), is(1));
-        assertThat(result.path("totalInputTokens").asLong(), is(1000000L));
+        assertThat(result.toString(), result.has("error"), is(false));
+        assertThat(result.toString(), result.path("checked").asInt(), is(1));
+        assertThat(result.path("totalInputTokens").asLong(), is(100000L));
         assertThat(result.path("totalOutputTokens").asLong(), is(1000000L));
-        assertThat(result.path("totalCostUsd").asDouble(), is(18.0));
-        assertThat(result.path("withinBudget").asBoolean(), is(true));
-        assertThat(result.path("budgetCheckAuthoritative").asBoolean(), is(true));
+        assertThat(result.toString(), result.path("totalCostUsd").asDouble(), is(15.3));
+        assertThat(result.toString(), result.path("withinBudget").asBoolean(), is(true));
+        assertThat(result.toString(), result.path("budgetCheckAuthoritative").asBoolean(), is(true));
+    }
+
+    // a first call to the Anthropic API, as a client sends it
+    private static org.mockserver.model.HttpRequest anthropicCall(String prompt) {
+        return request().withMethod("POST").withPath("/v1/messages").withHeader("Host", "api.anthropic.com")
+            .withBody("{\"model\":\"claude-sonnet-4\",\"max_tokens\":1024,\"messages\":[{\"role\":\"user\",\"content\":\"" + prompt + "\"}]}");
     }
 
     @Test
     public void shouldSumCostAcrossMultipleResponses() throws Exception {
-        // two responses, 500k+500k tokens each at claude-sonnet-4 -> $9.00 each -> $18.00 total
+        // two responses, 50K+500K tokens each at claude-sonnet-4 -> $7.65 each -> $15.30 total
         for (int i = 0; i < 2; i++) {
             httpState.log(new LogEntry()
                 .setType(FORWARDED_REQUEST)
                 .setLogLevel(org.slf4j.event.Level.INFO)
-                .setHttpRequest(request().withMethod("POST").withPath("/v1/messages"))
+                .setCorrelationId("cost-" + i)
+                .setHttpRequest(anthropicCall("question " + i))
                 .setHttpResponse(response().withStatusCode(200).withBody(
-                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"usage\":{\"input_tokens\":500000,\"output_tokens\":500000}}"))
+                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"usage\":{\"input_tokens\":50000,\"output_tokens\":500000}}"))
                 .setMessageFormat("returning response:{}for forwarded request")
                 .setArguments(response().withStatusCode(200)));
         }
@@ -1856,12 +1865,12 @@ public class McpToolRegistryTest {
         params.put("maxCostUsd", 20.0);
         JsonNode result = toolRegistry.callTool("verify_cost_budget", params);
 
-        assertThat(result.path("checked").asInt(), is(2));
-        assertThat(result.path("totalInputTokens").asLong(), is(1000000L));
+        assertThat(result.toString(), result.path("checked").asInt(), is(2));
+        assertThat(result.path("totalInputTokens").asLong(), is(100000L));
         assertThat(result.path("totalOutputTokens").asLong(), is(1000000L));
-        assertThat(result.path("totalCostUsd").asDouble(), is(18.0));
-        assertThat(result.path("withinBudget").asBoolean(), is(true));
-        assertThat(result.path("budgetCheckAuthoritative").asBoolean(), is(true));
+        assertThat(result.toString(), result.path("totalCostUsd").asDouble(), is(15.3));
+        assertThat(result.toString(), result.path("withinBudget").asBoolean(), is(true));
+        assertThat(result.toString(), result.path("budgetCheckAuthoritative").asBoolean(), is(true));
     }
 
     @Test
@@ -1953,18 +1962,25 @@ public class McpToolRegistryTest {
     }
 
     private void logForwardedGeminiCall(String host, String path, int inputTokens, int outputTokens) {
+        logForwardedGeminiCall(host, null, path, inputTokens, outputTokens);
+    }
+
+    // sentTo: where the forward went, as the entry's curl argument records it; null when it went to the Host header's host
+    private void logForwardedGeminiCall(String host, String sentTo, String path, int inputTokens, int outputTokens) {
         // https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference
+        org.mockserver.model.HttpRequest forwarded = request().withMethod("POST").withPath(path).withHeader("Host", host)
+            .withBody("{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hi\"}]}]}");
         httpState.log(new LogEntry()
             .setType(FORWARDED_REQUEST)
             .setLogLevel(org.slf4j.event.Level.INFO)
-            .setHttpRequest(request().withMethod("POST").withPath(path).withHeader("Host", host)
-                .withBody("{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hi\"}]}]}"))
+            .setHttpRequest(forwarded)
             .setHttpResponse(response().withStatusCode(200).withBody(
                 "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello\"}]},\"finishReason\":\"STOP\"}],"
                     + "\"usageMetadata\":{\"promptTokenCount\":" + inputTokens + ",\"candidatesTokenCount\":" + outputTokens + "},"
                     + "\"modelVersion\":\"gemini-2.0-flash-001\"}"))
             .setMessageFormat("returning response:{}for forwarded request")
-            .setArguments(response().withStatusCode(200)));
+            .setArguments(response().withStatusCode(200), forwarded,
+                org.mockserver.log.model.DeferredLogArgument.curl(null, forwarded, sentTo != null ? java.net.InetSocketAddress.createUnresolved(sentTo, 443) : null)));
     }
 
     // Vertex AI bills Gemini 2.0 Flash at 0.15 / 0.60 USD per million input / output tokens
@@ -1988,6 +2004,24 @@ public class McpToolRegistryTest {
         assertThat(result.path("totalCostUsd").asDouble(), closeTo(0.75, 1e-9));
         assertThat(result.path("withinBudget").asBoolean(), is(false));
         assertThat(result.path("budgetCheckAuthoritative").asBoolean(), is(true));
+    }
+
+    @Test
+    public void shouldPriceAVertexAiCallLoggedWithMockServersHostAtVertexAiRates() throws Exception {
+        // a client using MockServer as its base URL, or a proxyPassMappings route, is logged with MockServer's host,
+        // and its entry records the Vertex AI host the forward went to
+        String path = "/v1/projects/my-project/locations/us-central1/publishers/google/models/gemini-2.0-flash-001:generateContent";
+        logForwardedGeminiCall("localhost:1080", "us-central1-aiplatform.googleapis.com", path, 1_000_000, 1_000_000);
+        Thread.sleep(500);
+
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("provider", "GEMINI");
+        params.put("path", path);
+        params.put("maxCostUsd", 0.7);
+        JsonNode result = toolRegistry.callTool("verify_cost_budget", params);
+
+        assertThat(result.path("totalCostUsd").asDouble(), closeTo(0.75, 1e-9));
+        assertThat(result.path("withinBudget").asBoolean(), is(false));
     }
 
     @Test
@@ -2710,6 +2744,7 @@ public class McpToolRegistryTest {
         for (String tool : Arrays.asList(
             "verify_request",
             "verify_request_sequence",
+            "verify_agent_run",
             "verify_tool_call",
             "verify_structured_output",
             "verify_cost_budget",

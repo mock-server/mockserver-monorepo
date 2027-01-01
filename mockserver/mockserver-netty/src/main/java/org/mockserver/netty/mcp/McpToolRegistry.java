@@ -15,15 +15,12 @@ import org.mockserver.httpclient.NettyHttpClient;
 import org.mockserver.llm.IsolationSource;
 import org.mockserver.llm.ProviderCodecRegistry;
 import org.mockserver.llm.client.LlmProviderSniffer;
-import org.mockserver.llm.analysis.AgentRunAnalyzer;
+import org.mockserver.llm.analysis.AgentRunChecks;
+import org.mockserver.llm.analysis.AgentRunVerification;
 import org.mockserver.llm.client.LlmBackend;
 import org.mockserver.llm.client.LlmBackendResolver;
-import org.mockserver.llm.client.LlmClient;
-import org.mockserver.llm.client.LlmClientRegistry;
 import org.mockserver.llm.client.NettyHttpClientLlmTransport;
-import org.mockserver.llm.cost.LlmPricing;
 import org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator;
-import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 import org.mockserver.validator.jsonschema.JsonSchemaVerificationValidator;
 import org.mockserver.llm.drift.DriftDetector;
 import org.mockserver.llm.drift.DriftReport;
@@ -187,6 +184,7 @@ public class McpToolRegistry {
     private static final java.util.Set<String> READING_TOOLS = java.util.Set.of(
         "verify_request",
         "verify_request_sequence",
+        "verify_agent_run",
         "verify_tool_call",
         "verify_structured_output",
         "verify_cost_budget",
@@ -222,6 +220,7 @@ public class McpToolRegistry {
     private static final Map<String, ToolAnnotations> TOOL_ANNOTATIONS = Map.ofEntries(
         Map.entry("verify_request", ToolAnnotations.READ_ONLY),
         Map.entry("verify_request_sequence", ToolAnnotations.READ_ONLY),
+        Map.entry("verify_agent_run", ToolAnnotations.READ_ONLY),
         Map.entry("verify_tool_call", ToolAnnotations.READ_ONLY),
         Map.entry("verify_structured_output", ToolAnnotations.READ_ONLY),
         Map.entry("verify_cost_budget", ToolAnnotations.READ_ONLY),
@@ -299,6 +298,8 @@ public class McpToolRegistry {
         Map.entry("list_mock_tools", "expectations"),
         Map.entry("lint_expectations", "expectations"),
         Map.entry("debug_request_mismatch", "expectations"),
+        Map.entry("verify_agent_run", "llm-captures"),
+        Map.entry("verify_tool_call", "llm-captures"),
         Map.entry("verify_structured_output", "llm-captures"),
         Map.entry("verify_cost_budget", "llm-captures"),
         Map.entry("explain_agent_run", "llm-captures"),
@@ -314,7 +315,6 @@ public class McpToolRegistry {
     private static final java.util.Set<String> NO_THIRD_PARTY_CONTENT_TOOLS = java.util.Set.of(
         "get_status",
         "diagnose_config",
-        "verify_tool_call",
         "create_expectation",
         "create_forward_expectation",
         "promote_recordings",
@@ -419,6 +419,7 @@ public class McpToolRegistry {
         registerMockLlmCompletion();
         registerCreateLlmConversation();
         registerMockLlmFailover();
+        registerVerifyAgentRun();
         registerVerifyToolCall();
         registerVerifyStructuredOutput();
         registerVerifyCostBudget();
@@ -4557,6 +4558,94 @@ public class McpToolRegistry {
         }
     }
 
+    // --- verify_agent_run ---
+
+    private void registerVerifyAgentRun() {
+        ObjectNode schema = objectMapper.createObjectNode();
+        schema.put("type", "object");
+        ObjectNode properties = schema.putObject("properties");
+        ObjectNode providerProp = properties.putObject("provider");
+        providerProp.put("type", "string").put("description", "LLM provider of the run's model calls; AUTO (the default) detects it from the recorded requests.");
+        ArrayNode providerEnum = providerProp.putArray("enum");
+        providerEnum.add("AUTO");
+        for (String name : ProviderCodecRegistry.getInstance().supportedProviderNames()) {
+            providerEnum.add(name);
+        }
+        properties.set("run", runSchema().put("description", "Required: the run to check, the recorded requests whose header, "
+            + "query parameter or cookie carries exactly this value, for example {\"source\": \"header\", \"name\": "
+            + "\"x-eval-run\", \"value\": \"run-1\"}. Give each run its own value."));
+        ObjectNode orderProp = properties.putObject("order");
+        orderProp.put("type", "string").put("description", "How expectedTools is compared with the run's tool calls. IN_ORDER "
+            + "(default): the list is a subsequence of the calls, and other calls are allowed. STRICT: the calls are exactly "
+            + "the list, in order (an empty list means no tool calls). ANY_ORDER: only each tool's count matters.");
+        ArrayNode orderEnum = orderProp.putArray("enum");
+        for (AgentRunVerification.Order order : AgentRunVerification.Order.values()) {
+            orderEnum.add(order.name());
+        }
+        ObjectNode expectedToolsProp = properties.putObject("expectedTools");
+        expectedToolsProp.put("type", "array").put("description", "The tool calls the agent must make, at most "
+            + AgentRunVerification.MAX_EXPECTED_TOOLS + ".");
+        ObjectNode expectedTool = expectedToolsProp.putObject("items");
+        expectedTool.put("type", "object");
+        ObjectNode expectedToolProps = expectedTool.putObject("properties");
+        expectedToolProps.putObject("name").put("type", "string").put("description", "The tool's name.");
+        expectedToolProps.putObject("arguments").put("type", "object").put("description", "Optional: the arguments the call "
+            + "must have. A plain object matches calls whose arguments contain those fields and values; or give a JSON, "
+            + "JSON_SCHEMA, JSON_PATH or REGEX body matcher, such as {\"type\": \"JSON_PATH\", \"jsonPath\": \"$[?(@.city == 'Paris')]\"}.");
+        expectedToolProps.putObject("minCalls").put("type", "integer").put("description", "Optional: fewest matching calls in "
+            + "the run (default 1). Not with STRICT.");
+        expectedToolProps.putObject("maxCalls").put("type", "integer").put("description", "Optional: most matching calls in "
+            + "the run (default none); minCalls 0 and maxCalls 0 forbid the tool. Not with STRICT.");
+        expectedTool.putArray("required").add("name");
+        properties.putObject("maxToolCalls").put("type", "integer").put("description", "Optional: most tool calls the run may make, of any tool.");
+        properties.putObject("maxCostUsd").put("type", "number").put("description", "Optional: most the run's model calls may cost, in USD, at list prices.");
+        properties.putObject("path").put("type", "string").put("description", "Optional: check only the run's requests to exactly this path, for example /v1/chat/completions.");
+        properties.putObject("model").put("type", "string").put("description", "Optional: the model id to price every call at, when the requests do not name it.");
+        schema.putArray("required").add("run");
+
+        tools.put("verify_agent_run", new ToolDefinition(
+            "verify_agent_run",
+            "Check one agent run in a single call, from the model calls MockServer recorded for it (mocked or proxied): "
+                + "which tools the agent called, with which arguments, in what order and how often, how many tool calls it "
+                + "made in all, and what its model calls cost. Give run and at least one of expectedTools, maxToolCalls or "
+                + "maxCostUsd. The arguments are the body of PUT /mockserver/llm/verifyAgentRun. The result has 'result' "
+                + "(PASS, FAIL or INCONCLUSIVE), 'passed', 'summary', 'text' (a readable explanation for a failing test's message), 'observed' (modelCalls, toolCallCount, toolCalls, "
+                + "costUsd) and 'problems', each with kind, location, expected, found, message and hint. A check that "
+                + "fails is a normal result with passed false; only bad arguments are an error. INCONCLUSIVE means "
+                + "MockServer could not see enough of the run to decide, and counts as not passed.",
+            schema,
+            this::handleVerifyAgentRun
+        ));
+    }
+
+    private JsonNode handleVerifyAgentRun(JsonNode params) {
+        try {
+            return httpState.getAgentRunChecks().verifyAgentRun(params).getJson();
+        } catch (AgentRunChecks.InvalidCheckException e) {
+            return errorResult(e.getMessage());
+        } catch (Exception e) {
+            return errorResult("Failed to verify agent run", e);
+        }
+    }
+
+    private static final String RUN_DESCRIPTION = "Optional: check only one agent run, the recorded requests whose header, " +
+        "query parameter or cookie carries exactly this value, for example {\"source\": \"header\", \"name\": " +
+        "\"x-eval-run\", \"value\": \"run-1\"}. Give each run its own value. Without it, every recorded request is read.";
+
+    /** The JSON schema of the optional 'run' argument the LLM check tools share. */
+    private ObjectNode runSchema() {
+        ObjectNode run = objectMapper.createObjectNode();
+        run.put("type", "object").put("description", RUN_DESCRIPTION);
+        ObjectNode runProps = run.putObject("properties");
+        ObjectNode source = runProps.putObject("source");
+        source.put("type", "string").put("description", "Where the run's value is: header, queryParameter or cookie");
+        source.putArray("enum").add("header").add("queryParameter").add("cookie");
+        runProps.putObject("name").put("type", "string").put("description", "The header, query parameter or cookie name, for example x-eval-run");
+        runProps.putObject("value").put("type", "string").put("description", "This run's value, compared exactly (not as a regex)");
+        run.putArray("required").add("source").add("name").add("value");
+        return run;
+    }
+
     // --- verify_tool_call ---
 
     private void registerVerifyToolCall() {
@@ -4575,13 +4664,14 @@ public class McpToolRegistry {
         properties.putObject("argumentsRegex").put("type", "string").put("description", "Optional Java regex matched against the tool call's argument JSON");
         properties.putObject("atLeast").put("type", "integer").put("description", "Minimum number of matching tool calls required (default 1)");
         properties.putObject("atMost").put("type", "integer").put("description", "Optional maximum number of matching tool calls allowed");
+        properties.set("run", runSchema());
         ArrayNode required = schema.putArray("required");
         required.add("provider");
         required.add("toolName");
 
         tools.put("verify_tool_call", new ToolDefinition(
             "verify_tool_call",
-            "Assert that an agent called a named tool (optionally with arguments matching a regex) a given number of times, by inspecting LLM requests recorded through MockServer. Works with both mock-backed and proxied/forwarded traffic.",
+            "Assert that an agent called a named tool (optionally with arguments matching a regex) a given number of times, by inspecting LLM requests and replies recorded through MockServer. Works with both mock-backed and proxied/forwarded traffic. The result starts with 'result' (PASS, FAIL or INCONCLUSIVE), 'passed', 'summary' and 'text' (a readable explanation for a failing test); only PASS passes, and INCONCLUSIVE means the recorded evidence cannot decide, as for verify_agent_run.",
             schema,
             this::handleVerifyToolCall
         ));
@@ -4589,53 +4679,11 @@ public class McpToolRegistry {
 
     private JsonNode handleVerifyToolCall(JsonNode params) {
         try {
-            String providerStr = params.path("provider").asText(null);
-            if (providerStr == null || providerStr.trim().isEmpty()) {
-                return errorResult("'provider' is required");
-            }
-            String toolName = params.path("toolName").asText(null);
-            if (toolName == null || toolName.trim().isEmpty()) {
-                return errorResult("'toolName' is required and must not be blank");
-            }
-            String path = emptyToNull(params.path("path").asText(null));
-            String argumentsRegex = emptyToNull(params.path("argumentsRegex").asText(null));
-            int atLeast = params.path("atLeast").isIntegralNumber() ? params.path("atLeast").asInt() : 1;
-            Integer atMost = params.path("atMost").isIntegralNumber() ? params.path("atMost").asInt() : null;
-            if (atMost != null && atMost < atLeast) {
-                return errorResult("'atMost' must be greater than or equal to 'atLeast'");
-            }
-
-            List<HttpRequest> requests = retrieveRecordedHttpRequests(path);
-            Provider provider = resolveProviderOrAuto(params, requests);
-            if (provider == null) {
-                return "AUTO".equalsIgnoreCase(providerStr.trim())
-                    ? errorResult("could not auto-detect LLM provider from recorded request paths; specify the provider explicitly")
-                    : unsupportedLlmProviderResult(providerStr);
-            }
-
-            AgentRunAnalyzer.ToolCallReport report;
-            try {
-                report = new AgentRunAnalyzer(httpState.getConfiguration()).inspectToolCalls(requests, provider, toolName, argumentsRegex);
-            } catch (IllegalArgumentException e) {
-                return errorResult(e.getMessage());
-            }
-            boolean satisfied = report.getCount() >= atLeast && (atMost == null || report.getCount() <= atMost);
-
-            ObjectNode resultNode = objectMapper.createObjectNode();
-            resultNode.put("toolName", toolName);
-            resultNode.put("provider", provider.name());
-            resultNode.put("count", report.getCount());
-            resultNode.put("atLeast", atLeast);
-            if (atMost != null) {
-                resultNode.put("atMost", atMost);
-            }
-            resultNode.put("satisfied", satisfied);
-            if (!satisfied) {
-                resultNode.put("message", "expected tool '" + toolName + "' to be called "
-                    + (atMost != null ? "between " + atLeast + " and " + atMost : "at least " + atLeast)
-                    + " time(s) but found " + report.getCount());
-            }
-            return resultNode;
+            return httpState.getAgentRunChecks().verifyToolCall(params).getJson();
+        } catch (AgentRunChecks.UnsupportedProviderException e) {
+            return unsupportedLlmProviderResult(e.getProvider());
+        } catch (AgentRunChecks.InvalidCheckException e) {
+            return errorResult(e.getMessage());
         } catch (Exception e) {
             return errorResult("Failed to verify tool call", e);
         }
@@ -4655,6 +4703,7 @@ public class McpToolRegistry {
         }
         properties.putObject("schema").put("type", "string").put("description", "JSON Schema that the structured output text of each recorded response must conform to");
         properties.putObject("path").put("type", "string").put("description", "Optional request path filter (only validate responses to this path)");
+        properties.set("run", runSchema());
         ArrayNode required = schema.putArray("required");
         required.add("provider");
         required.add("schema");
@@ -4664,7 +4713,8 @@ public class McpToolRegistry {
             "Validate that the structured (JSON) output of recorded LLM responses conforms to a JSON Schema. "
                 + "Decodes each recorded response for the given provider, extracts the assistant's output text, and checks it "
                 + "against the schema — use this to assert an agent (or mocked model) produced schema-valid structured output. "
-                + "Read-only and deterministic; responses with no text output are reported separately as skipped.",
+                + "Read-only and deterministic; responses with no text output are reported separately as skipped."
+                + " The result starts with 'result' (PASS, FAIL or INCONCLUSIVE), 'passed', 'summary' and 'text' (a readable explanation for a failing test); only PASS passes, and INCONCLUSIVE means the recorded evidence cannot decide, as for verify_agent_run.",
             schema,
             this::handleVerifyStructuredOutput
         ));
@@ -4672,80 +4722,11 @@ public class McpToolRegistry {
 
     private JsonNode handleVerifyStructuredOutput(JsonNode params) {
         try {
-            String providerStr = params.path("provider").asText(null);
-            if (providerStr == null || providerStr.trim().isEmpty()) {
-                return errorResult("'provider' is required");
-            }
-            Provider provider = parseProviderParam(params);
-            if (provider == null) {
-                return unsupportedLlmProviderResult(providerStr);
-            }
-            String schemaStr = params.path("schema").asText(null);
-            if (schemaStr == null || schemaStr.trim().isEmpty()) {
-                return errorResult("'schema' is required and must not be blank");
-            }
-            Optional<LlmClient> clientOpt = LlmClientRegistry.getInstance().lookup(provider);
-            if (!clientOpt.isPresent()) {
-                return errorResult("no runtime client for provider " + provider + " to parse responses");
-            }
-            LlmClient client = clientOpt.get();
-
-            JsonSchemaValidator validator;
-            try {
-                validator = new JsonSchemaValidator(mockServerLogger, schemaStr);
-            } catch (Exception e) {
-                return errorResult("'schema' is not a valid JSON Schema: " + e.getMessage());
-            }
-
-            String path = emptyToNull(params.path("path").asText(null));
-            List<LogEventRequestAndResponse> pairs = retrieveRecordedPairs(path);
-
-            int checked = 0;
-            int conforming = 0;
-            int skipped = 0;
-            ArrayNode results = objectMapper.createArrayNode();
-            BoundedValidationErrors.Budget reportBudget = new BoundedValidationErrors.Budget();
-            for (LogEventRequestAndResponse pair : pairs) {
-                HttpResponse recordedResponse = pair.getHttpResponse();
-                if (recordedResponse == null) {
-                    continue;
-                }
-                String outputText;
-                try {
-                    outputText = client.parseCompletionResponse(recordedResponse).getText();
-                } catch (Exception e) {
-                    outputText = null;
-                }
-                if (outputText == null || outputText.trim().isEmpty()) {
-                    skipped++;
-                    continue;
-                }
-                checked++;
-                String error = validator.isValid(outputText, false);
-                boolean conforms = error == null || error.isEmpty();
-                if (conforms) {
-                    conforming++;
-                }
-                ObjectNode entry = objectMapper.createObjectNode();
-                if (pair.getHttpRequest() instanceof HttpRequest && ((HttpRequest) pair.getHttpRequest()).getPath() != null) {
-                    entry.put("path", ((HttpRequest) pair.getHttpRequest()).getPath().getValue());
-                }
-                entry.put("conforms", conforms);
-                if (!conforms) {
-                    entry.put("error", reportBudget.keep(error));
-                }
-                results.add(entry);
-            }
-
-            ObjectNode resultNode = objectMapper.createObjectNode();
-            resultNode.put("provider", provider.name());
-            resultNode.put("checked", checked);
-            resultNode.put("conforming", conforming);
-            resultNode.put("nonConforming", checked - conforming);
-            resultNode.put("skippedNoOutput", skipped);
-            resultNode.put("allConform", checked > 0 && conforming == checked);
-            resultNode.set("results", results);
-            return resultNode;
+            return httpState.getAgentRunChecks().verifyStructuredOutput(params, false).getJson();
+        } catch (AgentRunChecks.UnsupportedProviderException e) {
+            return unsupportedLlmProviderResult(e.getProvider());
+        } catch (AgentRunChecks.InvalidCheckException e) {
+            return errorResult(e.getMessage());
         } catch (Exception e) {
             return errorResult("Failed to verify structured output", e);
         }
@@ -4766,6 +4747,7 @@ public class McpToolRegistry {
         properties.putObject("maxCostUsd").put("type", "number").put("description", "Cost budget in USD. The assertion passes when the total estimated cost of the recorded responses is at or below this value.");
         properties.putObject("model").put("type", "string").put("description", "Optional model id used to price every response (e.g. claude-sonnet-4). If omitted, the model is read from each recorded request body, or from the path of a native Gemini call; a call sent to a Vertex AI host is priced at Vertex AI's rates. Responses whose model cannot be priced are reported as unpriceable and excluded from the total.");
         properties.putObject("path").put("type", "string").put("description", "Optional request path filter (only total responses to this path).");
+        properties.set("run", runSchema());
         ArrayNode required = schema.putArray("required");
         required.add("provider");
         required.add("maxCostUsd");
@@ -4776,7 +4758,8 @@ public class McpToolRegistry {
                 + "Decodes each recorded response for the given provider (via the runtime-LLM client SPI), sums input/output "
                 + "tokens from the reported usage, prices them with the built-in pricing table, and compares the total against "
                 + "maxCostUsd. Read-only and deterministic — use it as a CI cost gate for an agent run. Responses without usage "
-                + "are skipped; responses whose model has no known price are reported as unpriceable and excluded from the total.",
+                + "are skipped; responses whose model has no known price are reported as unpriceable."
+                + " The result starts with 'result' (PASS, FAIL or INCONCLUSIVE), 'passed', 'summary' and 'text' (a readable explanation for a failing test); only PASS passes, and INCONCLUSIVE means the recorded evidence cannot decide, as for verify_agent_run.",
             schema,
             this::handleVerifyCostBudget
         ));
@@ -4784,133 +4767,13 @@ public class McpToolRegistry {
 
     private JsonNode handleVerifyCostBudget(JsonNode params) {
         try {
-            String providerStr = params.path("provider").asText(null);
-            if (providerStr == null || providerStr.trim().isEmpty()) {
-                return errorResult("'provider' is required");
-            }
-            Provider provider = parseProviderParam(params);
-            if (provider == null) {
-                return unsupportedLlmProviderResult(providerStr);
-            }
-            JsonNode maxCostNode = params.path("maxCostUsd");
-            if (maxCostNode.isMissingNode() || maxCostNode.isNull() || !maxCostNode.isNumber()) {
-                return errorResult("'maxCostUsd' is required and must be a number");
-            }
-            double maxCostUsd = maxCostNode.asDouble();
-            if (maxCostUsd < 0) {
-                return errorResult("'maxCostUsd' must not be negative");
-            }
-            Optional<LlmClient> clientOpt = LlmClientRegistry.getInstance().lookup(provider);
-            if (!clientOpt.isPresent()) {
-                return errorResult("no runtime client for provider " + provider + " to parse responses");
-            }
-            LlmClient client = clientOpt.get();
-            String modelOverride = emptyToNull(params.path("model").asText(null));
-            String path = emptyToNull(params.path("path").asText(null));
-            List<LogEventRequestAndResponse> pairs = retrieveRecordedPairs(path);
-
-            int checked = 0;
-            int skipped = 0;
-            int unpriceable = 0;
-            long totalInputTokens = 0;
-            long totalOutputTokens = 0;
-            double totalCostUsd = 0.0;
-            ArrayNode results = objectMapper.createArrayNode();
-            for (LogEventRequestAndResponse pair : pairs) {
-                HttpResponse recordedResponse = pair.getHttpResponse();
-                if (recordedResponse == null) {
-                    continue;
-                }
-                Usage usage;
-                try {
-                    usage = client.parseCompletionResponse(recordedResponse).getUsage();
-                } catch (Exception e) {
-                    usage = null;
-                }
-                if (usage == null || (usage.getInputTokens() == null && usage.getOutputTokens() == null)) {
-                    skipped++;
-                    continue;
-                }
-                checked++;
-                long inputTokens = usage.getInputTokens() == null ? 0 : usage.getInputTokens();
-                long outputTokens = usage.getOutputTokens() == null ? 0 : usage.getOutputTokens();
-                totalInputTokens += inputTokens;
-                totalOutputTokens += outputTokens;
-
-                String model = modelOverride != null ? modelOverride : modelFromRequest(pair.getHttpRequest());
-                boolean vertexAi = pair.getHttpRequest() instanceof HttpRequest
-                    && LlmProviderSniffer.isVertexAiHost((HttpRequest) pair.getHttpRequest(), null);
-                Double cost = vertexAi
-                    ? LlmPricing.estimateVertexAiCostUsd(provider, model, inputTokens, outputTokens)
-                    : LlmPricing.estimateCostUsd(provider, model, inputTokens, outputTokens);
-
-                ObjectNode entry = objectMapper.createObjectNode();
-                if (pair.getHttpRequest() instanceof HttpRequest && ((HttpRequest) pair.getHttpRequest()).getPath() != null) {
-                    entry.put("path", ((HttpRequest) pair.getHttpRequest()).getPath().getValue());
-                }
-                if (model != null) {
-                    entry.put("model", model);
-                }
-                entry.put("inputTokens", inputTokens);
-                entry.put("outputTokens", outputTokens);
-                if (cost == null) {
-                    unpriceable++;
-                    entry.put("priceable", false);
-                } else {
-                    totalCostUsd += cost;
-                    entry.put("priceable", true);
-                    entry.put("costUsd", cost);
-                }
-                results.add(entry);
-            }
-
-            ObjectNode resultNode = objectMapper.createObjectNode();
-            resultNode.put("provider", provider.name());
-            if (modelOverride != null) {
-                resultNode.put("model", modelOverride);
-            }
-            resultNode.put("checked", checked);
-            resultNode.put("skippedNoUsage", skipped);
-            resultNode.put("unpriceable", unpriceable);
-            resultNode.put("totalInputTokens", totalInputTokens);
-            resultNode.put("totalOutputTokens", totalOutputTokens);
-            resultNode.put("totalCostUsd", totalCostUsd);
-            resultNode.put("maxCostUsd", maxCostUsd);
-            resultNode.put("withinBudget", totalCostUsd <= maxCostUsd);
-            // withinBudget only reflects the priced subset. It is authoritative only when at
-            // least one response was checked AND every checked response could be priced —
-            // otherwise the total understates the true cost and the gate may pass vacuously.
-            resultNode.put("budgetCheckAuthoritative", checked > 0 && unpriceable == 0);
-            resultNode.set("results", results);
-            return resultNode;
+            return httpState.getAgentRunChecks().verifyCostBudget(params).getJson();
+        } catch (AgentRunChecks.UnsupportedProviderException e) {
+            return unsupportedLlmProviderResult(e.getProvider());
+        } catch (AgentRunChecks.InvalidCheckException e) {
+            return errorResult(e.getMessage());
         } catch (Exception e) {
             return errorResult("Failed to verify cost budget", e);
-        }
-    }
-
-    /**
-     * Best-effort extraction of the {@code model} field from a recorded LLM
-     * request body. Returns {@code null} if the body is absent or not JSON with
-     * a textual {@code model} field.
-     */
-    private String modelFromRequest(RequestDefinition requestDefinition) {
-        if (!(requestDefinition instanceof HttpRequest)) {
-            return null;
-        }
-        HttpRequest httpRequest = (HttpRequest) requestDefinition;
-        // a native Gemini call names its model only in its path
-        String pathModel = httpRequest.getPath() != null
-            ? LlmProviderSniffer.extractGeminiModelFromPath(httpRequest.getPath().getValue())
-            : null;
-        if (httpRequest.getBody() == null) {
-            return pathModel;
-        }
-        try {
-            JsonNode body = objectMapper.readTree(httpRequest.getBodyAsText());
-            JsonNode model = body.path("model");
-            return model.isTextual() ? model.asText() : pathModel;
-        } catch (Exception e) {
-            return pathModel;
         }
     }
 
@@ -4966,6 +4829,8 @@ public class McpToolRegistry {
         isolationTypeEnum.add("cookie");
         properties.putObject("isolationKey").put("type", "string").put("description", "Optional: the header/query-parameter/cookie name used to isolate the session (e.g. x-agent-id).");
         properties.putObject("isolationValue").put("type", "string").put("description", "Optional: the value identifying the session (e.g. agent-001).");
+        properties.set("run", runSchema().put("description", RUN_DESCRIPTION
+            + " isolationType, isolationKey and isolationValue are an older form of it: give all three or none, and not with 'run'."));
         ArrayNode required = schema.putArray("required");
         required.add("provider");
 
@@ -4979,58 +4844,11 @@ public class McpToolRegistry {
 
     private JsonNode handleExplainAgentRun(JsonNode params) {
         try {
-            String providerStr = params.path("provider").asText(null);
-            if (providerStr == null || providerStr.trim().isEmpty()) {
-                return errorResult("'provider' is required");
-            }
-            String path = emptyToNull(params.path("path").asText(null));
-            String isolationType = emptyToNull(params.path("isolationType").asText(null));
-            String isolationKey = emptyToNull(params.path("isolationKey").asText(null));
-            String isolationValue = emptyToNull(params.path("isolationValue").asText(null));
-            List<HttpRequest> requests = retrieveRecordedHttpRequests(path, isolationType, isolationKey, isolationValue);
-            Provider provider = resolveProviderOrAuto(params, requests);
-            if (provider == null) {
-                return "AUTO".equalsIgnoreCase(providerStr.trim())
-                    ? errorResult("could not auto-detect LLM provider from recorded request paths; specify the provider explicitly")
-                    : unsupportedLlmProviderResult(providerStr);
-            }
-
-            Optional<AgentRunAnalyzer.RunSummary> summaryOpt = new AgentRunAnalyzer().summarise(requests, provider);
-
-            ObjectNode resultNode = objectMapper.createObjectNode();
-            resultNode.put("provider", provider.name());
-            if (!summaryOpt.isPresent()) {
-                resultNode.put("message", "no decodable " + provider + " conversation found in recorded requests");
-                resultNode.put("messageCount", 0);
-                return resultNode;
-            }
-            AgentRunAnalyzer.RunSummary summary = summaryOpt.get();
-            resultNode.put("messageCount", summary.getMessageCount());
-            resultNode.put("assistantTurnCount", summary.getAssistantTurnCount());
-            ArrayNode toolCalls = resultNode.putArray("toolCallSequence");
-            summary.getToolCallSequence().forEach(toolCalls::add);
-            ArrayNode toolResults = resultNode.putArray("toolResultsFor");
-            summary.getToolResultsFor().forEach(toolResults::add);
-            resultNode.put("latestMessageRole", summary.getLatestMessageRole());
-
-            // correlated call graph (nodes + directed edges)
-            AgentRunAnalyzer.CallGraph graph = new AgentRunAnalyzer().buildCallGraph(requests, provider);
-            ObjectNode graphNode = resultNode.putObject("callGraph");
-            ArrayNode graphNodes = graphNode.putArray("nodes");
-            for (AgentRunAnalyzer.GraphNode node : graph.getNodes()) {
-                ObjectNode n = graphNodes.addObject();
-                n.put("id", node.getId());
-                n.put("kind", node.getKind());
-                n.put("label", node.getLabel());
-            }
-            ArrayNode graphEdges = graphNode.putArray("edges");
-            for (AgentRunAnalyzer.GraphEdge edge : graph.getEdges()) {
-                ObjectNode e = graphEdges.addObject();
-                e.put("from", edge.getFrom());
-                e.put("to", edge.getTo());
-                e.put("kind", edge.getKind());
-            }
-            return resultNode;
+            return httpState.getAgentRunChecks().explainAgentRun(params).getJson();
+        } catch (AgentRunChecks.UnsupportedProviderException e) {
+            return unsupportedLlmProviderResult(e.getProvider());
+        } catch (AgentRunChecks.InvalidCheckException e) {
+            return errorResult(e.getMessage());
         } catch (Exception e) {
             return errorResult("Failed to explain agent run", e);
         }
@@ -5640,56 +5458,6 @@ public class McpToolRegistry {
         return chaos;
     }
 
-    /**
-     * Retrieve the requests recorded by MockServer (optionally filtered by path)
-     * as concrete {@link HttpRequest}s for LLM analysis.
-     */
-    private List<HttpRequest> retrieveRecordedHttpRequests(String path) {
-        return retrieveRecordedHttpRequests(path, null, null, null);
-    }
-
-    private List<HttpRequest> retrieveRecordedHttpRequests(String path, String isolationType, String isolationKey, String isolationValue) {
-        HttpRequest filter = request();
-        if (path != null && !path.isEmpty()) {
-            filter.withPath(path);
-        }
-        if (isolationKey != null && !isolationKey.trim().isEmpty()
-            && isolationValue != null && !isolationValue.trim().isEmpty()
-            && isolationType != null) {
-            switch (isolationType.trim().toLowerCase()) {
-                case "header":
-                    filter.withHeader(isolationKey, isolationValue);
-                    break;
-                case "query_parameter":
-                    filter.withQueryStringParameter(isolationKey, isolationValue);
-                    break;
-                case "cookie":
-                    filter.withCookie(isolationKey, isolationValue);
-                    break;
-                default:
-                    // unknown isolation type: no extra filter (graceful)
-                    break;
-            }
-        }
-        HttpRequest retrieveRequest = request()
-            .withMethod("PUT")
-            .withPath("/mockserver/retrieve")
-            .withQueryStringParameter("type", "REQUESTS")
-            .withQueryStringParameter("format", "JSON")
-            .withBody(getRequestDefinitionSerializer().serialize(filter));
-        HttpResponse retrieveResponse = httpState.retrieve(retrieveRequest);
-        String body = retrieveResponse.getBodyAsString();
-        List<HttpRequest> result = new ArrayList<>();
-        if (body != null && !body.isEmpty()) {
-            RequestDefinition[] definitions = getRequestDefinitionSerializer().deserializeArray(body);
-            for (RequestDefinition definition : definitions) {
-                if (definition instanceof HttpRequest) {
-                    result.add((HttpRequest) definition);
-                }
-            }
-        }
-        return result;
-    }
 
     private ObjectNode errorResult(String message) {
         ObjectNode resultNode = objectMapper.createObjectNode();

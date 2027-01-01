@@ -158,6 +158,9 @@ public final class LlmProviderSniffer {
     // an arbitrary host cannot be glued on.
     private static final java.util.regex.Pattern VERTEX_HOST_PATTERN = java.util.regex.Pattern.compile(
         "(?:[a-z0-9-]+-)?aiplatform\\.googleapis\\.com|aiplatform\\.[a-z0-9-]+\\.rep\\.googleapis\\.com");
+    // a Vertex AI model path: /projects/{project}/locations/{location}/publishers/... or /endpoints/...
+    private static final java.util.regex.Pattern VERTEX_MODEL_PATH_PATTERN = java.util.regex.Pattern.compile(
+        "/projects/[^/]+/locations/[^/]+/(?:publishers|endpoints)/");
     // Vertex AI's OpenAI-compatible APIs: endpoints/openapi for Model Garden and partner models, and
     // endpoints/{id} for a self-deployed model
     private static final java.util.regex.Pattern VERTEX_OPENAI_COMPATIBLE_PATH_PATTERN = java.util.regex.Pattern.compile(
@@ -509,6 +512,27 @@ public final class LlmProviderSniffer {
     }
 
     /**
+     * Whether a recorded request was a Vertex AI call: sent to a Vertex AI host, or on a path naming a Vertex AI
+     * project and location, which it keeps when the client used MockServer as its base URL or
+     * {@code proxyPassMappings} sent it on and the log holds MockServer's own host.
+     */
+    public static boolean isVertexAiEndpoint(HttpRequest request) {
+        if (isVertexAiHost(request, null)) {
+            return true;
+        }
+        String path = request != null && request.getPath() != null ? request.getPath().getValue() : null;
+        return path != null && VERTEX_MODEL_PATH_PATTERN.matcher(path.toLowerCase(java.util.Locale.ROOT)).find();
+    }
+
+    /**
+     * A recorded request's host in lower case, from its socket address, else its {@code Host} header; null when it has neither.
+     */
+    public static String requestHost(HttpRequest request) {
+        String host = request != null ? extractHost(request) : null;
+        return host != null ? host.toLowerCase(java.util.Locale.ROOT) : null;
+    }
+
+    /**
      * An Azure OpenAI endpoint: any {@code *.openai.azure.com} host, or the
      * {@code *.services.ai.azure.com} Foundry host on an {@code /openai/} path (that host
      * also serves non-OpenAI APIs).
@@ -523,7 +547,7 @@ public final class LlmProviderSniffer {
      * or contains ".bedrock" and ends with ".amazonaws.com".
      * Examples: bedrock-runtime.us-east-1.amazonaws.com, bedrock.eu-west-1.amazonaws.com
      */
-    private static boolean isBedrockHost(String lowerHost) {
+    public static boolean isBedrockHost(String lowerHost) {
         if (!lowerHost.endsWith(".amazonaws.com")) {
             return false;
         }

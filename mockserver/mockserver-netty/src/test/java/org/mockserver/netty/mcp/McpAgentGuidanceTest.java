@@ -42,7 +42,7 @@ import static org.mockserver.configuration.Configuration.configuration;
 public class McpAgentGuidanceTest {
 
     private static final Pattern QUOTED_IDENTIFIER = Pattern.compile("'([A-Za-z0-9_]+)'");
-    private static final Pattern RESOURCE_URI = Pattern.compile("mockserver://[a-z/]+");
+    private static final Pattern RESOURCE_URI = Pattern.compile("mockserver://[a-z/-]+");
     private static final Path REPOSITORY_ROOT = Paths.get("../..");
 
     private final ObjectMapper objectMapper = ObjectMapperFactory.buildObjectMapperWithoutRemovingEmptyValues();

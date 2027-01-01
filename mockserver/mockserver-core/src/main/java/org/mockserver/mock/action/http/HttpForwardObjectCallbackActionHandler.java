@@ -85,7 +85,7 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                     if (httpResponse != null) {
                         try {
                             HttpResponse callbackResponse = expectationForwardAndResponseCallback.handle(callbackRequest, httpResponse);
-                            actionHandler.writeForwardActionResponse(callbackResponse, responseWriter, request, httpObjectCallback);
+                            actionHandler.writeForwardActionResponse(callbackResponse, callbackRequest, responseFuture.getRemoteAddress(), responseWriter, request, httpObjectCallback);
                             if (expectationPostProcessor != null) {
                                 expectationPostProcessor.run();
                             }

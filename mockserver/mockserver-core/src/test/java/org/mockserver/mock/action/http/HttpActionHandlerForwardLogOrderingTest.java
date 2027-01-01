@@ -160,6 +160,19 @@ public class HttpActionHandlerForwardLogOrderingTest {
      * write sites (including the override-forwarded-request and fallback paths).
      */
     @Test
+    public void shouldRecordWhereAForwardThatACallbackChangedWasSent() {
+        HttpRequest received = request("/v1/chat/completions").withHeader("Host", "api.openai.com");
+        HttpRequest sent = request("/openai/v1/chat/completions").withHeader("Host", "x.openai.azure.com");
+
+        actionHandler.writeForwardActionResponse(response("some_body"), sent, null, responseWriter, received, upstream());
+
+        // the entry keeps the request as received, and records the forward as it was sent
+        assertThat(((HttpRequest) forwardedEntry.getHttpRequest()).getPath().getValue(), is("/v1/chat/completions"));
+        assertThat(((HttpRequest) forwardedEntry.getArguments()[1]).getPath().getValue(), is("/openai/v1/chat/completions"));
+        assertThat(forwardedEntry.forwardArgument().forwardedToHost(), is("x.openai.azure.com"));
+    }
+
+    @Test
     public void shouldLogForwardedRequestBeforeWritingResponseOnDirectWritePath() {
         // given
         HttpRequest request = request("/some_path");

@@ -468,4 +468,49 @@ public class LlmPricingTest {
         assertThat(LlmPricing.cheapestModel(Provider.AZURE_OPENAI), is(nullValue()));
         assertThat(LlmPricing.cheapestModel(null), is(nullValue()));
     }
+
+    @Test
+    public void shouldPriceACallAsAnExactRangeOnlyForAModelTheTableNamesExactly() {
+        for (String model : new String[]{"claude-sonnet-4-20250514", "anthropic.claude-sonnet-4-20250514-v1:0", "claude-sonnet-4@20250514",
+            "claude-opus-4-1-20250805", "gpt-4o-2024-08-06", "o3-2025-04-16", "claude-haiku-4-5-latest"}) {
+            Provider provider = model.startsWith("gpt") || model.startsWith("o3") ? Provider.OPENAI : model.startsWith("anthropic.") ? Provider.BEDROCK : Provider.ANTHROPIC;
+            LlmPricing.CostRange range = LlmPricing.costRangeUsd(provider, model, false, 1000, 100, 0, 0);
+            assertThat(model, range.getApproximateReason(), is(nullValue()));
+            assertThat(model, range.getHigh(), is(notNullValue()));
+        }
+        for (String model : new String[]{"o3-pro", "gpt-4o-audio-preview", "gpt-5-mini", "gpt-5-pro"}) {
+            assertThat(model, LlmPricing.costRangeUsd(Provider.OPENAI, model, false, 1000, 100, 0, 0).getApproximateReason(), is(notNullValue()));
+        }
+        // gpt-4o at 2.5 and 10 USD per million: exact decimals, no float noise
+        LlmPricing.CostRange gpt4o = LlmPricing.costRangeUsd(Provider.OPENAI, "gpt-4o", false, 1000, 500, 0, 0);
+        assertThat(gpt4o.getHigh().compareTo(new java.math.BigDecimal("0.0075")), is(0));
+    }
+
+    @Test
+    public void shouldGiveACacheRangeAndNoUpperBoundPastALongContextThreshold() {
+        // Claude: 1000 cache-write tokens at 1.25 to 2 times and 1000 cache reads at 0.025 to 0.1 times the 3 USD input rate
+        LlmPricing.CostRange cached = LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-sonnet-4-20250514", false, 0, 0, 1000, 1000);
+        assertThat(cached.getLow().compareTo(new java.math.BigDecimal("0.003825")), is(0));
+        assertThat(cached.getHigh().compareTo(new java.math.BigDecimal("0.0063")), is(0));
+        // OpenAI counts cached tokens in its input: between free and the full rate
+        LlmPricing.CostRange openAi = LlmPricing.costRangeUsd(Provider.OPENAI, "gpt-4o", false, 1000, 0, 1000, 0);
+        assertThat(openAi.getLow().signum(), is(0));
+        assertThat(openAi.getHigh().compareTo(new java.math.BigDecimal("0.0025")), is(0));
+        assertThat(LlmPricing.costRangeUsd(Provider.OPENROUTER, "openai/gpt-4o", false, 1000, 0, 10, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-sonnet-4-20250514", false, 150_000, 0, 60_000, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-sonnet-4-20250514", false, 150_000, 0, 50_000, 0).getHigh(), is(notNullValue()));
+        // past 200K prompt tokens only a rate the provider's pricing page says is flat at any length keeps a bound
+        assertThat(LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-opus-4-1", false, 300_000, 0, 0, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-opus-4-5", false, 1_000, 0, 250_000, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-haiku-4-5", false, 200_001, 0, 0, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.OPENAI, "gpt-4.1", false, 300_000, 0, 0, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.GEMINI, "gemini-2.5-flash", false, 300_000, 0, 0, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-haiku-4-5", false, 200_000, 0, 0, 0).getHigh(), is(notNullValue()));
+        for (String flat : new String[]{"claude-opus-4-6", "claude-opus-4-8-20261001", "claude-sonnet-4-6", "claude-fable-5"}) {
+            assertThat(flat, LlmPricing.costRangeUsd(Provider.ANTHROPIC, flat, false, 300_000, 0, 0, 0).getHigh(), is(notNullValue()));
+        }
+        // the same model on Bedrock or a Vertex AI host is billed at that platform's own prices
+        assertThat(LlmPricing.costRangeUsd(Provider.BEDROCK, "anthropic.claude-opus-4-6-v1:0", false, 300_000, 0, 0, 0).getHigh(), is(nullValue()));
+        assertThat(LlmPricing.costRangeUsd(Provider.ANTHROPIC, "claude-opus-4-6", true, 300_000, 0, 0, 0).getHigh(), is(nullValue()));
+    }
 }

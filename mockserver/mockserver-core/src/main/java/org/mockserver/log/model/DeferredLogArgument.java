@@ -37,6 +37,28 @@ public final class DeferredLogArgument {
     }
 
     /**
+     * The host the forward was sent to, found as the forward client finds it: the address it was given, else the
+     * request's socket address or {@code Host} header; lower case, or null when none names one.
+     */
+    public String forwardedToHost() {
+        return targetHost(request, remoteAddress);
+    }
+
+    /**
+     * The host a forward of {@code request} is sent to: {@code remoteAddress}, else the request's socket address or
+     * {@code Host} header, as the forward client resolves it; lower case, or null when none names one.
+     */
+    public static String targetHost(HttpRequest request, InetSocketAddress remoteAddress) {
+        try {
+            InetSocketAddress target = remoteAddress != null ? remoteAddress : request != null ? request.unresolvedSocketAddressFromHostHeader() : null;
+            String host = target != null ? target.getHostString() : null;
+            return host != null && !host.isEmpty() ? host.toLowerCase(java.util.Locale.ROOT) : null;
+        } catch (RuntimeException noHost) {
+            return null;
+        }
+    }
+
+    /**
      * The same command for {@code replacement}, for an entry that retains a truncated copy of the request.
      */
     DeferredLogArgument withRequest(HttpRequest replacement) {

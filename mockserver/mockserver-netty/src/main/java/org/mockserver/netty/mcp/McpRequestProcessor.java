@@ -114,6 +114,8 @@ public class McpRequestProcessor {
             "failed to handle gracefully.\n" +
             "- Deterministic LLM testing: 'record_llm_fixtures' snapshots LLM/MCP traffic recorded through the proxy " +
             "into a committable, secret-free fixture file; 'load_expectations_from_file' replays it.\n" +
+            "- Test an AI agent: 'verify_agent_run' checks one run's tool calls, their order and counts, and its cost; " +
+            "the build_agent_eval prompt and the mockserver://guide/agent-evals resource build a whole eval.\n" +
             "Before your first expectation, read the mockserver://guide resource (how to create, verify, retrieve and " +
             "debug, and the commonest mistakes); mockserver://examples has ready-to-use tool calls and " +
             "mockserver://schema/expectation is the expectation JSON Schema this server validates against. " +

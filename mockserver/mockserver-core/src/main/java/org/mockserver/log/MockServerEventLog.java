@@ -146,6 +146,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             || input.getType() == NO_MATCH_RESPONSE
             || input.getType() == FORWARDED_REQUEST
     );
+    private static final Predicate<LogEntry> receivedOrAnsweredLogPredicate = requestLogPredicate.or(requestResponseLogPredicate);
     private static final Predicate<LogEntry> notDnsOrBinaryRequest = input
         -> !(input.getHttpRequest() instanceof DnsRequestDefinition || input.getHttpRequest() instanceof BinaryRequestDefinition);
     // A DNS query or binary message has no response entry: its received-request entry carries the id of the
@@ -437,6 +438,14 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         return droppedLogEventCounter(reason).get();
     }
 
+    /**
+     * Number of log events dropped before being recorded, for every {@link DropReason}, since startup or the last
+     * {@link #reset()} or clear of the whole log: the count that makes an upper-bound check unprovable.
+     */
+    public long getDroppedLogEventCountSinceReset() {
+        return ringFullDroppedSinceLogReset.get() + inFlightBytesDroppedSinceLogReset.get();
+    }
+
     private AtomicLong droppedLogEventCounter(DropReason reason) {
         return reason == DropReason.RING_FULL ? ringFullDroppedLogEvents : inFlightBytesDroppedLogEvents;
     }
@@ -663,9 +672,20 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
      */
     @com.google.common.annotations.VisibleForTesting
     void querySnapshot(boolean descending, Consumer<List<LogEntry>> scan) {
+        querySnapshot(descending, null, scan);
+    }
+
+    /**
+     * @param atSnapshot run on the consumer thread just before the snapshot is taken, so nothing reset() changes can
+     *                   come between the two
+     */
+    private void querySnapshot(boolean descending, Runnable atSnapshot, Consumer<List<LogEntry>> scan) {
         publishControl(new LogEntry()
             .setType(RUNNABLE)
             .setConsumer(() -> {
+                if (atSnapshot != null) {
+                    atSnapshot.run();
+                }
                 final List<LogEntry> snapshot;
                 if (descending) {
                     snapshot = new ArrayList<>(eventLog.size());
@@ -1554,6 +1574,21 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             requestResponseLogPredicate,
             (Stream<LogEntry> logEventStream) -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
         );
+    }
+
+    /**
+     * Every request-response entry and every received-request entry, with the evicted and dropped counts since the last
+     * reset read in the same step on the consumer thread, so a reset between the read and the counts cannot hide a
+     * loss. The consumer runs during the scan, while a reset or clear still leaves the entries readable.
+     *
+     * @param listAndLossConsumer given the entries and {@code {evicted, dropped}}
+     */
+    public void retrieveRequestResponseMessageLogEntriesWithLoss(BiConsumer<List<LogEntry>, long[]> listAndLossConsumer) {
+        long[] loss = new long[2];
+        querySnapshot(false, () -> {
+            loss[0] = getEvictedLogEntryCount();
+            loss[1] = getDroppedLogEventCountSinceReset();
+        }, snapshot -> listAndLossConsumer.accept(snapshot.stream().filter(receivedOrAnsweredLogPredicate).collect(Collectors.toList()), loss));
     }
 
     public void retrieveRequestResponses(RequestDefinition requestDefinition, Consumer<List<LogEventRequestAndResponse>> listConsumer) {

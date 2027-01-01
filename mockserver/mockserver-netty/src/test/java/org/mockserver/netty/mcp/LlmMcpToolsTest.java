@@ -11,6 +11,7 @@ import org.mockserver.lifecycle.LifeCycle;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.HttpState;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.ObjectMapperFactory;
 
@@ -24,8 +25,10 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockserver.configuration.Configuration.configuration;
+import static org.mockserver.log.model.LogEntry.LogMessageType.EXPECTATION_RESPONSE;
 import static org.mockserver.log.model.LogEntry.LogMessageType.RECEIVED_REQUEST;
 import static org.mockserver.model.HttpRequest.request;
+import static org.mockserver.model.HttpResponse.response;
 
 public class LlmMcpToolsTest {
 
@@ -473,38 +476,70 @@ public class LlmMcpToolsTest {
 
     // --- verify_tool_call / explain_agent_run ---
 
+    private static HttpRequest toolUseRequest() {
+        return request().withMethod("POST").withPath("/v1/messages").withBody("{\n" +
+            "  \"messages\": [\n" +
+            "    {\"role\": \"user\", \"content\": \"Weather in Paris?\"},\n" +
+            "    {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"get_weather\", \"input\": {\"city\": \"Paris\"}}]},\n" +
+            "    {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_1\", \"content\": \"sunny\"}]}\n" +
+            "  ]\n" +
+            "}");
+    }
+
     private void logToolUseConversation() throws InterruptedException {
         httpState.log(new LogEntry()
             .setType(RECEIVED_REQUEST)
             .setLogLevel(org.slf4j.event.Level.INFO)
-            .setHttpRequest(request().withMethod("POST").withPath("/v1/messages").withBody("{\n" +
-                "  \"messages\": [\n" +
-                "    {\"role\": \"user\", \"content\": \"Weather in Paris?\"},\n" +
-                "    {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"get_weather\", \"input\": {\"city\": \"Paris\"}}]},\n" +
-                "    {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_1\", \"content\": \"sunny\"}]}\n" +
-                "  ]\n" +
-                "}"))
+            .setCorrelationId("tool-use-1")
+            .setHttpRequest(toolUseRequest())
             .setMessageFormat("received request")
         );
         Thread.sleep(500);
     }
 
+    // the conversation as the server records it once answered: its first call, whose reply asks for the tool, and the
+    // call that sends the tool's result; the checks read answered calls, as verify_agent_run does
+    private void logAnsweredToolUseConversation() throws InterruptedException {
+        httpState.log(new LogEntry()
+            .setType(EXPECTATION_RESPONSE)
+            .setLogLevel(org.slf4j.event.Level.INFO)
+            .setCorrelationId("tool-use-0")
+            .setHttpRequest(request().withMethod("POST").withPath("/v1/messages").withBody(
+                "{\"model\":\"claude-sonnet-4\",\"messages\":[{\"role\":\"user\",\"content\":\"Weather in Paris?\"}]}"))
+            .setHttpResponse(anthropicReply("[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"get_weather\",\"input\":{\"city\":\"Paris\"}}]", "tool_use"))
+            .setMessageFormat("returning response:{}for request:{}"));
+        httpState.log(new LogEntry()
+            .setType(EXPECTATION_RESPONSE)
+            .setLogLevel(org.slf4j.event.Level.INFO)
+            .setCorrelationId("tool-use-1")
+            .setHttpRequest(toolUseRequest())
+            .setHttpResponse(anthropicReply("[{\"type\":\"text\",\"text\":\"It is sunny.\"}]", "end_turn"))
+            .setMessageFormat("returning response:{}for request:{}"));
+        Thread.sleep(500);
+    }
+
+    private static org.mockserver.model.HttpResponse anthropicReply(String content, String stopReason) {
+        return response().withStatusCode(200).withHeader("content-type", "application/json").withBody(
+            "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4\",\"content\":" + content
+                + ",\"stop_reason\":\"" + stopReason + "\",\"usage\":{\"input_tokens\":40,\"output_tokens\":8}}");
+    }
+
     @Test
     public void shouldVerifyToolCallWasMade() throws InterruptedException {
-        logToolUseConversation();
+        logAnsweredToolUseConversation();
         ObjectNode params = objectMapper.createObjectNode();
         params.put("provider", "ANTHROPIC");
         params.put("path", "/v1/messages");
         params.put("toolName", "get_weather");
 
         JsonNode result = toolRegistry.callTool("verify_tool_call", params);
-        assertThat(result.path("satisfied").asBoolean(), is(true));
+        assertThat(result.toString(), result.path("satisfied").asBoolean(), is(true));
         assertThat(result.path("count").asInt(), is(1));
     }
 
     @Test
     public void shouldNotVerifyToolCallThatWasNotMade() throws InterruptedException {
-        logToolUseConversation();
+        logAnsweredToolUseConversation();
         ObjectNode params = objectMapper.createObjectNode();
         params.put("provider", "ANTHROPIC");
         params.put("path", "/v1/messages");
@@ -518,7 +553,7 @@ public class LlmMcpToolsTest {
 
     @Test
     public void shouldFilterVerifyToolCallByArgumentsRegex() throws InterruptedException {
-        logToolUseConversation();
+        logAnsweredToolUseConversation();
         ObjectNode params = objectMapper.createObjectNode();
         params.put("provider", "ANTHROPIC");
         params.put("toolName", "get_weather");
@@ -563,19 +598,28 @@ public class LlmMcpToolsTest {
     }
 
     private void logIsolatedConversation(String agentId, String userMessage) throws InterruptedException {
+        // as real traffic does: a received-request entry, and the exchange once it was answered
+        HttpRequest conversation = request()
+            .withMethod("POST")
+            .withPath("/v1/messages")
+            .withHeader("x-agent-id", agentId)
+            .withBody("{\n" +
+                "  \"messages\": [\n" +
+                "    {\"role\": \"user\", \"content\": \"" + userMessage + "\"}\n" +
+                "  ]\n" +
+                "}");
         httpState.log(new LogEntry()
             .setType(RECEIVED_REQUEST)
             .setLogLevel(org.slf4j.event.Level.INFO)
-            .setHttpRequest(request()
-                .withMethod("POST")
-                .withPath("/v1/messages")
-                .withHeader("x-agent-id", agentId)
-                .withBody("{\n" +
-                    "  \"messages\": [\n" +
-                    "    {\"role\": \"user\", \"content\": \"" + userMessage + "\"}\n" +
-                    "  ]\n" +
-                    "}"))
+            .setHttpRequest(conversation)
             .setMessageFormat("received request")
+        );
+        httpState.log(new LogEntry()
+            .setType(EXPECTATION_RESPONSE)
+            .setLogLevel(org.slf4j.event.Level.INFO)
+            .setHttpRequest(conversation)
+            .setHttpResponse(response().withStatusCode(200))
+            .setMessageFormat("returning response")
         );
         Thread.sleep(200);
     }
@@ -636,13 +680,13 @@ public class LlmMcpToolsTest {
 
     @Test
     public void shouldAutoDetectProviderForVerifyToolCall() throws InterruptedException {
-        logToolUseConversation();
+        logAnsweredToolUseConversation();
         ObjectNode params = objectMapper.createObjectNode();
         params.put("provider", "AUTO");
         params.put("toolName", "get_weather");
 
         JsonNode result = toolRegistry.callTool("verify_tool_call", params);
-        assertThat(result.path("satisfied").asBoolean(), is(true));
+        assertThat(result.toString(), result.path("satisfied").asBoolean(), is(true));
         assertThat(result.path("count").asInt(), is(1));
         assertThat(result.path("provider").asText(), is("ANTHROPIC"));
     }
@@ -659,7 +703,7 @@ public class LlmMcpToolsTest {
     }
 
     @Test
-    public void shouldErrorWhenAutoDetectFailsWithNoRecordedRequests() throws InterruptedException {
+    public void shouldFailAToolCallCheckWhenNoRecordedRequestIsAModelCall() throws InterruptedException {
         // Log a non-LLM request so the event log is initialized, but no LLM
         // request paths are present for auto-detection
         httpState.log(new LogEntry()
@@ -674,9 +718,10 @@ public class LlmMcpToolsTest {
         params.put("provider", "AUTO");
         params.put("toolName", "get_weather");
 
+        // as verify_agent_run decides it: no model call was recorded, so the check fails rather than errors
         JsonNode result = toolRegistry.callTool("verify_tool_call", params);
-        assertThat(result.path("error").asBoolean(), is(true));
-        assertThat(result.path("message").asText(), containsString("auto-detect"));
+        assertThat(result.toString(), result.path("result").asText(), is("FAIL"));
+        assertThat(result.toString(), result.path("passed").asBoolean(), is(false));
     }
 
     @Test

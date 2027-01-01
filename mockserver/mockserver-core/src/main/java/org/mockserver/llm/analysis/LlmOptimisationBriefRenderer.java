@@ -45,6 +45,8 @@ public class LlmOptimisationBriefRenderer {
      * so normal prose is not mangled.
      */
     private static final List<Pattern> SECRET_PATTERNS = Arrays.asList(
+        Pattern.compile("sk-(?:proj|svcacct|admin|ant)-[A-Za-z0-9_-]{16,}"), // known kinds, even stuck to the text before them
+        Pattern.compile("(?<![A-Za-z0-9])sk-[a-z]+-[A-Za-z0-9_-]{16,}"), // other kinds; a word such as task-oriented-... is prose
         Pattern.compile("sk-[A-Za-z0-9]{16,}"),                 // OpenAI-style API keys
         Pattern.compile("AKIA[0-9A-Z]{16}"),                    // AWS access key id
         Pattern.compile("Bearer\\s+[A-Za-z0-9._-]{20,}"),       // bearer tokens

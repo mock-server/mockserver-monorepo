@@ -8,6 +8,8 @@ import org.mockserver.authentication.DataPlaneAuthenticationGate;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.extension.DataPlaneHooks;
 import org.mockserver.extension.ExtensionRegistry;
+import org.mockserver.llm.analysis.AgentRunVerdict;
+import org.mockserver.llm.analysis.AgentRunVerification;
 import org.mockserver.log.MockServerEventLog;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
@@ -230,6 +232,22 @@ public class InProcessMockServer implements Closeable {
         requireOpen();
         assertVerified(httpState.verify(verificationSequence));
         return this;
+    }
+
+    /**
+     * Checks one agent run's tool calls and cost, as {@code PUT /mockserver/llm/verifyAgentRun} does. Blocks while the
+     * run's log entries are read.
+     *
+     * @return the verdict, which passed
+     * @throws AssertionError holding the verdict's JSON when the run failed or the evidence was incomplete
+     */
+    public AgentRunVerdict verifyAgentRun(AgentRunVerification verification) {
+        requireOpen();
+        AgentRunVerdict verdict = httpState.getAgentRunChecks().verify(verification);
+        if (!verdict.isPassed()) {
+            throw new AssertionError(verdict.toJsonString());
+        }
+        return verdict;
     }
 
     /**

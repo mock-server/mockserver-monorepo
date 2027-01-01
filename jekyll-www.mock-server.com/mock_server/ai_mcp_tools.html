@@ -9,7 +9,7 @@ subsection: true
 sitemap:
   priority: 0.8
   changefreq: 'monthly'
-  lastmod: 2026-12-27T00:00:00+00:00
+  lastmod: 2027-01-01T00:00:00+00:00
 keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, ai testing tools"
 ---
 
@@ -59,6 +59,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><a href="#mock_llm_completion"><code>mock_llm_completion</code></a></td><td>Create a single-turn LLM completion expectation for any supported provider</td><td>High</td></tr>
         <tr><td><a href="#create_llm_conversation"><code>create_llm_conversation</code></a></td><td>Create a multi-turn scripted LLM conversation with optional per-session isolation</td><td>High</td></tr>
         <tr><td><a href="#mock_llm_failover"><code>mock_llm_failover</code></a></td><td>Create an LLM failover/retry scenario &mdash; first N requests fail, then succeed</td><td>High</td></tr>
+        <tr><td><a href="#verify_agent_run"><code>verify_agent_run</code></a></td><td>Check one agent run in a single call: the tools it called, their arguments, order and counts, and its cost</td><td>High</td></tr>
         <tr><td><a href="#verify_tool_call"><code>verify_tool_call</code></a></td><td>Assert an agent called a named tool, from recorded LLM requests</td><td>High</td></tr>
         <tr><td><a href="#explain_agent_run"><code>explain_agent_run</code></a></td><td>Summarise a recorded agent run (turns, tool-call sequence)</td><td>High</td></tr>
         <tr><td><a href="#verify_structured_output"><code>verify_structured_output</code></a></td><td>Validate recorded LLM responses' JSON output against a JSON Schema</td><td>High</td></tr>
@@ -1849,11 +1850,64 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
 
 <p>The response reports <code>failureAttempts</code> (how many requests fail before recovery) and the <code>ids</code> of the expectations created for the scripted failure-then-success chain.</p>
 
+<a id="verify_agent_run" class="anchor" href="#verify_agent_run">&nbsp;</a>
+
+<h3>verify_agent_run</h3>
+
+<p>Checks one run of an AI agent in a single call, from the model calls MockServer recorded for it, whether MockServer mocked the model or forwarded the calls to a real one. It checks which tools the model asked the agent to call, with which arguments, in what order and how often, how many tool calls the run made in all, and what its model calls cost. It reads recorded traffic only and never calls a model. The arguments are the same as the body of <code>PUT /mockserver/llm/verifyAgentRun</code>.</p>
+
+<table>
+    <thead>
+        <tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+        <tr><td><code>run</code></td><td>object</td><td>Yes</td><td>The run to check: the recorded requests whose header, query parameter or cookie carries exactly this value, for example <code>{"source": "header", "name": "x-eval-run", "value": "run-1"}</code>. Give each run its own value.</td></tr>
+        <tr><td><code>expectedTools</code></td><td>array</td><td>One of these three</td><td>The tool calls the run must make, each <code>{"name": ..., "arguments": ..., "minCalls": ..., "maxCalls": ...}</code>. <code>arguments</code> is a plain object (calls whose arguments hold those fields and values) or a <code>JSON</code>, <code>JSON_SCHEMA</code>, <code>JSON_PATH</code> or <code>REGEX</code> body matcher. <code>minCalls</code> defaults to 1; <code>minCalls: 0, maxCalls: 0</code> forbids a tool.</td></tr>
+        <tr><td><code>maxToolCalls</code></td><td>integer</td><td>One of these three</td><td>The most tool calls the run may make, of any tool</td></tr>
+        <tr><td><code>maxCostUsd</code></td><td>number</td><td>One of these three</td><td>The most the run's model calls may cost, in USD, at list prices</td></tr>
+        <tr><td><code>order</code></td><td>string</td><td>No</td><td><code>IN_ORDER</code> (default): the expected tools appear in this order, and other calls are allowed. <code>STRICT</code>: the calls are exactly the list. <code>ANY_ORDER</code>: only the counts matter.</td></tr>
+        <tr><td><code>provider</code></td><td>string</td><td>No</td><td><code>AUTO</code> (default) detects the provider from the recorded requests</td></tr>
+        <tr><td><code>path</code></td><td>string</td><td>No</td><td>Check only the run's requests to this path</td></tr>
+        <tr><td><code>model</code></td><td>string</td><td>No</td><td>Price every call as this model, for a model MockServer has no price for</td></tr>
+    </tbody>
+</table>
+
+<pre class="prettyprint code"><code class="code">{
+  "jsonrpc": "2.0",
+  "id": 39,
+  "method": "tools/call",
+  "params": {
+    "name": "verify_agent_run",
+    "arguments": {
+      "run": { "source": "header", "name": "x-eval-run", "value": "run-1" },
+      "expectedTools": [ { "name": "get_weather", "arguments": { "city": "Paris" }, "maxCalls": 1 } ],
+      "maxToolCalls": 1,
+      "maxCostUsd": 0.01
+    }
+  }
+}</code></pre>
+
+<p>The result has <code>result</code> (<code>PASS</code>, <code>FAIL</code> or <code>INCONCLUSIVE</code>), <code>passed</code>, a one-line <code>summary</code>, <code>text</code> (a short explanation, with each problem and its fix, to use as a failing test's message), <code>observed</code> (<code>modelCalls</code>, <code>toolCallCount</code>, <code>toolCalls</code> and <code>costUsd</code>) and <code>problems</code>. Each problem has a <code>kind</code> (<code>RUN_NOT_FOUND</code>, <code>MISSING_CALL</code>, <code>UNEXPECTED_CALL</code>, <code>WRONG_ORDER</code>, <code>ARGUMENTS_MISMATCH</code>, <code>TOO_FEW_CALLS</code>, <code>TOO_MANY_CALLS</code>, <code>OVER_BUDGET</code>, <code>INCOMPLETE_EVIDENCE</code> or, from <code>verify_structured_output</code>, <code>NOT_CONFORMING</code>), <code>location</code>, <code>expected</code>, <code>found</code>, <code>message</code> and <code>hint</code>:</p>
+
+<pre class="prettyprint code"><code class="code">{
+  "result": "FAIL",
+  "passed": false,
+  "run": { "source": "header", "name": "x-eval-run", "value": "run-2" },
+  "summary": "get_weather was called 5 times, more than the 1 allowed",
+  "text": "FAIL: get_weather was called 5 times, more than the 1 allowed\n- ... (expected at most 1, found 5). Fix: ...",
+  "observed": { "modelCalls": 5, "toolCallCount": 5, "toolCalls": [ "get_weather", "get_weather", "get_weather", "get_weather", "get_weather" ], "costUsd": 0.00004 },
+  "problems": [ { "kind": "TOO_MANY_CALLS", "location": "$.expectedTools[0]", "expected": "at most 1", "found": "5", "message": "...", "hint": "..." } ]
+}</code></pre>
+
+<p>A check that fails is a normal result with <code>passed: false</code>, not a tool error; only bad arguments return <code>"error": true</code>. <code>INCONCLUSIVE</code> means MockServer could not see enough of the run to decide (for example, the log dropped some of its requests, or a model has no price) and counts as not passed. The run is chosen on the recorded values, so <code>redactSecretsInLog</code> never changes a result, and every value a result shows is masked, including a run named by a credential header such as <code>Authorization</code>. To build a whole eval around it, use the <a href="#mcp_prompts"><code>build_agent_eval</code></a> prompt or read the <code>mockserver://guide/agent-evals</code> resource; see also <a href="/mock_server/ai_agent_evals.html">Evaluating AI Agents</a>.</p>
+
+<p><code>verify_tool_call</code>, <code>verify_cost_budget</code> and <code>verify_structured_output</code> decide on the same evidence as <code>verify_agent_run</code>, and every result starts with <code>result</code>, <code>passed</code>, <code>summary</code>, <code>text</code> and, after the fields below, <code>problems</code>. They pass only on <code>PASS</code>: when the log dropped entries, or a reply was not recorded whole, a check that needs every call (an <code>atMost</code>, a budget, every output conforming) is <code>INCONCLUSIVE</code>. <code>path</code> matches as <code>retrieve_recorded_requests</code> matches a path, exactly or as a regular expression. Fields a tool does not know are ignored, except a misspelt <code>run</code> (such as <code>Run</code> or <code>runs</code>) and <code>"run": null</code>, which are errors, because they would otherwise check every recorded request. Over REST any unknown field is an error.</p>
+
 <a id="verify_tool_call" class="anchor" href="#verify_tool_call">&nbsp;</a>
 
 <h3>verify_tool_call</h3>
 
-<p>Assert that an agent called a particular tool, by decoding the LLM requests MockServer recorded and inspecting the assistant tool calls in the conversation. Deterministic and read-only &mdash; it does not call any LLM. Useful for testing that your agent decided to use the expected tool (and, optionally, with the expected arguments).</p>
+<p>Assert that an agent called a particular tool, by decoding the LLM requests and replies MockServer recorded and counting the tool calls in them, including those the last reply asked for. Deterministic and read-only &mdash; it does not call any LLM. Useful for testing that your agent decided to use the expected tool (and, optionally, with the expected arguments).</p>
 
 <table>
     <thead>
@@ -1862,14 +1916,15 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
     <tbody>
         <tr><td><code>provider</code></td><td>string</td><td>Yes</td><td>LLM provider whose recorded requests to inspect (e.g. <code>ANTHROPIC</code>, <code>OPENAI</code>)</td></tr>
         <tr><td><code>toolName</code></td><td>string</td><td>Yes</td><td>Name of the tool the agent should have called</td></tr>
-        <tr><td><code>path</code></td><td>string</td><td>No</td><td>Restrict to requests on this path (e.g. <code>/v1/messages</code>)</td></tr>
-        <tr><td><code>argumentsRegex</code></td><td>string</td><td>No</td><td>Java regex matched against the tool call's argument JSON</td></tr>
+        <tr><td><code>path</code></td><td>string</td><td>No</td><td>Restrict to requests on this path, exactly or as a regular expression (e.g. <code>/v1/messages</code>)</td></tr>
+        <tr><td><code>argumentsRegex</code></td><td>string</td><td>No</td><td>Java regex found anywhere in the tool call's argument JSON</td></tr>
         <tr><td><code>atLeast</code></td><td>integer</td><td>No</td><td>Minimum matching calls required (default 1)</td></tr>
         <tr><td><code>atMost</code></td><td>integer</td><td>No</td><td>Maximum matching calls allowed</td></tr>
+        <tr><td><code>run</code></td><td>object</td><td>No</td><td>Check only one agent run: <code>{"source": "header", "name": "x-eval-run", "value": "run-1"}</code> (<code>source</code> is <code>header</code>, <code>queryParameter</code> or <code>cookie</code>). The value is compared exactly, not as a regular expression. A <code>run</code> that is incomplete or names an unknown source is an error, never a check of every recorded request. Without it, every recorded request is read.</td></tr>
     </tbody>
 </table>
 
-<p>The result reports <code>count</code> (matching tool calls found) and <code>satisfied</code> (whether the count met the <code>atLeast</code>/<code>atMost</code> constraints); when not satisfied it includes a human-readable <code>message</code>.</p>
+<p>The result reports <code>count</code> (matching tool calls found) and <code>satisfied</code> (whether the check passed); when not satisfied it also has <code>message</code>, which is deprecated: it is the same as <code>text</code>, so read <code>text</code> instead. A problem's <code>found</code>, and so <code>text</code>, can quote the arguments the model sent, so the result is marked as third-party data (<code>llm-captures</code>), as the other LLM analysis tools' results are (see <a href="#untrusted_content">untrusted content</a>).</p>
 
 <pre class="prettyprint code"><code class="code">{
   "jsonrpc": "2.0",
@@ -1901,10 +1956,11 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><code>provider</code></td><td>string</td><td>Yes</td><td>LLM provider whose recorded responses to validate (e.g. <code>ANTHROPIC</code>, <code>OPENAI</code>)</td></tr>
         <tr><td><code>schema</code></td><td>string</td><td>Yes</td><td>JSON Schema the output text of each recorded response must conform to</td></tr>
         <tr><td><code>path</code></td><td>string</td><td>No</td><td>Restrict to responses for requests on this path (e.g. <code>/v1/messages</code>)</td></tr>
+        <tr><td><code>run</code></td><td>object</td><td>No</td><td>Check only one agent run: <code>{"source": "header", "name": "x-eval-run", "value": "run-1"}</code> (<code>source</code> is <code>header</code>, <code>queryParameter</code> or <code>cookie</code>). The value is compared exactly, not as a regular expression. A <code>run</code> that is incomplete or names an unknown source is an error, never a check of every recorded request. Without it, every recorded request is read.</td></tr>
     </tbody>
 </table>
 
-<p>The result reports <code>checked</code>, <code>conforming</code>, <code>nonConforming</code>, <code>skippedNoOutput</code>, and <code>allConform</code>, plus a per-response <code>results</code> array (each with <code>conforms</code> and, on failure, the validation <code>error</code>).</p>
+<p>The result reports <code>checked</code>, <code>conforming</code>, <code>nonConforming</code>, <code>skippedNoOutput</code>, and <code>allConform</code> (whether the check passed), plus a per-response <code>results</code> array (each with <code>conforms</code> and, on failure, the validation <code>error</code>).</p>
 
 <pre class="prettyprint code"><code class="code">{
   "jsonrpc": "2.0",
@@ -1935,9 +1991,12 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><code>path</code></td><td>string</td><td>No</td><td>Restrict to requests on this path</td></tr>
         <tr><td><code>isolationType</code></td><td>string (enum)</td><td>No</td><td>Scope the run to a single session by the isolation source the conversation was isolated on: <code>header</code>, <code>query_parameter</code>, or <code>cookie</code></td></tr>
         <tr><td><code>isolationKey</code></td><td>string</td><td>No</td><td>The header/query-parameter/cookie name used to isolate the session (e.g. <code>x-agent-id</code>)</td></tr>
-        <tr><td><code>isolationValue</code></td><td>string</td><td>No</td><td>The value identifying the session (e.g. <code>agent-001</code>)</td></tr>
+        <tr><td><code>isolationValue</code></td><td>string</td><td>No</td><td>The value identifying the session (e.g. <code>agent-001</code>), matched exactly. Give <code>isolationType</code>, <code>isolationKey</code> and <code>isolationValue</code> together or not at all; anything else is an error</td></tr>
+        <tr><td><code>run</code></td><td>object</td><td>No</td><td>Check only one agent run: <code>{"source": "header", "name": "x-eval-run", "value": "run-1"}</code> (<code>source</code> is <code>header</code>, <code>queryParameter</code> or <code>cookie</code>). The value is compared exactly, not as a regular expression. A <code>run</code> that is incomplete or names an unknown source is an error, never a check of every recorded request. Without it, every recorded request is read.</td></tr>
     </tbody>
 </table>
+
+<p><code>isolationType</code>, <code>isolationKey</code> and <code>isolationValue</code> are the older form of <code>run</code>, and still work. Give all three or none, and not together with <code>run</code>: a partial set, or an <code>isolationType</code> other than <code>header</code>, <code>query_parameter</code> or <code>cookie</code>, is an error. Before 10.0.0 such a filter was ignored and the whole log was summarised, and <code>isolationValue</code> was matched as a regular expression; it is now compared exactly.</p> <!-- version-ref:keep -->
 
 <pre class="prettyprint code"><code class="code">{
   "jsonrpc": "2.0",
@@ -1957,7 +2016,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
 
 <h3>verify_cost_budget</h3>
 
-<p>Asserts that the total estimated USD cost of the LLM responses MockServer has recorded is within a budget &mdash; a deterministic, read-only cost gate you can run in CI. It decodes each recorded response for the given provider (via the runtime-LLM client SPI), sums the input/output tokens reported in each response's usage, prices them with MockServer's built-in pricing table, and compares the total against <code>maxCostUsd</code>.</p>
+<p>Asserts that the total estimated USD cost of the LLM responses MockServer has recorded is within a budget &mdash; a deterministic, read-only cost gate you can run in CI. It decodes each recorded response for the given provider (via the runtime-LLM client SPI), sums the input/output tokens reported in each response's usage, prices them with MockServer's built-in pricing table, and compares the most the calls can have cost against <code>maxCostUsd</code>. A call it cannot price, or whose endpoint's price it does not know (a call forwarded to Azure, a gateway or an unknown host), makes the result <code>INCONCLUSIVE</code>, not over budget.</p>
 
 <table>
     <thead>
@@ -1966,14 +2025,15 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
     <tbody>
         <tr><td><code>provider</code></td><td>string (enum)</td><td>Yes</td><td>Provider whose recorded responses to total (<code>ANTHROPIC</code>, <code>OPENAI</code>, &hellip;)</td></tr>
         <tr><td><code>maxCostUsd</code></td><td>number</td><td>Yes</td><td>Cost budget in USD. The assertion passes (<code>withinBudget: true</code>) when the total estimated cost is at or below this value.</td></tr>
-        <tr><td><code>model</code></td><td>string</td><td>No</td><td>Model id used to price every response (e.g. <code>claude-sonnet-4</code>). If omitted, the model is read from each recorded request body, or from the request path for a native Gemini call (<code>/models/gemini-2.0-flash-001:generateContent</code>). A call that was sent to a Vertex AI host (<code>aiplatform.googleapis.com</code>) is priced at Vertex AI's rates, whether or not you pin the model. Responses whose model has no known price are reported as <code>unpriceable</code> and excluded from the total.</td></tr>
+        <tr><td><code>model</code></td><td>string</td><td>No</td><td>Model id used to price every response (e.g. <code>claude-sonnet-4</code>). If omitted, the model is read from each recorded request body, or from the request path for a native Gemini call (<code>/models/gemini-2.0-flash-001:generateContent</code>). A call forwarded to a Vertex AI host (<code>aiplatform.googleapis.com</code>), or a mocked call whose path names a Vertex AI project and location (as when MockServer is the client's base URL), is priced at Vertex AI's rates, whether or not you pin the model. Responses whose model has no known price are reported as <code>unpriceable</code> and excluded from the total.</td></tr>
         <tr><td><code>path</code></td><td>string</td><td>No</td><td>Only total responses to this request path.</td></tr>
+        <tr><td><code>run</code></td><td>object</td><td>No</td><td>Check only one agent run: <code>{"source": "header", "name": "x-eval-run", "value": "run-1"}</code> (<code>source</code> is <code>header</code>, <code>queryParameter</code> or <code>cookie</code>). The value is compared exactly, not as a regular expression. A <code>run</code> that is incomplete or names an unknown source is an error, never a check of every recorded request. Without it, every recorded request is read.</td></tr>
     </tbody>
 </table>
 
-<p>The result reports <code>checked</code>, <code>skippedNoUsage</code>, <code>unpriceable</code>, <code>totalInputTokens</code>, <code>totalOutputTokens</code>, <code>totalCostUsd</code>, <code>maxCostUsd</code>, <code>withinBudget</code>, <code>budgetCheckAuthoritative</code>, and a per-response <code>results</code> breakdown. The pricing table is public list pricing captured 2025-Q4 and kept in sync with the dashboard &mdash; treat totals as an estimate, not an invoice.</p>
+<p>The result reports <code>checked</code>, <code>skippedNoUsage</code>, <code>unpriceable</code>, <code>totalInputTokens</code>, <code>totalOutputTokens</code>, <code>totalCostUsd</code> (the most the calls can have cost, or the least when the most is not known), <code>totalCostLowUsd</code>, <code>maxCostUsd</code>, <code>withinBudget</code> (false only when the cost is over the budget), <code>budgetCheckAuthoritative</code>, and a per-response <code>results</code> breakdown with <code>costUsd</code> and, when it differs, <code>costLowUsd</code>. Costs are plain decimals. The pricing table is public list pricing captured 2025-Q4 and kept in sync with the dashboard &mdash; treat totals as an estimate, not an invoice.</p>
 
-<p><strong>Important:</strong> <code>withinBudget</code> reflects only the responses that could be priced. When <code>unpriceable &gt; 0</code> (a recorded model has no known price) or <code>checked == 0</code> (no responses had usage), the total understates the true cost and a passing <code>withinBudget</code> is not trustworthy. Gate your CI step on <code>budgetCheckAuthoritative</code> (<code>true</code> only when at least one response was checked and every checked response was priced) before trusting <code>withinBudget</code> &mdash; pin the <code>model</code> param to guarantee everything is priceable.</p>
+<p><strong>Important:</strong> gate your CI step on <code>passed</code> (or <code>result</code>). <code>withinBudget</code> alone reflects only the calls that could be priced; <code>budgetCheckAuthoritative</code> is <code>true</code> only when the cost is proven within the budget or already over it. Pin the <code>model</code> param to price every call as one model.</p>
 
 <pre class="prettyprint code"><code class="code">{
   "jsonrpc": "2.0",
@@ -2404,7 +2464,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
     </tbody>
 </table>
 
-<p>Each prompt is a short, fixed set of instructions telling your assistant which MockServer tools to call, in which order, and what each result means. MockServer itself never calls a language model: it only runs the tools, and your own assistant does the reasoning. Every argument is required.</p>
+<p>Each prompt is a short, fixed set of instructions telling your assistant which MockServer tools to call, in which order, and what each result means. MockServer itself never calls a language model: it only runs the tools, and your own assistant does the reasoning. Every argument is required, except <code>runs</code> of <code>build_agent_eval</code>.</p>
 
 <table>
     <thead>
@@ -2418,6 +2478,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><code>create_mock_from_description</code></td><td><code>description</code></td><td>You want an expectation from a plain-language description of an endpoint</td><td><code>create_expectation</code> or <code>raw_expectation</code>, then <code>list_expectations</code> to confirm</td></tr>
         <tr><td><code>mock_from_openapi</code></td><td><code>spec</code> (a URL, a file path or the spec itself)</td><td>You want mocks for every operation of an OpenAPI spec, or a few of them</td><td><a href="#create_expectation_from_openapi"><code>create_expectation_from_openapi</code></a> (reporting any <code>loadProblems</code>), <code>list_expectations</code> to summarise what each operation answers, then <code>verify_traffic_against_openapi</code> and <code>explain_unmatched_requests</code> after your code has run</td></tr>
         <tr><td><code>debug_404</code></td><td><code>method</code>, <code>path</code></td><td>A request got a 404 and you do not know whether it reached MockServer, matched nothing, or matched an expectation that answers 404</td><td><code>retrieve_request_responses</code>, <code>retrieve_recorded_requests</code> and <code>get_status</code> (did it arrive, and on which path and port), <code>explain_unmatched_requests</code> and <code>suggest_expectation_fix</code> (why it matched nothing), <code>retrieve_logs</code> and <code>explain_request</code> (which expectation answered), and <code>list_expectations</code> (whether it was forwarded)</td></tr>
+        <tr><td><code>build_agent_eval</code></td><td><code>agentCommand</code> (the command that runs your agent once), <code>tools</code> (the tools it calls and how), and optionally <code>runs</code> (default 5)</td><td>You want a repeatable eval of an AI agent, with a pass rate CI can fail on</td><td>Reads <code>mockserver://guide/agent-evals</code>, then <code>raw_expectation</code> (the scripted model and the faults), <code>create_expectation</code> (the tools), <a href="#verify_agent_run"><code>verify_agent_run</code></a> and <code>raw_verify</code> for each run, in a script that repeats the runs; it ends by breaking the agent on purpose to show the eval fails</td></tr>
         <tr><td><code>verify_calls</code></td><td><code>calls</code> (in plain words, for example &ldquo;POST /orders once, then GET /orders/42&rdquo;)</td><td>You want to check your code made the calls you expect, how many times and in what order</td><td><code>verify_request</code> per call, <code>verify_request_sequence</code> for the order, <code>raw_verify</code> when headers or a body matter, then <code>retrieve_recorded_requests</code> for each failure</td></tr>
     </tbody>
 </table>
@@ -2538,11 +2599,12 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
         <tr><td><code>mockserver://unmatched</code></td><td>Recent requests that matched no expectation, with ranked closest-expectation diagnostics and remediation hints</td></tr>
         <tr><td><code>mockserver://guide</code></td><td>A short guide for coding agents, in Markdown: how to create expectations, verify calls, look at what MockServer received, debug a 404, using a shared server, and the commonest mistakes</td></tr>
         <tr><td><code>mockserver://schema/expectation</code></td><td>The JSON Schema MockServer checks every expectation against: the same one, not a copy, so it always matches your server. It is large, so read the examples first</td></tr>
+        <tr><td><code>mockserver://guide/agent-evals</code></td><td>A guide, in Markdown, to testing an AI agent: script the model, mock the tools, add faults, tag each run, check it with <code>verify_agent_run</code>, repeat the runs for a pass rate, and prove a broken agent fails. It includes a complete eval script</td></tr>
         <tr><td><code>mockserver://examples</code></td><td>Worked examples: each names a tool and the exact arguments to pass (JSON responses, matching headers, query parameters, cookies, path parameters and JSON bodies, limited times, delays, dropped connections, forwarding and verification)</td></tr>
     </tbody>
 </table>
 
-<p>The guide, the schema and the examples ship inside MockServer, so they always describe the version you are running. Each resource in <code>resources/list</code>, and each <code>resources/read</code> result, carries that version in <code>_meta</code> as <code>com.mock-server/version</code>. MockServer's <code>initialize</code> instructions tell your assistant to read <code>mockserver://guide</code> before it creates its first expectation.</p>
+<p>The guides, the schema and the examples ship inside MockServer, so they always describe the version you are running. Each resource in <code>resources/list</code>, and each <code>resources/read</code> result, carries that version in <code>_meta</code> as <code>com.mock-server/version</code>. MockServer's <code>initialize</code> instructions tell your assistant to read <code>mockserver://guide</code> before it creates its first expectation.</p>
 
 <a id="fix_oriented_errors" class="anchor" href="#fix_oriented_errors">&nbsp;</a>
 
@@ -2589,9 +2651,9 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
   "isError": false
 }</code></pre>
 
-<p>Tools that are marked: the retrieve, verify and explain tools (<code>retrieve_recorded_requests</code>, <code>retrieve_request_responses</code>, <code>retrieve_logs</code>, <code>raw_retrieve</code>, <code>verify_request</code>, <code>verify_request_sequence</code>, <code>raw_verify</code>, <code>explain_request</code>, <code>explain_unmatched_requests</code>, <code>suggest_expectation_fix</code>, <code>explain_forward_failure</code>, <code>verify_traffic_against_openapi</code>), <code>create_expectation_from_openapi</code>, <code>raw_expectation</code> and <code>load_expectations_from_file</code>, because their results quote ids taken from an OpenAPI spec or a fixture file someone else may have written, <code>test_template</code>, because a template can print live scenario state that real traffic can set, the tools that return expectations (<code>list_expectations</code>, <code>list_mock_tools</code>, <code>lint_expectations</code>, <code>debug_request_mismatch</code>, <code>create_expectations_from_recorded_traffic</code>), because expectations can be recorded from real traffic, the LLM analysis tools (<code>verify_structured_output</code>, <code>verify_cost_budget</code>, <code>explain_agent_run</code>, <code>export_optimisation_report</code>, <code>diff_agent_runs</code>, <code>detect_llm_drift</code>), and the tools that call a live service (<code>run_contract_test</code>, <code>run_resiliency_test</code>, <code>run_mcp_contract_test</code>). Their entries in <code>tools/list</code> carry the same <code>_meta</code>. The resources <code>mockserver://requests</code>, <code>mockserver://logs</code>, <code>mockserver://unmatched</code> and <code>mockserver://expectations</code> carry it in <code>resources/list</code> and <code>resources/read</code>, and their descriptions say to treat them as data.</p>
+<p>Tools that are marked: the retrieve, verify and explain tools (<code>retrieve_recorded_requests</code>, <code>retrieve_request_responses</code>, <code>retrieve_logs</code>, <code>raw_retrieve</code>, <code>verify_request</code>, <code>verify_request_sequence</code>, <code>raw_verify</code>, <code>explain_request</code>, <code>explain_unmatched_requests</code>, <code>suggest_expectation_fix</code>, <code>explain_forward_failure</code>, <code>verify_traffic_against_openapi</code>), <code>create_expectation_from_openapi</code>, <code>raw_expectation</code> and <code>load_expectations_from_file</code>, because their results quote ids taken from an OpenAPI spec or a fixture file someone else may have written, <code>test_template</code>, because a template can print live scenario state that real traffic can set, the tools that return expectations (<code>list_expectations</code>, <code>list_mock_tools</code>, <code>lint_expectations</code>, <code>debug_request_mismatch</code>, <code>create_expectations_from_recorded_traffic</code>), because expectations can be recorded from real traffic, the LLM analysis tools (<code>verify_agent_run</code>, <code>verify_tool_call</code>, <code>verify_structured_output</code>, <code>verify_cost_budget</code>, <code>explain_agent_run</code>, <code>export_optimisation_report</code>, <code>diff_agent_runs</code>, <code>detect_llm_drift</code>), and the tools that call a live service (<code>run_contract_test</code>, <code>run_resiliency_test</code>, <code>run_mcp_contract_test</code>). Their entries in <code>tools/list</code> carry the same <code>_meta</code>. The resources <code>mockserver://requests</code>, <code>mockserver://logs</code>, <code>mockserver://unmatched</code> and <code>mockserver://expectations</code> carry it in <code>resources/list</code> and <code>resources/read</code>, and their descriptions say to treat them as data.</p>
 
-<p>The other tools are not marked, because their results hold only MockServer's own values (status, ports, configuration, ids it generated) or repeat what your assistant sent: <code>get_status</code>, <code>diagnose_config</code>, <code>verify_tool_call</code>, <code>create_expectation</code>, <code>create_forward_expectation</code>, <code>promote_recordings</code>, <code>mock_llm_completion</code>, <code>mock_llm_failover</code>, <code>mock_adversarial_llm_response</code>, <code>create_llm_conversation</code>, <code>record_llm_fixtures</code>, <code>manage_service_chaos</code>, <code>clear_expectations</code>, <code>reset</code>, <code>stop_server</code> and <code>set_operating_mode</code>.</p>
+<p>The other tools are not marked, because their results hold only MockServer's own values (status, ports, configuration, ids it generated) or repeat what your assistant sent: <code>get_status</code>, <code>diagnose_config</code>, <code>create_expectation</code>, <code>create_forward_expectation</code>, <code>promote_recordings</code>, <code>mock_llm_completion</code>, <code>mock_llm_failover</code>, <code>mock_adversarial_llm_response</code>, <code>create_llm_conversation</code>, <code>record_llm_fixtures</code>, <code>manage_service_chaos</code>, <code>clear_expectations</code>, <code>reset</code>, <code>stop_server</code> and <code>set_operating_mode</code>.</p>
 
 <p>If you call MockServer's MCP tools from your own code rather than through an AI assistant, nothing changes: the data is still the first content block, and <code>structuredContent</code> (protocol version 2025-06-18) is unchanged. Ignore the extra notice block, or show it to the person reading the result.</p>
 

@@ -1,0 +1,49 @@
+meta {
+  name: verify the tool calls and cost of one agent run
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/mockserver/llm/verifyAgentRun
+  body: json
+  auth: inherit
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "provider": "AUTO",
+    "run": {
+      "source": "header",
+      "name": "x-eval-run",
+      "value": "paris-3"
+    },
+    "order": "IN_ORDER",
+    "expectedTools": [
+      {
+        "name": "search",
+        "arguments": {
+          "city": "Paris"
+        }
+      },
+      {
+        "name": "book",
+        "maxCalls": 1
+      }
+    ],
+    "maxToolCalls": 4,
+    "maxCostUsd": 0.05
+  }
+}
+
+docs {
+  Checks one agent run, selected by `run`, against the tools it should have called (in order, with matching arguments, and how often) and what its model calls may cost. Decides on the values as recorded, so `redactSecretsInLog` never changes a verdict, and masks every value it returns. Answers 202 only when the recorded evidence proves every check; a failed check and an INCONCLUSIVE one (evidence missing, such as evicted log entries, an unpriced model or an unseen start of a conversation, or a model call whose reply is not logged yet) are both 406, with the verdict as JSON. Every reply carries `result`, `passed`, `summary` and `text`, a short readable explanation for a failing test's message. The same check is the MCP tool `verify_agent_run`. Only the `/mockserver` path is served, with no bare alias.
+  
+  the run and the checks to make; `run` and at least one check are required
+  
+  Full API reference: https://www.mock-server.com/mock_server/mockserver_clients.html
+}

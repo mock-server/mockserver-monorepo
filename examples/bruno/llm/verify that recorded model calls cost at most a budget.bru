@@ -1,0 +1,33 @@
+meta {
+  name: verify that recorded model calls cost at most a budget
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/mockserver/llm/verifyCostBudget
+  body: json
+  auth: inherit
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "provider": "OPENAI",
+    "maxCostUsd": 0.05,
+    "run": {
+      "source": "header",
+      "name": "x-eval-run",
+      "value": "paris-3"
+    }
+  }
+}
+
+docs {
+  Prices each recorded model call as verifyAgentRun prices it and answers 202 only when the most the calls can have cost is at most `maxCostUsd`. A call that cannot be priced, a cost with no upper bound, or a log that lost entries is INCONCLUSIVE, and a cost already over the budget is FAIL; both are 406. Costs are plain decimals. A field the check does not know is a 400. The same check, with the same JSON, is the MCP tool `verify_cost_budget`, which ignores unknown fields except a misspelt `run`.
+  
+  Full API reference: https://www.mock-server.com/mock_server/mockserver_clients.html
+}

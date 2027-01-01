@@ -572,6 +572,17 @@ public class LlmProviderSnifferTest {
     }
 
     @Test
+    public void recognisesAVertexAiCallByItsPathWhateverItsHost() {
+        String claude = "/v1/projects/p/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-5:rawPredict";
+        assertThat(LlmProviderSniffer.isVertexAiEndpoint(request(claude).withHeader("Host", "localhost:1080")), is(true));
+        assertThat(LlmProviderSniffer.isVertexAiEndpoint(request("/v1/projects/p/locations/global/endpoints/openapi/chat/completions")), is(true));
+        assertThat(LlmProviderSniffer.isVertexAiEndpoint(request("/v1/messages").withHeader("Host", "us-central1-aiplatform.googleapis.com")), is(true));
+        assertThat(LlmProviderSniffer.isVertexAiEndpoint(request("/v1/messages").withHeader("Host", "localhost:1080")), is(false));
+        assertThat(LlmProviderSniffer.isVertexAiEndpoint(request("/v1beta/models/gemini-2.0-flash:generateContent")), is(false));
+        assertThat(LlmProviderSniffer.isVertexAiEndpoint(null), is(false));
+    }
+
+    @Test
     public void voyageHostDisambiguatesSharedRerankPath() {
         // Both Cohere and Voyage use /v1/rerank; the host decides which one.
         assertThat(LlmProviderSniffer.sniffByHostAndPath("api.voyageai.com", "/v1/rerank"),

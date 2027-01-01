@@ -205,4 +205,59 @@ public class HttpStateAuthorizationTest {
         assertThat(entry.getPrincipal(), is("qa"));
         assertThat(entry.getPrincipalSource(), is("verified-oidc"));
     }
+
+    private static final Map<String, String> AGENT_RUN_CHECKS = Map.of(
+        "llm/verifyAgentRun", "Verified an agent run",
+        "llm/verifyToolCall", "Verified an agent's tool calls",
+        "llm/verifyCostBudget", "Verified an agent run's cost",
+        "llm/verifyStructuredOutput", "Verified recorded structured output",
+        "llm/explainAgentRun", "Explained an agent run"
+    );
+
+    private static HttpRequest agentRunCheck(String operation) {
+        return request("/mockserver/" + operation).withMethod("PUT").withRemoteAddress("10.0.0.5:5555").withBody("{\"provider\":\"OPENAI\",\"run\":{}}");
+    }
+
+    @Test
+    public void readOnlyPrincipalCanRunEveryAgentRunCheckAndDiffRunsAndEachIsAudited() {
+        Configuration configuration = configuration()
+            .controlPlaneAuditEnabled(true)
+            .controlPlaneAuditReads(true)
+            .controlPlaneAuthorizationEnabled(true)
+            .controlPlaneScopeMapping(mapping());
+        httpState.stop();
+        httpState = new HttpState(configuration, new MockServerLogger(configuration, HttpStateAuthorizationTest.class), new Scheduler(configuration, new MockServerLogger(configuration, HttpStateAuthorizationTest.class), true));
+        authenticateWithScopes("viewer", Set.of("viewers"));
+
+        for (Map.Entry<String, String> check : AGENT_RUN_CHECKS.entrySet()) {
+            AuditStore.getInstance().clear();
+            // 400: the run is empty, so the role passed and the check itself answered
+            assertThat(check.getKey(), handle(agentRunCheck(check.getKey())).getStatusCode(), is(400));
+            AuditEntry entry = AuditStore.getInstance().getRecent(1).get(0);
+            assertThat(check.getKey(), entry.getOutcome(), is("AUTHORIZED"));
+            assertThat(check.getKey(), entry.getOperation(), is(check.getKey()));
+            assertThat(check.getKey(), entry.getSummary(), is(check.getValue()));
+        }
+        // PUT /mockserver/llm/diffRuns is served by the Netty handler through this gate
+        AuditStore.getInstance().clear();
+        assertThat(httpState.controlPlaneRequestAuthenticated(agentRunCheck("llm/diffRuns"), new FakeResponseWriter()), is(true));
+        assertThat(AuditStore.getInstance().getRecent(1).get(0).getSummary(), is("Compared two recorded agent runs"));
+    }
+
+    @Test
+    public void principalWithNoMappedRoleIsForbiddenEveryAgentRunCheckAndTheRefusalIsAudited() {
+        authenticateWithScopes("nobody", Set.of("unmapped-group"));
+
+        for (String operation : AGENT_RUN_CHECKS.keySet()) {
+            AuditStore.getInstance().clear();
+            assertThat(operation, handle(agentRunCheck(operation)).getStatusCode(), is(403));
+            AuditEntry entry = AuditStore.getInstance().getRecent(1).get(0);
+            assertThat(operation, entry.getOutcome(), is("FORBIDDEN"));
+            assertThat(operation, entry.getOperation(), is(operation));
+            assertThat(operation, entry.getPrincipal(), is("nobody"));
+        }
+        FakeResponseWriter diffRuns = new FakeResponseWriter();
+        assertThat(httpState.controlPlaneRequestAuthenticated(agentRunCheck("llm/diffRuns"), diffRuns), is(false));
+        assertThat(diffRuns.response.getStatusCode(), is(403));
+    }
 }

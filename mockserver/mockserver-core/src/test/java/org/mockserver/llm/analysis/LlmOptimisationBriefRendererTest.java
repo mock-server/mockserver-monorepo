@@ -127,6 +127,23 @@ public class LlmOptimisationBriefRendererTest {
     }
 
     @Test
+    public void maskSecretsMasksKeysWithAPrefixedKind() {
+        assertEquals("key *** end", LlmOptimisationBriefRenderer.maskSecrets("key sk-proj-AbCdEfGhIjKlMnOpQrStUv_-0123456789 end"));
+        assertEquals("key *** end", LlmOptimisationBriefRenderer.maskSecrets("key sk-svcacct-AbCdEfGhIjKlMnOpQrStUv end"));
+        assertEquals("key *** end", LlmOptimisationBriefRenderer.maskSecrets("key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv-xyz end"));
+        // a hyphenated word that happens to contain "sk-" is prose, not a key
+        String prose = "a task-oriented-dialogue-systems survey";
+        assertEquals(prose, LlmOptimisationBriefRenderer.maskSecrets(prose));
+    }
+
+    @Test
+    public void maskSecretsMasksAKeyOfAKnownKindStuckToTheTextBeforeIt() {
+        assertEquals("x*** end", LlmOptimisationBriefRenderer.maskSecrets("xsk-proj-AbCdEfGhIjKlMnOpQrStUv_-0123456789 end"));
+        assertEquals("key=7*** end", LlmOptimisationBriefRenderer.maskSecrets("key=7sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv-xyz end"));
+        assertEquals("a***", LlmOptimisationBriefRenderer.maskSecrets("ask-svcacct-AbCdEfGhIjKlMnOpQrStUv"));
+    }
+
+    @Test
     public void unpricedCallRendersNaNotConfidentZero() {
         HttpRequest unpriced = request()
             .withMethod("POST")

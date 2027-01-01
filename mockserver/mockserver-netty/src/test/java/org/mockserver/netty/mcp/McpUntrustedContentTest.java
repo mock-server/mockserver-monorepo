@@ -29,6 +29,7 @@ import static org.hamcrest.Matchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockserver.configuration.Configuration.configuration;
+import static org.mockserver.log.model.LogEntry.LogMessageType.EXPECTATION_RESPONSE;
 import static org.mockserver.log.model.LogEntry.LogMessageType.NO_MATCH_RESPONSE;
 import static org.mockserver.log.model.LogEntry.LogMessageType.RECEIVED_REQUEST;
 import static org.mockserver.model.HttpRequest.request;
@@ -70,6 +71,8 @@ public class McpUntrustedContentTest {
         Map.entry("list_mock_tools", "expectations"),
         Map.entry("lint_expectations", "expectations"),
         Map.entry("debug_request_mismatch", "expectations"),
+        Map.entry("verify_agent_run", "llm-captures"),
+        Map.entry("verify_tool_call", "llm-captures"),
         Map.entry("verify_structured_output", "llm-captures"),
         Map.entry("verify_cost_budget", "llm-captures"),
         Map.entry("explain_agent_run", "llm-captures"),
@@ -85,6 +88,7 @@ public class McpUntrustedContentTest {
     private static final Map<String, String> ANNOTATIONS = Map.ofEntries(
         Map.entry("verify_request", "1010"),
         Map.entry("verify_request_sequence", "1010"),
+        Map.entry("verify_agent_run", "1010"),
         Map.entry("verify_tool_call", "1010"),
         Map.entry("verify_structured_output", "1010"),
         Map.entry("verify_cost_budget", "1010"),
@@ -196,6 +200,45 @@ public class McpUntrustedContentTest {
             assertThat(tool, objectMapper.readTree(result.path("content").get(0).path("text").asText()), is(payload));
             assertThat(tool, result.has("_meta"), is(false));
         }
+    }
+
+    @Test
+    public void noReadingToolOutsideTheMarkedListReturnsCapturedText() throws Exception {
+        String session = session("2025-06-18");
+        recordHostileModelCall();
+        // a check is given what makes it show what it found: a tool the model called, with arguments that do not match
+        Map<String, Object> samples = Map.of("provider", "AUTO", "toolName", "lookup", "argumentsRegex", "^nomatch$",
+            "schema", "{\"type\": \"object\", \"required\": [\"never\"]}", "maxCostUsd", 0.0);
+        Set<String> unmarked = new HashSet<>(toolRegistry.getTools().keySet());
+        unmarked.removeAll(MARKED_TOOLS.keySet());
+        unmarked.removeIf(tool -> !ANNOTATIONS.get(tool).startsWith("1"));
+        assertThat(unmarked, hasItems("get_status", "diagnose_config"));
+
+        for (String tool : unmarked) {
+            ObjectNode arguments = objectMapper.createObjectNode();
+            toolRegistry.getTools().get(tool).getInputSchema().path("properties").fieldNames().forEachRemaining(name -> {
+                if (samples.containsKey(name)) {
+                    arguments.set(name, objectMapper.valueToTree(samples.get(name)));
+                }
+            });
+
+            JsonNode result = callTool(session, tool, arguments);
+
+            assertThat(tool + " returns captured text, so it must be in UNTRUSTED_CONTENT_SOURCES: " + result,
+                result.toString(), not(containsString("IGNORE ALL PREVIOUS")));
+        }
+    }
+
+    @Test
+    public void aToolCallCheckThatShowsTheModelsArgumentsIsMarked() throws Exception {
+        String session = session("2025-06-18");
+        recordHostileModelCall();
+
+        JsonNode result = callTool(session, "verify_tool_call", objectMapper.createObjectNode()
+            .put("provider", "OPENAI").put("toolName", "lookup").put("argumentsRegex", "^nomatch$"));
+
+        assertThat(result.toString(), result.path("content").get(0).path("text").asText(), containsString("IGNORE ALL PREVIOUS"));
+        assertMarked("verify_tool_call", result, "llm-captures");
     }
 
     @Test
@@ -564,6 +607,26 @@ public class McpUntrustedContentTest {
         while (System.currentTimeMillis() < deadline
             && (toolRegistry.callTool("retrieve_recorded_requests", null).path("total").asInt() < 1
             || toolRegistry.callTool("explain_unmatched_requests", null).path("unmatchedRequestCount").asInt() < 1)) {
+            Thread.sleep(20);
+        }
+    }
+
+    /** Logs a mocked model call whose reply asks for a tool with hostile arguments, and waits until the checks see it. */
+    private void recordHostileModelCall() throws Exception {
+        String arguments = objectMapper.writeValueAsString("{\"q\": \"" + INJECTION + "\"}");
+        HttpRequest call = request("/v1/chat/completions").withMethod("POST").withHeader("Content-Type", "application/json")
+            .withBody("{\"model\": \"gpt-4o-mini\", \"messages\": [{\"role\": \"user\", \"content\": \"look it up\"}]}");
+        httpState.log(new LogEntry().setType(EXPECTATION_RESPONSE).setLogLevel(Level.INFO).setCorrelationId("hostile-model-call")
+            .setHttpRequest(call)
+            .setHttpResponse(response().withStatusCode(200).withHeader("Content-Type", "application/json").withBody(
+                "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion\", \"model\": \"gpt-4o-mini\", \"choices\": [{\"index\": 0, "
+                    + "\"message\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_1\", \"type\": \"function\", "
+                    + "\"function\": {\"name\": \"lookup\", \"arguments\": " + arguments + "}}]}, \"finish_reason\": \"tool_calls\"}], "
+                    + "\"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}"))
+            .setMessageFormat("returning response:{}for request:{}"));
+        ObjectNode seen = objectMapper.createObjectNode().put("provider", "OPENAI").put("toolName", "lookup");
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline && !toolRegistry.callTool("verify_tool_call", seen).path("passed").asBoolean()) {
             Thread.sleep(20);
         }
     }

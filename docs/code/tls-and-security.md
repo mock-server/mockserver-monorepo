@@ -798,7 +798,7 @@ Off by default: with `controlPlaneAuthorizationEnabled=false` (the default) no a
 
 | Role | Grants |
 |------|--------|
-| `read` | Read-only control-plane operations (every `GET`, plus the read `PUT`s: `retrieve`, `verify`, `verifySequence`, `verifySLO`, `diff`, `explainUnmatched`, `explain`, `debugMismatch`, `lint`, `files/retrieve`, `files/list`). A `retrieve` with `extractBodiesLargerThan` (writes body files) or `forwardUnmatchedTo` (repoints where unmatched requests are forwarded) changes server state, so `isControlPlaneRead(HttpRequest, …)` classifies it as a mutation, whichever method carries it |
+| `read` | Read-only control-plane operations (every `GET`, plus the read `PUT`s: `retrieve`, `verify`, `verifySequence`, `verifySLO`, `diff`, `explainUnmatched`, `explain`, `debugMismatch`, `lint`, `files/retrieve`, `files/list`, `llm/diffRuns` and the agent-run checks `llm/verifyAgentRun`, `llm/verifyToolCall`, `llm/verifyCostBudget`, `llm/verifyStructuredOutput`, `llm/explainAgentRun`). A `retrieve` with `extractBodiesLargerThan` (writes body files) or `forwardUnmatchedTo` (repoints where unmatched requests are forwarded) changes server state, so `isControlPlaneRead(HttpRequest, …)` classifies it as a mutation, whichever method carries it |
 | `mutate` | Everything `read` grants **plus** all mutations (creating expectations, clearing, resetting, binding ports, etc.) |
 | `admin` | Everything `mutate` grants (ceiling for future admin-only operations; currently a strict superset of `mutate`) |
 
@@ -821,7 +821,7 @@ Classes: `ControlPlaneRole` (enum, `o.m.authentication.authorization`) with `sat
 |-------|-------|-------|-------|
 | `PUT /mockserver/configuration` (mutates live config) | yes | **yes** | Routed through the shared `HttpState.controlPlaneRequestAuthenticated` gate, so it takes the same read/mutate authorization as `handle`-dispatched mutations (classified `MUTATE`). A read-only principal is `403`'d; mutate/admin proceed. |
 | `GET /mockserver/configuration` | yes | yes | Same gate, classified `READ`. |
-| `GET /mockserver/openapi.yaml`, `GET /mockserver/llm/optimisationReport` | yes | yes | Reads; routed through the shared gate. |
+| `GET /mockserver/openapi.yaml`, `GET /mockserver/llm/optimisationReport`, `PUT /mockserver/llm/diffRuns` | yes | yes | Reads; routed through the shared gate. |
 | `GET /mockserver/dashboard*` (dashboard SPA + assets) | yes | yes | Routed through the shared `controlPlaneRequestAuthenticated` gate in `HttpRequestHandler`, classified `READ` — the dashboard streams all captured traffic, so a read-only role may view it but an unauthenticated caller is `401`'d. Default (no auth configured) is a no-op: the gate returns true and the dashboard stays open. |
 | `/_mockserver_ui_websocket` (dashboard UI WebSocket upgrade) | yes | yes | Gated in `DashboardWebSocketHandler` via the non-writing `HttpState.evaluateControlPlaneAuthentication` (the upgrade must render a raw `401`/`403` handshake rejection, not a MockServer `HttpResponse`), classified `READ`. On a non-`ALLOWED` decision the upgrade is refused. Default (no auth configured) short-circuits to allow, so the open dashboard is unchanged. Browsers cannot attach a bearer token to a WebSocket, so a token/OIDC-authenticated dashboard must sit behind an authenticating proxy (or use mutual TLS). |
 | `GET /mockserver/status`, `GET /mockserver/ready` | **no** | **no** | Deliberately open: these are liveness/readiness probes and must be reachable by health-check infrastructure without credentials. |

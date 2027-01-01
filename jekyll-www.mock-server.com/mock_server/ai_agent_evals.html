@@ -10,7 +10,7 @@ subsection: true
 sitemap:
   priority: 0.8
   changefreq: 'monthly'
-  lastmod: 2026-12-31T00:00:00+00:00
+  lastmod: 2027-01-01T00:00:00+00:00
 keywords: "ai agent evaluation, agent evals, test ai agent, llm agent testing, mock llm for evals, mock mcp server for testing, tool call verification, agent pass rate, offline agent tests"
 schema_faq:
   - question: "Can I test an AI agent without calling a real LLM?"
@@ -233,6 +233,48 @@ def mock_tools(client):
     sends the model a timeout error; an agent that waits sends the result instead.
 </p>
 
+<a id="verify_agent_run" class="anchor" href="#verify_agent_run">&nbsp;</a>
+<h3>The Shorter Way, From MockServer 10.0.0</h3> <!-- version-ref:keep -->
+
+<p>
+    The example pins MockServer 9.4.1, so it builds its model-side checks from several calls. From 10.0.0, one call to <!-- version-ref:keep -->
+    the <a href="/mock_server/ai_mcp_tools.html#verify_agent_run">verify_agent_run</a> MCP tool checks a whole run:
+    which tools the model asked for, with which arguments, in what order and how often, how many tool calls the run
+    made, and what its model calls cost. It takes the run's header as
+    <span class="inline_code">run</span>, for example
+    <span class="inline_code">{"run": {"source": "header", "name": "x-eval-run", "value": "run-1"}, "expectedTools": [{"name": "get_weather", "arguments": {"city": "Paris"}, "maxCalls": 1}], "maxToolCalls": 1, "maxCostUsd": 0.01}</span>,
+    and returns <span class="inline_code">passed</span>, a one-line <span class="inline_code">summary</span> and a list of
+    <span class="inline_code">problems</span>, each naming what was expected and what was found. A failed check is a
+    normal result, not an error, so the eval reads <span class="inline_code">passed</span> and moves on.
+</p>
+
+<ul>
+    <li>It replaces the <span class="inline_code">explain_agent_run</span> check and counts each tool the model asked for. The tool-side checks stay: they show what the agent actually sent to each tool.</li>
+    <li>An agent that drops a tool's result is caught as <span class="inline_code">TOO_MANY_CALLS</span>: without the result, the scripted model asks for the tool again.</li>
+    <li>A result is <span class="inline_code">INCONCLUSIVE</span>, and not passed, when MockServer could not see enough of the run to decide, for example when the log dropped some of its requests or a model has no price.</li>
+    <li>A dropped request leaves later runs' upper limits and cost <span class="inline_code">INCONCLUSIVE</span> until the log is cleared, because it may have been one of theirs. Clear the log fully between cases, or, for agents running in parallel, raise <span class="inline_code">maxLogEntries</span> and <span class="inline_code">maxEventLogSizeInBytes</span> so the whole batch fits.</li>
+    <li>Check a run once the agent has finished: a call still in flight is not recorded yet. A check waits up to half a second for a model call of the run whose reply is still being sent or recorded, and answers <span class="inline_code">INCONCLUSIVE</span> if the reply is still missing.</li>
+    <li>A cost has an upper limit only when MockServer knows where each model call went and has that endpoint's price: the call was mocked, or it was forwarded to a provider's own API (such as <span class="inline_code">api.openai.com</span>, <span class="inline_code">api.anthropic.com</span> or Gemini's <span class="inline_code">generativelanguage.googleapis.com</span>). A call forwarded anywhere else, such as Azure, a gateway or an unknown host, has no upper limit, so a budget cannot pass, and the result names the host. So does a Claude 4.5 or later call to a regional Bedrock or Vertex AI endpoint. A call over its budget still fails.</li>
+    <li>A coding assistant can build a whole eval this way: the <a href="/mock_server/ai_mcp_tools.html#mcp_prompts">build_agent_eval</a> prompt and the <span class="inline_code">mockserver://guide/agent-evals</span> resource walk it through scripting the model, mocking the tools, adding faults, tagging each run, checking it, repeating the runs for a pass rate, and proving that a broken agent fails.</li>
+</ul>
+
+<p>
+    The same check is <span class="inline_code">PUT /mockserver/llm/verifyAgentRun</span> over REST, with the same body
+    and the same JSON back. It answers <span class="inline_code">202</span> when the run passed and
+    <span class="inline_code">406</span> when it failed or was <span class="inline_code">INCONCLUSIVE</span>. The older
+    model-side checks have REST routes too, each taking the same <span class="inline_code">run</span>:
+    <span class="inline_code">PUT /mockserver/llm/verifyToolCall</span>, <span class="inline_code">verifyCostBudget</span>
+    and <span class="inline_code">verifyStructuredOutput</span> answer 202 or 406, and
+    <span class="inline_code">explainAgentRun</span> answers 200 with the run's summary. A cost check where nothing could
+    be priced does not pass, and a <span class="inline_code">run</span> with a missing or unknown field is rejected with
+    400 rather than read as "every request". Secrets in the answers, including a run value sent as an API key, are
+    masked. With control-plane authorization on, a read-only role can call them all. The request fields are in the
+    <a href="https://app.swaggerhub.com/apis/jamesdbloom/mock-server-openapi/{{ site.mockserver_api_version }}#/llm" target="_blank" rel="noopener noreferrer">REST API</a>
+    specification, under <span class="inline_code">llm</span>. In a Java test that runs MockServer in the same JVM,
+    <span class="inline_code">InProcessMockServer.verifyAgentRun</span> runs the check and throws an
+    <span class="inline_code">AssertionError</span> holding the verdict when the run does not pass.
+</p>
+
 <a id="pass_rate" class="anchor" href="#pass_rate">&nbsp;</a>
 <h2>4. Turn Checks into a Pass Rate CI Can Use</h2>
 
@@ -321,7 +363,7 @@ pass rate: 5/15 (33%), required 100%</code></pre>
 <ul>
     <li><strong>It does not grade answers.</strong> It checks requests and responses. Judging whether a free-text answer is good is up to your eval code or eval framework.</li>
     <li><strong>It does not run the repeats for you.</strong> The repeat loop and the pass rate are in the example's script, not in MockServer.</li>
-    <li><strong>Some model-side tools cover all recorded traffic, not one run.</strong> <a href="/mock_server/ai_mcp_tools.html#explain_agent_run">explain_agent_run</a> can be scoped to one run by a header, as in the example. <a href="/mock_server/ai_mcp_tools.html#verify_tool_call">verify_tool_call</a>, <a href="/mock_server/ai_mcp_tools.html#verify_structured_output">verify_structured_output</a> and <a href="/mock_server/ai_mcp_tools.html#verify_cost_budget">verify_cost_budget</a> cannot, so with parallel runs use them on a server that one run has to itself, or use header-scoped <a href="/mock_server/verification.html">verification</a> as the example does.</li>
+    <li><strong>Some model-side tools cover all recorded traffic, not one run.</strong> <a href="/mock_server/ai_mcp_tools.html#explain_agent_run">explain_agent_run</a> can be scoped to one run by a header, as in the example. <a href="/mock_server/ai_mcp_tools.html#verify_tool_call">verify_tool_call</a>, <a href="/mock_server/ai_mcp_tools.html#verify_structured_output">verify_structured_output</a> and <a href="/mock_server/ai_mcp_tools.html#verify_cost_budget">verify_cost_budget</a> cannot before 10.0.0, so with parallel runs use them on a server that one run has to itself, or use header-scoped <a href="/mock_server/verification.html">verification</a> as the example does. From 10.0.0 they, and <a href="#verify_agent_run">verify_agent_run</a>, take a <span class="inline_code">run</span>, over MCP and over REST.</li> <!-- version-ref:keep -->
 </ul>
 
 <h2>Related Pages</h2>

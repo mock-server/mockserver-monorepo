@@ -24,8 +24,10 @@ public class McpResourceRegistry {
     static final String GUIDE_URI = "mockserver://guide";
     static final String EXPECTATION_SCHEMA_URI = "mockserver://schema/expectation";
     static final String EXAMPLES_URI = "mockserver://examples";
+    static final String AGENT_EVALS_GUIDE_URI = "mockserver://guide/agent-evals";
     static final String GUIDE_RESOURCE = "org/mockserver/netty/mcp/agent-guide.md";
     static final String EXAMPLES_RESOURCE = "org/mockserver/netty/mcp/agent-examples.json";
+    static final String AGENT_EVALS_GUIDE_RESOURCE = "org/mockserver/netty/mcp/agent-evals-guide.md";
 
     /**
      * The resources whose content can come from third parties, each mapped to the provenance reported in
@@ -126,7 +128,7 @@ public class McpResourceRegistry {
             this::readUnmatched
         ));
 
-        // the three guidance resources are read on demand, so a server whose MCP clients never ask costs nothing
+        // the guidance resources are read on demand, so a server whose MCP clients never ask costs nothing
         resources.put(GUIDE_URI, ResourceDefinition.text(
             GUIDE_URI,
             "Agent Usage Guide",
@@ -152,6 +154,15 @@ public class McpResourceRegistry {
                 "JSON bodies, limited times, delays, dropped connections, forwarding and verification",
             "application/json",
             () -> classpathText(EXAMPLES_RESOURCE)
+        ));
+
+        resources.put(AGENT_EVALS_GUIDE_URI, ResourceDefinition.text(
+            AGENT_EVALS_GUIDE_URI,
+            "Agent Eval Guide",
+            "How to test an AI agent with MockServer, from nothing to a pass rate: script the model, mock the tools, add " +
+                "faults, tag each run, check it with verify_agent_run, repeat, and prove a broken agent fails",
+            "text/markdown",
+            () -> classpathText(AGENT_EVALS_GUIDE_RESOURCE)
         ));
     }
 

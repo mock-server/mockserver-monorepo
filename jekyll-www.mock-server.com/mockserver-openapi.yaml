@@ -5412,6 +5412,587 @@ paths:
                 session: run-2
         description: optional selectors for the two runs to compare
         required: false
+  /mockserver/llm/verifyAgentRun:
+    put:
+      tags:
+        - llm
+      summary: verify the tool calls and cost of one agent run
+      description: >-
+        Checks one agent run, selected by `run`, against the tools it should have called (in
+        order, with matching arguments, and how often) and what its model calls may cost. Decides on
+        the values as recorded, so `redactSecretsInLog` never changes a verdict, and masks every value
+        it returns. Answers 202 only when the recorded evidence proves every check; a failed check and
+        an INCONCLUSIVE one (evidence missing, such as evicted log entries, an unpriced model or an
+        unseen start of a conversation, or a model call whose reply is not logged yet) are both 406, with the
+        verdict as JSON. Every reply carries `result`, `passed`, `summary` and `text`, a short readable
+        explanation for a failing test's message. The same check is the MCP tool `verify_agent_run`.
+        Only the `/mockserver` path is served, with no bare alias.
+      responses:
+        '202':
+          description: the run passed every check; the body is the verdict, with result PASS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunCheckResult'
+        '400':
+          description: invalid check, such as a missing field or a partial or unknown run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '406':
+          description: the run failed a check or the evidence was incomplete; the body is the verdict, with result FAIL or INCONCLUSIVE and the problems found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunCheckResult'
+        '429':
+          description: too many agent run checks are running at once; try again shortly
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '503':
+          description: the check could not be scheduled because the server is stopping; try again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - run
+              additionalProperties: false
+              properties:
+                provider:
+                  type: string
+                  description: the LLM provider, such as OPENAI or ANTHROPIC, or AUTO to detect it from the recorded requests
+                run:
+                  type: object
+                  description: >-
+                    the agent run: the recorded requests whose header, query parameter or cookie `name`
+                    carries exactly `value` (compared literally, never as a regex). A partial or unknown
+                    run is a 400.
+                  required:
+                    - source
+                    - name
+                    - value
+                  additionalProperties: false
+                  properties:
+                    source:
+                      type: string
+                      enum:
+                        - header
+                        - queryParameter
+                        - cookie
+                    name:
+                      type: string
+                    value:
+                      type: string
+                order:
+                  type: string
+                  enum:
+                    - STRICT
+                    - IN_ORDER
+                    - ANY_ORDER
+                  description: >-
+                    IN_ORDER (default) - the expected tools are a subsequence of the calls; STRICT - the
+                    calls equal the list; ANY_ORDER - only counts matter
+                expectedTools:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required:
+                      - name
+                    properties:
+                      name:
+                        type: string
+                      arguments:
+                        description: >-
+                          a JSON object the arguments must contain, or a JSON, JSON_SCHEMA, JSON_PATH or
+                          REGEX body matcher
+                      minCalls:
+                        type: integer
+                        minimum: 0
+                        description: the fewest matching calls, default 1
+                      maxCalls:
+                        type: integer
+                        minimum: 0
+                        description: the most matching calls, default none
+                maxToolCalls:
+                  type: integer
+                  minimum: 0
+                  description: the most tool calls the run may make
+                maxCostUsd:
+                  type: number
+                  minimum: 0
+                  description: the most the run's model calls may cost, in USD, at list prices
+                path:
+                  type: string
+                  description: >-
+                    only requests whose path matches this as `/mockserver/retrieve` matches a path: exactly,
+                    or as a regex
+                model:
+                  type: string
+                  description: the model to price every call at, instead of the model each request names
+            example:
+              provider: AUTO
+              run:
+                source: header
+                name: x-eval-run
+                value: paris-3
+              order: IN_ORDER
+              expectedTools:
+                - name: search
+                  arguments:
+                    city: Paris
+                - name: book
+                  maxCalls: 1
+              maxToolCalls: 4
+              maxCostUsd: 0.05
+        description: the run and the checks to make; `run` and at least one check are required
+        required: true
+  /mockserver/llm/verifyToolCall:
+    put:
+      tags:
+        - llm
+      summary: verify that an agent called a tool
+      description: >-
+        Counts the recorded calls to one tool, optionally with arguments matching a regex, as
+        verifyAgentRun counts them: every call in the run's histories and every call the last replies
+        asked for. Answers 202 only when the evidence proves the count is within `atLeast` and `atMost`;
+        when the log lost entries or a call's reply was not recorded whole, an upper bound is
+        INCONCLUSIVE (406). A field the check does not know is a 400. The same check, with the same JSON,
+        is the MCP tool `verify_tool_call`, which ignores unknown fields except a misspelt `run`.
+      responses:
+        '202':
+          description: the tool was called as expected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunToolCallResult'
+        '400':
+          description: invalid check, such as a missing field or a partial or unknown run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '406':
+          description: the tool was not called as expected (FAIL), or the evidence cannot prove it was (INCONCLUSIVE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunToolCallResult'
+        '429':
+          description: too many agent run checks are running at once; try again shortly
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '503':
+          description: the check could not be scheduled because the server is stopping; try again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - provider
+                - toolName
+              additionalProperties: false
+              properties:
+                provider:
+                  type: string
+                  description: the LLM provider, such as OPENAI or ANTHROPIC, or AUTO to detect it from the recorded requests
+                toolName:
+                  type: string
+                argumentsRegex:
+                  type: string
+                  description: a Java regex the call's argument JSON must match
+                atLeast:
+                  type: integer
+                  description: the fewest matching calls, default 1
+                atMost:
+                  type: integer
+                  description: the most matching calls, default none
+                path:
+                  type: string
+                  description: >-
+                    only requests whose path matches this as `/mockserver/retrieve` matches a path: exactly,
+                    or as a regex
+                run:
+                  type: object
+                  description: >-
+                    the agent run: the recorded requests whose header, query parameter or cookie `name`
+                    carries exactly `value` (compared literally, never as a regex). Leave it out to check
+                    every recorded request. A partial or unknown run, or `null`, is a 400.
+                  required:
+                    - source
+                    - name
+                    - value
+                  additionalProperties: false
+                  properties:
+                    source:
+                      type: string
+                      enum:
+                        - header
+                        - queryParameter
+                        - cookie
+                    name:
+                      type: string
+                    value:
+                      type: string
+            example:
+              provider: OPENAI
+              toolName: search
+              atMost: 1
+              run:
+                source: header
+                name: x-eval-run
+                value: paris-3
+        required: true
+  /mockserver/llm/verifyCostBudget:
+    put:
+      tags:
+        - llm
+      summary: verify that recorded model calls cost at most a budget
+      description: >-
+        Prices each recorded model call as verifyAgentRun prices it and answers 202 only when the most
+        the calls can have cost is at most `maxCostUsd`. A call that cannot be priced, a cost with no
+        upper bound, or a log that lost entries is INCONCLUSIVE, and a cost already over the budget is
+        FAIL; both are 406. Costs are plain decimals. A field the check does not know is a 400. The same
+        check, with the same JSON, is the MCP tool `verify_cost_budget`, which ignores unknown fields
+        except a misspelt `run`.
+      responses:
+        '202':
+          description: the most the calls can have cost is within the budget
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunCheckResult'
+        '400':
+          description: invalid check, such as a missing field or a partial or unknown run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '406':
+          description: over budget (FAIL), or a call could not be priced or the log is incomplete (INCONCLUSIVE); see budgetCheckAuthoritative
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunCheckResult'
+        '429':
+          description: too many agent run checks are running at once; try again shortly
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '503':
+          description: the check could not be scheduled because the server is stopping; try again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - provider
+                - maxCostUsd
+              additionalProperties: false
+              properties:
+                provider:
+                  type: string
+                  description: the LLM provider whose recorded responses to total, such as OPENAI or ANTHROPIC
+                maxCostUsd:
+                  type: number
+                  minimum: 0
+                model:
+                  type: string
+                  description: the model to price every response at, instead of the model each request names
+                path:
+                  type: string
+                  description: >-
+                    only requests whose path matches this as `/mockserver/retrieve` matches a path: exactly,
+                    or as a regex
+                run:
+                  type: object
+                  description: >-
+                    the agent run: the recorded requests whose header, query parameter or cookie `name`
+                    carries exactly `value` (compared literally, never as a regex). Leave it out to check
+                    every recorded request. A partial or unknown run, or `null`, is a 400.
+                  required:
+                    - source
+                    - name
+                    - value
+                  additionalProperties: false
+                  properties:
+                    source:
+                      type: string
+                      enum:
+                        - header
+                        - queryParameter
+                        - cookie
+                    name:
+                      type: string
+                    value:
+                      type: string
+            example:
+              provider: OPENAI
+              maxCostUsd: 0.05
+              run:
+                source: header
+                name: x-eval-run
+                value: paris-3
+        required: true
+  /mockserver/llm/verifyStructuredOutput:
+    put:
+      tags:
+        - llm
+      summary: verify that recorded model output conforms to a JSON Schema
+      description: >-
+        Validates the output text of each recorded model call's reply against a JSON Schema. Answers 202
+        only when at least one reply had output, all of it conforms, every reply was recorded whole and
+        the log lost nothing; an output that does not conform is FAIL, and missing evidence is
+        INCONCLUSIVE, both 406. The schema is given inline. A field the check does not know is a 400.
+        The same check, with the same JSON, is the MCP tool `verify_structured_output`, which ignores
+        unknown fields except a misspelt `run`.
+      responses:
+        '202':
+          description: every recorded output conforms
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunCheckResult'
+        '400':
+          description: invalid check, such as a missing field or a partial or unknown run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '406':
+          description: an output does not conform (FAIL), or no reply had output or a reply was not recorded whole (INCONCLUSIVE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRunCheckResult'
+        '429':
+          description: too many agent run checks are running at once; try again shortly
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '503':
+          description: the check could not be scheduled because the server is stopping; try again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - provider
+                - schema
+              additionalProperties: false
+              properties:
+                provider:
+                  type: string
+                  description: the LLM provider whose recorded responses to validate, such as OPENAI or ANTHROPIC
+                schema:
+                  description: the JSON Schema, as a JSON object or its text
+                  oneOf:
+                    - type: object
+                    - type: string
+                path:
+                  type: string
+                  description: >-
+                    only requests whose path matches this as `/mockserver/retrieve` matches a path: exactly,
+                    or as a regex
+                run:
+                  type: object
+                  description: >-
+                    the agent run: the recorded requests whose header, query parameter or cookie `name`
+                    carries exactly `value` (compared literally, never as a regex). Leave it out to check
+                    every recorded request. A partial or unknown run, or `null`, is a 400.
+                  required:
+                    - source
+                    - name
+                    - value
+                  additionalProperties: false
+                  properties:
+                    source:
+                      type: string
+                      enum:
+                        - header
+                        - queryParameter
+                        - cookie
+                    name:
+                      type: string
+                    value:
+                      type: string
+            example:
+              provider: OPENAI
+              schema:
+                type: object
+                required:
+                  - hotel
+              run:
+                source: header
+                name: x-eval-run
+                value: paris-3
+        required: true
+  /mockserver/llm/explainAgentRun:
+    put:
+      tags:
+        - llm
+      summary: summarise a recorded agent run
+      description: >-
+        Reconstructs an agent run from its recorded requests: message and assistant-turn counts, the
+        ordered tool calls, tool results and a call graph. `isolationType`, `isolationKey` and
+        `isolationValue` are accepted in place of `run`, all three together. It is a summary, not a
+        check, so it has no `result`. A field it does not know is a 400. The same summary, with the same
+        JSON, is the MCP tool `explain_agent_run`, which ignores unknown fields except a misspelt `run`
+        or isolation field.
+      responses:
+        '200':
+          description: the run's summary
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: invalid request, such as a partial or unknown run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '429':
+          description: too many agent run checks are running at once; try again shortly
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '503':
+          description: the event log could not be read within maxFutureTimeoutInMillis, or the server is stopping; try again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - provider
+              additionalProperties: false
+              properties:
+                provider:
+                  type: string
+                  description: the LLM provider, such as OPENAI or ANTHROPIC, or AUTO to detect it from the recorded requests
+                path:
+                  type: string
+                  description: >-
+                    only requests whose path matches this as `/mockserver/retrieve` matches a path: exactly,
+                    or as a regex
+                run:
+                  type: object
+                  description: >-
+                    the agent run: the recorded requests whose header, query parameter or cookie `name`
+                    carries exactly `value` (compared literally, never as a regex). Leave it out to check
+                    every recorded request. A partial or unknown run, or `null`, is a 400.
+                  required:
+                    - source
+                    - name
+                    - value
+                  additionalProperties: false
+                  properties:
+                    source:
+                      type: string
+                      enum:
+                        - header
+                        - queryParameter
+                        - cookie
+                    name:
+                      type: string
+                    value:
+                      type: string
+                isolationType:
+                  type: string
+                  enum:
+                    - header
+                    - query_parameter
+                    - cookie
+                isolationKey:
+                  type: string
+                isolationValue:
+                  type: string
+            example:
+              provider: OPENAI
+              run:
+                source: header
+                name: x-eval-run
+                value: paris-3
+        required: true
   /mockserver/mcp:
     post:
       tags:
@@ -5514,6 +6095,89 @@ paths:
           description: method not allowed (empty body)
 components:
   schemas:
+    AgentRunToolCallResult:
+      description: The reply of verifyToolCall.
+      allOf:
+        - $ref: '#/components/schemas/AgentRunCheckResult'
+        - type: object
+          properties:
+            toolName:
+              type: string
+            provider:
+              type: string
+              description: the provider given, or the one detected from the calls when AUTO was given
+            count:
+              type: integer
+              description: the matching tool calls found
+            atLeast:
+              type: integer
+            atMost:
+              type: integer
+            satisfied:
+              type: boolean
+              description: whether the check passed; the same as passed
+            message:
+              type: string
+              deprecated: true
+              description: present when the check did not pass, and the same as text; read text instead
+    AgentRunCheckResult:
+      type: object
+      description: >-
+        The reply of an agent run check. Every check's reply has these fields; verifyAgentRun adds
+        `run` and `observed`, and the older checks add their own, such as `count` or `totalCostUsd`.
+      required:
+        - result
+        - passed
+        - summary
+        - text
+      properties:
+        result:
+          type: string
+          enum:
+            - PASS
+            - FAIL
+            - INCONCLUSIVE
+          description: only PASS passes; INCONCLUSIVE means the recorded evidence cannot decide the check
+        passed:
+          type: boolean
+          description: whether result is PASS
+        summary:
+          type: string
+          description: one line, masked
+        text:
+          type: string
+          description: >-
+            a short readable explanation for a failing test's message: the result and summary, then up
+            to 10 problems with what was expected and found and how to fix it; masked, at most 2000
+            characters
+        problems:
+          type: array
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum:
+                  - RUN_NOT_FOUND
+                  - MISSING_CALL
+                  - UNEXPECTED_CALL
+                  - WRONG_ORDER
+                  - ARGUMENTS_MISMATCH
+                  - TOO_FEW_CALLS
+                  - TOO_MANY_CALLS
+                  - OVER_BUDGET
+                  - INCOMPLETE_EVIDENCE
+                  - NOT_CONFORMING
+              location:
+                type: string
+              expected:
+                type: string
+              found:
+                type: string
+              message:
+                type: string
+              hint:
+                type: string
     ScenarioError:
       description: "scenario request error"
       type: object
