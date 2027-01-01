@@ -31,7 +31,9 @@ public class ProxyServletStopDrainTest {
             .stopDrainMillis(30_000L));
         MockHttpServletResponse forwarded = new MockHttpServletResponse();
         boolean destroyed = false;
-        Thread serving = new Thread(() -> servlet.service(request("GET", "/in-flight-forward", ""), forwarded), "serving");
+        // built here, so the serving thread's first step is service(), which counts the request before it can park
+        MockHttpServletRequest inFlight = request("GET", "/in-flight-forward", "");
+        Thread serving = new Thread(() -> servlet.service(inFlight, forwarded), "serving");
         try {
             MockHttpServletResponse created = new MockHttpServletResponse();
             servlet.service(request("PUT", "/mockserver/expectation",

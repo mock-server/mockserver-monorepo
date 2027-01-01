@@ -322,6 +322,24 @@ public class MockServerEventLogNotifierTest {
     }
 
     @Test
+    public void shouldNotDispatchAnAsynchronousNotificationOnTheCallingThreadOnceTheSchedulerHasShutDown() {
+        // the caller is the event log's consumer thread, where a listener that reads the log would wait on itself
+        ManualTickExecutor executor = new ManualTickExecutor();
+        TestableEventLogNotifier notifier = createAsyncNotifier(new ManualScheduler(executor));
+        CountingLogListener listener = new CountingLogListener();
+        notifier.registerListener(listener);
+        executor.shutdown();
+
+        notifier.fireNotification(null, false);
+        assertThat(listener.updateCount.get(), is(0));
+        assertThat(executor.pendingTaskCount(), is(0));
+
+        // the stop's synchronous notification still reaches it
+        notifier.fireNotification(null, true);
+        assertThat(listener.updateCount.get(), is(1));
+    }
+
+    @Test
     public void shouldNotLeakCoalescingTaskAfterStop() throws InterruptedException {
         Scheduler scheduler = new Scheduler(Configuration.configuration(), new MockServerLogger(), false);
         try {

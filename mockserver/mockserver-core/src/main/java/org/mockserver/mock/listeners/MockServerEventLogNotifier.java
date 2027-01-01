@@ -81,10 +81,14 @@ public class MockServerEventLogNotifier extends ObjectWithReflectiveEqualsHashCo
             return;
         }
         ScheduledExecutorService executor = scheduler.getExecutorService();
-        if (executor == null || executor.isShutdown()) {
-            // No scheduled executor available (synchronous Scheduler, e.g. WAR/servlet) — fall back to
-            // the previous immediate behaviour so notifications are never lost.
+        if (executor == null) {
+            // a synchronous Scheduler has no thread to coalesce on, so notify now
             dispatch(notifier);
+            return;
+        }
+        if (executor.isShutdown()) {
+            // stopping: the stop's final write and notification cover this. Dispatching here would run a listener on
+            // the log's consumer thread, where one that reads the log (the recorded-expectations file) waits on itself
             return;
         }
         dirty.set(true);
@@ -98,10 +102,8 @@ public class MockServerEventLogNotifier extends ObjectWithReflectiveEqualsHashCo
                     TimeUnit.MILLISECONDS
                 );
             } catch (java.util.concurrent.RejectedExecutionException rejected) {
-                // executor shutting down between the isShutdown() check and schedule() — fall back to
-                // an immediate dispatch and clear the guard so we never wedge in the scheduled state.
+                // shut down after the isShutdown() check: as above, the stop covers it
                 coalesceScheduled.set(false);
-                dispatch(notifier);
             }
         }
     }

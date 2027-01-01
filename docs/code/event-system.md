@@ -945,9 +945,13 @@ flowchart LR
 
 The **synchronous** path (`synchronous=true`, used by stop/clear/reset where ordering and a final flush
 matter) stays **immediate** and is never debounced. The debounce uses the `Scheduler`'s
-`ScheduledExecutorService` (`scheduler.getExecutorService()`); when that is `null` — the synchronous
-`Scheduler` used by WAR/servlet deployments — the notifier falls back to firing immediately so
-notifications are never lost.
+`ScheduledExecutorService` (`scheduler.getExecutorService()`). When that is `null` (a synchronous
+`Scheduler`, used only by benchmarks and tests), the notifier fires immediately. When it has been shut down,
+the notifier drops the notification, because the stop that follows writes and notifies once more
+synchronously. Firing it instead would run the listener on the log's consumer thread, which is the caller
+here, so a listener that reads the log (the recorded-expectations file) would wait on itself. The WAR
+servlets stop the scheduler before `HttpState`, so this case is reached on every stop that still has
+entries to process.
 
 **Correctness:** debouncing the listener path cannot affect verification or retrieval. Those operations
 drain the disruptor (`drainDisruptor()`) and then query the event log directly via a `RUNNABLE` on the

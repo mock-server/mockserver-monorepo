@@ -26,11 +26,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.lessThan;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.log.model.LogEntry.LogMessageType.FORWARDED_REQUEST;
 import static org.mockserver.model.HttpRequest.request;
@@ -119,6 +121,34 @@ public class RecordedExpectationFileSystemPersistenceTest {
         } finally {
             httpState.stop();
         }
+    }
+
+    @Test
+    public void shouldWriteARecordingTheLogReadsAfterTheSchedulerStoppedWithoutHangingStop() throws Exception {
+        // given - the servlets stop the scheduler before HttpState, so the log can read an exchange after it stopped
+        File persistedFile = Files.createTempFile("persistedRecordedExpectations", ".json").toFile();
+        Configuration configuration = configuration()
+            .persistRecordedExpectations(true)
+            .persistedRecordedExpectationsPath(persistedFile.getAbsolutePath());
+        MockServerLogger logger = new MockServerLogger(configuration, RecordedExpectationFileSystemPersistenceTest.class);
+        Scheduler scheduler = new Scheduler(configuration, logger);
+        HttpState httpState = new HttpState(configuration, logger, scheduler);
+        scheduler.shutdown();
+        httpState.log(
+            new LogEntry()
+                .setType(FORWARDED_REQUEST)
+                .setHttpRequest(request("/api/after-the-scheduler").withMethod("GET"))
+                .setHttpResponse(response().withStatusCode(200).withReasonPhrase("OK").withBody("late response"))
+                .setExpectation(new Expectation(request("/api/after-the-scheduler"), Times.once(), TimeToLive.unlimited(), 0).thenRespond(response().withStatusCode(200).withReasonPhrase("OK").withBody("late response")))
+        );
+
+        // when
+        long start = System.nanoTime();
+        httpState.stop();
+
+        // then - no listener ran on the log's own thread and waited there for a read only that thread can serve
+        assertThat(NANOSECONDS.toMillis(System.nanoTime() - start), lessThan(20_000L));
+        assertThat(new String(Files.readAllBytes(persistedFile.toPath()), StandardCharsets.UTF_8), containsString("/api/after-the-scheduler"));
     }
 
     @Test
