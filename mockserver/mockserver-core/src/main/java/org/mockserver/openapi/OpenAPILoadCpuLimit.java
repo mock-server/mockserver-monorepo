@@ -123,6 +123,17 @@ final class OpenAPILoadCpuLimit {
     }
 
     OpenAPISpecTooLargeException refusal() {
-        return new OpenAPISpecTooLargeException("loading it used more than maxOpenAPILoadCpuSeconds (" + seconds + ") seconds of CPU time; raise maxOpenAPILoadCpuSeconds, or set it to 0 for no limit, to load it");
+        return new OutOfCpuTime(seconds);
+    }
+
+    /** The refusal of a load that used more CPU time than {@code seconds} allowed. */
+    static final class OutOfCpuTime extends OpenAPISpecTooLargeException {
+        private static final long serialVersionUID = 1L;
+        final long seconds;
+
+        OutOfCpuTime(long seconds) {
+            super("loading it used more than maxOpenAPILoadCpuSeconds (" + seconds + ") seconds of CPU time; raise maxOpenAPILoadCpuSeconds, or set it to 0 for no limit, to load it");
+            this.seconds = seconds;
+        }
     }
 }

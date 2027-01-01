@@ -62,6 +62,9 @@ public class OpenAPIParser {
     static final long INLINE_JSON_SCHEMA_CACHE_CHARACTERS = 512 * 1024;
     private final static WeightedLRUCache<CacheKey, LoadedSpec> inlineJsonSchemaCache = new WeightedLRUCache<>(
         INLINE_JSON_SCHEMA_CACHE_ENTRIES, INLINE_JSON_SCHEMA_CACHE_CHARACTERS, MINUTES.toMillis(30), key -> key.specUrlOrPayload().length());
+    // checked only when a parse would run, so a caller waiting on a load refused for CPU time, or one after it, is
+    // refused at once under the same limit rather than loading the spec again
+    static final OpenAPILoadRefusals LOAD_REFUSALS = new OpenAPILoadRefusals();
 
     public static final String OPEN_API_LOAD_ERROR = "Unable to load API spec";
     private static final String SPEC_PROBLEMS = "loaded OpenAPI spec with problems that may stop parts of it working as expected, {}";
@@ -111,6 +114,14 @@ public class OpenAPIParser {
         long loadCpuSeconds() {
             return OpenAPIExpansionLimits.loadCpuSeconds(configuration);
         }
+
+        KeyWithoutSpec withoutSpec() {
+            return new KeyWithoutSpec(blockPrivateNetworks, hostPolicy, inlineJsonSchema, limits);
+        }
+    }
+
+    /** what a remembered load refusal is compared on besides the spec, which it holds only a digest of */
+    private record KeyWithoutSpec(boolean blockPrivateNetworks, @Nullable ForwardTargetHostPolicy hostPolicy, boolean inlineJsonSchema, OpenAPIExpansionLimits limits) {
     }
 
     /**
@@ -133,6 +144,9 @@ public class OpenAPIParser {
 
     public static void clearCache(String specUrlOrPayload) {
         openAPILRUCache.deleteIf(key -> key.specUrlOrPayload().equals(specUrlOrPayload));
+        if (specUrlOrPayload != null) {
+            LOAD_REFUSALS.forget(specUrlOrPayload);
+        }
     }
 
     /**
@@ -221,9 +235,12 @@ public class OpenAPIParser {
     }
 
     private static LoadedSpec parseGuarded(CacheKey key, MockServerLogger mockServerLogger) {
-        return SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> key.specUrlOrPayload() == null
-            ? parseOpenAPI(null, mockServerLogger, key.inlineJsonSchema(), key.limits(), key.loadCpuSeconds())
-            : BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits(), key.loadCpuSeconds())));
+        long loadCpuSeconds = key.loadCpuSeconds();
+        if (key.specUrlOrPayload() == null) {
+            return SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> parseOpenAPI(null, mockServerLogger, key.inlineJsonSchema(), key.limits(), loadCpuSeconds));
+        }
+        return LOAD_REFUSALS.load(key.specUrlOrPayload(), key.withoutSpec(), loadCpuSeconds, () -> SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(),
+            () -> BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits(), loadCpuSeconds))));
     }
 
     private static LoadedSpec loadOpenAPI(String specUrlOrPayload, MockServerLogger mockServerLogger, @Nullable Configuration configuration, boolean inlineJsonSchema) {
@@ -237,7 +254,7 @@ public class OpenAPIParser {
         // previous get-then-put allowed two threads to each parse and then mutate (operationId dedup) their own
         // copy and clobber the cache, racing on the shared instance.
         CacheKey cacheKey = new CacheKey(specUrlOrPayload, blockPrivateNetworks, hostPolicy, inlineJsonSchema, limits, configuration);
-        return openAPILRUCache.getOrCompute(cacheKey, key -> SpecFetchGuard.whileParsing(key.blockPrivateNetworks(), key.hostPolicy(), () -> BundledMetaSchemas.whileParsing(key.specUrlOrPayload(), () -> parseOpenAPI(key.specUrlOrPayload(), mockServerLogger, key.inlineJsonSchema(), key.limits(), key.loadCpuSeconds()))));
+        return openAPILRUCache.getOrCompute(cacheKey, key -> parseGuarded(key, mockServerLogger));
     }
 
     /** where an operation's response body is, which a spec's resolution keeps though it may replace the objects there */
@@ -446,7 +463,7 @@ public class OpenAPIParser {
         try {
             swaggerParseResult = OpenAPI31ResolutionBudget.whileParsing(limits, loadCpuSeconds, () -> readSpec(specUrlOrPayload, errorMessage, openAPIV3Parser));
         } catch (OpenAPISpecTooLargeException tooLarge) {
-            throw new IllegalArgumentException(OPEN_API_LOAD_ERROR + ", " + tooLarge.getMessage(), tooLarge);
+            throw OpenAPILoadRefusals.loadError(tooLarge);
         } catch (StackOverflowError tooDeep) {
             throw new IllegalArgumentException(OPEN_API_LOAD_ERROR + ", its schemas or $ref references are nested too deeply to resolve", tooDeep);
         } catch (Throwable throwable) {

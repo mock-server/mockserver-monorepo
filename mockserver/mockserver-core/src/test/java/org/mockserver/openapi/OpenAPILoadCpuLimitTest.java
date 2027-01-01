@@ -12,9 +12,14 @@ import org.mockserver.logging.MockServerLogger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongUnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -275,14 +280,145 @@ public class OpenAPILoadCpuLimitTest {
         try {
             assertThat(OpenAPIParser.isCached(spec), is(false));
 
-            // when: another thread, on its own clock, loads the same spec under the same limit
-            OpenAPIParser.LoadedSpec loaded = otherThread.submit(() -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L))).get(60, SECONDS);
+            // when: another thread, on its own clock, loads the same spec with no limit
+            OpenAPIParser.LoadedSpec loaded = otherThread.submit(() -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(0L))).get(60, SECONDS);
 
             // then: it loads, rather than waiting on, or finding, the refused load
             assertThat(loaded.openAPI().getPaths().size(), is(1));
         } finally {
             otherThread.shutdownNow();
             OpenAPIParser.clearCache(spec);
+        }
+    }
+
+    @Test
+    public void shouldRefuseALaterLoadUnderTheSameLimitWithoutLoadingTheSpecAgain() throws Exception {
+        // given
+        String spec = oneOfOfMissingDocuments(50) + "\n\n";
+        useClock(read -> SECONDS.toNanos(60 * read));
+        assertThrows(IllegalArgumentException.class, () -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L)));
+        try {
+            TestClock later = useClock(read -> SECONDS.toNanos(60 * read));
+
+            // when
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L)));
+
+            // then: refused as before, without reading the clock, so without loading
+            assertThat(refused.getMessage(), is(OUT_OF_CPU_TIME + "120) seconds of CPU time; raise maxOpenAPILoadCpuSeconds, or set it to 0 for no limit, to load it"));
+            assertThat(later.cpuReads, is(0));
+
+            // and: clearing the spec from the cache loads it again, and so does turning the limit off
+            OpenAPIParser.clearCache(spec);
+            TestClock cleared = useClock(read -> SECONDS.toNanos(60 * read));
+            assertThrows(IllegalArgumentException.class, () -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L)));
+            assertThat(cleared.cpuReads, greaterThan(0));
+            OpenAPILoadCpuLimit.TEST_CLOCK.remove();
+            assertThat(OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(0L)).openAPI().getPaths().size(), is(1));
+        } finally {
+            OpenAPIParser.clearCache(spec);
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldRefuseALoadWaitingOnALoadRefusedUnderTheSameLimitWithoutLoadingItAgain() throws Exception {
+        // given: one thread loading a spec, held in its first check of the clock, and a second waiting on that load
+        String spec = oneOfOfMissingDocuments(50) + "\n\n\n";
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<TestClock> waiterClock = new AtomicReference<>();
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            Future<Throwable> first = threads.submit(() -> {
+                useClock(read -> {
+                    if (read == 1) {
+                        loading.countDown();
+                        awaitUninterruptibly(release);
+                    }
+                    return SECONDS.toNanos(1_000 * read);
+                });
+                return failureOf(() -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L)));
+            });
+            assertThat(loading.await(30, SECONDS), is(true));
+            AtomicReference<Thread> waiterThread = new AtomicReference<>();
+            Future<Throwable> waiter = threads.submit(() -> {
+                waiterThread.set(Thread.currentThread());
+                waiterClock.set(useClock(read -> SECONDS.toNanos(1_000 * read)));
+                return failureOf(() -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L)));
+            });
+            while (!waitingOnAnotherLoad(waiterThread.get())) {
+                Thread.onSpinWait();
+            }
+
+            // when
+            release.countDown();
+
+            // then: both are refused, and the waiter never read its clock, so never loaded the spec
+            String refusedUnder120 = OUT_OF_CPU_TIME + "120) seconds of CPU time; raise maxOpenAPILoadCpuSeconds, or set it to 0 for no limit, to load it";
+            assertThat(first.get(30, SECONDS).getMessage(), is(refusedUnder120));
+            assertThat(waiter.get(30, SECONDS).getMessage(), is(refusedUnder120));
+            assertThat(waiterClock.get().cpuReads, is(0));
+        } finally {
+            release.countDown();
+            threads.shutdownNow();
+            OpenAPIParser.clearCache(spec);
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldLoadASpecAgainWhenItWasClearedWhileARefusedLoadOfItWasUnderWay() throws Exception {
+        // given: a load held in its first check of the clock, and the spec cleared from the cache meanwhile
+        String spec = oneOfOfMissingDocuments(50) + "\n\n\n\n";
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService thread = Executors.newSingleThreadExecutor();
+        try {
+            Future<Throwable> first = thread.submit(() -> {
+                useClock(read -> {
+                    if (read == 1) {
+                        loading.countDown();
+                        awaitUninterruptibly(release);
+                    }
+                    return SECONDS.toNanos(1_000 * read);
+                });
+                return failureOf(() -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L)));
+            });
+            assertThat(loading.await(30, SECONDS), is(true));
+            OpenAPIParser.clearCache(spec);
+            release.countDown();
+            assertThat(first.get(30, SECONDS).getMessage(), startsWith(OUT_OF_CPU_TIME + "120)"));
+            TestClock later = useClock(read -> SECONDS.toNanos(1_000 * read));
+
+            // when
+            assertThrows(IllegalArgumentException.class, () -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, configuration().maxOpenAPILoadCpuSeconds(120L)));
+
+            // then: the spec was loaded again, as the refusal of the load under way was not recorded
+            assertThat(later.cpuReads, greaterThan(0));
+        } finally {
+            release.countDown();
+            thread.shutdownNow();
+            OpenAPIParser.clearCache(spec);
+        }
+    }
+
+    private static boolean waitingOnAnotherLoad(Thread thread) {
+        return thread != null && thread.getState() == Thread.State.WAITING
+            && Arrays.stream(thread.getStackTrace()).anyMatch(frame -> frame.getClassName().equals(CompletableFuture.class.getName()) && frame.getMethodName().equals("join"));
+    }
+
+    private static Throwable failureOf(Runnable load) {
+        try {
+            load.run();
+            return null;
+        } catch (RuntimeException failure) {
+            return failure;
+        }
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
