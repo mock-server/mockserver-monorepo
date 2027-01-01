@@ -40,7 +40,8 @@ source "$SCRIPT_DIR/../with-tls-mockservers.sh" "$NETWORK_NAME" "$MOCKSERVER_NAM
   -- bash -c 'pip install -e ".[dev]" && python -m pytest -m integration -v --junitxml=test-reports/integration.xml'
 
 # The agent eval example resets the server, so it runs after the tests. A second
-# MockServer stands in for a live model to test the example's --model-url mode.
+# MockServer stands in for a live model to test the example's --model-url mode. Its
+# hash-pinned requirements.txt is installed as run.sh does, then the HEAD client over it.
 docker run -d --name "${MOCKSERVER_NAME}-model" --network "$NETWORK_NAME" "$MOCKSERVER_IMAGE"
 "$SCRIPT_DIR/../run-in-docker.sh" \
   -i python:3.12 \
@@ -49,4 +50,4 @@ docker run -d --name "${MOCKSERVER_NAME}-model" --network "$NETWORK_NAME" "$MOCK
   -e "MOCKSERVER_HOST=$MOCKSERVER_NAME" \
   -e "MOCKSERVER_PORT=1080" \
   --network "$NETWORK_NAME" \
-  -- bash -c "pip install -q -e /build/mockserver-client-python && python check_example.py --reset-server --standin-host ${MOCKSERVER_NAME}-model"
+  -- bash -c "pip install -q --require-hashes -r requirements.txt && pip install -q -e /build/mockserver-client-python && python check_example.py --reset-server --standin-host ${MOCKSERVER_NAME}-model"

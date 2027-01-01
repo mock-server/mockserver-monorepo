@@ -39,9 +39,9 @@ model's quality. To test a real model, keep the model live and mock only the too
 
 - Docker
 - `curl`
-- Python 3.9+ (`run.sh` creates a `.venv` here and installs the pinned client from
-  [`requirements.txt`](requirements.txt); if that install was interrupted, `rm -rf .venv`
-  and run again)
+- Python 3.9+ (`run.sh` creates a `.venv` here and installs the client from
+  [`requirements.txt`](requirements.txt), pinned by version and hash; if that install was
+  interrupted, `rm -rf .venv` and run again)
 
 ## Run
 

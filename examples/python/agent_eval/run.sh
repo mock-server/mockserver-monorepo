@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The image matches the client version pinned in requirements.txt.
-VERSION="$(sed -n 's/^mockserver-client==//p' requirements.txt)"
+VERSION="$(sed -n 's/^mockserver-client==\([^ \\]*\).*/\1/p' requirements.txt)"
 IMAGE="${MOCKSERVER_IMAGE:-mockserver/mockserver:$VERSION}"
 ARGS=()
 
@@ -39,6 +39,6 @@ if [ "$ready" != true ]; then
 fi
 
 [ -x .venv/bin/python ] || python3 -m venv .venv
-.venv/bin/pip install --quiet --disable-pip-version-check -r requirements.txt
+.venv/bin/pip install --quiet --disable-pip-version-check --require-hashes -r requirements.txt
 
 .venv/bin/python eval_agent.py ${ARGS[@]+"${ARGS[@]}"} "$@"

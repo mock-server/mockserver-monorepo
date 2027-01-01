@@ -290,6 +290,30 @@ updates:
         patterns:
           - "*"
 
+  # The agent eval example's hash-pinned requirements.txt (version_refs.py leaves it to this
+  # entry). One group, so the client and websockets move together in one PR, which
+  # dependabot-auto-merge.yml does not merge (not a *-minor-and-patch group).
+  - package-ecosystem: "pip"
+    directory: "/examples/python/agent_eval"
+    schedule:
+      interval: "monthly"
+      time: "05:00"
+      timezone: "Europe/London"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "python"
+    groups:
+      agent-eval-example:
+        patterns:
+          - "*"
+    ignore:
+      # websockets 16 needs Python 3.10 and 17 needs 3.11; the example supports 3.9.
+      - dependency-name: "websockets"
+        versions: [">=16"]
+
   - package-ecosystem: "bundler"
     directories:
       - "/mockserver-client-ruby"

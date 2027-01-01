@@ -55,6 +55,19 @@ printf '{"dependencies": {"net8.0": {"Some.Package": {"resolved": "41.0.0"}}}}\n
 cp "$WORK/locks/packages.lock.json" "$WORK/locks-before.json"
 python3 "$TOOL" rewrite "$WORK/locks" --old 41.0.0 --new 42.0.0 > /dev/null 2>&1
 same "$WORK/locks-before.json" "$WORK/locks/packages.lock.json" "a NuGet packages.lock.json is left as written"
+mkdir -p "$WORK/locks/examples/python/agent_eval"
+printf 'mockserver-client==41.0.0 \\\n    --hash=sha256:%064d\n' 0 > "$WORK/locks/examples/python/agent_eval/requirements.txt"
+cp "$WORK/locks/examples/python/agent_eval/requirements.txt" "$WORK/locks-example-before.txt"
+python3 "$TOOL" rewrite "$WORK/locks" --old 41.0.0 --new 42.0.0 > /dev/null 2>&1
+same "$WORK/locks-example-before.txt" "$WORK/locks/examples/python/agent_eval/requirements.txt" \
+  "the agent eval example's hash-pinned client is left for Dependabot"
+printf 'mockserver-client==41.0.0\n' > "$WORK/locks/examples/python/agent_eval/requirements.txt"
+python3 "$TOOL" rewrite "$WORK/locks" --old 41.0.0 --new 42.0.0 > /dev/null 2>&1
+printf 'mockserver-client==42.0.0\n' > "$WORK/locks-example-want.txt"
+same "$WORK/locks-example-want.txt" "$WORK/locks/examples/python/agent_eval/requirements.txt" \
+  "the agent eval example's client is bumped once its hashes are gone"
+printf 'mockserver-client==41.0.0  # in 41.0.0 it ran\n' > "$WORK/locks/examples/python/agent_eval/requirements.txt"
+check_exit 1 "check reports the agent eval example's unhashed pin" "$WORK/locks" --version 41.0.0
 
 echo "--- KEEP_LINES keeps only the occurrences inside its fragment"
 mkdir -p "$WORK/lines/.github"

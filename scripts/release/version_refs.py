@@ -40,6 +40,9 @@ SKIP_NAMES = {'changelog.md', 'CHANGELOG.md', 'package-lock.json', 'packages.loc
 # Bumped precisely (jq) by update-version-references.sh, or third-party ranges.
 SKIP_SUFFIXES = ('mockserver-node/package.json', 'mockserver-client-node/package.json',
                  'mockserver-ui/package.json')
+# Skipped only while they carry --hash lines: a new version's hashes exist only once it is on
+# PyPI, so Dependabot moves the pin after the release. Without hashes they are bumped as usual.
+SKIP_WHILE_HASHED = {'examples/python/agent_eval/requirements.txt'}
 
 # Wholly historical files.
 KEEP_FILES = {
@@ -134,13 +137,20 @@ def is_candidate(rel):
     return not any(rel == s or rel.endswith('/' + s) for s in SKIP_SUFFIXES)
 
 
+def hash_pinned(root, rel):
+    if rel not in SKIP_WHILE_HASHED:
+        return False
+    with open(os.path.join(root, rel), encoding='utf-8', errors='surrogateescape') as fh:
+        return any(re.match(r'\s*--hash=sha256:[0-9a-f]{64}', line) for line in fh)
+
+
 def walk(root):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for f in sorted(filenames):
             full = os.path.join(dirpath, f)
             rel = os.path.relpath(full, root).replace(os.sep, '/')
-            if is_candidate(rel) and not os.path.islink(full):
+            if is_candidate(rel) and not os.path.islink(full) and not hash_pinned(root, rel):
                 yield rel
 
 
@@ -148,7 +158,7 @@ def tracked(root):
     out = subprocess.run(['git', '-C', root, 'ls-files', '-z'], check=True,
                          stdout=subprocess.PIPE).stdout.decode('utf-8', 'surrogateescape')
     return sorted(r for r in out.split('\0') if r and is_candidate(r)
-                  and os.path.isfile(os.path.join(root, r)))
+                  and os.path.isfile(os.path.join(root, r)) and not hash_pinned(root, r))
 
 
 def classify(rel, lines, versions):
