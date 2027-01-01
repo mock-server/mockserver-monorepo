@@ -447,7 +447,7 @@ A skill is a self-contained multi-step workflow — a runbook the agent executes
 | `release-management` | SKILL.md | No | "prepare release", "release version", "run release pipeline" |
 | `ui-screenshots` | SKILL.md | No | "screenshot the dashboard", "capture UI", "dashboard screenshots" |
 | `github-pipeline-audit` | SKILL.md | No | "check GitHub", "anything outstanding", "audit the repo", before a release |
-| `project-health` | SKILL.md, `issue_filter.py`, `pr_filter.py`, `reader_check.py`, `read_untrusted.sh`, `cred_filter.py`, `log_classify.py`, `leak.sh`, `artifact_sizes.sh`, `write_report.sh`, `plan_check.py` | No | "project health", "anything failing?", "watch the project" (issues, Discussions, PRs, CI, security alerts and advisories, security settings, image CVEs, credential, signing-key, certificate and domain expiry, website, leftover refs and claims; reads the outstanding plans every sweep and agent hand-back, reconciles the ones it owns (the programme plan and `*.local.md`) against landed commits, held commits, hidden refs, worktrees and running agents, and checks the programme plan is whole; reads committed plans from `origin/master` as read-only queues; fills free agent slots with unblocked in-flight units, fixes, plan units and due reviews within the caps, starting a hidden-ref build only when a unit's verification needs one; starts the periodic reviews that are due, each in its own detached worktree and run by a restricted agent that may write only its report, and prepares the ones needing the web, a browser or cloud credentials for the owner to run; finds and fixes within its authority class, with private-advisory and sensitive review fixes kept embargoed; runs on `/loop`) |
+| `project-health` | SKILL.md, `issue_filter.py`, `pr_filter.py`, `reader_check.py`, `read_untrusted.sh`, `cred_filter.py`, `log_classify.py`, `leak.sh`, `artifact_sizes.sh`, `write_report.sh`, `plan_check.py`, `disk_review.sh` | No | "project health", "anything failing?", "watch the project" (issues, Discussions, PRs, CI, security alerts and advisories, security settings, image CVEs, credential, signing-key, certificate and domain expiry, website, leftover refs and claims; checks free disk space every sweep and runs a disk review daily, or every 6 hours when space is low. The review deletes nothing: it lists unused build output, worktrees, scratch and this project's Docker items for the owner, with what removing each would lose and the command to run; reads the outstanding plans every sweep and agent hand-back, reconciles the ones it owns (the programme plan and `*.local.md`) against landed commits, held commits, hidden refs, worktrees and running agents, and checks the programme plan is whole; reads committed plans from `origin/master` as read-only queues; fills free agent slots with unblocked in-flight units, fixes, plan units and due reviews within the caps, starting a hidden-ref build only when a unit's verification needs one; starts the periodic reviews that are due, each in its own detached worktree and run by a restricted agent that may write only its report, and prepares the ones needing the web, a browser or cloud credentials for the owner to run; finds and fixes within its authority class, with private-advisory and sensitive review fixes kept embargoed; runs on `/loop`) |
 
 ### Skill Anatomy
 
@@ -468,7 +468,13 @@ in the infra pipeline. `log_classify.py`, the CI log classifier that `build-moni
 `pipeline-investigation`, `github-pipeline-audit` and the `project-health` sweep's CI step
 (section 5) act on instead of raw log lines, is tested by
 `project-health-log-classify-test.sh`, which also runs the sweep's section 5 block against
-a stub `bk`.
+a stub `bk`. `disk_review.sh`, the sweep's disk review (section 9), is tested by
+`project-health-disk-review-test.sh` against throwaway repos and worktrees and stub `lsof`,
+`ps`, `sysctl`, `find` and `docker`. It checks that a run changes no file but the review's
+timestamp, and that no repository config in the fixtures runs a command. Of 84 rules, 82 have a
+case that fails when the rule alone is removed. The two without one are the size walk stopping at
+another file system (a fixture cannot mount one) and the `rev-parse` check in the loss count,
+which the later count check backs up.
 `pr-monitor.sh`'s merge path (checked-SHA pairs, `--match-head-commit`, never `--auto`)
 is tested by `pr-monitor-merge-test.sh`. The reader blocks in `pr-review` Step 3b (the
 malicious-code check) and in `dependabot-snyk-pr-management` (release notes) run
@@ -1069,6 +1075,7 @@ mockserver/
     │   │   ├── SKILL.md
     │   │   ├── artifact_sizes.sh
     │   │   ├── cred_filter.py
+    │   │   ├── disk_review.sh
     │   │   ├── issue_filter.py
     │   │   ├── leak.sh
     │   │   ├── log_classify.py

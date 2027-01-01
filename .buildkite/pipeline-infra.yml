@@ -266,6 +266,19 @@ steps:
         - exit_status: 255  # agent forced shutdown
           limit: 2
 
+  # The disk review reports only; checked against throwaway repos and worktrees and stub lsof,
+  # ps, sysctl, find and docker.
+  - label: ":lock: project-health disk review checks"
+    if: "build.source != 'schedule'"
+    command: ".buildkite/scripts/test/project-health-disk-review-test.sh"
+    timeout_in_minutes: 10
+    retry:
+      automatic:
+        - exit_status: -1   # agent lost (e.g. Spot reclamation)
+          limit: 2
+        - exit_status: 255  # agent forced shutdown
+          limit: 2
+
   # pr-monitor's merge path: checked-SHA pairs only, --match-head-commit, never --auto.
   - label: ":lock: pr-monitor merge guard checks"
     if: "build.source != 'schedule'"
