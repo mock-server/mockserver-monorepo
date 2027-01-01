@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { toMermaid, type CallGraph } from '../lib/callGraph';
 import { buildScenarioGraphModel, toScenarioMermaid } from '../lib/scenarioGraph';
+import { mermaidConfig, svgHasUnsafeContent } from '../lib/mermaidText';
 
 /**
  * REAL, UNMOCKED contract test against the *installed* mermaid library.
@@ -17,15 +18,12 @@ import { buildScenarioGraphModel, toScenarioMermaid } from '../lib/scenarioGraph
  *      end-to-end for hostile label content — no `<script>`, no `on*` handler, no
  *      `javascript:` URL survives the app-builder + mermaid render pipeline.
  *
- * What (2) does NOT claim: it does not prove `securityLevel: 'strict'` is the thing
- * doing the neutralising. Mermaid escapes these QUOTED labels regardless of security
- * level (`'loose'` and `'strict'` both produce inert output for them), and the app's
- * own `escapeMermaid` / `sanitizeStateLabel` already strip quotes and angle brackets
- * before mermaid ever sees them — so these assertions would still pass with strict
- * relaxed. That is fine: this suite proves the OUTPUT is inert; the guard against
- * someone quietly relaxing the level is the explicit `securityLevel === 'strict'`
- * assertion in the (mocked) AgentRunGraph.test.tsx / ScenarioPanel.test.tsx. The two
- * cover different things and both are needed.
+ * What (2) does NOT claim: that `securityLevel: 'strict'` does the neutralising. The
+ * app's `encodeMermaidText` passes every character other than a letter, digit or space
+ * as a `#<code point>;` entity code, so Mermaid never parses captured text as syntax;
+ * these assertions would pass with strict relaxed. The guard against relaxing it is the
+ * `securityLevel === 'strict'` assertion in the (mocked) AgentRunGraph and ScenarioPanel
+ * tests. The two cover different things and both are needed.
  *
  * The diagram sources are produced by the app's OWN builders (`toMermaid`,
  * `toScenarioMermaid`) — the identical functions the components feed to
@@ -50,10 +48,8 @@ import { buildScenarioGraphModel, toScenarioMermaid } from '../lib/scenarioGraph
  * provides plausible, text-length-derived boxes so mermaid's layout maths produce
  * finite geometry. This is NOT a mermaid mock — mermaid itself is the real,
  * installed library; we are only completing the DOM environment jsdom leaves
- * incomplete. The escaping/sanitising that makes the output inert happens at parse
- * time (mermaid's label handling plus its DOMPurify / @braintree/sanitize-url
- * integration) and is entirely independent of these measurements, so the
- * inert-output assertions below are exercised faithfully.
+ * incomplete. What makes the output inert (the app's label encoding, and Mermaid 13's
+ * own escaping and link-URL check) does not depend on these measurements.
  */
 beforeAll(() => {
   const proto = (globalThis as unknown as { SVGElement?: { prototype: Record<string, unknown> } })
@@ -85,6 +81,21 @@ function parseSvg(svg: string): Document {
   // A malformed SVG would surface as a <parsererror> element rather than throw.
   expect(doc.querySelector('parsererror')).toBeNull();
   return doc;
+}
+
+/**
+ * Assert the diagram node whose `data-id` is `id` draws exactly `expected`.
+ * Mermaid 13 wraps a long label into one `<tspan>` per line, dropping the space it
+ * broke at (if any), so the lines must rebuild `expected` with at most one space
+ * between each pair and nothing else added, lost or reordered.
+ */
+function expectNodeLabel(doc: Document, id: string, expected: string): void {
+  const node = doc.querySelector(`.node[data-id="${id}"]`);
+  expect(node).not.toBeNull();
+  const tspans = Array.from(node!.querySelectorAll('tspan')).map((t) => t.textContent ?? '');
+  const lines = tspans.length > 0 ? tspans : [(node!.textContent ?? '').trim()];
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  expect(expected).toMatch(new RegExp(`^${lines.map(escape).join(' ?')}$`));
 }
 
 /**
@@ -163,19 +174,19 @@ describe('mermaid render contract (real, unmocked installed library)', { timeout
     // Every node is laid out and present (not merely a valid <svg> wrapper).
     const nodes = Array.from(doc.querySelectorAll('.node'));
     expect(nodes.length).toBe(graph.nodes.length);
-    // Each source node id appears in a rendered node's id (mermaid prefixes them).
-    for (const node of graph.nodes) {
-      expect(nodes.some((n) => n.id.includes(node.id))).toBe(true);
-    }
+    // Each rendered node carries, in `data-id`, the opaque id `toMermaid` gave it
+    // (`n<index>`; mermaid 13 puts no `id` attribute on node groups).
+    expect(nodes.map((n) => n.getAttribute('data-id')).sort()).toEqual(['n0', 'n1', 'n2']);
     // Every edge is drawn.
     expect(doc.querySelectorAll('.edgePath, .flowchart-link').length).toBe(graph.edges.length);
     // Edge-kind labels survive into the diagram.
     for (const kind of ['NEXT', 'INVOKES', 'RESULT']) {
       expect(svg).toContain(kind);
     }
-    // Node label text (including parens from a tool signature) is rendered.
-    expect(svg).toContain('get_weather(location)');
-    expect(svg).toContain('what is the weather in London?');
+    // Each node draws its full label (including parens from a tool signature).
+    expectNodeLabel(doc, 'n2', 'get_weather(location)');
+    expectNodeLabel(doc, 'n0', 'USER: what is the weather in London?');
+    expectNodeLabel(doc, 'n1', 'ASSISTANT: let me check that for you');
   });
 
   it('renders the ScenarioPanel stateDiagram source: states, transitions, current-state highlight', async () => {
@@ -290,5 +301,169 @@ describe('mermaid render contract (real, unmocked installed library)', { timeout
         assertNoActiveContent(svg);
       },
     );
+  });
+
+  describe('captured text is drawn as text, never as markup, links or settings', () => {
+    // Each payload is drawn beside a node whose text tries to make every label Markdown.
+    const MARKDOWN_ON = "%%{init:{'markdownAlwaysOn':true}}%%";
+    const payloads: Array<[string, string]> = [
+      ['a backtick Markdown link', '`[x](https://evil.example/bt2)`'],
+      ['backtick bold', '`**bold**`'],
+      ['a Markdown link', '[click](https://evil.example/m1)'],
+      ['a directive followed by a link', "%%{init:{'markdownAlwaysOn':true}}%%[x](https://e.co/a)"],
+      ['a theme directive', "%%{init:{'theme':'forest'}}%% hi"],
+      ['a font directive', "%%{init:{'fontFamily':'Comic Sans MS'}}%%"],
+      ['a theme-variable directive', "%%{init:{'themeVariables':{'mainBkg':'red'}}}%%"],
+      ['HTML tags and quotes', '<a href="https://evil.example/h">x</a> <b>b</b> "q"'],
+      ['Markdown emphasis', '**b** _i_ `code`'],
+      ['a Markdown list and quote', '- x > y'],
+      ['pre-encoded entities', '#lt;b#gt; &#60;b #91;x#93; &amp;'],
+    ];
+
+    /** The `--_name:value` theme variables on the root `<svg>`. */
+    function themeVariables(svg: string): string[] {
+      const style = parseSvg(svg).documentElement.getAttribute('style') ?? '';
+      return style.split(';').filter((decl) => decl.trim().startsWith('--'));
+    }
+
+    function assertDrawnAsText(svg: string): void {
+      const doc = parseSvg(svg);
+      expect(doc.querySelectorAll('a, image, foreignObject').length).toBe(0);
+      const styled = doc.querySelectorAll(
+        '[font-weight="bold"], [font-style="italic"], [font-family*="mono"], b, i, strong, em, code',
+      );
+      expect(styled.length).toBe(0);
+      expect(svgHasUnsafeContent(svg)).toBe(false);
+    }
+
+    const expected = (text: string) => Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, 60).join('');
+
+    it.each(payloads)('flowchart: draws %s exactly as captured', async (name, payload) => {
+      const mermaid = await realMermaid();
+      const clean = await mermaid.render('contract-clean-flow', toMermaid({
+        nodes: [{ id: 'a', kind: 'USER', label: 'hello' }, { id: 'b', kind: 'TOOL_CALL', label: 'tool' }],
+        edges: [{ from: 'a', to: 'b', kind: 'INVOKES' }],
+      }));
+      const source = toMermaid({
+        nodes: [
+          { id: 'a', kind: 'USER', label: MARKDOWN_ON },
+          { id: 'b', kind: 'TOOL_CALL', label: payload },
+        ],
+        edges: [{ from: 'a', to: 'b', kind: 'INVOKES' }],
+      });
+      const { svg } = await mermaid.render(`contract-text-flow-${name.replace(/\W+/g, '')}`, source);
+      assertDrawnAsText(svg);
+      expect(themeVariables(svg)).toEqual(themeVariables(clean.svg));
+      const doc = parseSvg(svg);
+      expectNodeLabel(doc, 'n0', expected(`USER: ${MARKDOWN_ON}`));
+      expectNodeLabel(doc, 'n1', expected(payload));
+    });
+
+    it.each(payloads)('stateDiagram: draws %s exactly as captured', async (name, payload) => {
+      const mermaid = await realMermaid();
+      const clean = await mermaid.render(
+        'contract-clean-state',
+        toScenarioMermaid(buildScenarioGraphModel(['one', 'two'], [{ from: 'one', to: 'two' }], 'two')),
+      );
+      const model = buildScenarioGraphModel([MARKDOWN_ON, payload], [{ from: MARKDOWN_ON, to: payload }], payload);
+      const { svg } = await mermaid.render(
+        `contract-text-state-${name.replace(/\W+/g, '')}`,
+        toScenarioMermaid(model),
+      );
+      assertDrawnAsText(svg);
+      expect(themeVariables(svg)).toEqual(themeVariables(clean.svg));
+      const doc = parseSvg(svg);
+      expectNodeLabel(doc, 's0', expected(payload));
+      expectNodeLabel(doc, 's1', expected(MARKDOWN_ON));
+    });
+
+    it('stateDiagram: draws states named like Mermaid keywords', async () => {
+      const mermaid = await realMermaid();
+      const names = ['note', 'classDef', 'click', 'direction', 'end'];
+      const model = buildScenarioGraphModel(names, [{ from: 'note', to: 'end' }], 'click');
+      const doc = parseSvg((await mermaid.render('contract-keywords', toScenarioMermaid(model))).svg);
+      model.states.forEach((state, index) => expectNodeLabel(doc, `s${index}`, state));
+    });
+
+    it('stateDiagram: gives two long names that cut to the same text different labels', async () => {
+      const mermaid = await realMermaid();
+      const base = 'payment for customer account 00012345 on invoice 2026 12 is ';
+      const model = buildScenarioGraphModel([`${base}APPROVED`, `${base}NOT APPROVED`], [], `${base}APPROVED`);
+      const doc = parseSvg((await mermaid.render('contract-duplicate-cut', toScenarioMermaid(model))).svg);
+      const labels = ['s0', 's1'].map((id) => doc.querySelector(`.node[data-id="${id}"]`)?.textContent ?? '');
+      expect(labels[0]).not.toEqual(labels[1]);
+      expect(labels[1]).toMatch(/\(2\)$/);
+    });
+
+    // Other scripts and emoji must read correctly and wrap inside a normal-sized node.
+    const international: Array<[string, string]> = [
+      ['Cyrillic', 'Привет мир как дела сегодня у вас'],
+      ['Chinese without spaces', '你好世界这是一个很长的中文标签没有空格的文本'],
+      ['Arabic', 'مرحبا بالعالم كيف حالك اليوم'],
+      ['Japanese', 'こんにちは世界'],
+      ['accents', 'Crème brûlée à la café'],
+      ['emoji', '🚀 launch 👍🏽 done ✅'],
+      ['a joined emoji', '👨\u200D👩\u200D👧 family'],
+    ];
+
+    it.each(international)('flowchart and stateDiagram: draw %s correctly', async (name, label) => {
+      const mermaid = await realMermaid();
+      const flow = parseSvg((await mermaid.render(`contract-intl-flow-${name.replace(/\W+/g, '')}`, toMermaid({
+        nodes: [{ id: 'a', kind: 'TOOL_CALL', label }],
+        edges: [],
+      }))).svg);
+      expectNodeLabel(flow, 'n0', label);
+      const state = parseSvg((await mermaid.render(
+        `contract-intl-state-${name.replace(/\W+/g, '')}`,
+        toScenarioMermaid(buildScenarioGraphModel([label], [], label)),
+      )).svg);
+      expectNodeLabel(state, 's0', label);
+      for (const doc of [flow, state]) {
+        const node = doc.querySelector('.node[data-id="n0"], .node[data-id="s0"]')!;
+        expect(node.querySelectorAll('tspan').length).toBeLessThanOrEqual(3);
+        expect(Number(node.querySelector('rect')?.getAttribute('width') ?? '0')).toBeLessThanOrEqual(260);
+      }
+    });
+  });
+
+  describe('long agent runs fit within the size limit', () => {
+    // The server cuts each message label to 40 code points plus an ellipsis.
+    const japanese = 'エージェントは東京の天気を調べてから、結果を要約して返信します。追加で確認したい'.slice(0, 40) + '\u2026';
+    function japaneseRun(messages: number): CallGraph {
+      const nodes = Array.from({ length: messages }, (_, i) => ({
+        id: `m${i}`,
+        kind: i % 2 === 0 ? 'USER' : 'ASSISTANT',
+        label: `${i} ${japanese}`,
+      }));
+      const edges = nodes.slice(1).map((node, i) => ({ from: `m${i}`, to: node.id, kind: 'NEXT' }));
+      return { nodes, edges };
+    }
+
+    it('renders a 200-message Japanese run that is over Mermaid\'s default limit', async () => {
+      const source = toMermaid(japaneseRun(200));
+      expect(source.length).toBeGreaterThan(50000);
+      const mermaid = (await import('mermaid')).default;
+      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' });
+      await expect(mermaid.render('contract-size-default', source)).rejects.toThrow(/over the limit/);
+
+      mermaid.initialize(mermaidConfig('default', source));
+      const started = performance.now();
+      const { svg } = await mermaid.render('contract-size-japanese', source);
+      const elapsed = performance.now() - started;
+      const doc = parseSvg(svg);
+      expect(doc.querySelectorAll('.node').length).toBe(200);
+      expectNodeLabel(doc, 'n199', `ASSISTANT: 199 ${japanese}`);
+      expect(svgHasUnsafeContent(svg)).toBe(false);
+      // Recorded for the report; jsdom has no canvas, so browser timing differs.
+      console.info(`200-message Japanese run: ${source.length} chars, rendered in ${Math.round(elapsed)} ms`);
+    });
+
+    it('ignores a maxTextSize directive in the diagram text', async () => {
+      const source = toMermaid(japaneseRun(20));
+      const mermaid = (await import('mermaid')).default;
+      mermaid.initialize(mermaidConfig('default', source));
+      const { svg } = await mermaid.render('contract-size-directive', `%%{init:{'maxTextSize':100}}%%\n${source}`);
+      expect(parseSvg(svg).querySelectorAll('.node').length).toBe(20);
+    });
   });
 });

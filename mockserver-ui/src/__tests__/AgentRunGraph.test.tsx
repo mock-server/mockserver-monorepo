@@ -71,6 +71,21 @@ describe('AgentRunGraph', () => {
     expect(container.querySelector('svg')).not.toBeNull();
   });
 
+  it('shows the Mermaid source, not the SVG, when the rendered SVG holds a link', async () => {
+    mermaidRender.mockResolvedValue({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><a href="https://evil.example"><text>x</text></a></svg>',
+    });
+    const user = userEvent.setup();
+    renderGraph();
+
+    await user.click(screen.getByRole('button', { name: 'Show graph' }));
+
+    expect(await screen.findByText(/held a link or embedded content/)).toBeInTheDocument();
+    expect(screen.getByText(/flowchart TD/)).toBeInTheDocument();
+    expect(screen.queryByTestId('agent-run-graph-svg')).toBeNull();
+    expect(document.querySelector('a[href="https://evil.example"]')).toBeNull();
+  });
+
   it('initialises mermaid with the dark theme when the app is in dark mode', async () => {
     mermaidRender.mockResolvedValue({ svg: '<svg/>' });
     const user = userEvent.setup();
@@ -95,6 +110,8 @@ describe('AgentRunGraph', () => {
     // (mermaidRenderContract.test.ts separately proves the injected SVG is inert for
     // hostile content end-to-end, but does not by itself prove 'strict' is required.)
     expect(initArg.securityLevel).toBe('strict');
+    // A six-line source keeps Mermaid's default limit (mermaidText.test.ts covers the sizing).
+    expect((initArg as { maxTextSize?: number }).maxTextSize).toBe(50000);
   });
 
   it('falls back to the Mermaid source when rendering fails', async () => {
@@ -107,8 +124,12 @@ describe('AgentRunGraph', () => {
     await waitFor(() => expect(mermaidRender).toHaveBeenCalled());
     // Graceful fallback: the raw Mermaid source is shown instead of the SVG.
     await waitFor(() => expect(screen.getByText(/Could not render the diagram/i)).toBeInTheDocument());
-    expect(screen.getByText(/flowchart TD/)).toBeInTheDocument();
     expect(screen.queryByTestId('agent-run-graph-svg')).toBeNull();
+    // Mermaid is given the encoded source; people are shown the same source, readable.
+    const [, source] = mermaidRender.mock.calls[0] as [string, string];
+    expect(source).toContain('n2(["get#95;weather"])');
+    expect(screen.getByText(/flowchart TD/).textContent).toContain('n2(["get_weather"])');
+    expect(screen.getByText(/flowchart TD/).textContent).not.toContain('#95;');
   });
 
   it('shows an error when the call graph cannot be loaded', async () => {

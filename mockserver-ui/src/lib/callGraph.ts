@@ -5,6 +5,8 @@
  * it invoked and whether a result returned) and a Mermaid flowchart string.
  */
 
+import { encodeMermaidText } from './mermaidText';
+
 export interface CallGraphNode {
   id: string;
   kind: string; // USER / ASSISTANT / SYSTEM / TOOL / TOOL_CALL
@@ -91,24 +93,29 @@ export function buildRenderModel(graph: CallGraph): RenderStep[] {
   }));
 }
 
-function escapeMermaid(label: string): string {
-  // Mermaid quoted labels: avoid quotes/newlines (GitHub renderer rejects HTML).
-  return label.replace(/"/g, "'").replace(/\s+/g, ' ').trim().substring(0, 60);
-}
-
-/** Render the graph as a Mermaid `flowchart TD` string. */
+/**
+ * Render the graph as a Mermaid `flowchart TD` string. Server node ids never reach
+ * Mermaid: each node gets the id `n<index>` in array order, and edges whose ends are
+ * unknown are dropped. Labels and edge kinds go through `encodeMermaidText`.
+ */
 export function toMermaid(graph: CallGraph): string {
   const lines: string[] = ['flowchart TD'];
-  for (const node of graph.nodes) {
-    // Both shapes use a QUOTED label so special characters in the text (e.g. a
-    // tool name like `search(location)`, or message text with brackets/parens)
-    // can't break Mermaid's parser. Stadium `(["..."])` for tool calls, rounded
-    // rect `["..."]` for messages.
+  const ids = new Map<string, string>();
+  graph.nodes.forEach((node, index) => {
+    if (ids.has(node.id)) return;
+    const id = `n${index}`;
+    ids.set(node.id, id);
+    // Stadium for tool calls, rounded rect for messages; the label is always quoted.
     const shape = node.kind === TOOL_CALL ? ['(["', '"])'] : ['["', '"]'];
-    lines.push(`  ${node.id}${shape[0]}${node.kind === TOOL_CALL ? escapeMermaid(node.label) : escapeMermaid(node.kind + ': ' + node.label)}${shape[1]}`);
-  }
+    const text = node.kind === TOOL_CALL ? node.label : `${node.kind}: ${node.label}`;
+    lines.push(`  ${id}${shape[0]}${encodeMermaidText(text)}${shape[1]}`);
+  });
   for (const edge of graph.edges) {
-    lines.push(`  ${edge.from} -->|${edge.kind}| ${edge.to}`);
+    const from = ids.get(edge.from);
+    const to = ids.get(edge.to);
+    if (!from || !to) continue;
+    const kind = encodeMermaidText(edge.kind);
+    lines.push(kind === '' ? `  ${from} --> ${to}` : `  ${from} -->|${kind}| ${to}`);
   }
   return lines.join('\n');
 }

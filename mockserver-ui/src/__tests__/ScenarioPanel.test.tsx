@@ -145,9 +145,9 @@ describe('ScenarioPanel — state-machine diagram (UI3)', () => {
     await waitFor(() => expect(mermaidRender).toHaveBeenCalled());
     const [, source] = mermaidRender.mock.calls[0] as [string, string];
     expect(source.startsWith('stateDiagram-v2')).toBe(true);
-    expect(source).toContain('paid : paid');
-    expect(source).toContain('[*] --> paid');
-    expect(source).toContain('class paid current');
+    expect(source).toContain('s0 : paid');
+    expect(source).toContain('[*] --> s0');
+    expect(source).toContain('class s0 current');
     expect(source).not.toContain('<br');
 
     // The rendered SVG is injected via dangerouslySetInnerHTML, so we pin
@@ -161,6 +161,32 @@ describe('ScenarioPanel — state-machine diagram (UI3)', () => {
     // The mocked SVG is injected into the DOM.
     const container = await screen.findByTestId('scenario-state-graph-svg');
     expect(container.querySelector('svg')).not.toBeNull();
+  });
+
+  it('shows the Mermaid source, not the SVG, when the rendered SVG holds a link', async () => {
+    mermaidRender.mockResolvedValue({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><a href="https://evil.example"><text>x</text></a></svg>',
+    });
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ scenarios: [{ scenarioName: 'checkout', currentState: 'paid' }] }),
+      })),
+    );
+    render(
+      <ThemeProvider theme={buildTheme('dark')}>
+        <ScenarioPanel connectionParams={params} />
+      </ThemeProvider>,
+    );
+    await user.click(await screen.findByText('checkout: paid'));
+
+    expect(await screen.findByText(/held a link or embedded content/)).toBeInTheDocument();
+    expect(screen.getByText(/stateDiagram-v2/).textContent).toContain('s0 : paid');
+    expect(screen.queryByTestId('scenario-state-graph-svg')).toBeNull();
+    expect(document.querySelector('a[href="https://evil.example"]')).toBeNull();
   });
 
   it('records the transition into the diagram when Set State changes the state', async () => {
@@ -193,8 +219,10 @@ describe('ScenarioPanel — state-machine diagram (UI3)', () => {
     await waitFor(() => {
       const calls = mermaidRender.mock.calls;
       const lastSource = calls[calls.length - 1]?.[1] as string;
-      expect(lastSource).toContain('paid --> shipped');
-      expect(lastSource).toContain('class shipped current');
+      const paid = /(s\d+) : paid/.exec(lastSource)?.[1];
+      const shipped = /(s\d+) : shipped/.exec(lastSource)?.[1];
+      expect(lastSource).toContain(`${paid} --> ${shipped}`);
+      expect(lastSource).toContain(`class ${shipped} current`);
     });
   });
 });

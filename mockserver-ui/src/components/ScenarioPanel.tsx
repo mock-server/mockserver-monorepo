@@ -30,6 +30,7 @@ import {
   toScenarioMermaid,
   type ScenarioTransition,
 } from '../lib/scenarioGraph';
+import { decodeMermaidText, mermaidConfig, svgHasUnsafeContent } from '../lib/mermaidText';
 import {
   buildScenarioDetails,
   type BoundExpectation,
@@ -813,7 +814,8 @@ interface MermaidStateDiagramProps {
 type DiagramState =
   | { status: 'rendering' }
   | { status: 'rendered'; svg: string }
-  | { status: 'failed' };
+  | { status: 'failed' }
+  | { status: 'blocked' };
 
 /**
  * Renders a Mermaid `source` string to an inline SVG, mirroring AgentRunGraph's
@@ -841,14 +843,10 @@ function MermaidStateDiagram({ source, themeMode }: MermaidStateDiagramProps) {
       try {
         const mermaidModule = await import('mermaid');
         const mermaid = mermaidModule.default;
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          theme: themeMode === 'dark' ? 'dark' : 'default',
-        });
+        mermaid.initialize(mermaidConfig(themeMode === 'dark' ? 'dark' : 'default', source));
         renderSeq.current += 1;
         const { svg } = await mermaid.render(`${idBase}-${renderSeq.current}`, source);
-        if (!cancelled) setState({ status: 'rendered', svg });
+        if (!cancelled) setState(svgHasUnsafeContent(svg) ? { status: 'blocked' } : { status: 'rendered', svg });
       } catch {
         if (!cancelled) setState({ status: 'failed' });
       }
@@ -879,20 +877,23 @@ function MermaidStateDiagram({ source, themeMode }: MermaidStateDiagramProps) {
             borderRadius: 1,
             '& svg': { maxWidth: '100%', height: 'auto' },
           }}
-          // mermaid.render returns sanitized SVG (securityLevel: 'strict').
+          // Only an SVG that passed svgHasUnsafeContent reaches here (securityLevel: 'strict').
           dangerouslySetInnerHTML={{ __html: state.svg }}
         />
       )}
-      {state.status === 'failed' && (
+      {(state.status === 'failed' || state.status === 'blocked') && (
         <Box>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-            Could not render the diagram — showing the Mermaid source instead.
+            {state.status === 'blocked'
+              ? 'The diagram held a link or embedded content, so its Mermaid source is shown instead.'
+              : 'Could not render the diagram — showing the Mermaid source instead.'}
           </Typography>
           <Box
             component="pre"
             sx={{ fontSize: '0.7rem', overflow: 'auto', m: 0, p: 1, bgcolor: 'action.hover', borderRadius: 1 }}
           >
-            {source}
+            {/* Readable text for people only; Mermaid is only ever given `source`. */}
+            {decodeMermaidText(source)}
           </Box>
         </Box>
       )}

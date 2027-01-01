@@ -3,7 +3,6 @@ import {
   buildScenarioGraphModel,
   toScenarioMermaid,
   buildStateIdMap,
-  sanitizeStateLabel,
 } from '../lib/scenarioGraph';
 
 describe('scenarioGraph — model building', () => {
@@ -40,22 +39,15 @@ describe('scenarioGraph — model building', () => {
   });
 });
 
-describe('scenarioGraph — id mapping and label sanitisation', () => {
-  it('maps unsafe state names to safe ids and disambiguates collisions', () => {
-    const ids = buildStateIdMap(['order placed', 'order-placed', '123', '']);
-    expect(ids.get('order placed')).toBe('order_placed');
-    // sanitises to the same base -> gets a counter suffix.
-    expect(ids.get('order-placed')).toBe('order_placed_1');
-    // leading digit / empty get a prefix so the id is a valid identifier.
-    expect(ids.get('123')).toBe('s_123');
-    expect(ids.get('')).toBe('s_');
-  });
-
-  it('never emits HTML and strips quotes/newlines from labels', () => {
-    const label = sanitizeStateLabel('paid\n<br/>"now"');
-    expect(label).not.toContain('<');
-    expect(label).not.toContain('\n');
-    expect(label).not.toContain('"');
+describe('scenarioGraph — id mapping', () => {
+  it('gives each distinct state an opaque id in first-seen order', () => {
+    const ids = buildStateIdMap(['order placed', 'order-placed', 'note', '', 'order placed']);
+    expect([...ids.entries()]).toEqual([
+      ['order placed', 's0'],
+      ['order-placed', 's1'],
+      ['note', 's2'],
+      ['', 's3'],
+    ]);
   });
 });
 
@@ -70,35 +62,31 @@ describe('scenarioGraph — Mermaid rendering', () => {
       [{ from: 'started', to: 'paid' }],
       'paid',
     );
-    const src = toScenarioMermaid(model);
-
-    expect(src.startsWith('stateDiagram-v2')).toBe(true);
-    // state declarations carry the human-readable description (unquoted — the
-    // text after `:` in stateDiagram-v2 is a description, not a quoted string).
-    expect(src).toContain('started : started');
-    expect(src).toContain('paid : paid');
-    // initial marker points at the live current state.
-    expect(src).toContain('[*] --> paid');
-    // the transition edge is drawn.
-    expect(src).toContain('started --> paid');
-    // the current state is highlighted via a classDef.
-    expect(src).toContain('classDef current');
-    expect(src).toContain('class paid current');
-    // never any HTML tags in the diagram.
-    expect(src).not.toContain('<br');
-    expect(src).not.toContain('<');
+    expect(toScenarioMermaid(model).split('\n')).toEqual([
+      'stateDiagram-v2',
+      '  s0 : paid',
+      '  s1 : started',
+      '  [*] --> s0',
+      '  s1 --> s0',
+      '  classDef current fill:#1976d2,color:#fff,stroke:#0d47a1,stroke-width:2px',
+      '  class s0 current',
+    ]);
   });
 
-  it('sanitises state names that would break Mermaid syntax into safe ids', () => {
+  it('keeps state names out of ids and encodes them in the description', () => {
     const model = buildScenarioGraphModel(
       ['order placed'],
-      [{ from: 'order placed', to: 'order shipped' }],
+      [{ from: 'order placed', to: "%%{init:{'theme':'forest'}}%% [x](https://e.co) <b>" }],
       'order placed',
     );
     const src = toScenarioMermaid(model);
-    // ids are identifier-safe; the original name survives in the description.
-    expect(src).toContain('order_placed : order placed');
-    expect(src).toContain('order_placed --> order_shipped');
-    expect(src).toContain('class order_placed current');
+    expect(src).toContain('s0 : order placed');
+    expect(src).toContain(
+      's1 : #37;#37;#123;init#58;#123;#39;theme#39;#58;#39;forest#39;#125;#125;#37;#37; #91;x#93;#40;https#58;#47;#47;e#46;co#41; #60;b#62;',
+    );
+    expect(src).toContain('s0 --> s1');
+    // Outside the fixed syntax, only letters, digits, spaces and entity codes appear.
+    const descriptions = src.split('\n').filter((line) => / : /.test(line)).map((line) => line.split(' : ')[1]);
+    for (const text of descriptions) expect(text).toMatch(/^([A-Za-z0-9 ]|#[0-9]+;)*$/);
   });
 });

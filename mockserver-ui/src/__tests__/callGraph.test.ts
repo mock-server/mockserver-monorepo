@@ -60,15 +60,53 @@ describe('buildRenderModel', () => {
 });
 
 describe('toMermaid', () => {
-  it('emits a flowchart with nodes and labelled edges', () => {
+  it('emits a flowchart with opaque node ids, encoded labels and labelled edges', () => {
     const mermaid = toMermaid(parseCallGraph(RAW) as CallGraph);
-    expect(mermaid.startsWith('flowchart TD')).toBe(true);
-    // tool-call labels are QUOTED inside the stadium shape so special characters
-    // in the label can't break Mermaid's parser.
-    expect(mermaid).toContain('m1_tc0(["get_weather"])');
-    expect(mermaid).toContain('m1_tc0 -->|RESULT| m2');
-    // no HTML tags (GitHub mermaid renderer rejects them)
-    expect(mermaid.includes('<br')).toBe(false);
+    expect(mermaid.split('\n')).toEqual([
+      'flowchart TD',
+      '  n0["USER#58; weather in paris#63;"]',
+      '  n1["ASSISTANT#58; ASSISTANT"]',
+      '  n2(["get#95;weather"])',
+      '  n3["TOOL#58; TOOL"]',
+      '  n0 -->|NEXT| n1',
+      '  n1 -->|NEXT| n3',
+      '  n1 -->|INVOKES| n2',
+      '  n2 -->|RESULT| n3',
+    ]);
+  });
+
+  it('keeps server node ids and edge kinds out of the Mermaid source', () => {
+    const mermaid = toMermaid({
+      nodes: [
+        { id: 'a["x"] --> b\nclick a href "https://evil.example"', kind: 'USER', label: 'hi' },
+        { id: 'b', kind: 'TOOL_CALL', label: 'tool' },
+        { id: 'b', kind: 'TOOL_CALL', label: 'duplicate id' },
+      ],
+      edges: [
+        { from: 'a["x"] --> b\nclick a href "https://evil.example"', to: 'b', kind: '%%{init:{}}%% <a>' },
+        { from: 'b', to: 'missing', kind: 'NEXT' },
+        { from: 'b', to: 'b', kind: ' ' },
+      ],
+    });
+    expect(mermaid.split('\n')).toEqual([
+      'flowchart TD',
+      '  n0["USER#58; hi"]',
+      '  n1(["tool"])',
+      '  n0 -->|#37;#37;#123;init#58;#123;#125;#125;#37;#37; #60;a#62;| n1',
+      '  n1 --> n1',
+    ]);
+  });
+
+  it('cuts a long label to 60 code points ending in an ellipsis before encoding it', () => {
+    const mermaid = toMermaid({
+      nodes: [
+        { id: 't0', kind: 'TOOL_CALL', label: `${'x'.repeat(58)}🚀<tail` },
+        { id: 't1', kind: 'TOOL_CALL', label: `${'x'.repeat(58)}🚀` },
+      ],
+      edges: [],
+    });
+    expect(mermaid).toContain(`n0(["${'x'.repeat(58)}#128640;#8230;"])`);
+    expect(mermaid).toContain(`n1(["${'x'.repeat(58)}#128640;"])`);
   });
 
   it('produces source Mermaid can parse even with special characters in labels', async () => {

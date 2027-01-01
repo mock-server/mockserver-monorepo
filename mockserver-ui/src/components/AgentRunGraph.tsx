@@ -7,6 +7,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import CopyButton from './CopyButton';
 import { callMcpTool, buildBaseUrl } from '../lib/mcpClient';
 import { parseCallGraph, toMermaid, type CallGraph } from '../lib/callGraph';
+import { decodeMermaidText, mermaidConfig, svgHasUnsafeContent } from '../lib/mermaidText';
 import { humanizeError } from '../lib/errorMessage';
 import { useDashboardStore } from '../store';
 
@@ -153,7 +154,8 @@ interface MermaidDiagramProps {
 type RenderState =
   | { status: 'rendering' }
   | { status: 'rendered'; svg: string }
-  | { status: 'failed' };
+  | { status: 'failed' }
+  | { status: 'blocked' };
 
 /**
  * Renders a Mermaid `source` string to an inline SVG. Mermaid is imported
@@ -176,14 +178,10 @@ function MermaidDiagram({ source, themeMode, showSource }: MermaidDiagramProps) 
       try {
         const mermaidModule = await import('mermaid');
         const mermaid = mermaidModule.default;
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          theme: themeMode === 'dark' ? 'dark' : 'default',
-        });
+        mermaid.initialize(mermaidConfig(themeMode === 'dark' ? 'dark' : 'default', source));
         const { svg } = await mermaid.render(renderId, source);
         if (!cancelled) {
-          setState({ status: 'rendered', svg });
+          setState(svgHasUnsafeContent(svg) ? { status: 'blocked' } : { status: 'rendered', svg });
         }
       } catch (err) {
         if (!cancelled) {
@@ -200,7 +198,7 @@ function MermaidDiagram({ source, themeMode, showSource }: MermaidDiagramProps) 
   }, [source, themeMode, renderId]);
 
   // Fall back to the source text when rendering failed OR the user asked for it.
-  const showSourceText = state.status === 'failed' || showSource;
+  const showSourceText = state.status === 'failed' || state.status === 'blocked' || showSource;
 
   return (
     <Box>
@@ -217,6 +215,11 @@ function MermaidDiagram({ source, themeMode, showSource }: MermaidDiagramProps) 
           Could not render the diagram — showing the Mermaid source instead.
         </Typography>
       )}
+      {state.status === 'blocked' && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+          The diagram held a link or embedded content, so its Mermaid source is shown instead.
+        </Typography>
+      )}
       {state.status === 'rendered' && (
         <Box
           data-testid="agent-run-graph-svg"
@@ -228,7 +231,7 @@ function MermaidDiagram({ source, themeMode, showSource }: MermaidDiagramProps) 
             borderRadius: 1,
             '& svg': { maxWidth: '100%', height: 'auto' },
           }}
-          // mermaid.render returns sanitized SVG (securityLevel: 'strict').
+          // Only an SVG that passed svgHasUnsafeContent reaches here (securityLevel: 'strict').
           dangerouslySetInnerHTML={{ __html: state.svg }}
         />
       )}
@@ -245,7 +248,8 @@ function MermaidDiagram({ source, themeMode, showSource }: MermaidDiagramProps) 
             borderRadius: 1,
           }}
         >
-          {source}
+          {/* Readable text for people only; Mermaid is only ever given `source`. */}
+          {decodeMermaidText(source)}
         </Box>
       )}
     </Box>
