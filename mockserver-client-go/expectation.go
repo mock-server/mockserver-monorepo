@@ -76,6 +76,8 @@ type Expectation struct {
 	// zeroPercentage records an explicit percentage of 0, which the server
 	// reads as "never serve" but omitempty would drop.
 	zeroPercentage bool
+
+	unknown unknownFields
 }
 
 // WithPercentage sets Percentage, and sends it even when it is 0.
@@ -98,7 +100,7 @@ func (e Expectation) MarshalJSON() ([]byte, error) {
 		percentage := e.Percentage
 		out.Percentage = &percentage
 	}
-	return json.Marshal(out)
+	return marshalWithUnknown(out, e.unknown)
 }
 
 // UnmarshalJSON keeps a received percentage of 0, so it is sent back as 0.
@@ -114,6 +116,7 @@ func (e *Expectation) UnmarshalJSON(data []byte) error {
 		e.Percentage = *in.Percentage
 		e.zeroPercentage = *in.Percentage == 0
 	}
+	keepUnknownTree(data, e)
 	return nil
 }
 
@@ -151,12 +154,16 @@ type CrossProtocolScenario struct {
 	MatchPattern string               `json:"matchPattern,omitempty"`
 	ScenarioName string               `json:"scenarioName"`
 	TargetState  string               `json:"targetState"`
+
+	unknown unknownFields
 }
 
 // Times controls how many times an expectation can be matched.
 type Times struct {
 	RemainingTimes int  `json:"remainingTimes,omitempty"`
 	Unlimited      bool `json:"unlimited"`
+
+	unknown unknownFields
 }
 
 // TimeToLive controls how long an expectation remains active.
@@ -168,6 +175,8 @@ type TimeToLive struct {
 	// original expiry; leave it zero to start a new one.
 	EndDate   int64 `json:"endDate,omitempty"`
 	Unlimited bool  `json:"unlimited"`
+
+	unknown unknownFields
 }
 
 // Once returns a Times that matches exactly once.

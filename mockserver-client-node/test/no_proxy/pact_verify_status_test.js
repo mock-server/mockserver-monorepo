@@ -71,7 +71,7 @@ describe('pactVerify answer handling', function () {
 
     it('rejects naming the status when MockServer answers 500 with no body', async function () {
         var outcome = await pactVerifyAgainst(500, 'text/plain', '');
-        assert.deepEqual(outcome, {rejected: 'pactVerify failed with status 500', statusCode: 500});
+        assert.deepEqual(outcome, {rejected: 'HTTP 500', statusCode: 500});
     });
 
     it('resolves with the report when MockServer answers 202', async function () {

@@ -428,7 +428,85 @@ client.start_chaos_experiment(
 ```
 
 SLO tracking must be enabled on the server (`sloTrackingEnabled=true`) or
-`verify_slo` raises `MockServer::Error` on HTTP 400.
+`verify_slo` raises `MockServer::ServerError` with status 403.
+
+## Agent Runs
+
+Check an AI agent's run, recorded as MockServer mocked its model calls: the tools it called, their order and
+arguments, how many calls and what they cost. Needs MockServer 10.0.0 or later. The check is sent as given, and <!-- version-ref:keep -->
+MockServer applies its defaults.
+
+```ruby
+run = { 'source' => 'header', 'name' => 'x-eval-run', 'value' => 'paris-3' }
+
+# Returns a MockServer::AgentCheckResult on a pass; a run that did not pass
+# raises MockServer::VerificationError.
+result = client.verify_agent_run('run' => run, 'expectedTools' => [{ 'name' => 'search' }])
+
+# check_agent_run returns the result whether the run passed or not, for a pass rate:
+# status, passed?, result, summary, text, problems and the whole body.
+passed = %w[run-1 run-2 run-3].count do |value|
+  client.check_agent_run('run' => { 'source' => 'header', 'name' => 'x-eval-run', 'value' => value },
+                         'expectedTools' => [{ 'name' => 'search' }]).passed?
+end
+puts "pass rate #{passed}/3"
+```
+
+A `MockServer::VerificationError`'s message is MockServer's `text` for the verdict, such as
+`FAIL: book was called before search` followed by one line per problem with its fix; the verdict's JSON, as sent, is
+the error's `body`. An `INCONCLUSIVE` verdict is not a pass: MockServer could not tell, for example because no price
+is known for the model, and the message starts `INCONCLUSIVE:`. `verify_tool_call`, `verify_cost_budget` and
+`verify_structured_output` (each with a `check_*` form) and `explain_agent_run` work the same way. See
+[AI agent evals](https://www.mock-server.com/mock_server/ai_agent_evals.html).
+
+Empty and zero values are sent as written, so leave a key out to get MockServer's default. For example,
+`'order' => 'STRICT'` with `'expectedTools' => []` means the run must make no tool calls, and `'maxToolCalls' => 0`
+allows none. `path` matches a model call's path exactly or as a regex.
+
+## Errors
+
+When MockServer answers with an error (4xx or 5xx), the client raises
+`MockServer::ServerError`, a `MockServer::Error`. The client asks for
+MockServer's error JSON, so the exception says what went wrong and what to do:
+
+| Method | What it is |
+|---|---|
+| `status` | the HTTP status, for example `400` |
+| `kind` | what went wrong, such as `INVALID_EXPECTATION`; `nil` from an older MockServer |
+| `problems` | each problem as a Hash, with `location`, `message` and often a `hint` |
+| `fix` | what to do, in MockServer's words, or `nil` |
+| `body` | the response body exactly as sent |
+
+The message and `body` are each cut to 1 MiB
+(`MockServer::ServerError::MAX_ERROR_BODY` characters), ending with a
+`[truncated by the client]` line.
+
+`message` is MockServer's own text, unchanged. An older MockServer answers in
+text; then the message is the body as it was sent. Match on `kind` and `status`,
+not on the wording. See [the errors page](https://www.mock-server.com/mock_server/errors.html).
+
+A failed verification (406) raises `MockServer::VerificationError`, a
+`MockServer::ServerError`, with MockServer's whole report as its message. A
+verify passes only on 202; any other answer raises `MockServer::ServerError`.
+Failing to reach MockServer raises `MockServer::ConnectionError`, and an argument
+the client cannot send raises `ArgumentError` before anything is sent.
+
+```ruby
+begin
+  client.upsert(expectation)
+rescue MockServer::ServerError => e
+  e.problems.each { |p| puts [p['location'], p['message'], p['hint']].compact.join(': ') } if e.kind == 'INVALID_EXPECTATION'
+end
+```
+
+**Unknown fields are sent as written.** `from_hash` keeps every key the model does
+not know, at every level, and `to_h` sends it back unchanged, without replacing any
+key the model writes itself. So a typo reaches MockServer, which names it:
+`MockServer::Expectation.from_hash({ 'httpRequest' => { 'paht' => '/x' } })` is
+refused with a 400 whose problem is at `httpRequest.paht` with the hint
+`did you mean "path"?`, instead of being sent as an empty matcher. An expectation
+read back from MockServer keeps any field this client version does not model, so
+sending it again loses nothing. The client never checks the fields itself.
 
 ## Diagnose Matching
 
@@ -436,7 +514,7 @@ SLO tracking must be enabled on the server (`sloTrackingEnabled=true`) or
 each expectation ahead of it was passed over; `debug_mismatch(request)` compares a request with
 every active expectation; `explain_unmatched(limit:, suggest_fixes:)` explains recent requests
 that matched nothing. Each returns a typed result (`RequestExplanation`, `DebugMismatchResult`,
-`ExplainUnmatchedResult`) and raises `MockServer::Error` with the server's reason on failure.
+`ExplainUnmatchedResult`) and raises `MockServer::ServerError` with the server's reason on failure.
 
 ```ruby
 explanation = client.explain('abc-123-def-456')

@@ -1,9 +1,6 @@
 package mockserver
 
-import (
-	"encoding/json"
-	"strings"
-)
+import "strings"
 
 // This file defines the streaming and protocol-specific response actions that
 // mirror the Java/Python/Ruby/Node clients: Server-Sent Events, WebSocket,
@@ -29,6 +26,8 @@ type SseEvent struct {
 	Retry   int    `json:"retry,omitempty"`
 	Comment string `json:"comment,omitempty"`
 	Delay   *Delay `json:"delay,omitempty"`
+
+	unknown unknownFields
 }
 
 // HttpSseResponse represents a Server-Sent Events response action.
@@ -43,6 +42,8 @@ type HttpSseResponse struct {
 	KeepStreamOpen *bool  `json:"keepStreamOpen,omitempty"`
 	Delay          *Delay `json:"delay,omitempty"`
 	Primary        *bool  `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // SseResponseBuilder provides a fluent API for building HttpSseResponse actions.
@@ -125,6 +126,8 @@ type WebSocketMessage struct {
 	Text   string `json:"text,omitempty"`
 	Binary string `json:"binary,omitempty"`
 	Delay  *Delay `json:"delay,omitempty"`
+
+	unknown unknownFields
 }
 
 // WebSocketMatcher is a per-incoming-frame response rule: an inbound frame of
@@ -134,6 +137,8 @@ type WebSocketMatcher struct {
 	FrameType   string             `json:"frameType,omitempty"`
 	TextMatcher string             `json:"textMatcher,omitempty"`
 	Responses   []WebSocketMessage `json:"responses,omitempty"`
+
+	unknown unknownFields
 }
 
 // HttpWebSocketResponse represents a WebSocket response action.
@@ -146,6 +151,8 @@ type HttpWebSocketResponse struct {
 	CloseConnection *bool              `json:"closeConnection,omitempty"`
 	Delay           *Delay             `json:"delay,omitempty"`
 	Primary         *bool              `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // WebSocketResponseBuilder provides a fluent API for building HttpWebSocketResponse actions.
@@ -216,6 +223,8 @@ type GrpcStreamMessage struct {
 	JSON         string `json:"json,omitempty"`
 	TemplateType string `json:"templateType,omitempty"`
 	Delay        *Delay `json:"delay,omitempty"`
+
+	unknown unknownFields
 }
 
 // GrpcStreamResponse represents a gRPC server-streaming response action.
@@ -227,6 +236,8 @@ type GrpcStreamResponse struct {
 	CloseConnection *bool               `json:"closeConnection,omitempty"`
 	Delay           *Delay              `json:"delay,omitempty"`
 	Primary         *bool               `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // GrpcStreamResponseBuilder provides a fluent API for building GrpcStreamResponse actions.
@@ -304,6 +315,8 @@ type BinaryResponse struct {
 	Delay      *Delay         `json:"delay,omitempty"`
 	Primary    *bool          `json:"primary,omitempty"`
 	Upstream   BinaryUpstream `json:"upstream,omitempty"`
+
+	unknown unknownFields
 }
 
 // BinaryUpstream says what happens upstream to a message a binary expectation
@@ -368,6 +381,8 @@ type DnsRecord struct {
 	Priority int    `json:"priority,omitempty"`
 	Weight   int    `json:"weight,omitempty"`
 	Port     int    `json:"port,omitempty"`
+
+	unknown unknownFields
 }
 
 // MarshalJSON keeps a zero MX priority on the wire; the server reads an
@@ -375,12 +390,12 @@ type DnsRecord struct {
 func (r DnsRecord) MarshalJSON() ([]byte, error) {
 	type plain DnsRecord
 	if !strings.EqualFold(r.Type, "MX") {
-		return json.Marshal(plain(r))
+		return marshalWithUnknown(plain(r), r.unknown)
 	}
-	return json.Marshal(struct {
+	return marshalWithUnknown(struct {
 		plain
 		Priority int `json:"priority"`
-	}{plain(r), r.Priority})
+	}{plain(r), r.Priority}, r.unknown)
 }
 
 // ARecord returns an A (IPv4) DNS record.
@@ -426,6 +441,8 @@ type DnsResponse struct {
 	AdditionalRecords []DnsRecord `json:"additionalRecords,omitempty"`
 	Delay             *Delay      `json:"delay,omitempty"`
 	Primary           *bool       `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // DnsResponseBuilder provides a fluent API for building DnsResponse actions.

@@ -47,7 +47,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 404, body: '')
 
       expect { client.scrape_metrics }
-        .to raise_error(MockServer::Error, /metricsEnabled=true/)
+        .to raise_error(MockServer::ServerError, 'HTTP 404')
     end
   end
 
@@ -92,7 +92,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'Invalid configuration JSON')
 
       expect { client.update_configuration('not json') }
-        .to raise_error(MockServer::Error, /status=400/)
+        .to raise_error(MockServer::ServerError, 'Invalid configuration JSON')
     end
   end
 
@@ -201,7 +201,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'bad')
 
       expect { client.pact_verify(pact_json) }
-        .to raise_error(MockServer::Error, /status=400/)
+        .to raise_error(MockServer::ServerError, 'bad')
     end
 
     it 'raises ArgumentError on a blank document' do
@@ -242,7 +242,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 404, body: 'file not found: a.txt')
 
       expect { client.retrieve_file('a.txt') }
-        .to raise_error(MockServer::Error, /status=404/)
+        .to raise_error(MockServer::ServerError, 'file not found: a.txt')
     end
   end
 
@@ -271,7 +271,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 404, body: 'file not found: a.txt')
 
       expect { client.delete_file('a.txt') }
-        .to raise_error(MockServer::Error, /status=404/)
+        .to raise_error(MockServer::ServerError, 'file not found: a.txt')
     end
   end
 
@@ -353,7 +353,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'unknown mode')
 
       expect { client.set_mode('bogus') }
-        .to raise_error(MockServer::Error, /status=400/)
+        .to raise_error(MockServer::ServerError, 'unknown mode')
     end
   end
 
@@ -395,7 +395,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'invalid wsdl')
 
       expect { client.wsdl_expectation(wsdl) }
-        .to raise_error(MockServer::Error, /status=400/)
+        .to raise_error(MockServer::ServerError, 'invalid wsdl')
     end
   end
 end

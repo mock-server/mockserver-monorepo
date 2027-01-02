@@ -62,7 +62,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 403, body: 'SLO tracking not enabled')
 
       expect { client.verify_slo(criteria) }
-        .to raise_error(MockServer::Error, /sloTrackingEnabled=true/)
+        .to raise_error(MockServer::ServerError, 'SLO tracking not enabled')
     end
 
     it 'raises Error naming the criteria on 400 (malformed criteria)' do
@@ -70,7 +70,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'objectives must be an array')
 
       expect { client.verify_slo(criteria) }
-        .to raise_error(MockServer::Error, /Invalid SLO criteria/)
+        .to raise_error(MockServer::ServerError, 'objectives must be an array')
     end
 
     it 'accepts an object responding to to_h' do
@@ -121,7 +121,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 403, body: 'Forbidden for control plane')
 
       expect { client.start_chaos_experiment(experiment) }
-        .to raise_error(MockServer::Error, /control-plane authorization denied: Forbidden for control plane/)
+        .to raise_error(MockServer::ServerError, 'Forbidden for control plane')
     end
 
     it 'raises Error on 400 (invalid definition)' do
@@ -129,7 +129,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'invalid')
 
       expect { client.start_chaos_experiment(experiment) }
-        .to raise_error(MockServer::Error, /status=400/)
+        .to raise_error(MockServer::ServerError, 'invalid')
     end
 
     it 'accepts an object responding to to_h' do

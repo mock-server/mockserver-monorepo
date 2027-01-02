@@ -98,24 +98,28 @@ public sealed class BodyJsonConverter : JsonConverter<Body>
                     body.Base64Bytes = prop.Value.GetString();
                     break;
                 case "parameters":
-                    body.Parameters = ReadKeyToMultiValue(prop.Value);
+                    body.Parameters = ReadKeyToMultiValue(body, prop);
                     break;
                 case "filenames":
-                    body.Filenames = ReadKeyToMultiValue(prop.Value);
+                    body.Filenames = ReadKeyToMultiValue(body, prop);
                     break;
                 case "partContentTypes":
-                    body.PartContentTypes = ReadKeyToMultiValue(prop.Value);
+                    body.PartContentTypes = ReadKeyToMultiValue(body, prop);
                     break;
                 case "fields":
                     // Ambiguous by wire name: MULTIPART -> object (keyToMultiValue); GRAPHQL -> array of strings.
-                    if (prop.Value.ValueKind == JsonValueKind.Array)
+                    if (prop.Value.ValueKind == JsonValueKind.Array && IsStrings(prop.Value))
                     {
                         body.GraphQlFields = prop.Value.EnumerateArray()
-                            .Select(e => e.GetString() ?? string.Empty).ToList();
+                            .Select(e => e.GetString()!).ToList();
+                    }
+                    else if (prop.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        Keep(body, prop);
                     }
                     else
                     {
-                        body.MultipartFields = ReadKeyToMultiValue(prop.Value);
+                        body.MultipartFields = ReadKeyToMultiValue(body, prop);
                     }
                     break;
                 case "method":
@@ -181,70 +185,87 @@ public sealed class BodyJsonConverter : JsonConverter<Body>
             return;
         }
 
+        // The names written so far, so an AdditionalProperties entry never repeats a typed key: the typed value wins.
+        var written = value.AdditionalProperties is null ? null : new HashSet<string>(StringComparer.Ordinal);
+        string Track(string name)
+        {
+            written?.Add(name);
+            return name;
+        }
+        void WriteName(string name) => writer.WritePropertyName(Track(name));
+        void WriteString(string name, string? text)
+        {
+            if (text is not null) writer.WriteString(Track(name), text);
+        }
+        void WriteBoolean(string name, bool? flag)
+        {
+            if (flag is bool set) writer.WriteBoolean(Track(name), set);
+        }
+
         writer.WriteStartObject();
 
-        if (value.Type is not null) writer.WriteString("type", value.Type);
-        if (value.Not is bool not) writer.WriteBoolean("not", not);
-        if (value.Optional is bool optional) writer.WriteBoolean("optional", optional);
-        if (value.ContentType is not null) writer.WriteString("contentType", value.ContentType);
+        WriteString("type", value.Type);
+        WriteBoolean("not", value.Not);
+        WriteBoolean("optional", value.Optional);
+        WriteString("contentType", value.ContentType);
 
-        if (value.StringValue is not null) writer.WriteString("string", value.StringValue);
-        if (value.SubString is bool subString) writer.WriteBoolean("subString", subString);
+        WriteString("string", value.StringValue);
+        WriteBoolean("subString", value.SubString);
 
-        if (value.Json is not null) writer.WriteString("json", value.Json);
-        if (value.MatchType is not null) writer.WriteString("matchType", value.MatchType);
+        WriteString("json", value.Json);
+        WriteString("matchType", value.MatchType);
 
         if (value.JsonSchema is JsonElement jsonSchema)
         {
-            writer.WritePropertyName("jsonSchema");
+            WriteName("jsonSchema");
             jsonSchema.WriteTo(writer);
         }
 
-        if (value.JsonPath is not null) writer.WriteString("jsonPath", value.JsonPath);
-        if (value.Xml is not null) writer.WriteString("xml", value.Xml);
-        if (value.XmlSchema is not null) writer.WriteString("xmlSchema", value.XmlSchema);
-        if (value.Xpath is not null) writer.WriteString("xpath", value.Xpath);
+        WriteString("jsonPath", value.JsonPath);
+        WriteString("xml", value.Xml);
+        WriteString("xmlSchema", value.XmlSchema);
+        WriteString("xpath", value.Xpath);
         if (value.DateTime is not null)
         {
-            writer.WritePropertyName("dateTime");
+            WriteName("dateTime");
             JsonSerializer.Serialize(writer, value.DateTime.Value, options);
         }
-        if (value.Regex is not null) writer.WriteString("regex", value.Regex);
-        if (value.Base64Bytes is not null) writer.WriteString("base64Bytes", value.Base64Bytes);
+        WriteString("regex", value.Regex);
+        WriteString("base64Bytes", value.Base64Bytes);
 
-        if (value.Parameters is not null) WriteKeyToMultiValue(writer, "parameters", value.Parameters);
-        if (value.MultipartFields is not null) WriteKeyToMultiValue(writer, "fields", value.MultipartFields);
-        if (value.Filenames is not null) WriteKeyToMultiValue(writer, "filenames", value.Filenames);
-        if (value.PartContentTypes is not null) WriteKeyToMultiValue(writer, "partContentTypes", value.PartContentTypes);
+        if (value.Parameters is not null) WriteKeyToMultiValue(writer, Track("parameters"), value.Parameters);
+        if (value.MultipartFields is not null) WriteKeyToMultiValue(writer, Track("fields"), value.MultipartFields);
+        if (value.Filenames is not null) WriteKeyToMultiValue(writer, Track("filenames"), value.Filenames);
+        if (value.PartContentTypes is not null) WriteKeyToMultiValue(writer, Track("partContentTypes"), value.PartContentTypes);
 
-        if (value.Method is not null) writer.WriteString("method", value.Method);
-        if (value.ParamsSchema is not null) writer.WriteString("paramsSchema", value.ParamsSchema);
+        WriteString("method", value.Method);
+        WriteString("paramsSchema", value.ParamsSchema);
 
-        if (value.Query is not null) writer.WriteString("query", value.Query);
-        if (value.OperationName is not null) writer.WriteString("operationName", value.OperationName);
-        if (value.VariablesSchema is not null) writer.WriteString("variablesSchema", value.VariablesSchema);
-        if (value.SelectionSetMatchType is not null) writer.WriteString("selectionSetMatchType", value.SelectionSetMatchType);
+        WriteString("query", value.Query);
+        WriteString("operationName", value.OperationName);
+        WriteString("variablesSchema", value.VariablesSchema);
+        WriteString("selectionSetMatchType", value.SelectionSetMatchType);
         if (value.GraphQlFields is not null)
         {
-            writer.WritePropertyName("fields");
+            WriteName("fields");
             writer.WriteStartArray();
             foreach (var f in value.GraphQlFields) writer.WriteStringValue(f);
             writer.WriteEndArray();
         }
-        if (value.Schema is not null) writer.WriteString("schema", value.Schema);
+        WriteString("schema", value.Schema);
 
-        if (value.Fuzzy is not null) writer.WriteString("fuzzy", value.Fuzzy);
-        if (value.Threshold is double threshold) writer.WriteNumber("threshold", threshold);
-        if (value.IgnoreCase is bool ignoreCase) writer.WriteBoolean("ignoreCase", ignoreCase);
+        WriteString("fuzzy", value.Fuzzy);
+        if (value.Threshold is double threshold) writer.WriteNumber(Track("threshold"), threshold);
+        WriteBoolean("ignoreCase", value.IgnoreCase);
 
-        if (value.FilePath is not null) writer.WriteString("filePath", value.FilePath);
-        if (value.TemplateType is not null) writer.WriteString("templateType", value.TemplateType);
-        if (value.TemplatedFilePath == true) writer.WriteBoolean("templatedFilePath", true);
-        if (value.ModuleName is not null) writer.WriteString("moduleName", value.ModuleName);
+        WriteString("filePath", value.FilePath);
+        WriteString("templateType", value.TemplateType);
+        if (value.TemplatedFilePath == true) WriteBoolean("templatedFilePath", true);
+        WriteString("moduleName", value.ModuleName);
 
         if (value.BodyAllOf is not null)
         {
-            writer.WritePropertyName("bodyAllOf");
+            WriteName("bodyAllOf");
             writer.WriteStartArray();
             foreach (var b in value.BodyAllOf) JsonSerializer.Serialize(writer, b, options);
             writer.WriteEndArray();
@@ -254,6 +275,10 @@ public sealed class BodyJsonConverter : JsonConverter<Body>
         {
             foreach (var kvp in value.AdditionalProperties)
             {
+                if (!written!.Add(kvp.Key))
+                {
+                    continue;
+                }
                 writer.WritePropertyName(kvp.Key);
                 kvp.Value.WriteTo(writer);
             }
@@ -262,13 +287,25 @@ public sealed class BodyJsonConverter : JsonConverter<Body>
         writer.WriteEndObject();
     }
 
-    private static Dictionary<string, List<string>> ReadKeyToMultiValue(JsonElement element)
+    // A value the typed field cannot hold (another JSON type, a matcher object) is kept as it came, under its own
+    // name, and the typed field is left null; the writer sends it unless the typed field is set by then.
+    private static void Keep(Body body, JsonProperty prop) =>
+        (body.AdditionalProperties ??= new Dictionary<string, JsonElement>())[prop.Name] = prop.Value.Clone();
+
+    private static bool IsStrings(JsonElement array) =>
+        array.EnumerateArray().All(e => e.ValueKind == JsonValueKind.String);
+
+    private static Dictionary<string, List<string>>? ReadKeyToMultiValue(Body body, JsonProperty field)
     {
-        var result = new Dictionary<string, List<string>>();
-        if (element.ValueKind != JsonValueKind.Object)
+        var element = field.Value;
+        if (element.ValueKind != JsonValueKind.Object
+            || !element.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.String
+                                                   || (p.Value.ValueKind == JsonValueKind.Array && IsStrings(p.Value))))
         {
-            return result;
+            Keep(body, field);
+            return null;
         }
+        var result = new Dictionary<string, List<string>>();
         foreach (var prop in element.EnumerateObject())
         {
             var values = new List<string>();

@@ -42,6 +42,8 @@ type HttpChaosProfile struct {
 	GraphqlErrorMessage string `json:"graphqlErrorMessage,omitempty"`
 	GraphqlErrorCode    string `json:"graphqlErrorCode,omitempty"`
 	GraphqlNullifyData  *bool  `json:"graphqlNullifyData,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Rate limit / quota (Expectation.rateLimit) ---
@@ -67,6 +69,8 @@ type RateLimit struct {
 	RefillPerSecond *float64 `json:"refillPerSecond,omitempty"`
 	ErrorStatus     int      `json:"errorStatus,omitempty"`
 	RetryAfter      string   `json:"retryAfter,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Forward-with-fallback action (Expectation.httpForwardWithFallback) ---
@@ -81,6 +85,8 @@ type HttpForwardWithFallback struct {
 	FallbackOnTimeout     *bool         `json:"fallbackOnTimeout,omitempty"`
 	Delay                 *Delay        `json:"delay,omitempty"`
 	Primary               *bool         `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Forward-and-validate action (Expectation.httpForwardValidateAction) ---
@@ -107,6 +113,8 @@ type HttpForwardValidateAction struct {
 	ValidationMode   string `json:"validationMode,omitempty"`
 	Delay            *Delay `json:"delay,omitempty"`
 	Primary          *bool  `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- gRPC bidirectional-streaming response (Expectation.grpcBidiResponse) ---
@@ -116,6 +124,8 @@ type HttpForwardValidateAction struct {
 type GrpcBidiRule struct {
 	MatchJson string              `json:"matchJson,omitempty"`
 	Responses []GrpcStreamMessage `json:"responses,omitempty"`
+
+	unknown unknownFields
 }
 
 // GrpcBidiResponse is a gRPC bidirectional-streaming response action: it may emit
@@ -130,6 +140,8 @@ type GrpcBidiResponse struct {
 	CloseConnection *bool               `json:"closeConnection,omitempty"`
 	Delay           *Delay              `json:"delay,omitempty"`
 	Primary         *bool               `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Before / after actions (Expectation.beforeActions / afterActions) ---
@@ -158,6 +170,8 @@ type AfterAction struct {
 	Blocking            *bool               `json:"blocking,omitempty"`
 	Timeout             *Delay              `json:"timeout,omitempty"`
 	FailurePolicy       string              `json:"failurePolicy,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Multi-step expectations (Expectation.steps) ---
@@ -179,6 +193,8 @@ type ExpectationStep struct {
 	Blocking                     *bool                         `json:"blocking,omitempty"`
 	Timeout                      *Delay                        `json:"timeout,omitempty"`
 	FailurePolicy                string                        `json:"failurePolicy,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Capture rules (Expectation.capture) ---
@@ -203,6 +219,8 @@ type CaptureRule struct {
 	Source     string `json:"source,omitempty"`
 	Expression string `json:"expression,omitempty"`
 	Into       string `json:"into,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewCaptureRule builds a CaptureRule for the given source, expression and target key.
@@ -220,6 +238,8 @@ type RecoverAfter struct {
 	FailTimes         *int          `json:"failTimes,omitempty"`
 	FailResponse      *HttpResponse `json:"failResponse,omitempty"`
 	IdempotencyHeader string        `json:"idempotencyHeader,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Variable-delay distribution (Delay.distribution) ---
@@ -235,6 +255,8 @@ type DelayDistribution struct {
 	P99    *int   `json:"p99,omitempty"`
 	Mean   *int   `json:"mean,omitempty"`
 	StdDev *int   `json:"stdDev,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Request / response modifiers (override-forward and template actions) ---
@@ -245,6 +267,8 @@ type HeadersModifier struct {
 	Add     map[string][]string `json:"add,omitempty"`
 	Replace map[string][]string `json:"replace,omitempty"`
 	Remove  []string            `json:"remove,omitempty"`
+
+	unknown unknownFields
 }
 
 // QueryParametersModifier is the query-string equivalent of HeadersModifier.
@@ -252,6 +276,8 @@ type QueryParametersModifier struct {
 	Add     map[string][]string `json:"add,omitempty"`
 	Replace map[string][]string `json:"replace,omitempty"`
 	Remove  []string            `json:"remove,omitempty"`
+
+	unknown unknownFields
 }
 
 // CookiesModifier adds, replaces or removes single-valued cookies.
@@ -259,12 +285,16 @@ type CookiesModifier struct {
 	Add     map[string]string `json:"add,omitempty"`
 	Replace map[string]string `json:"replace,omitempty"`
 	Remove  []string          `json:"remove,omitempty"`
+
+	unknown unknownFields
 }
 
 // PathModifier rewrites the forwarded request path via a regex substitution.
 type PathModifier struct {
 	Regex        string `json:"regex,omitempty"`
 	Substitution string `json:"substitution,omitempty"`
+
+	unknown unknownFields
 }
 
 // RequestModifier declaratively rewrites a forwarded request (path, query
@@ -275,6 +305,8 @@ type RequestModifier struct {
 	QueryStringParameters *QueryParametersModifier `json:"queryStringParameters,omitempty"`
 	Headers               *HeadersModifier         `json:"headers,omitempty"`
 	Cookies               *CookiesModifier         `json:"cookies,omitempty"`
+
+	unknown unknownFields
 }
 
 // ResponseModifier declaratively rewrites a response — the responseModifier of
@@ -288,6 +320,8 @@ type ResponseModifier struct {
 	Modifiers      []*ResponseModifier        `json:"modifiers,omitempty"`
 	JsonPatch      []interface{}              `json:"jsonPatch,omitempty"`
 	JsonMergePatch map[string]interface{}     `json:"jsonMergePatch,omitempty"`
+
+	unknown unknownFields
 }
 
 // ResponseModifierCondition applies a ResponseModifier only when every set
@@ -297,4 +331,6 @@ type ResponseModifierCondition struct {
 	StatusCodeRange   string `json:"statusCodeRange,omitempty"`
 	ResponseHasHeader string `json:"responseHasHeader,omitempty"`
 	RequestHasHeader  string `json:"requestHasHeader,omitempty"`
+
+	unknown unknownFields
 }

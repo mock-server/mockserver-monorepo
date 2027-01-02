@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -49,4 +50,8 @@ public sealed class RateLimit
     [JsonPropertyName("retryAfter")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RetryAfter { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

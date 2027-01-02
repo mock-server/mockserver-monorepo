@@ -273,7 +273,7 @@ fn clear_by_metadata_variants_send_the_selection() {
 fn clear_server_rejection_maps_to_invalid_request() {
     let (client, rx) = stub(400, "bad filter");
     match client.clear_by_metadata_key("owner") {
-        Err(Error::InvalidRequest(msg)) => assert_eq!(msg, "bad filter"),
+        Err(Error::Server(e)) => assert_eq!((e.status, e.to_string()), (400, "bad filter".to_string())),
         other => panic!("unexpected {other:?}"),
     }
     rx.recv().unwrap();

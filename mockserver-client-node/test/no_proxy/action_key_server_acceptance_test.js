@@ -137,9 +137,8 @@ describe('every server action key is creatable through the Node client', functio
             var expectation = { httpRequest: { path: requestPath } };
             expectation[actionKey] = MINIMAL_VALID_ACTION_PAYLOAD[actionKey];
 
-            // Rejects if the server responds 400 — e.g. with "when multiple action types
-            // are configured, exactly one must be marked as primary", which is exactly how
-            // an action missing from NON_HTTP_RESPONSE_ACTION_KEYS fails.
+            // Rejects if the server responds 400, for example for two actions with none marked
+            // primary, which is exactly how an action missing from NON_HTTP_RESPONSE_ACTION_KEYS fails.
             await writer.mockAnyResponse(expectation);
 
             var active = await reader.retrieveActiveExpectations({ path: requestPath });
@@ -172,8 +171,7 @@ describe('every server action key is creatable through the Node client', functio
  */
 describe('a server rejection surfaces as a promise rejection, not a silent pass', function () {
     it('rejects a two-action expectation via .then(onFulfilled, onRejected)', function () {
-        // Two actions and no primary — the server 400s this with "when multiple action
-        // types are configured, exactly one must be marked as primary".
+        // Two actions and no primary: the server refuses this with a 400.
         var twoActions = {
             httpRequest: { path: '/rejection/two-actions' },
             grpcBidiResponse: {},
@@ -189,11 +187,10 @@ describe('a server rejection surfaces as a promise rejection, not a silent pass'
                 );
             },
             function (reason) {
-                var msg = typeof reason === 'string' ? reason : JSON.stringify(reason);
-                assert.match(
-                    msg, /exactly one must be marked as primary/,
-                    'expected the server\'s multiple-action rejection, got: ' + msg
-                );
+                // decided by status and kind, not wording: a 400 INVALID_EXPECTATION (no kind from a 9.x server)
+                assert.equal(reason && reason.status, 400, 'expected the server\'s 400, got: ' + reason);
+                assert.ok(reason.kind === null || reason.kind === 'INVALID_EXPECTATION',
+                    'expected an invalid expectation, got: ' + reason.kind);
             }
         );
     });

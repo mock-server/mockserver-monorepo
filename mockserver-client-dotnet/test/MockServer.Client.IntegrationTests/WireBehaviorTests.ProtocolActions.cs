@@ -484,7 +484,7 @@ public partial class WireBehaviorTests
 
         var response = Get($"{_baseUrl}/class-callback-wire");
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized,
-            "the named class must be loaded and its handle() result served; an unloadable class yields 404");
+            "the named class must be loaded and its handle() result served; an unloadable class yields 502 CALLBACK_FAILED");
         response.Headers.WwwAuthenticate.ToString().Should().Be("Bearer");
         response.Headers.CacheControl?.NoStore.Should().BeTrue();
         response.Content.ReadAsStringAsync().Result.Should().BeEmpty();
@@ -521,7 +521,7 @@ public partial class WireBehaviorTests
     }
 
     [SkippableFact]
-    public void ObjectCallback_ThatThrows_IsServedAsTheServersErrorReply_OverWire()
+    public void ObjectCallback_ThatThrows_IsServedAsTheServersCallbackFailure_OverWire()
     {
         SkipIfNoServer();
         _client!.Reset();
@@ -531,9 +531,12 @@ public partial class WireBehaviorTests
             _ => throw new InvalidOperationException("closure failed"));
 
         var response = Get($"{_baseUrl}/object-callback-throws");
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound,
-            "a failing closure is reported to the server, which answers with its error reply rather than a 200");
-        response.Content.ReadAsStringAsync().Result.Should().Be("closure failed");
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway,
+            "a failing closure is reported to the server, which answers with a callback failure rather than a 200");
+        response.Headers.GetValues("x-mockserver-error-kind").Should().ContainSingle().Which.Should().Be("CALLBACK_FAILED");
+        var body = response.Content.ReadAsStringAsync().Result;
+        body.Should().Contain("matched, but its callback client reported an error instead of a response");
+        body.Should().NotContain("closure failed", "the closure's message stays in the client");
 
         _client.Reset();
     }

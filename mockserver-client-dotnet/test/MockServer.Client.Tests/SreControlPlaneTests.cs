@@ -129,7 +129,7 @@ public class SreControlPlaneTests
         handler.ResponseBody = "{\"error\":\"missing profile\"}";
 
         var act = () => client.LoadScenario(new LoadScenario { Name = "x" });
-        act.Should().Throw<MockServerClientException>().WithMessage("*Invalid load scenario*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 400).WithMessage("missing profile");
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public class SreControlPlaneTests
         handler.ResponseBody = "{\"error\":\"not found\"}";
 
         var act = () => client.GetLoadScenario("missing");
-        act.Should().Throw<MockServerClientException>().WithMessage("*missing*404*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 404).WithMessage("not found");
     }
 
     [Fact]
@@ -248,7 +248,7 @@ public class SreControlPlaneTests
         handler.ResponseBody = "{\"error\":\"load generation not enabled\"}";
 
         var act = () => client.StartLoadScenarios("a");
-        act.Should().Throw<MockServerClientException>().WithMessage("*loadGenerationEnabled*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 403).WithMessage("load generation not enabled");
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public class SreControlPlaneTests
         handler.ResponseBody = "{\"error\":\"unknown scenario\"}";
 
         var act = () => client.StartLoadScenarios("nope");
-        act.Should().Throw<MockServerClientException>().WithMessage("*404*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 404);
     }
 
     [Fact]
@@ -490,7 +490,7 @@ public class SreControlPlaneTests
 
         var act = () => client.GetLoadScenarioReport("missing");
 
-        act.Should().Throw<MockServerClientException>().WithMessage("*404*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 404);
     }
 
     [Fact]
@@ -734,7 +734,7 @@ public class SreControlPlaneTests
         handler.ResponseBody = "{\"error\":\"SLO tracking not enabled\"}";
 
         var act = () => client.VerifySlo(new SloCriteria { Objectives = new List<SloObjective>() });
-        act.Should().Throw<MockServerClientException>().WithMessage("*sloTrackingEnabled*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 403).WithMessage("SLO tracking not enabled");
     }
 
     [Fact]
@@ -745,7 +745,7 @@ public class SreControlPlaneTests
         handler.ResponseBody = "{\"error\":\"objectives must be an array\"}";
 
         var act = () => client.VerifySlo(new SloCriteria { Objectives = new List<SloObjective>() });
-        act.Should().Throw<MockServerClientException>().WithMessage("*malformed criteria*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 400).WithMessage("objectives must be an array");
     }
 
     // -------------------------------------------------------------------
@@ -865,6 +865,6 @@ public class SreControlPlaneTests
         handler.ResponseBody = "{\"error\":\"too many stages\"}";
 
         var act = () => client.StartChaosExperiment(new ChaosExperiment { Stages = new List<ChaosExperimentStage>() });
-        act.Should().Throw<MockServerClientException>().WithMessage("*Invalid chaos experiment*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 400).WithMessage("too many stages");
     }
 }

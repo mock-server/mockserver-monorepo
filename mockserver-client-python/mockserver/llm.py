@@ -35,6 +35,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from mockserver._unknown_fields import preserve_unknown_fields
 from mockserver.models import Delay, Expectation, HttpRequest, _strip_none
 
 # ---------------------------------------------------------------------------
@@ -1409,3 +1410,6 @@ class LlmFailoverBuilder:
 def llm_failover() -> LlmFailoverBuilder:
     """Entry point mirroring ``LlmFailoverBuilder.llmFailover()``."""
     return LlmFailoverBuilder()
+
+
+preserve_unknown_fields(globals())

@@ -254,7 +254,7 @@ class MockServerClientDiagnosticsTest extends TestCase
         ]);
 
         $this->expectException(InvalidRequestException::class);
-        $this->expectExceptionMessage('(HTTP 404): no request is recorded with correlationId "gone"');
+        $this->expectExceptionMessage('no request is recorded with correlationId "gone"');
 
         $client->explain('gone');
     }
@@ -269,7 +269,7 @@ class MockServerClientDiagnosticsTest extends TestCase
         } catch (InvalidRequestException $e) {
             $this->fail('a 500 is not an invalid request');
         } catch (MockServerException $e) {
-            $this->assertStringContainsString('(HTTP 500): boom', $e->getMessage());
+            $this->assertSame('boom', $e->getMessage());
         }
     }
 
@@ -364,7 +364,7 @@ class MockServerClientDiagnosticsTest extends TestCase
         ]);
 
         $this->expectException(InvalidRequestException::class);
-        $this->expectExceptionMessage('(HTTP 400): debugMismatch only supports HttpRequest definitions');
+        $this->expectExceptionMessage('debugMismatch only supports HttpRequest definitions');
 
         $client->debugMismatch(HttpRequest::request());
     }

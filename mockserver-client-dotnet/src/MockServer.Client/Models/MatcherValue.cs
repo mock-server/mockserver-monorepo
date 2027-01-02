@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -84,6 +85,14 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
     /// <summary>True when this is a date-time matcher, which is always sent in its object form.</summary>
     public bool IsDateTime => DateTimeOperator.HasValue;
 
+    // The JSON as it was read, when the fields above cannot hold it: a schema matcher, a key this model does not
+    // know (a typo), a null. It is written back unchanged, never reduced to "", which matches any value.
+    private readonly JsonElement? _raw;
+
+    internal JsonElement? Raw => _raw;
+
+    private static readonly JsonElement NullElement = JsonDocument.Parse("null").RootElement.Clone();
+
     /// <summary>Creates a matcher value from explicit fields.</summary>
     public MatcherValue(string value, bool not = false, bool optional = false)
         : this(value, not, optional, null, null, null, null, null, null, null)
@@ -100,7 +109,8 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
         string? truncateExpected,
         string? truncateActual,
         bool? applyTruncationLast,
-        string? zone)
+        string? zone,
+        JsonElement? raw = null)
     {
         Value = value ?? string.Empty;
         Not = not;
@@ -112,7 +122,22 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
         TruncateActual = truncateActual;
         ApplyTruncationLast = applyTruncationLast;
         Zone = zone;
+        _raw = raw;
     }
+
+    /// <summary>This value, written as <paramref name="raw"/> instead of from its fields.</summary>
+    internal MatcherValue WithRaw(JsonElement raw) =>
+        new(Value, Not, Optional, DateTimeOperator, DateTimeExpected, ActualFormat, TruncateExpected, TruncateActual,
+            ApplyTruncationLast, Zone, raw.Clone());
+
+    /// <summary>A JSON <c>null</c>, sent back as <c>null</c>.</summary>
+    internal static MatcherValue Null => Literal(string.Empty).WithRaw(NullElement);
+
+    /// <summary>Reads any JSON value; one the converter does not read is kept as it came.</summary>
+    internal static MatcherValue FromJson(JsonElement element) =>
+        element.ValueKind is JsonValueKind.String or JsonValueKind.Object or JsonValueKind.Null
+            ? element.Deserialize<MatcherValue>()
+            : Literal(string.Empty).WithRaw(element);
 
     internal static MatcherValue CreateDateTime(
         DateTimeMatchOperator dateTimeOperator,
@@ -175,7 +200,7 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
     /// <summary>Returns a copy of this matcher with its negation set.</summary>
     public MatcherValue WithNot(bool not) =>
         new(Value, not, Optional, DateTimeOperator, DateTimeExpected, ActualFormat, TruncateExpected, TruncateActual,
-            ApplyTruncationLast, Zone);
+            ApplyTruncationLast, Zone, RawWith(("not", not)));
 
     private MatcherValue RequireDateTime(string method)
     {
@@ -198,7 +223,33 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
             truncateExpected ?? TruncateExpected,
             truncateActual ?? TruncateActual,
             applyTruncationLast ?? ApplyTruncationLast,
-            zone ?? Zone);
+            zone ?? Zone,
+            RawWith(("actualFormat", actualFormat), ("truncateExpected", truncateExpected), ("truncateActual", truncateActual),
+                ("applyTruncationLast", applyTruncationLast), ("zone", zone)));
+
+    // A kept object with the members a With* method sets; a kept non-object is dropped, so the fields are written.
+    private JsonElement? RawWith(params (string Name, object? Value)[] members)
+    {
+        if (_raw is not JsonElement raw || raw.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        var obj = JsonNode.Parse(raw.GetRawText())!.AsObject();
+        foreach (var (name, value) in members)
+        {
+            switch (value)
+            {
+                case bool flag:
+                    obj[name] = JsonValue.Create(flag);
+                    break;
+                case string text:
+                    obj[name] = JsonValue.Create(text);
+                    break;
+            }
+        }
+        using var doc = JsonDocument.Parse(obj.ToJsonString());
+        return doc.RootElement.Clone();
+    }
 
     /// <summary>
     /// Parses a plain wire string into a <see cref="MatcherValue"/> exactly as the server would, so an
@@ -271,7 +322,7 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
     /// </summary>
     public bool IsAmbiguous()
     {
-        if (IsDateTime)
+        if (IsDateTime || _raw.HasValue)
         {
             return true;
         }
@@ -292,7 +343,11 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
         && string.Equals(TruncateExpected, other.TruncateExpected, StringComparison.Ordinal)
         && string.Equals(TruncateActual, other.TruncateActual, StringComparison.Ordinal)
         && ApplyTruncationLast == other.ApplyTruncationLast
-        && string.Equals(Zone, other.Zone, StringComparison.Ordinal);
+        && string.Equals(Zone, other.Zone, StringComparison.Ordinal)
+        && string.Equals(RawText, other.RawText, StringComparison.Ordinal);
+
+    // Compared as text, so a kept schema matcher never equals the literal "" its fields read as.
+    private string? RawText => _raw?.GetRawText();
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is MatcherValue other && Equals(other);
@@ -312,6 +367,7 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
             hash = (hash * 397) ^ (TruncateActual is null ? 0 : StringComparer.Ordinal.GetHashCode(TruncateActual));
             hash = (hash * 397) ^ ApplyTruncationLast.GetHashCode();
             hash = (hash * 397) ^ (Zone is null ? 0 : StringComparer.Ordinal.GetHashCode(Zone));
+            hash = (hash * 397) ^ (RawText is null ? 0 : StringComparer.Ordinal.GetHashCode(RawText));
             return hash;
         }
     }
@@ -321,7 +377,7 @@ public readonly struct MatcherValue : IEquatable<MatcherValue>
     public static bool operator !=(MatcherValue left, MatcherValue right) => !left.Equals(right);
 
     /// <summary>Returns the plain-string form, or the JSON object form for a date-time matcher, for logging.</summary>
-    public override string ToString() => IsDateTime ? JsonSerializer.Serialize(this) : Serialise();
+    public override string ToString() => IsDateTime || _raw.HasValue ? JsonSerializer.Serialize(this) : Serialise();
 }
 
 /// <summary>The comparison a date-time <see cref="MatcherValue"/> makes against its expected value.</summary>
@@ -359,21 +415,26 @@ public sealed class MatcherValueConverter : JsonConverter<MatcherValue>
             case JsonTokenType.String:
                 return MatcherValue.ParsePlain(reader.GetString());
             case JsonTokenType.Null:
-                return MatcherValue.Literal(string.Empty);
+                return MatcherValue.Null;
             case JsonTokenType.StartObject:
                 using (var doc = JsonDocument.ParseValue(ref reader))
                 {
                     var root = doc.RootElement;
                     if (TryReadDateTime(root, out var dateTime))
                     {
-                        return dateTime;
+                        return Holds(root, DateTimeMembers) ? dateTime : dateTime.WithRaw(root);
                     }
                     var value = root.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String
                         ? v.GetString()!
                         : string.Empty;
                     var not = root.TryGetProperty("not", out var n) && n.ValueKind == JsonValueKind.True;
                     var optional = root.TryGetProperty("optional", out var o) && o.ValueKind == JsonValueKind.True;
-                    return new MatcherValue(value, not, optional);
+                    var literal = new MatcherValue(value, not, optional);
+                    // "!" and "?" do not mean a negated or optional empty value, so that is kept as it came
+                    var plainFormMeansIt = !((not || optional) && string.IsNullOrWhiteSpace(value));
+                    return Holds(root, LiteralMembers) && root.TryGetProperty("value", out _) && plainFormMeansIt
+                        ? literal
+                        : literal.WithRaw(root);
                 }
             default:
                 throw new JsonException($"Unexpected token {reader.TokenType} reading a MatcherValue");
@@ -382,6 +443,12 @@ public sealed class MatcherValueConverter : JsonConverter<MatcherValue>
 
     public override void Write(Utf8JsonWriter writer, MatcherValue value, JsonSerializerOptions options)
     {
+        if (value.Raw is JsonElement raw)
+        {
+            raw.WriteTo(writer);
+            return;
+        }
+
         if (value.IsDateTime)
         {
             WriteDateTime(writer, value);
@@ -503,6 +570,36 @@ public sealed class MatcherValueConverter : JsonConverter<MatcherValue>
             ReadString(root, "truncateActual"),
             ReadBoolean(root, "applyTruncationLast"),
             ReadString(root, "zone"));
+        return true;
+    }
+
+    // The members each object form can hold, and whether each is a boolean (otherwise a string).
+    private static readonly Dictionary<string, bool> LiteralMembers = new()
+    {
+        ["value"] = false, ["not"] = true, ["optional"] = true,
+    };
+
+    private static readonly Dictionary<string, bool> DateTimeMembers = new()
+    {
+        ["not"] = true, ["before"] = false, ["after"] = false, ["equalToDateTime"] = false, ["actualFormat"] = false,
+        ["truncateExpected"] = false, ["truncateActual"] = false, ["applyTruncationLast"] = true, ["zone"] = false,
+    };
+
+    // Whether the fields can hold this object exactly: no member they do not know, none of another JSON type.
+    private static bool Holds(JsonElement root, Dictionary<string, bool> members)
+    {
+        foreach (var member in root.EnumerateObject())
+        {
+            if (!members.TryGetValue(member.Name, out var isBoolean))
+            {
+                return false;
+            }
+            var kind = member.Value.ValueKind;
+            if (isBoolean ? kind is not (JsonValueKind.True or JsonValueKind.False) : kind != JsonValueKind.String)
+            {
+                return false;
+            }
+        }
         return true;
     }
 

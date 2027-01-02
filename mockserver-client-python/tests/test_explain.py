@@ -26,7 +26,7 @@ from mockserver import (
     SuggestedFix,
     UnmatchedRequest,
 )
-from mockserver.exceptions import MockServerError
+from mockserver.exceptions import MockServerError, MockServerServerError
 
 EXPLANATION = {
     "correlationId": "abc 123/x",
@@ -198,10 +198,8 @@ class TestExplain:
         with MockServerClient("127.0.0.1", stub) as client:
             with pytest.raises(MockServerError) as raised:
                 client.explain("unknown")
-        assert str(raised.value) == (
-            'explain failed for correlationId "unknown" (status=404): '
-            "no request is recorded with correlationId unknown"
-        )
+        assert str(raised.value) == "no request is recorded with correlationId unknown"
+        assert raised.value.status == 404
 
     @pytest.mark.parametrize("blank", ["", "   ", None])
     def test_rejects_a_blank_correlation_id_without_calling_the_server(self, stub, blank):
@@ -278,7 +276,7 @@ class TestExplainUnmatched:
     def test_raises_on_a_server_failure(self, stub):
         answer(500, "boom")
         with MockServerClient("127.0.0.1", stub) as client:
-            with pytest.raises(MockServerError, match=r"explainUnmatched failed \(status=500\): boom"):
+            with pytest.raises(MockServerServerError, match="^boom$"):
                 client.explain_unmatched()
 
 

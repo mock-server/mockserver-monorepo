@@ -3,7 +3,8 @@ package mockserver
 import (
 	"encoding/json"
 	"errors"
-	"strings"
+	"fmt"
+	"reflect"
 )
 
 // HttpRequest represents an HTTP request matcher for MockServer.
@@ -28,9 +29,12 @@ type HttpRequest struct {
 	// plain form would be misread -- see MatcherValue. They also carry date-time
 	// matchers (Before, After, EqualToDateTime), which have no plain form.
 	//
-	// When one of these is non-nil it REPLACES the corresponding plain map on
-	// the wire. They are additive so existing code using the plain maps keeps
-	// compiling and keeps its current meaning.
+	// When one of these has entries, its names are sent from it, and a name
+	// only the plain map has is sent from the plain map. A name both hold with
+	// different meanings makes MarshalJSON fail. A request read from JSON with
+	// object-form values keeps them all here, with the plain map empty. They
+	// are additive so existing code using the plain maps keeps compiling and
+	// keeps its current meaning.
 	HeaderMatchers               map[string][]MatcherValue `json:"-"`
 	QueryStringParameterMatchers map[string][]MatcherValue `json:"-"`
 	CookieMatchers               map[string]MatcherValue   `json:"-"`
@@ -105,7 +109,16 @@ type HttpRequest struct {
 	// empty AnyOf is still sent, as "anyOf": [], so the server rejects it
 	// rather than reading the request as {}, which matches every request.
 	AnyOf []*HttpRequest `json:"anyOf,omitempty"`
+
+	unknown unknownFields
 }
+
+// ClearKept stops r sending the fields it kept from JSON, named by their
+// JSON names such as "path" or "headers": a field r has no Go field for, or
+// one written in a form its Go field cannot hold, such as a path of
+// {"not":true,"value":"/x"}. A non-empty typed value replaces a kept field
+// anyway; an empty one does not, so use ClearKept to send neither.
+func (r *HttpRequest) ClearKept(fields ...string) { r.unknown.drop(fields) }
 
 // ConditionalRequest builds a conditional (if/then/else) request matcher.
 // thenReq and elseReq may be nil.
@@ -141,6 +154,8 @@ type ClientCertificateMatcher struct {
 	Subject           interface{} `json:"subject,omitempty"`
 	Issuer            interface{} `json:"issuer,omitempty"`
 	FingerprintSha256 interface{} `json:"fingerprintSha256,omitempty"`
+
+	unknown unknownFields
 }
 
 // X509Certificate describes one certificate of a recorded request's client
@@ -150,6 +165,8 @@ type X509Certificate struct {
 	SubjectDistinguishedName string `json:"subjectDistinguishedName,omitempty"`
 	SerialNumber             string `json:"serialNumber,omitempty"`
 	SignatureAlgorithmName   string `json:"signatureAlgorithmName,omitempty"`
+
+	unknown unknownFields
 }
 
 // SocketAddress represents a socket address constraint.
@@ -157,6 +174,8 @@ type SocketAddress struct {
 	Host   string `json:"host,omitempty"`
 	Port   int    `json:"port,omitempty"`
 	Scheme string `json:"scheme,omitempty"`
+
+	unknown unknownFields
 }
 
 // RequestBuilder provides a fluent API for building HttpRequest matchers.
@@ -187,6 +206,9 @@ func (b *RequestBuilder) QueryStringParameter(name string, values ...string) *Re
 		b.request.QueryStringParams = make(map[string][]string)
 	}
 	b.request.QueryStringParams[name] = values
+	if b.request.QueryStringParameterMatchers != nil {
+		b.request.QueryStringParameterMatchers[name] = literals(values)
+	}
 	return b
 }
 
@@ -196,6 +218,9 @@ func (b *RequestBuilder) Header(name string, values ...string) *RequestBuilder {
 		b.request.Headers = make(map[string][]string)
 	}
 	b.request.Headers[name] = values
+	if b.request.HeaderMatchers != nil {
+		b.request.HeaderMatchers[name] = literals(values)
+	}
 	return b
 }
 
@@ -205,6 +230,9 @@ func (b *RequestBuilder) Cookie(name, value string) *RequestBuilder {
 		b.request.Cookies = make(map[string]string)
 	}
 	b.request.Cookies[name] = value
+	if b.request.CookieMatchers != nil {
+		b.request.CookieMatchers[name] = parsePlain(value)
+	}
 	return b
 }
 
@@ -241,6 +269,9 @@ func (b *RequestBuilder) PathParameter(name string, values ...string) *RequestBu
 		b.request.PathParametersList = make(map[string][]string)
 	}
 	b.request.PathParametersList[name] = values
+	if b.request.PathParameterMatchers != nil {
+		b.request.PathParameterMatchers[name] = literals(values)
+	}
 	return b
 }
 
@@ -527,10 +558,16 @@ type Jwt struct {
 	Algorithm string            `json:"algorithm,omitempty"`
 	Header    string            `json:"header,omitempty"`
 	Scheme    string            `json:"scheme,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewJwt creates an empty JWT matcher to be populated via its fluent methods.
 func NewJwt() *Jwt { return &Jwt{} }
+
+// ClearKept stops j sending the fields it kept from JSON, named by their
+// JSON names such as "issuer" or "claims", as HttpRequest.ClearKept does.
+func (j *Jwt) ClearKept(fields ...string) { j.unknown.drop(fields) }
 
 // Claim adds a claim matcher. The value matches exactly, as a regular
 // expression, or — when prefixed with "!" — as a negated match.
@@ -602,48 +639,107 @@ func (r HttpRequest) MarshalJSON() ([]byte, error) {
 		aux.AnyOf = r.AnyOf
 	}
 
-	// len, not nil: aux.Headers is an interface{}, and `omitempty` drops only a
-	// NIL interface -- one holding an empty map still emits `{}`, which the
-	// plain fields never did.
-	if len(r.HeaderMatchers) > 0 {
-		aux.Headers = r.HeaderMatchers
-	} else if len(r.Headers) > 0 {
-		aux.Headers = r.Headers
+	var err error
+	if aux.Headers, err = effectiveMultiValue("header", r.HeaderMatchers, r.Headers); err != nil {
+		return nil, err
 	}
-	// len, not nil: aux.QueryStringParams is an interface{}, and `omitempty` drops only a
-	// NIL interface -- one holding an empty map still emits `{}`, which the
-	// plain fields never did.
-	if len(r.QueryStringParameterMatchers) > 0 {
-		aux.QueryStringParams = r.QueryStringParameterMatchers
-	} else if len(r.QueryStringParams) > 0 {
-		aux.QueryStringParams = r.QueryStringParams
+	if aux.QueryStringParams, err = effectiveMultiValue("query string parameter", r.QueryStringParameterMatchers, r.QueryStringParams); err != nil {
+		return nil, err
 	}
-	// len, not nil: aux.Cookies is an interface{}, and `omitempty` drops only a
-	// NIL interface -- one holding an empty map still emits `{}`, which the
-	// plain fields never did.
-	if len(r.CookieMatchers) > 0 {
-		aux.Cookies = r.CookieMatchers
-	} else if len(r.Cookies) > 0 {
-		aux.Cookies = r.Cookies
+	if aux.Cookies, err = effectiveSingleValue("cookie", r.CookieMatchers, r.Cookies); err != nil {
+		return nil, err
 	}
-	// len, not nil: aux.PathParameters is an interface{}, and `omitempty` drops only a
-	// NIL interface -- one holding an empty map still emits `{}`, which the
-	// plain fields never did.
-	if len(r.PathParameterMatchers) > 0 {
-		aux.PathParameters = r.PathParameterMatchers
-	} else if len(r.PathParametersList) > 0 {
-		aux.PathParameters = r.PathParametersList
+	if aux.PathParameters, err = effectiveMultiValue("path parameter", r.PathParameterMatchers, r.PathParametersList); err != nil {
+		return nil, err
 	}
 
 	aux.Headers = withKeyMatchStyle(aux.Headers, r.HeaderKeyMatchStyle)
 	aux.QueryStringParams = withKeyMatchStyle(aux.QueryStringParams, r.QueryStringParameterKeyMatchStyle)
 	aux.PathParameters = withKeyMatchStyle(aux.PathParameters, r.PathParameterKeyMatchStyle)
 
-	return json.Marshal(aux)
+	return marshalWithUnknown(aux, r.unknown)
+}
+
+// effectiveMultiValue is what a keyToMultiValue field sends: every name in the
+// matcher map, and every name only the plain map has. A name both maps hold
+// with different meanings is an error rather than a silent choice. The result
+// is a nil interface when both are empty, because `omitempty` drops only that:
+// an interface holding an empty map would emit `{}`, which the fields never did.
+func effectiveMultiValue(kind string, matchers map[string][]MatcherValue, plain map[string][]string) (interface{}, error) {
+	if len(matchers) == 0 {
+		if len(plain) == 0 {
+			return nil, nil
+		}
+		return plain, nil
+	}
+	var merged map[string]interface{}
+	for name, values := range plain {
+		existing, ok := matchers[name]
+		if !ok {
+			if merged == nil {
+				merged = make(map[string]interface{}, len(matchers)+len(plain))
+			}
+			merged[name] = values
+			continue
+		}
+		if !sameMatchers(existing, literals(values)) {
+			return nil, fmt.Errorf("mockserver: %s %q has one value in the plain map and another in the matcher map; set it in one of them", kind, name)
+		}
+	}
+	if merged == nil {
+		return matchers, nil
+	}
+	for name, values := range matchers {
+		merged[name] = values
+	}
+	return merged, nil
+}
+
+// effectiveSingleValue is effectiveMultiValue for cookies.
+func effectiveSingleValue(kind string, matchers map[string]MatcherValue, plain map[string]string) (interface{}, error) {
+	if len(matchers) == 0 {
+		if len(plain) == 0 {
+			return nil, nil
+		}
+		return plain, nil
+	}
+	var merged map[string]interface{}
+	for name, value := range plain {
+		existing, ok := matchers[name]
+		if !ok {
+			if merged == nil {
+				merged = make(map[string]interface{}, len(matchers)+len(plain))
+			}
+			merged[name] = value
+			continue
+		}
+		if !sameMatchers([]MatcherValue{existing}, []MatcherValue{parsePlain(value)}) {
+			return nil, fmt.Errorf("mockserver: %s %q has one value in the plain map and another in the matcher map; set it in one of them", kind, name)
+		}
+	}
+	if merged == nil {
+		return matchers, nil
+	}
+	for name, value := range matchers {
+		merged[name] = value
+	}
+	return merged, nil
+}
+
+func sameMatchers(a, b []MatcherValue) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].DateTime != nil || b[i].DateTime != nil || a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // withKeyMatchStyle adds the keyMatchStyle entry to the object form of a
-// keyToMultiValue field. entries is nil or one of the two map types above.
+// keyToMultiValue field. entries is nil or a map effectiveMultiValue returned.
 func withKeyMatchStyle(entries interface{}, style KeyMatchStyle) interface{} {
 	if style == "" {
 		return entries
@@ -655,6 +751,10 @@ func withKeyMatchStyle(entries interface{}, style KeyMatchStyle) interface{} {
 			out[k] = v
 		}
 	case map[string][]MatcherValue:
+		for k, v := range m {
+			out[k] = v
+		}
+	case map[string]interface{}:
 		for k, v := range m {
 			out[k] = v
 		}
@@ -676,6 +776,8 @@ func (b *RequestBuilder) HeaderMatcher(name string, values ...MatcherValue) *Req
 		}
 	}
 	b.request.HeaderMatchers[name] = values
+	// the matcher is now the value for name, so the plain map must not disagree
+	delete(b.request.Headers, name)
 	return b
 }
 
@@ -689,6 +791,8 @@ func (b *RequestBuilder) QueryStringParameterMatcher(name string, values ...Matc
 		}
 	}
 	b.request.QueryStringParameterMatchers[name] = values
+	// the matcher is now the value for name, so the plain map must not disagree
+	delete(b.request.QueryStringParams, name)
 	return b
 }
 
@@ -702,6 +806,8 @@ func (b *RequestBuilder) CookieMatcher(name string, value MatcherValue) *Request
 		}
 	}
 	b.request.CookieMatchers[name] = value
+	// the matcher is now the value for name, so the plain map must not disagree
+	delete(b.request.Cookies, name)
 	return b
 }
 
@@ -715,6 +821,8 @@ func (b *RequestBuilder) PathParameterMatcher(name string, values ...MatcherValu
 		}
 	}
 	b.request.PathParameterMatchers[name] = values
+	// the matcher is now the value for name, so the plain map must not disagree
+	delete(b.request.PathParametersList, name)
 	return b
 }
 
@@ -738,33 +846,32 @@ func (r *HttpRequest) UnmarshalJSON(data []byte) error {
 	type plain HttpRequest
 	aux := struct {
 		*plain
+		Method            json.RawMessage `json:"method"`
+		Path              json.RawMessage `json:"path"`
+		ClientIP          json.RawMessage `json:"clientIp"`
+		JWT               json.RawMessage `json:"jwt"`
 		Headers           json.RawMessage `json:"headers"`
 		QueryStringParams json.RawMessage `json:"queryStringParameters"`
 		Cookies           json.RawMessage `json:"cookies"`
 		PathParameters    json.RawMessage `json:"pathParameters"`
 	}{plain: (*plain)(r)}
 
-	// encoding/json reports the FIRST type mismatch but keeps decoding every other
-	// field, and callers rely on that. This model still types `path` and `method`
-	// as plain strings, so an expectation using their object form raises an
-	// UnmarshalTypeError even though the rest of the request decodes fine --
-	// and because encoding/json aborts a PARENT decode when a nested
-	// UnmarshalJSON returns, propagating it would drop every field decoded after
-	// httpRequest, including the enclosing Expectation's httpResponse.
-	//
-	// So exactly those two fields are tolerated, and NOTHING else: a mismatch on
-	// any other field (`secure`, `keepAlive`, ...) still propagates, because
-	// swallowing it would leave that field silently at its zero value and lose an
-	// error the stdlib used to surface. The two tolerated fields' gap is recorded
-	// as `httpRequest.path` and `httpRequest.method` in the round-trip fidelity
-	// harness's known-gaps.json, which is where it stays visible.
-	var typeErr *json.UnmarshalTypeError
-	if err := json.Unmarshal(data, &aux); err != nil {
-		if !errors.As(err, &typeErr) || !isToleratedTypeMismatch(typeErr) {
-			return err
-		}
+	// A field whose JSON form its Go type cannot hold, such as an object
+	// `path`, is left undecoded here and kept as read by keepUnknownTree (see
+	// rawForms), so it goes back as it came rather than as no matcher.
+	// encoding/json decodes every other field past a type mismatch and then
+	// reports the first one, so these are decoded before either error returns
+	err := json.Unmarshal(data, &aux)
+	jwtErr := decodeJwt(aux.JWT, &r.JWT)
+	decodeStringForm(aux.Method, &r.Method)
+	decodeStringForm(aux.Path, &r.Path)
+	decodeStringForm(aux.ClientIP, &r.ClientIP)
+	if err != nil {
+		return err
 	}
-
+	if jwtErr != nil {
+		return jwtErr
+	}
 	if err := decodeMultiValueMatchers(aux.Headers, &r.Headers, &r.HeaderMatchers, &r.HeaderKeyMatchStyle); err != nil {
 		return err
 	}
@@ -774,17 +881,133 @@ func (r *HttpRequest) UnmarshalJSON(data []byte) error {
 	if err := decodeMultiValueMatchers(aux.PathParameters, &r.PathParametersList, &r.PathParameterMatchers, &r.PathParameterKeyMatchStyle); err != nil {
 		return err
 	}
-	// typeErr is a tolerated path/method mismatch (see above) and is deliberately
-	// not returned; anything else already returned before reaching here.
-	_ = typeErr
+	keepUnknownTree(data, r)
 	return decodeSingleValueMatchers(aux.Cookies, &r.Cookies, &r.CookieMatchers)
+}
+
+func init() {
+	rawForms[reflect.TypeOf(HttpRequest{})] = map[string]func([]byte) bool{
+		"method":                notStringForm,
+		"path":                  notStringForm,
+		"clientIp":              notStringForm,
+		"headers":               notMultiValueForm,
+		"queryStringParameters": notMultiValueForm,
+		"pathParameters":        notMultiValueForm,
+		"cookies":               notSingleValueForm,
+	}
+	rawForms[reflect.TypeOf(Jwt{})] = map[string]func([]byte) bool{
+		"issuer":    notStringForm,
+		"audience":  notStringForm,
+		"algorithm": notStringForm,
+		"claims":    notStringMapForm,
+	}
+}
+
+// firstByte is the first byte of a JSON value, or 0 for none.
+func firstByte(value []byte) byte {
+	if i := skipSpace(value, 0); i < len(value) {
+		return value[i]
+	}
+	return 0
+}
+
+// notStringForm reports a value other than a string or null, such as the
+// object form {"not":true,"value":"/x"} or {"schema":{...}}.
+func notStringForm(value []byte) bool {
+	c := firstByte(value)
+	return c != '"' && c != 'n'
+}
+
+// notMultiValueForm reports a keyToMultiValue form HttpRequest's maps cannot
+// hold: the list form [{"name":...}], or a name whose value is a single string
+// or a {"parameterStyle":...} object. The whole field is then kept as read.
+// Any other value decodes, or fails to, as before.
+func notMultiValueForm(value []byte) bool {
+	switch firstByte(value) {
+	case '[':
+		return true
+	case '{':
+	default:
+		return false
+	}
+	raw := false
+	forEachMember(value, func(key, entry []byte) {
+		c := firstByte(entry)
+		raw = raw || (keyName(key) != keyMatchStyleKey && (c == '"' || c == '{'))
+	})
+	return raw
+}
+
+// notSingleValueForm reports the keyToValue list form [{"name":...}], which
+// HttpRequest's cookie maps cannot hold.
+func notSingleValueForm(value []byte) bool {
+	return firstByte(value) == '['
+}
+
+// notStringMapForm reports an object with a value other than a string, such
+// as a JWT claim in its object form.
+func notStringMapForm(value []byte) bool {
+	switch firstByte(value) {
+	case 'n':
+		return false
+	case '{':
+	default:
+		return true
+	}
+	raw := false
+	forEachMember(value, func(_, entry []byte) {
+		raw = raw || firstByte(entry) != '"'
+	})
+	return raw
+}
+
+// decodeStringForm sets out from a JSON string, and leaves it alone for any
+// other form, which keepUnknownTree keeps as read.
+func decodeStringForm(raw json.RawMessage, out *string) {
+	if firstByte(raw) == '"' {
+		_ = json.Unmarshal(raw, out)
+	}
+}
+
+// decodeJwt decodes a JWT matcher as encoding/json would, except that an
+// issuer, audience, algorithm or claims form the fields cannot hold is left
+// undecoded (see rawForms).
+func decodeJwt(raw json.RawMessage, out **Jwt) error {
+	if len(raw) == 0 || firstByte(raw) == 'n' {
+		return nil
+	}
+	if *out == nil {
+		*out = &Jwt{}
+	}
+	type plain Jwt
+	aux := struct {
+		*plain
+		Claims    json.RawMessage `json:"claims"`
+		Issuer    json.RawMessage `json:"issuer"`
+		Audience  json.RawMessage `json:"audience"`
+		Algorithm json.RawMessage `json:"algorithm"`
+	}{plain: (*plain)(*out)}
+	err := json.Unmarshal(raw, &aux)
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		typeErr.Field = "jwt." + typeErr.Field
+	}
+	decodeStringForm(aux.Issuer, &(*out).Issuer)
+	decodeStringForm(aux.Audience, &(*out).Audience)
+	decodeStringForm(aux.Algorithm, &(*out).Algorithm)
+	if len(aux.Claims) > 0 && !notStringMapForm(aux.Claims) {
+		if claimsErr := json.Unmarshal(aux.Claims, &(*out).Claims); err == nil {
+			err = claimsErr
+		}
+	}
+	return err
 }
 
 // decodeMultiValueMatchers decodes a keyToMultiValue field, mirroring it into
 // the plain map when every value survives the plain form. A string-valued
 // keyMatchStyle entry goes to styleOut rather than being read as a name.
 func decodeMultiValueMatchers(raw json.RawMessage, plainOut *map[string][]string, matcherOut *map[string][]MatcherValue, styleOut *KeyMatchStyle) error {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == "null" || notMultiValueForm(raw) {
 		return nil
 	}
 	entries := map[string]json.RawMessage{}
@@ -816,6 +1039,9 @@ func decodeMultiValueMatchers(raw json.RawMessage, plainOut *map[string][]string
 	}
 	if needsMatchers {
 		*matcherOut = decoded
+		if *plainOut == nil {
+			*plainOut = map[string][]string{}
+		}
 		return nil
 	}
 	mirrored := make(map[string][]string, len(decoded))
@@ -833,7 +1059,7 @@ func decodeMultiValueMatchers(raw json.RawMessage, plainOut *map[string][]string
 // decodeSingleValueMatchers is decodeMultiValueMatchers for a keyToValue field
 // (cookies), which carries one value per name rather than a list.
 func decodeSingleValueMatchers(raw json.RawMessage, plainOut *map[string]string, matcherOut *map[string]MatcherValue) error {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == "null" || notSingleValueForm(raw) {
 		return nil
 	}
 	decoded := map[string]MatcherValue{}
@@ -843,6 +1069,9 @@ func decodeSingleValueMatchers(raw json.RawMessage, plainOut *map[string]string,
 	for _, v := range decoded {
 		if v.ambiguous() {
 			*matcherOut = decoded
+			if *plainOut == nil {
+				*plainOut = map[string]string{}
+			}
 			return nil
 		}
 	}
@@ -852,21 +1081,4 @@ func decodeSingleValueMatchers(raw json.RawMessage, plainOut *map[string]string,
 	}
 	*plainOut = mirrored
 	return nil
-}
-
-// isToleratedTypeMismatch reports whether a type mismatch is on `path` or
-// `method` -- the two fields whose object form this model cannot represent, and
-// the only two whose error must be swallowed so the parent decode can complete.
-//
-// The name is compared on its LAST segment because UnmarshalTypeError.Field is
-// qualified by the struct it was reached through: decoding via the embedded
-// `plain` alias reports "plain.path", not "path". Matching the whole string
-// against "path" therefore never fires, which would silently restore the
-// object-wide data loss this tolerance exists to prevent.
-func isToleratedTypeMismatch(typeErr *json.UnmarshalTypeError) bool {
-	field := typeErr.Field
-	if i := strings.LastIndex(field, "."); i >= 0 {
-		field = field[i+1:]
-	}
-	return field == "path" || field == "method"
 }

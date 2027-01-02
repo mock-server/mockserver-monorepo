@@ -265,7 +265,9 @@ RSpec.describe 'Integration', :integration do
       ))
       definition = client.get_load_scenario('ruby-checked-scenario')['definition']
       read_back = MockServer::LoadScenario.from_hash(definition).steps[0].checks
-      expect(read_back.map(&:to_h)).to eq(checks.map(&:to_h))
+      # The server's computed valid flag is not modelled, so it is kept and sent back as read.
+      expect(read_back.map { |c| c.to_h.reject { |k, _v| k == 'valid' } }).to eq(checks.map(&:to_h))
+      expect(read_back.map { |c| c.to_h['valid'] }).to all(be(true))
     ensure
       client.delete_load_scenario('ruby-checked-scenario')
     end
@@ -527,6 +529,35 @@ RSpec.describe 'Integration', :integration do
       expect(frames.length).to eq(1)
       expect(frames.first[:event]).to eq('chunk')
       expect(frames.first[:data]).to eq("line-one\nline-two\nline-three")
+    end
+  end
+
+  describe 'unknown fields' do
+    it 'sends a mistyped field to the server, which names it with a hint' do
+      expectation = MockServer::Expectation.from_hash({ 'httpRequest' => { 'paht' => '/x' },
+                                                        'httpResponse' => { 'statusCode' => 200 } })
+      error = nil
+      begin
+        client.upsert(expectation)
+      rescue MockServer::ServerError => e
+        error = e
+      end
+      expect(error).not_to be_nil
+      expect(error.status).to eq(400)
+      expect(error.kind).to eq('INVALID_EXPECTATION')
+      # upsert sends a list, so the server locates the field in its first element.
+      problem = error.problems.find { |p| ['$.httpRequest.paht', '$[0].httpRequest.paht'].include?(p['location']) }
+      expect(problem).not_to be_nil
+      expect(problem['hint']).to include('did you mean').and include('"path"')
+    end
+
+    it 'upserts a retrieved expectation again' do
+      client.upsert(MockServer::Expectation.new(
+                      http_request: MockServer::HttpRequest.new(method: 'POST', path: '/again'),
+                      http_response: MockServer::HttpResponse.new(status_code: 201, body: 'x'),
+                      times: MockServer::Times.new(remaining_times: 3)
+                    ))
+      expect(client.upsert(*client.retrieve_active_expectations)).not_to be_empty
     end
   end
 end

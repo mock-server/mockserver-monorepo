@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from mockserver.client import MockServerClient
-from mockserver.exceptions import MockServerError
+from mockserver.exceptions import MockServerError, MockServerServerError
 from mockserver.models import Expectation, MockMode
 
 
@@ -93,7 +93,7 @@ class TestMetrics:
         ControlPlaneHandler.response_status = 404
         ControlPlaneHandler.response_body = ""
         with MockServerClient("127.0.0.1", control_plane_server) as client:
-            with pytest.raises(MockServerError, match="metrics are disabled"):
+            with pytest.raises(MockServerServerError, match="^HTTP 404$"):
                 client.scrape_metrics()
 
 
@@ -217,7 +217,7 @@ class TestPact:
         ControlPlaneHandler.response_status = 400
         ControlPlaneHandler.response_body = json.dumps({"error": "malformed"})
         with MockServerClient("127.0.0.1", control_plane_server) as client:
-            with pytest.raises(MockServerError, match="Failed to verify pact"):
+            with pytest.raises(MockServerServerError, match="^malformed$"):
                 client.pact_verify('{"interactions":[]}')
 
 
@@ -289,7 +289,7 @@ class TestFileStore:
         ControlPlaneHandler.response_status = 404
         ControlPlaneHandler.response_body = "file not found: a.txt"
         with MockServerClient("127.0.0.1", control_plane_server) as client:
-            with pytest.raises(MockServerError, match="Failed to delete file"):
+            with pytest.raises(MockServerServerError, match="^file not found: a.txt$"):
                 client.delete_file("a.txt")
 
 

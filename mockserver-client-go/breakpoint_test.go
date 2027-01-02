@@ -3,6 +3,7 @@ package mockserver
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -145,8 +146,9 @@ func TestRemoveBreakpointMatcher_404(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for 404")
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		t.Errorf("expected 'not found' in error, got: %s", err.Error())
+	var serverError *ServerError
+	if !errors.As(err, &serverError) || serverError.Status != 404 {
+		t.Errorf("expected a *ServerError with status 404, got: %T %v", err, err)
 	}
 }
 

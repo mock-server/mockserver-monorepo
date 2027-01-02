@@ -132,6 +132,58 @@ client.When(
 )
 ```
 
+#### Expectations from JSON
+
+An expectation can also be read from JSON, such as a file, with
+`json.Unmarshal` into a `mockserver.Expectation` and sent with `Upsert`. A
+field the client has no Go field for is kept and sent back exactly as written,
+at any depth. A mistyped field such as `httpRequst` therefore reaches
+MockServer, which refuses the expectation with a `400 INVALID_EXPECTATION`
+error that names the field and suggests the right one. A field that a newer
+MockServer sends is kept as well, so an expectation you retrieve and send back
+loses nothing. The same holds for an `HttpRequest` (recorded requests and the
+forward callback) and an `OpenAPIExpectation`. A type nested inside these, such
+as `HttpResponse`, keeps unknown fields only when it is read as part of one of
+them, not when it is read from JSON on its own. The request the object callbacks
+receive keeps them too, and what a forward callback returns is sent with every
+number's exact text and in the order written.
+
+A request field written in a form its Go field cannot hold is kept and sent
+back the same way. Examples are a `path` or `method` such as
+`{"not": true, "value": "/x"}` or `{"schema": {...}}`, the same forms of
+`clientIp` and the JWT `issuer`, `audience`, `algorithm` and `claims`, and
+headers, query parameters, path parameters or cookies written as a list of
+`{"name": ..., "values": [...]}` objects. Such a value is not in the typed
+field: `Path` is `""`, for example, and a list-form `Headers` is `nil`, so
+make a new map before adding a name. A non-empty typed value is sent in place
+of the kept one, and a map you set replaces the whole kept field. An empty
+typed value does not clear it, so setting `Path = ""` still sends the kept
+`path`; to send neither, call `ClearKept` with the JSON names:
+
+```go
+request.ClearKept("path", "headers")
+```
+
+So that they can hold these fields, the model types have a hidden field and
+their own `MarshalJSON`. Three kinds of code that compiled before need a change:
+
+- An unkeyed struct literal such as `mockserver.Times{2, false}` does not
+  compile; name the fields: `mockserver.Times{RemainingTimes: 2}`.
+- A conversion from your own struct type with the same fields, such as
+  `mockserver.Times(mine)`, does not compile; copy the fields instead:
+  `mockserver.Times{RemainingTimes: mine.RemainingTimes, Unlimited: mine.Unlimited}`.
+- A struct of yours that embeds one of these types without a field name now
+  marshals as that type alone; give the field a name, such as
+  `Response mockserver.HttpResponse`.
+
+```go
+var expectation mockserver.Expectation
+if err := json.Unmarshal(data, &expectation); err != nil {
+    return err
+}
+_, err := client.Upsert(expectation) // a typo comes back as a *mockserver.ServerError
+```
+
 ### Expectation Metadata
 
 Attach free-form metadata (any JSON values) to an expectation, then retrieve or
@@ -197,6 +249,15 @@ client.When(
 ```
 
 A plain string such as `"before:2026-01-01"` is still an ordinary literal value.
+
+The `*Matchers` maps sit beside the plain maps (`Headers`, `QueryStringParams`,
+`Cookies`, `PathParametersList`), and both are sent: a name from the matcher map,
+and any name only the plain map has. The builder keeps the two in step, so the
+last call for a name wins. If you set the same name in both maps yourself with
+different values, `json.Marshal` and `Upsert` return an error rather than pick
+one. A request read from JSON puts every value of a field in the matcher map
+when one of them needs it, such as a `schema` matcher, and leaves the plain map
+empty, so you can still add names to it.
 
 A JSONPath or XPath body matcher can compare the value it selects as a date-time
 too; the body matches when any selected value (or node text) satisfies it:
@@ -319,6 +380,102 @@ client.VerifySequence(
     mockserver.Request().Path("/dashboard"),
 )
 ```
+
+A failed verification returns a `*mockserver.VerificationError`, whose
+`Error()` is MockServer's whole report and whose `Body` is the answer's body.
+
+### Agent Runs
+
+Check one agent run, picked out by the header (or query parameter or cookie)
+it sends on every model call. Needs MockServer 10.0.0 or later. <!-- version-ref:keep -->
+
+```go
+maxCost := 0.05
+verdict, err := client.VerifyAgentRun(mockserver.AgentRunCheck{
+    Run:           &mockserver.AgentRun{Source: "header", Name: "x-eval-run", Value: "paris-3"},
+    ExpectedTools: []mockserver.ExpectedTool{{Name: "search", Arguments: map[string]interface{}{"city": "Paris"}}},
+    MaxCostUsd:    &maxCost,
+})
+// err is a *mockserver.VerificationError when the run did not pass: its Error() is
+// MockServer's text for the verdict, and its Body is the verdict JSON
+```
+
+A field left nil is not sent, and MockServer applies its default. A field you
+set is sent as written, so `""`, `0` and an empty list are sent too. The
+optional text fields (`Provider`, `Order`, `Path`, `Model`, `ArgumentsRegex`)
+are `*string` for that reason. `Path` matches a model call's path exactly or as
+a regex. An empty `ExpectedTools` is sent as `[]`, and with `Order` set to
+`STRICT` it means the run must make no tool calls:
+
+```go
+strict := "STRICT"
+verdict, err = client.VerifyAgentRun(mockserver.AgentRunCheck{
+    Run:           &mockserver.AgentRun{Source: "header", Name: "x-eval-run", Value: "paris-3"},
+    Order:         &strict,
+    ExpectedTools: []mockserver.ExpectedTool{}, // no tool calls at all; nil would leave the field out
+})
+```
+
+`CheckAgentRun` returns the verdict whether or not the run passed, so you can
+measure a pass rate:
+
+```go
+passed := 0
+for _, run := range []string{"run-1", "run-2", "run-3"} {
+    verdict, err := client.CheckAgentRun(mockserver.AgentRunCheck{
+        Run:           &mockserver.AgentRun{Source: "header", Name: "x-eval-run", Value: run},
+        ExpectedTools: []mockserver.ExpectedTool{{Name: "search"}},
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+    if verdict.Passed {
+        passed++
+    }
+}
+fmt.Printf("pass rate %d/3\n", passed)
+```
+
+`Passed` is true only when MockServer answered `202`. An `INCONCLUSIVE`
+verdict is not a pass: MockServer could not tell from what it recorded.
+`VerifyToolCall`, `VerifyCostBudget` and `VerifyStructuredOutput` (and their
+`Check*` forms) return an `AgentCheckResult` with the verdict's `Result`,
+`Summary`, `Text` and `Problems`, and the server's whole JSON in `Body`. When
+one of them did not pass, the `*VerificationError`'s `Error()` is MockServer's
+`text` (the whole body if there is none) and its `Body` is the body as sent.
+`ExplainAgentRun` summarises a run. See
+[AI agent evals](https://www.mock-server.com/mock_server/ai_agent_evals.html).
+
+### Errors
+
+When MockServer answers with an error, the client returns a
+`*mockserver.ServerError`. The client asks for MockServer's error JSON, so the
+error says what went wrong and what to do:
+
+| Field | What it holds |
+|---|---|
+| `Error()` | MockServer's own text, unchanged |
+| `Status` | the HTTP status, for example `400` or `500` |
+| `Kind` | the error's kind, such as `INVALID_EXPECTATION` |
+| `Problems` | each problem, with its `Kind`, `Location`, `Message` and often a `Hint`; also `SchemaType`, `Keyword`, `Pointer`, `Expected` and `Found` when the server gives them |
+| `Fix` | what to do about it |
+| `Body` | the response body exactly as sent |
+
+```go
+_, err := client.When(mockserver.Request().Path("/orders")).Respond(mockserver.Response())
+var serverError *mockserver.ServerError
+if errors.As(err, &serverError) {
+    fmt.Println(serverError.Kind) // INVALID_EXPECTATION
+    fmt.Println(err)              // incorrect expectation json format: ...
+}
+```
+
+A switched-off feature is a `*mockserver.FeatureDisabledError`, which wraps
+the `*ServerError`. An older MockServer answers in text: then `Error()` is the
+body as sent and `Kind` is empty. Match on `Kind` and `Status`, not on the
+wording. A failure to reach MockServer is the error from `net/http`, and an
+argument the client cannot send a plain error. See
+[the errors page](https://www.mock-server.com/mock_server/errors.html).
 
 ### Retrieval
 

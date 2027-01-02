@@ -29,4 +29,9 @@
     <Content Include="..\..\..\test-fixtures\tls\*.pem" Link="tls\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The shared unknown-field fixtures, which UnknownFieldsIntegrationTests sends to a live MockServer. -->
+  <ItemGroup>
+    <Content Include="..\..\..\test-fixtures\unknown-fields\*.json" Link="unknown-fields\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

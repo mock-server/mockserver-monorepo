@@ -299,6 +299,88 @@ $client->verifySequence(
 );
 ```
 
+A failed verification raises `VerificationException`, whose message is
+MockServer's whole report.
+
+### Agent Runs
+
+Check an AI agent's run, recorded as MockServer mocked its model calls: the tools it called, their order and
+arguments, how many calls and what they cost. Needs MockServer 10.0.0 or later. The check is sent as given, and <!-- version-ref:keep -->
+MockServer applies its defaults.
+
+```php
+$run = ['source' => 'header', 'name' => 'x-eval-run', 'value' => 'paris-3'];
+
+// Returns an AgentCheckResult on a pass; a run that did not pass throws VerificationException.
+$result = $client->verifyAgentRun(['run' => $run, 'expectedTools' => [['name' => 'search']]]);
+
+// checkAgentRun returns the result whether the run passed or not, for a pass rate:
+// $status, $passed, $result, $summary, $text, $problems and the whole $body.
+$passed = 0;
+foreach (['run-1', 'run-2', 'run-3'] as $value) {
+    $result = $client->checkAgentRun([
+        'run' => ['source' => 'header', 'name' => 'x-eval-run', 'value' => $value],
+        'expectedTools' => [['name' => 'search']],
+    ]);
+    $passed += $result->passed ? 1 : 0;
+}
+echo "pass rate {$passed}/3\n";
+```
+
+A `VerificationException`'s message is MockServer's `text` for the verdict, such as
+`FAIL: book was called before search` followed by one line per problem with its fix; `getBody()` is the verdict's
+JSON as sent. An `INCONCLUSIVE` verdict is not a pass: MockServer could not tell, for example because no price is
+known for the model, and the message starts `INCONCLUSIVE:`. `verifyToolCall`, `verifyCostBudget` and
+`verifyStructuredOutput` (each with a `check*` form) and `explainAgentRun` work the same way. See
+[AI agent evals](https://www.mock-server.com/mock_server/ai_agent_evals.html).
+
+Empty and zero values are sent as written, so leave a key out to get MockServer's default. For example,
+`'order' => 'STRICT'` with `'expectedTools' => []` means the run must make no tool calls, and `'maxToolCalls' => 0`
+allows none. A PHP array inside the check is sent as JSON as it is, so an empty one is `[]`: use `new \stdClass()`
+for an empty JSON object, such as `'arguments' => new \stdClass()` or `'schema' => new \stdClass()`. `path` matches a
+model call's path exactly or as a regex.
+
+### Errors
+
+When MockServer answers with an error, the client raises a
+`MockServer\Exception\ServerErrorException`. The client asks for MockServer's
+error JSON, so the exception says what went wrong and what to do:
+
+| Method | What it returns |
+|---|---|
+| `getMessage()` | MockServer's own text, unchanged |
+| `getStatus()` | the HTTP status, for example `400` or `500` |
+| `getKind()` | the error's kind, such as `INVALID_EXPECTATION` |
+| `getProblems()` | each problem, with its `location`, `message` and often a `hint` |
+| `getFix()` | what to do about it |
+| `getBody()` | the response body exactly as sent |
+
+```php
+use MockServer\Exception\ServerErrorException;
+
+try {
+    $client->when(HttpRequest::request()->path('/orders'))->respond(HttpResponse::response());
+} catch (ServerErrorException $e) {
+    echo $e->getKind() . PHP_EOL;    // INVALID_EXPECTATION
+    echo $e->getMessage() . PHP_EOL; // incorrect expectation json format: ...
+}
+```
+
+A `400` or `404` is an `InvalidRequestException` and a switched-off feature a
+`FeatureNotEnabledException`, both subclasses of `ServerErrorException`. An
+older MockServer answers in text: then the message is the body as sent and
+`getKind()` is `null`. Match on the kind and status, not on the wording. A
+failure to reach MockServer is a `ConnectionException`, and an argument the
+client cannot send an `InvalidArgumentException`. See
+[the errors page](https://www.mock-server.com/mock_server/errors.html).
+
+Unknown fields are sent as written. `Expectation::fromArray()`,
+`HttpRequest::fromArray()` and `LoadCheck::fromArray()` keep every key they do not
+model and send it back unchanged, without replacing a key the model writes itself.
+So a typo such as `['httpRequest' => ['paht' => '/x']]` reaches MockServer, which
+refuses it with a `400` whose problem is at `httpRequest.paht` with the hint
+`did you mean "path"?`. The client never checks the fields itself.
+
 ### Retrieving Recorded Data
 
 ```php
@@ -406,7 +488,7 @@ if ($client->hasStarted()) {
 Methods for resilience verification — load generation, fault injection, SLO
 verdicts, preemption (cordon/drain) and scheduled chaos experiments. Some are
 gated behind a server start-up flag and raise `FeatureNotEnabledException`
-(HTTP 403) until that flag is set.
+(HTTP 403), with MockServer's message naming the flag, until that flag is set.
 
 ```php
 use MockServer\LoadCheck;

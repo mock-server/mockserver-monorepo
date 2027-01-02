@@ -314,4 +314,24 @@ class MockServerIntegrationTest extends TestCase
         $expectations = $this->client->retrieveActiveExpectations();
         $this->assertEmpty($expectations);
     }
+
+    public function testMistypedFieldReachesTheServerWhichNamesItWithAHint(): void
+    {
+        $expectation = Expectation::fromArray(['httpRequest' => ['paht' => '/x'], 'httpResponse' => ['statusCode' => 200]]);
+
+        try {
+            $this->client->upsertExpectation($expectation);
+            self::fail('the server accepted an expectation with a mistyped field');
+        } catch (\MockServer\Exception\ServerErrorException $error) {
+            $this->assertSame(400, $error->getStatus());
+            $this->assertSame('INVALID_EXPECTATION', $error->getKind());
+            $problems = array_values(array_filter(
+                $error->getProblems(),
+                // upsertExpectation may send a list, so the field can be located in its first element.
+                static fn (array $p): bool => in_array($p['location'] ?? null, ['$.httpRequest.paht', '$[0].httpRequest.paht'], true),
+            ));
+            $this->assertCount(1, $problems);
+            $this->assertStringContainsString('did you mean "path"?', $problems[0]['hint'] ?? '');
+        }
+    }
 }

@@ -228,7 +228,7 @@ func (c *Client) retrieveExpectationsWithParams(rb *RequestBuilder, retrieveType
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return decodeExpectations(respBody, what)
 }
@@ -303,12 +303,12 @@ func (c *Client) ClearWithFilter(rb *RequestBuilder, filter *ExpectationFilter) 
 	params := make(url.Values)
 	params.Set("type", string(ClearExpectations))
 	filter.applyTo(params)
-	_, statusCode, err := c.doRequest("PUT", "/mockserver/clear", body, params)
+	respBody, statusCode, err := c.doRequest("PUT", "/mockserver/clear", body, params)
 	if err != nil {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear failed (status %d)", statusCode)
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }

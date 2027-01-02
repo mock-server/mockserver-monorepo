@@ -27,6 +27,7 @@
 //! ```
 
 mod model;
+mod agent_run;
 mod client;
 mod diagnostics;
 mod error;
@@ -37,8 +38,9 @@ pub mod mcp;
 pub mod a2a;
 
 pub use client::{ClientBuilder, MockServerClient, ForwardChainExpectation, Scenario};
-pub use error::{Error, Result};
+pub use error::{Error, Problem, Result, ServerError, VerificationError, MAX_ERROR_BODY};
 pub use model::*;
+pub use agent_run::*;
 pub use diagnostics::*;
 pub use breakpoint::{
     phase, BreakpointMatcherRegistration, BreakpointMatcherResponse,

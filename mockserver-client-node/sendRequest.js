@@ -239,12 +239,12 @@
             return (error && error.message) || String(error);
         };
 
-        // A 4xx or 5xx answer rejects with a MockServerError carrying the status and body; its message is
-        // "404 Not Found" for a 404, otherwise the body.
+        // A 4xx or 5xx answer rejects with a MockServerError carrying the status, body, kind, problems and fix;
+        // its message is the server's text.
         var rejectingErrorStatus = function (deferred, response) {
             if (response.statusCode >= 400 && response.statusCode < 600) {
                 var MockServerError = require('./mockServerClient').MockServerError;
-                deferred.reject(new MockServerError(response.statusCode === 404 ? "404 Not Found" : response.body, response.statusCode, response.body));
+                deferred.reject(MockServerError.fromResponse(response.statusCode, response.body));
             } else {
                 deferred.resolve(response);
             }
@@ -284,7 +284,8 @@
                         path: path,
                         port: port,
                         ca: ca,
-                        headers: headers
+                        // asks for MockServer's error JSON; an older server ignores it and answers in text
+                        headers: Object.assign({'Accept': 'application/json'}, headers)
                     };
                     // always set, so 0 also overrides the 5 s timeout of Node 19+'s global agent
                     options.timeout = timeoutMillis;

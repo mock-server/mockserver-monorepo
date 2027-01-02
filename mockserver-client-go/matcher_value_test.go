@@ -232,15 +232,12 @@ func TestHttpRequest_EmptyMapsAreOmitted(t *testing.T) {
 	}
 }
 
-// A type mismatch on `path`/`method` must be tolerated so the parent decode can
-// finish, and a mismatch on ANY other field must still be reported.
+// An object-form `path`/`method` must decode without error so the parent decode
+// can finish, and a mismatch on ANY other field must still be reported.
 //
-// Tolerating everything would leave a mismatched scalar silently at its zero
-// value and lose an error the stdlib used to surface; tolerating nothing would
-// abort the enclosing Expectation decode and drop httpResponse. The match is on
-// the LAST segment of UnmarshalTypeError.Field because it arrives qualified as
-// "plain.path" via the embedded alias -- comparing the whole string to "path"
-// never fires, silently restoring the object-wide data loss.
+// Reporting nothing would leave a mismatched scalar silently at its zero value
+// and lose an error the stdlib used to surface; failing on the object form
+// would abort the enclosing Expectation decode and drop httpResponse.
 func TestHttpRequest_TypeMismatchToleranceIsNarrow(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -22,6 +23,10 @@ public sealed class SocketAddress
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public SocketScheme? Scheme { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>Connection scheme for a <see cref="SocketAddress"/>.</summary>

@@ -62,6 +62,11 @@ fn data_host_port() -> (String, u16) {
 /// works whether the server closes the socket or keeps it alive after replying.
 /// `extra_headers` are `(name, value)` pairs sent verbatim.
 fn http_get(path: &str, extra_headers: &[(&str, &str)]) -> (u16, String) {
+    http_call("GET", path, extra_headers)
+}
+
+/// [`http_get`] with another request method.
+fn http_call(method: &str, path: &str, extra_headers: &[(&str, &str)]) -> (u16, String) {
     let (host, port) = data_host_port();
     let mut stream =
         TcpStream::connect((host.as_str(), port)).expect("connect to MockServer data plane");
@@ -72,7 +77,8 @@ fn http_get(path: &str, extra_headers: &[(&str, &str)]) -> (u16, String) {
         .set_write_timeout(Some(Duration::from_secs(20)))
         .expect("set write timeout");
 
-    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n");
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n");
     for (name, value) in extra_headers {
         req.push_str(name);
         req.push_str(": ");
@@ -285,6 +291,7 @@ fn test_verify_raw_without_times_means_at_least_once() {
             http_response: None,
             times: None,
             maximum_number_of_request_to_return_in_verification_failure: None,
+            extra: Extra::new(),
         })
         .expect("verify with no times should mean at least once");
 }
@@ -300,6 +307,7 @@ fn test_verify_raw_without_times_fails_when_never_received() {
         http_response: None,
         times: None,
         maximum_number_of_request_to_return_in_verification_failure: None,
+        extra: Extra::new(),
     });
 
     match result {
@@ -874,7 +882,7 @@ fn test_matching_diagnostics() {
     );
     assert!(matches!(
         client.explain("no-such-correlation-id"),
-        Err(Error::NotFound(_))
+        Err(Error::Server(ref e)) if e.status == 404
     ));
 
     let report = client
@@ -1844,4 +1852,404 @@ fn test_grpc_stream_response_served_over_wire() {
         .clear_grpc_descriptors()
         .expect("clearing gRPC descriptors failed");
     client.reset().expect("reset failed");
+}
+
+/// Scripts an OpenAI agent that calls `search`, then answers, every request carrying `x-eval-run: run`.
+fn record_agent_run(run: &str) {
+    let base = std::env::var("MOCKSERVER_URL").expect("MOCKSERVER_URL must be set");
+    let base = base.trim_end_matches('/');
+    let http = reqwest::blocking::Client::new();
+    let question = serde_json::json!({"role": "user", "content": "Book a hotel in Paris"});
+    let tool_call = serde_json::json!({"role": "assistant", "content": null, "tool_calls": [
+        {"id": "call_1", "type": "function", "function": {"name": "search", "arguments": "{\"city\":\"Paris\"}"}}]});
+    let answer = serde_json::json!({"role": "assistant", "content": "{\"hotel\":\"Ritz\"}"});
+    let expectations: Vec<serde_json::Value> = [&tool_call, &answer]
+        .iter()
+        .enumerate()
+        .map(|(turn, reply)| {
+            let completion = serde_json::json!({
+                "id": format!("chatcmpl-{}", turn + 1), "object": "chat.completion", "created": turn + 1, "model": "gpt-4o",
+                "choices": [{"index": 0, "message": reply, "finish_reason": if turn == 0 { "tool_calls" } else { "stop" }}],
+                "usage": {"prompt_tokens": 1000 + 100 * turn, "completion_tokens": 50, "total_tokens": 1050 + 100 * turn}});
+            serde_json::json!({
+                "priority": 100 - turn, "times": {"remainingTimes": 1},
+                "httpRequest": {"method": "POST", "path": "/v1/chat/completions", "headers": {"x-eval-run": [run]}},
+                "httpResponse": {"headers": {"content-type": ["application/json"]}, "body": completion.to_string()}})
+        })
+        .collect();
+    let status = http.put(format!("{base}/mockserver/expectation")).json(&expectations).send().unwrap().status();
+    assert_eq!(status.as_u16(), 201);
+    let tool_result = serde_json::json!({"role": "tool", "tool_call_id": "call_1", "content": "Ritz, 300 EUR"});
+    for history in [vec![question.clone()], vec![question.clone(), tool_call.clone(), tool_result]] {
+        let status = http
+            .post(format!("{base}/v1/chat/completions"))
+            .header("x-eval-run", run)
+            .json(&serde_json::json!({"model": "gpt-4o", "messages": history}))
+            .send()
+            .unwrap()
+            .status();
+        assert_eq!(status.as_u16(), 200);
+    }
+}
+
+#[test]
+#[ignore]
+fn test_agent_run_checks() {
+    let client = get_client();
+    let value = format!(
+        "rust-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    );
+    record_agent_run(&value);
+    let run = AgentRun::header("x-eval-run", &value);
+
+    let verdict = client
+        .verify_agent_run(&AgentRunCheck::new(run.clone()).expected_tool(ExpectedTool::new("search")))
+        .expect("a run that called search must pass");
+    assert!(verdict.passed);
+    assert_eq!(verdict.result, "PASS");
+
+    let book = AgentRunCheck::new(run.clone()).expected_tool(ExpectedTool::new("book"));
+    let missing = client.check_agent_run(&book).unwrap();
+    assert!(!missing.passed);
+    assert_eq!(missing.problems[0].kind, "MISSING_CALL");
+    match client.verify_agent_run(&book) {
+        Err(Error::VerificationFailure(failure)) => {
+            assert!(failure.starts_with("FAIL: "), "{failure}");
+            assert!(failure.body.contains("MISSING_CALL"), "{}", failure.body);
+        }
+        other => panic!("expected a VerificationFailure, got {other:?}"),
+    }
+
+    let no_tools = client
+        .check_agent_run(&AgentRunCheck::new(run.clone()).order("STRICT").expected_tools([]))
+        .unwrap();
+    assert!(!no_tools.passed, "STRICT with no expected tools must fail a run that called search");
+    assert_eq!(no_tools.result, "FAIL");
+
+    let tool_call = client
+        .check_tool_call(&ToolCallCheck::new("search").provider("OPENAI").run(run.clone()))
+        .unwrap();
+    assert!(tool_call.passed);
+    assert_eq!(tool_call.result, "PASS");
+    assert!(tool_call.text.starts_with("PASS: "), "{}", tool_call.text);
+    let cost = client
+        .check_cost_budget(&CostBudgetCheck::new().provider("OPENAI").max_cost_usd(0.05).run(run.clone()))
+        .unwrap();
+    assert!(cost.passed);
+    assert_eq!(cost.body["withinBudget"], true);
+    let output = client
+        .check_structured_output(
+            &StructuredOutputCheck::new(serde_json::json!({"type": "object", "required": ["hotel"]}))
+                .provider("OPENAI")
+                .run(run.clone()),
+        )
+        .unwrap();
+    assert!(output.body.is_object());
+    let explained = client
+        .explain_agent_run(&AgentRunExplainRequest::new(run).provider("OPENAI"))
+        .unwrap();
+    assert!(explained["toolCallSequence"].is_array());
+}
+
+fn unknown_field_fixtures() -> Vec<(String, String)> {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../test-fixtures/unknown-fields");
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .expect("read test-fixtures/unknown-fields")
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(p).unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+#[ignore]
+fn test_unknown_fields_read_into_the_model_reach_the_server() {
+    let client = get_client();
+    let fixtures = unknown_field_fixtures();
+    let (_, problems) = fixtures
+        .iter()
+        .find(|(n, _)| n == "expected-problems.json")
+        .unwrap();
+    let problems: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(problems).unwrap();
+    let mut checked = 0;
+    for (name, text) in fixtures
+        .iter()
+        .filter(|(n, _)| n != "expected-problems.json")
+    {
+        let expectation: Expectation = serde_json::from_str(text).unwrap();
+        let error = match client.upsert(&[expectation]) {
+            Err(Error::Server(error)) => error,
+            other => panic!("{name}: expected a 400, got {other:?}"),
+        };
+        assert_eq!(error.status, 400, "{name}");
+        assert_eq!(error.kind.as_deref(), Some("INVALID_EXPECTATION"), "{name}");
+        let mut pointers: Vec<&str> = error
+            .problems
+            .iter()
+            .filter_map(|p| p.pointer.as_deref())
+            .collect();
+        pointers.sort();
+        // upsert sends an array, so each pointer starts with the element's index.
+        let mut expected: Vec<String> = problems[name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| format!("/0{}", p.as_str().unwrap()))
+            .collect();
+        expected.sort();
+        assert_eq!(pointers, expected, "{name}: {}", error.body);
+        if name == "top_level_typo.json" {
+            let hint = error
+                .problems
+                .iter()
+                .find(|p| p.pointer.as_deref() == Some("/0/httpRequst"));
+            let hint = hint.and_then(|p| p.hint.as_deref()).unwrap_or_default();
+            assert!(hint.contains("httpRequest"), "{name}: hint {hint:?}");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, problems.len());
+}
+
+#[test]
+#[ignore]
+fn test_a_retrieved_expectation_sent_back_still_upserts() {
+    let client = get_client();
+    let path = "/unknown-fields/retrieved-and-resent";
+    client
+        .when(HttpRequest::new().method("GET").path(path))
+        .with_id("unknown-fields-resent")
+        .respond(HttpResponse::new().status_code(200).body("resent"))
+        .expect("create");
+    // A negated-path expectation from a test running alongside can match this
+    // filter too, so keep only this test's own expectation.
+    let retrieved: Vec<Expectation> = client
+        .retrieve_active_expectations(Some(&HttpRequest::new().method("GET").path(path)))
+        .expect("retrieve")
+        .into_iter()
+        .filter(|e| e.id.as_deref() == Some("unknown-fields-resent"))
+        .collect();
+    assert_eq!(retrieved.len(), 1);
+    let resent = client
+        .upsert(&retrieved)
+        .expect("a retrieved expectation must upsert again");
+    assert_eq!(resent.len(), 1);
+    assert_eq!(resent[0].id.as_deref(), Some("unknown-fields-resent"));
+    client
+        .clear_by_id("unknown-fields-resent", None)
+        .expect("clear");
+}
+
+#[test]
+#[ignore]
+fn test_matchers_read_into_the_model_are_not_loosened() {
+    let client = get_client();
+    let schema = serde_json::json!({ "type": "string", "pattern": "^a$" });
+    let raw = serde_json::json!([
+        {
+            "id": "unknown-fields-schema-header",
+            "httpRequest": { "path": "/unknown-fields/schema-header", "headers": { "X": [{ "schema": schema }] } },
+            "httpResponse": { "statusCode": 200 }
+        },
+        {
+            "id": "unknown-fields-schema-cookie",
+            "httpRequest": { "path": "/unknown-fields/schema-cookie", "cookies": { "c": { "schema": schema } } },
+            "httpResponse": { "statusCode": 200 }
+        },
+        {
+            "id": "unknown-fields-parameter-style",
+            "httpRequest": {
+                "path": "/unknown-fields/parameter-style",
+                "queryStringParameters": { "q": { "parameterStyle": "FORM_EXPLODED", "values": [{ "schema": schema }] } }
+            },
+            "httpResponse": { "statusCode": 200 }
+        }
+    ]);
+    client.upsert_raw(raw).expect("create the raw expectations");
+    let retrieved = client.retrieve_active_expectations(None).expect("retrieve");
+    let ours: Vec<Expectation> = retrieved
+        .into_iter()
+        .filter(|e| {
+            e.id.as_deref().is_some_and(|id| {
+                [
+                    "unknown-fields-schema-header",
+                    "unknown-fields-schema-cookie",
+                    "unknown-fields-parameter-style",
+                ]
+                .contains(&id)
+            })
+        })
+        .collect();
+    assert_eq!(ours.len(), 3);
+    for expectation in &ours {
+        client
+            .clear_by_id(expectation.id.clone().unwrap(), None)
+            .expect("clear");
+    }
+    client
+        .upsert(&ours)
+        .expect("the retrieved matchers must upsert again");
+
+    let cases = [
+        ("/unknown-fields/schema-header", "X", "a", 200),
+        ("/unknown-fields/schema-header", "X", "zzz", 404),
+        ("/unknown-fields/schema-cookie", "Cookie", "c=a", 200),
+        ("/unknown-fields/schema-cookie", "Cookie", "c=zzz", 404),
+        ("/unknown-fields/parameter-style?q=a", "", "", 200),
+        ("/unknown-fields/parameter-style?q=zzz", "", "", 404),
+    ];
+    for (path, name, value, status) in cases {
+        let headers: &[(&str, &str)] = if name.is_empty() {
+            &[]
+        } else {
+            &[(name, value)]
+        };
+        assert_eq!(http_get(path, headers).0, status, "{path} {name}: {value}");
+    }
+    for expectation in &ours {
+        client
+            .clear_by_id(expectation.id.clone().unwrap(), None)
+            .expect("clear");
+    }
+
+    let typo: Expectation = serde_json::from_value(serde_json::json!({
+        "httpRequest": { "path": "/unknown-fields/typo", "headers": { "X": [{ "vaule": "a" }] } },
+        "httpResponse": { "statusCode": 200 }
+    }))
+    .unwrap();
+    match client.upsert(&[typo]) {
+        Err(Error::Server(error)) => {
+            assert_eq!(error.status, 400);
+            assert_eq!(error.kind.as_deref(), Some("INVALID_EXPECTATION"));
+            assert!(error.body.contains("vaule"), "{}", error.body);
+        }
+        other => panic!("a mistyped matcher must be refused, got {other:?}"),
+    }
+}
+
+#[test]
+#[ignore]
+fn test_request_fields_read_into_the_model_are_not_loosened() {
+    let client = get_client();
+    let ids = [
+        "unknown-fields-not-path",
+        "unknown-fields-schema-path",
+        "unknown-fields-not-method",
+        "unknown-fields-all-of-not",
+    ];
+    // Every matcher is pinned by a header, so it cannot answer another test's request.
+    let raw = serde_json::json!([
+        {
+            "id": ids[0],
+            "httpRequest": {
+                "path": { "not": true, "value": "/unknown-fields/x" },
+                "headers": { "X-Unknown-Fields": ["not-path"] }
+            },
+            "httpResponse": { "statusCode": 200 }
+        },
+        {
+            "id": ids[1],
+            "httpRequest": {
+                "path": { "schema": { "type": "string", "pattern": "^/unknown-fields/a$" } },
+                "headers": { "X-Unknown-Fields": ["schema-path"] }
+            },
+            "httpResponse": { "statusCode": 200 }
+        },
+        {
+            "id": ids[2],
+            "httpRequest": {
+                "method": { "not": true, "value": "GET" },
+                "path": "/unknown-fields/not-method",
+                "headers": { "X-Unknown-Fields": ["not-method"] }
+            },
+            "httpResponse": { "statusCode": 200 }
+        },
+        {
+            "id": ids[3],
+            "httpRequest": {
+                "method": "PUT",
+                "path": "/unknown-fields/all-of-not",
+                "headers": { "X-Unknown-Fields": ["all-of-not"] },
+                "body": { "type": "ALL_OF", "not": true, "bodyAllOf": [{ "type": "STRING", "string": "a" }] }
+            },
+            "httpResponse": { "statusCode": 200 }
+        }
+    ]);
+    // First as read from a file, then as retrieved from MockServer.
+    let read: Vec<Expectation> = serde_json::from_value(raw).expect("read into the model");
+    client.upsert(&read).expect("upsert what was read");
+    check_request_fields_not_loosened();
+    let retrieved: Vec<Expectation> = client
+        .retrieve_active_expectations(None)
+        .expect("retrieve")
+        .into_iter()
+        .filter(|e| e.id.as_deref().is_some_and(|id| ids.contains(&id)))
+        .collect();
+    assert_eq!(retrieved.len(), ids.len());
+    for id in ids {
+        client.clear_by_id(id, None).expect("clear");
+    }
+    client
+        .upsert(&retrieved)
+        .expect("the retrieved matchers must upsert again");
+    check_request_fields_not_loosened();
+    for id in ids {
+        client.clear_by_id(id, None).expect("clear");
+    }
+}
+
+fn check_request_fields_not_loosened() {
+    let h = |value| [("X-Unknown-Fields", value)];
+    let cases = [
+        ("GET", "/unknown-fields/x", h("not-path"), 404),
+        ("GET", "/unknown-fields/y", h("not-path"), 200),
+        ("GET", "/unknown-fields/a", h("schema-path"), 200),
+        ("GET", "/unknown-fields/zzz", h("schema-path"), 404),
+        ("GET", "/unknown-fields/not-method", h("not-method"), 404),
+        ("DELETE", "/unknown-fields/not-method", h("not-method"), 200),
+    ];
+    for (method, path, headers, status) in cases {
+        assert_eq!(
+            http_call(method, path, &headers).0,
+            status,
+            "{method} {path} {headers:?}"
+        );
+    }
+    let body = |text: &str| {
+        let (host, port) = data_host_port();
+        let mut stream = TcpStream::connect((host.as_str(), port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("set read timeout");
+        let request = format!(
+            "PUT /unknown-fields/all-of-not HTTP/1.1\r\nHost: {host}:{port}\r\nX-Unknown-Fields: all-of-not\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        );
+        stream.write_all(request.as_bytes()).expect("write");
+        let mut response = String::new();
+        let _ = stream.read_to_string(&mut response);
+        response.split_whitespace().nth(1).unwrap_or("").to_string()
+    };
+    assert_eq!(
+        body("a"),
+        "404",
+        "a negated ALL_OF body must not match its own body"
+    );
+    assert_eq!(
+        body("b"),
+        "200",
+        "a negated ALL_OF body matches any other body"
+    );
 }

@@ -2,6 +2,7 @@ package mockserver
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 )
 
@@ -45,7 +46,20 @@ type MatcherValue struct {
 	// DateTime, when non-nil, makes this a date-time matcher; Value and
 	// Optional must then be empty. See Before, After and EqualToDateTime.
 	DateTime *DateTimeMatcher
+
+	unknown unknownFields
+	// read records which of not, optional and value an object with unknown
+	// members carried, so it is written back with the same keys
+	read matcherKeys
 }
+
+type matcherKeys uint8
+
+const (
+	readNot matcherKeys = 1 << iota
+	readOptional
+	readValue
+)
 
 // Literal returns a matcher for exactly value, even when value starts with '!'
 // or '?'.
@@ -120,8 +134,9 @@ func parsePlain(s string) MatcherValue {
 // by testing for a leading marker, so it stays correct for compound markers
 // ("?!", "!?") and any marker added later.
 func (m MatcherValue) ambiguous() bool {
-	if m.DateTime != nil {
-		// a date-time matcher has no plain-string form at all
+	if m.DateTime != nil || m.unknown != "" {
+		// a date-time matcher, or one with members this model does not know,
+		// has no plain-string form at all
 		return true
 	}
 	if isBlank(m.Value) {
@@ -138,10 +153,17 @@ func (m MatcherValue) ambiguous() bool {
 // when it would not.
 func (m MatcherValue) MarshalJSON() ([]byte, error) {
 	if m.DateTime != nil {
-		return m.marshalDateTime()
+		out, err := m.marshalDateTime()
+		if err != nil {
+			return nil, err
+		}
+		return m.unknown.appendTo(out), nil
 	}
 	if !m.ambiguous() {
 		return json.Marshal(m.serialise())
+	}
+	if m.unknown != "" {
+		return m.marshalAsRead()
 	}
 	// "not" is written even when false so the intent is unmistakable to a reader
 	// and to the other clients, rather than relying on absent-means-false.
@@ -150,7 +172,27 @@ func (m MatcherValue) MarshalJSON() ([]byte, error) {
 		Optional bool   `json:"optional,omitempty"`
 		Value    string `json:"value"`
 	}{Not: m.Not, Optional: m.Optional, Value: m.Value}
-	return json.Marshal(obj)
+	return marshalWithUnknown(obj, m.unknown)
+}
+
+// marshalAsRead writes an object that had unknown members with the keys it was
+// read with, plus any the caller has since set.
+func (m MatcherValue) marshalAsRead() ([]byte, error) {
+	var obj struct {
+		Not      *bool   `json:"not,omitempty"`
+		Optional *bool   `json:"optional,omitempty"`
+		Value    *string `json:"value,omitempty"`
+	}
+	if m.Not || m.read&readNot != 0 {
+		obj.Not = &m.Not
+	}
+	if m.Optional || m.read&readOptional != 0 {
+		obj.Optional = &m.Optional
+	}
+	if m.Value != "" || m.read&readValue != 0 {
+		obj.Value = &m.Value
+	}
+	return marshalWithUnknown(obj, m.unknown)
 }
 
 // UnmarshalJSON accepts the plain-string form, the nottable object form and the
@@ -183,6 +225,16 @@ func (m *MatcherValue) UnmarshalJSON(data []byte) error {
 	}
 	if obj.Optional != nil {
 		m.Optional = *obj.Optional
+	}
+	m.unknown.keep(data, modelInfoOf(reflect.TypeOf(&obj).Elem()), nil)
+	if m.unknown != "" && obj.Not != nil {
+		m.read |= readNot
+	}
+	if m.unknown != "" && obj.Optional != nil {
+		m.read |= readOptional
+	}
+	if m.unknown != "" && obj.Value != nil {
+		m.read |= readValue
 	}
 	return nil
 }

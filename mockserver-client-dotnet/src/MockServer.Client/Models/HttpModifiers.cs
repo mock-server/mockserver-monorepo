@@ -23,6 +23,10 @@ public sealed class HttpRequestModifier
     [JsonPropertyName("cookies")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CookiesModifier? Cookies { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -55,6 +59,10 @@ public sealed class HttpResponseModifier
     [JsonPropertyName("jsonMergePatch")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? JsonMergePatch { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>Applies an <see cref="HttpResponseModifier"/> only when every set field holds.</summary>
@@ -76,6 +84,10 @@ public sealed class HttpResponseModifierCondition
     [JsonPropertyName("requestHasHeader")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RequestHasHeader { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>Rewrites the forwarded request path with a regex substitution.</summary>
@@ -88,6 +100,10 @@ public sealed class PathModifier
     [JsonPropertyName("substitution")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Substitution { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>Adds, replaces or removes multi-valued headers or query parameters.</summary>
@@ -104,6 +120,10 @@ public sealed class MultiValueModifier
     [JsonPropertyName("remove")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Remove { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>Adds, replaces or removes single-valued cookies.</summary>
@@ -120,4 +140,8 @@ public sealed class CookiesModifier
     [JsonPropertyName("remove")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Remove { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -26,6 +27,10 @@ public sealed class GrpcStreamMessage
     /// Creates a gRPC stream message from a JSON-encoded protobuf message.
     /// </summary>
     public static GrpcStreamMessage OfJson(string json) => new() { Json = json };
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -66,4 +71,8 @@ public sealed class GrpcStreamResponse
     /// Creates a new gRPC stream response builder.
     /// </summary>
     public static GrpcStreamResponseBuilder Response() => new();
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

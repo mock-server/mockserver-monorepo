@@ -86,12 +86,8 @@ module MockServer
     def upsert(*expectations)
       body = JSON.generate(expectations.map(&:to_h))
       status, response_body = request('PUT', '/mockserver/expectation', body)
-      if status == 400
-        raise Error, "Invalid expectation: #{response_body}"
-      end
-
       if status >= 400
-        raise Error, "Failed to upsert expectations (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -108,7 +104,7 @@ module MockServer
       body = JSON.generate(expectation.to_h)
       status, response_body = request('PUT', '/mockserver/openapi', body)
       if status >= 400
-        raise Error, "Failed to create OpenAPI expectation (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -135,7 +131,7 @@ module MockServer
         'PUT', '/mockserver/clear', body, query_params.empty? ? nil : query_params
       )
       if status >= 400
-        raise Error, "Failed to clear (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -172,7 +168,7 @@ module MockServer
         'PUT', '/mockserver/clear', body, query_params.empty? ? nil : query_params
       )
       if status >= 400
-        raise Error, "Failed to clear by id (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -183,7 +179,7 @@ module MockServer
     def reset
       status, response_body = request('PUT', '/mockserver/reset')
       if status >= 400
-        raise Error, "Failed to reset (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -205,7 +201,7 @@ module MockServer
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/clock', body)
       if status >= 400
-        raise Error, "Failed to freeze clock (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -218,7 +214,7 @@ module MockServer
       body = JSON.generate({ 'action' => 'advance', 'durationMillis' => duration_millis })
       status, response_body = request('PUT', '/mockserver/clock', body)
       if status >= 400
-        raise Error, "Failed to advance clock (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -230,7 +226,7 @@ module MockServer
       body = JSON.generate({ 'action' => 'reset' })
       status, response_body = request('PUT', '/mockserver/clock', body)
       if status >= 400
-        raise Error, "Failed to reset clock (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -241,7 +237,7 @@ module MockServer
     def clock_status
       status, response_body = request('GET', '/mockserver/clock')
       if status >= 400
-        raise Error, "Failed to get clock status (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -263,7 +259,7 @@ module MockServer
         'PUT', '/mockserver/retrieve', '', { 'type' => 'METRICS' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve metrics (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -277,12 +273,8 @@ module MockServer
     # @return [String] the Prometheus exposition text
     def scrape_metrics
       status, response_body = request('GET', '/mockserver/metrics')
-      if status == 404
-        raise Error, 'Failed to scrape metrics (status=404): metrics are disabled ' \
-                     '(set metricsEnabled=true on the server to enable them)'
-      end
       if status >= 400
-        raise Error, "Failed to scrape metrics (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -298,7 +290,7 @@ module MockServer
     def retrieve_configuration
       status, response_body = request('GET', '/mockserver/configuration')
       if status >= 400
-        raise Error, "Failed to retrieve configuration (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -318,7 +310,7 @@ module MockServer
       body = config_json.nil? ? '' : config_json.to_s
       status, response_body = request('PUT', '/mockserver/configuration', body)
       if status >= 400
-        raise Error, "Failed to update configuration (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -340,7 +332,7 @@ module MockServer
     def retrieve_drift
       status, response_body = request('GET', '/mockserver/drift')
       if status >= 400
-        raise Error, "Failed to retrieve drift (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -351,7 +343,7 @@ module MockServer
     def clear_drift
       status, response_body = request('PUT', '/mockserver/drift/clear')
       if status >= 400
-        raise Error, "Failed to clear drift (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -373,7 +365,7 @@ module MockServer
 
       status, response_body = request('PUT', '/mockserver/pact/import', json.to_s)
       if status >= 400
-        raise Error, "Failed to import pact (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -396,7 +388,7 @@ module MockServer
         'PUT', '/mockserver/pact', nil, query_params.empty? ? nil : query_params
       )
       if status >= 400
-        raise Error, "Failed to export pact (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -423,7 +415,7 @@ module MockServer
         return response_body || ''
       end
       if status >= 400
-        raise Error, "Failed to verify pact (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -442,7 +434,7 @@ module MockServer
       body = JSON.generate({ 'name' => name, 'content' => content })
       status, response_body = request('PUT', '/mockserver/files/store', body)
       if status >= 400
-        raise Error, "Failed to store file (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -458,11 +450,8 @@ module MockServer
     def retrieve_file(name)
       body = JSON.generate({ 'name' => name })
       status, response_body = request('PUT', '/mockserver/files/retrieve', body)
-      if status == 404
-        raise Error, "File not found (status=404): #{name}"
-      end
       if status >= 400
-        raise Error, "Failed to retrieve file (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -474,7 +463,7 @@ module MockServer
     def list_files
       status, response_body = request('PUT', '/mockserver/files/list')
       if status >= 400
-        raise Error, "Failed to list files (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -493,11 +482,8 @@ module MockServer
     def delete_file(name)
       body = JSON.generate({ 'name' => name })
       status, response_body = request('PUT', '/mockserver/files/delete', body)
-      if status == 404
-        raise Error, "File not found (status=404): #{name}"
-      end
       if status >= 400
-        raise Error, "Failed to delete file (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -551,7 +537,7 @@ module MockServer
         'PUT', '/mockserver/mode', nil, { 'mode' => mode_value }
       )
       if status >= 400
-        raise Error, "Failed to set mode (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -564,7 +550,7 @@ module MockServer
     def retrieve_mode
       status, response_body = request('GET', '/mockserver/mode')
       if status >= 400
-        raise Error, "Failed to retrieve mode (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -590,7 +576,7 @@ module MockServer
         'PUT', '/mockserver/wsdl', wsdl.to_s, content_type: 'application/xml'
       )
       if status >= 400
-        raise Error, "Failed to generate WSDL expectations (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       expectations_from_response(response_body)
@@ -610,7 +596,7 @@ module MockServer
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/serviceChaos', body)
       if status >= 400
-        raise Error, "Failed to set service chaos (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -623,7 +609,7 @@ module MockServer
       body = JSON.generate({ 'host' => host, 'remove' => true })
       status, response_body = request('PUT', '/mockserver/serviceChaos', body)
       if status >= 400
-        raise Error, "Failed to remove service chaos (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -635,7 +621,7 @@ module MockServer
       body = JSON.generate({ 'clear' => true })
       status, response_body = request('PUT', '/mockserver/serviceChaos', body)
       if status >= 400
-        raise Error, "Failed to clear service chaos (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -646,7 +632,7 @@ module MockServer
     def service_chaos_status
       status, response_body = request('GET', '/mockserver/serviceChaos')
       if status >= 400
-        raise Error, "Failed to get service chaos (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -680,7 +666,7 @@ module MockServer
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/loadScenario', body)
       if status >= 400
-        raise Error, "Failed to register load scenario (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -693,7 +679,7 @@ module MockServer
     def load_scenarios
       status, response_body = request('GET', '/mockserver/loadScenario')
       if status >= 400
-        raise Error, "Failed to list load scenarios (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -706,11 +692,8 @@ module MockServer
     # @raise [Error] if the scenario does not exist (404) or another failure occurs
     def get_load_scenario(name)
       status, response_body = request('GET', "/mockserver/loadScenario/#{encode_path_segment(name)}")
-      if status == 404
-        raise Error, "Load scenario not found (status=404): #{name}"
-      end
       if status >= 400
-        raise Error, "Failed to get load scenario (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -723,7 +706,7 @@ module MockServer
     def delete_load_scenario(name)
       status, response_body = request('DELETE', "/mockserver/loadScenario/#{encode_path_segment(name)}")
       if status >= 400
-        raise Error, "Failed to delete load scenario (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -735,7 +718,7 @@ module MockServer
     def clear_load_scenarios
       status, response_body = request('DELETE', '/mockserver/loadScenario')
       if status >= 400
-        raise Error, "Failed to clear load scenarios (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -755,15 +738,8 @@ module MockServer
       payload = { 'names' => Array(names) }
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/loadScenario/start', body)
-      if status == 403
-        raise Error, 'Load scenario start rejected (status=403): load generation is disabled ' \
-                     '(set loadGenerationEnabled=true on the server to enable it)'
-      end
-      if status == 404
-        raise Error, "Load scenario not found (status=404): #{response_body}"
-      end
       if status >= 400
-        raise Error, "Failed to start load scenarios (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -783,7 +759,7 @@ module MockServer
       body = names.nil? ? nil : JSON.generate({ 'names' => Array(names) })
       status, response_body = request('PUT', '/mockserver/loadScenario/stop', body)
       if status >= 400
-        raise Error, "Failed to stop load scenarios (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -829,11 +805,8 @@ module MockServer
         'GET', "/mockserver/loadScenario/#{encode_path_segment(name)}/report", nil,
         query_params.empty? ? nil : query_params
       )
-      if status == 404
-        raise Error, "Load scenario report not found (status=404): #{name}"
-      end
       if status >= 400
-        raise Error, "Failed to get load scenario report (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       return response_body if format == 'junit'
@@ -863,7 +836,7 @@ module MockServer
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/loadScenario/generateFromOpenAPI', body)
       if status >= 400
-        raise Error, "Failed to generate load scenario from OpenAPI (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -894,7 +867,7 @@ module MockServer
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/loadScenario/generateFromRecording', body)
       if status >= 400
-        raise Error, "Failed to generate load scenario from recording (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -928,17 +901,11 @@ module MockServer
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/verifySLO', body)
       if status == 406
-        raise VerificationError, (response_body && !response_body.empty? ? response_body : 'SLO verdict: FAIL')
-      end
-      if status == 403
-        raise Error, 'SLO tracking is disabled — set sloTrackingEnabled=true ' \
-                     "on the server: #{response_body}"
-      end
-      if status == 400
-        raise Error, "Invalid SLO criteria: #{response_body}"
+        raise VerificationError.new((response_body && !response_body.empty? ? response_body : 'SLO verdict: FAIL'),
+                                    status: status, body: response_body)
       end
       if status >= 400
-        raise Error, "Failed to verify SLO (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -965,11 +932,8 @@ module MockServer
       payload = experiment.respond_to?(:to_h) ? experiment.to_h : experiment
       body = JSON.generate(payload)
       status, response_body = request('PUT', '/mockserver/chaosExperiment', body)
-      if status == 403
-        raise Error, "Chaos experiment rejected (status=403): control-plane authorization denied: #{response_body}"
-      end
       if status >= 400
-        raise Error, "Failed to start chaos experiment (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -1046,10 +1010,8 @@ module MockServer
       rescue JSON::ParserError
         nil
       end
-      if status != 200 || !parsed.is_a?(Hash)
-        reason = parsed.is_a?(Hash) ? parsed['error'] : nil
-        raise Error, "#{failure} (status=#{status}): #{reason || response_body}"
-      end
+      raise ServerError.from_response(status, response_body) if status >= 400
+      raise Error, "#{failure} (status=#{status}): #{response_body}" if status != 200 || !parsed.is_a?(Hash)
 
       parsed
     end
@@ -1083,7 +1045,7 @@ module MockServer
     def scenario_request(method, path, body = nil)
       status, response_body = request(method, path, body)
       if status >= 400
-        raise Error, "Scenario request failed (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -1111,7 +1073,7 @@ module MockServer
         content_type: 'application/octet-stream'
       )
       if status >= 400
-        raise Error, "Failed to upload gRPC descriptor (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -1127,7 +1089,7 @@ module MockServer
     def retrieve_grpc_services
       status, response_body = request('PUT', '/mockserver/grpc/services')
       if status >= 400
-        raise Error, "Failed to retrieve gRPC services (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1142,7 +1104,7 @@ module MockServer
     def clear_grpc_descriptors
       status, response_body = request('PUT', '/mockserver/grpc/clear')
       if status >= 400
-        raise Error, "Failed to clear gRPC descriptors (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -1160,11 +1122,11 @@ module MockServer
       body = JSON.generate(verification.to_h)
       status, response_body = do_request('PUT', '/mockserver/verify', body)
       if status == 406
-        raise VerificationError, response_body
+        raise VerificationError.from_response(status, response_body)
       end
 
-      if status >= 400
-        raise Error, "Failed to verify (status=#{status}): #{response_body}"
+      if status != 202
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -1183,11 +1145,11 @@ module MockServer
       body = JSON.generate(verification.to_h)
       status, response_body = request('PUT', '/mockserver/verifySequence', body)
       if status == 406
-        raise VerificationError, response_body
+        raise VerificationError.from_response(status, response_body)
       end
 
-      if status >= 400
-        raise Error, "Failed to verify sequence (status=#{status}): #{response_body}"
+      if status != 202
+        raise ServerError.from_response(status, response_body)
       end
 
       nil
@@ -1197,6 +1159,107 @@ module MockServer
     # @return [nil]
     def verify_zero_interactions
       verify(HttpRequest.new, times: VerificationTimes.new(at_most: 0))
+    end
+
+    # Check one agent run (PUT /mockserver/llm/verifyAgentRun): the tools it
+    # called, their order and arguments, how many calls and what they cost.
+    # +check+ is sent as given, and MockServer applies its defaults.
+    #
+    # @param check [Hash, #to_h] the check, shaped as MockServer takes it
+    # @return [AgentCheckResult] a pass (HTTP 202), whose +body+ is the verdict
+    # @raise [VerificationError] if the run did not pass, FAIL or INCONCLUSIVE
+    #   (HTTP 406); the message is the verdict's +text+ and +body+ the verdict as sent
+    # @raise [ServerError] on any other answer
+    def verify_agent_run(check)
+      agent_check('/mockserver/llm/verifyAgentRun', check, [202])
+    end
+
+    # {#verify_agent_run}, returning a run that did not pass (HTTP 406) too,
+    # with +passed?+ false, for a pass-rate loop.
+    # @return [AgentCheckResult]
+    # @raise [ServerError] on any answer but a 202 or a 406
+    def check_agent_run(check)
+      agent_check('/mockserver/llm/verifyAgentRun', check, [202, 406])
+    end
+
+    # Check how often a tool was called (PUT /mockserver/llm/verifyToolCall).
+    # @return [AgentCheckResult]
+    # @raise [VerificationError] if the check did not pass (HTTP 406)
+    def verify_tool_call(check)
+      agent_check('/mockserver/llm/verifyToolCall', check, [202])
+    end
+
+    # {#verify_tool_call}, returning a 406 answer instead of raising.
+    def check_tool_call(check)
+      agent_check('/mockserver/llm/verifyToolCall', check, [202, 406])
+    end
+
+    # Check what the model calls cost (PUT /mockserver/llm/verifyCostBudget).
+    # @return [AgentCheckResult]
+    # @raise [VerificationError] if the check did not pass (HTTP 406)
+    def verify_cost_budget(check)
+      agent_check('/mockserver/llm/verifyCostBudget', check, [202])
+    end
+
+    # {#verify_cost_budget}, returning a 406 answer instead of raising.
+    def check_cost_budget(check)
+      agent_check('/mockserver/llm/verifyCostBudget', check, [202, 406])
+    end
+
+    # Check the model's answers against a JSON schema
+    # (PUT /mockserver/llm/verifyStructuredOutput).
+    # @return [AgentCheckResult]
+    # @raise [VerificationError] if the check did not pass (HTTP 406)
+    def verify_structured_output(check)
+      agent_check('/mockserver/llm/verifyStructuredOutput', check, [202])
+    end
+
+    # {#verify_structured_output}, returning a 406 answer instead of raising.
+    def check_structured_output(check)
+      agent_check('/mockserver/llm/verifyStructuredOutput', check, [202, 406])
+    end
+
+    # Summarise one agent run (PUT /mockserver/llm/explainAgentRun): its
+    # messages, tool calls and call graph.
+    # @return [Hash] the decoded summary
+    # @raise [ServerError] on any answer but a 200
+    def explain_agent_run(request)
+      agent_check('/mockserver/llm/explainAgentRun', request, [200]).body
+    end
+
+    # @api private
+    # PUT an agent-run check as given; an answer with a status in +answers+ and
+    # a JSON (or empty) body is the result, any other raises.
+    def agent_check(path, check, answers)
+      payload = check.respond_to?(:to_h) ? check.to_h : check
+      status, response_body = request('PUT', path, JSON.generate(payload))
+      if answers.include?(status)
+        begin
+          return AgentCheckResult.new(status, response_body.nil? || response_body.empty? ? {} : JSON.parse(response_body))
+        rescue JSON::ParserError
+          nil
+        end
+      elsif status == 406
+        raise agent_verification_error(status, response_body)
+      end
+      raise ServerError.from_response(status, response_body)
+    end
+
+    # @api private
+    # A failed agent-run check (HTTP 406): the message is the verdict's +text+,
+    # else the whole body as sent; +body+ is the body as sent.
+    def agent_verification_error(status, response_body)
+      error = VerificationError.from_response(status, response_body)
+      verdict = begin
+        JSON.parse(response_body.to_s)
+      rescue JSON::ParserError
+        nil
+      end
+      return error if verdict.is_a?(Hash) && verdict['text'].is_a?(String)
+
+      VerificationError.new(error.body.empty? ? "HTTP #{status}" : error.body,
+                            status: error.status, kind: error.kind, problems: error.problems,
+                            fix: error.fix, body: error.body)
     end
 
     # Retrieve recorded requests.
@@ -1209,7 +1272,7 @@ module MockServer
         { 'type' => 'REQUESTS', 'format' => 'JSON' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve recorded requests (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1233,7 +1296,7 @@ module MockServer
       query_params.merge!(filter.to_query_params) if filter
       status, response_body = do_request('PUT', '/mockserver/retrieve', body, query_params)
       if status >= 400
-        raise Error, "Failed to retrieve active expectations (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1286,7 +1349,7 @@ module MockServer
         'PUT', '/mockserver/retrieve', body, query_params.merge(paging.to_query_params)
       )
       if status >= 400
-        raise Error, "Failed to retrieve recorded expectations (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1323,7 +1386,7 @@ module MockServer
         expectation_id, { 'type' => 'REQUESTS', 'format' => 'JSON' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve recorded requests by id (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1341,7 +1404,7 @@ module MockServer
         expectation_id, { 'type' => 'ACTIVE_EXPECTATIONS', 'format' => 'JSON' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve active expectations by id (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1359,7 +1422,7 @@ module MockServer
         expectation_id, { 'type' => 'RECORDED_EXPECTATIONS', 'format' => 'JSON' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve recorded expectations by id (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1377,7 +1440,7 @@ module MockServer
         expectation_id, { 'type' => 'REQUEST_RESPONSES', 'format' => 'JSON' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve request/responses by id (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1393,7 +1456,7 @@ module MockServer
     def retrieve_log_messages_by_id(expectation_id)
       status, response_body = retrieve_by_id(expectation_id, { 'type' => 'LOGS' })
       if status >= 400
-        raise Error, "Failed to retrieve log messages by id (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       return [] unless response_body && !response_body.empty?
@@ -1419,7 +1482,7 @@ module MockServer
         { 'type' => 'ACTIVE_EXPECTATIONS', 'format' => format.to_s.upcase }
       )
       if status >= 400
-        raise Error, "Failed to retrieve expectations as code (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -1438,7 +1501,7 @@ module MockServer
         { 'type' => 'RECORDED_EXPECTATIONS', 'format' => format.to_s.upcase }
       )
       if status >= 400
-        raise Error, "Failed to retrieve recorded expectations as code (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body || ''
@@ -1454,7 +1517,7 @@ module MockServer
         { 'type' => 'REQUEST_RESPONSES', 'format' => 'JSON' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve request/responses (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1474,7 +1537,7 @@ module MockServer
         { 'type' => 'LOGS' }
       )
       if status >= 400
-        raise Error, "Failed to retrieve log messages (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1495,7 +1558,7 @@ module MockServer
       body = JSON.generate(Ports.new(ports: ports.flatten).to_h)
       status, response_body = request('PUT', '/mockserver/bind', body)
       if status >= 400
-        raise Error, "Failed to bind ports (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       if response_body && !response_body.empty?
@@ -1584,7 +1647,7 @@ module MockServer
       })
       status, response_body = request('PUT', '/mockserver/breakpoint/matcher', body)
       if status >= 400
-        raise Error, "Failed to register breakpoint matcher (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       parsed = response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -1623,7 +1686,7 @@ module MockServer
     def list_breakpoint_matchers
       status, response_body = request('GET', '/mockserver/breakpoint/matchers')
       if status >= 400
-        raise Error, "Failed to list breakpoint matchers (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       response_body && !response_body.empty? ? JSON.parse(response_body) : {}
@@ -1638,7 +1701,7 @@ module MockServer
       body = JSON.generate({ 'id' => breakpoint_id })
       status, response_body = request('PUT', '/mockserver/breakpoint/matcher/remove', body)
       if status >= 400
-        raise Error, "Failed to remove breakpoint matcher (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       # Remove client-side handlers
@@ -1656,7 +1719,7 @@ module MockServer
     def clear_breakpoint_matchers
       status, response_body = request('PUT', '/mockserver/breakpoint/matcher/clear')
       if status >= 400
-        raise Error, "Failed to clear breakpoint matchers (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       # Clear client-side handlers
@@ -1789,7 +1852,7 @@ module MockServer
       status, response_body = do_request(
         'PUT', '/mockserver/clear', body, { 'type' => 'expectations' }.merge(filter.to_query_params)
       )
-      raise Error, "Failed to clear (status=#{status}): #{response_body}" if status >= 400
+      raise ServerError.from_response(status, response_body) if status >= 400
 
       nil
     end
@@ -1838,7 +1901,7 @@ module MockServer
         'PUT', '/mockserver/import', json.to_s, { 'format' => format }
       )
       if status >= 400
-        raise Error, "Failed to import #{format} (status=#{status}): #{response_body}"
+        raise ServerError.from_response(status, response_body)
       end
 
       expectations_from_response(response_body)
@@ -1891,6 +1954,8 @@ module MockServer
         req = Net::HTTP::Put.new(request_path)
       end
       req['Content-Type'] = content_type
+      # asks for MockServer's error JSON; an older server ignores it and answers in text
+      req['Accept'] = 'application/json'
       req['Authorization'] = @control_plane_authorization if @control_plane_authorization
       req.body = body if body
       req

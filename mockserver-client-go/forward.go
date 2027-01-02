@@ -8,6 +8,8 @@ type HttpForward struct {
 	Delay  *Delay `json:"delay,omitempty"`
 	// Primary marks this as the primary action when multiple are present.
 	Primary *bool `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // HttpOverrideForwardedRequest forwards the matched request to an overridden
@@ -36,6 +38,8 @@ type HttpOverrideForwardedRequest struct {
 	Delay        *Delay        `json:"delay,omitempty"`
 	// Primary marks this as the primary action when multiple are present.
 	Primary *bool `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // HttpError represents an HTTP error action for MockServer.
@@ -52,6 +56,8 @@ type HttpError struct {
 	// ResetConnection resets the connection with a TCP RST, so the client sees
 	// "connection reset by peer"; it takes precedence over StreamError and DropConnection.
 	ResetConnection *bool `json:"resetConnection,omitempty"`
+
+	unknown unknownFields
 }
 
 // ForwardBuilder provides a fluent API for building HttpForward actions.

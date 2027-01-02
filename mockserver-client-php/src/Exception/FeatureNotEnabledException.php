@@ -14,6 +14,6 @@ namespace MockServer\Exception;
  * Registering a scenario ({@see \MockServer\MockServerClient::loadScenario()}) is
  * always allowed.
  */
-class FeatureNotEnabledException extends MockServerException
+class FeatureNotEnabledException extends ServerErrorException
 {
 }

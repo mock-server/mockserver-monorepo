@@ -531,6 +531,9 @@ module WebsiteExamples
       when %r{/mockserver/contractTest\z} then { status: 200, body: '{"allPassed":true,"results":[]}' }
       when %r{/mockserver/pact\z} then { status: 200, body: '{"interactions":[]}' }
       when %r{/mockserver/breakpoint/matcher\z} then { status: 201, body: '{"id":"website-example-breakpoint-id"}' }
+      when %r{/mockserver/llm/verify(AgentRun|ToolCall|CostBudget|StructuredOutput)\z}
+        { status: 202, body: '{"result":"PASS","passed":true,"observed":{"toolCalls":[]},"problems":[]}' }
+      when %r{/mockserver/llm/explainAgentRun\z} then { status: 200, body: '{}' }
       else { status: 200, body: '[]' }
       end
     end

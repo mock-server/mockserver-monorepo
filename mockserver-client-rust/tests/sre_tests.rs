@@ -223,8 +223,8 @@ fn test_get_load_scenario_sends_get_to_named_path() {
 fn test_get_load_scenario_404_is_not_found() {
     let (client, _rx) = stub(404, r#"{"error":"no scenario named bogus"}"#);
     match client.get_load_scenario("bogus") {
-        Err(Error::NotFound(msg)) => assert!(msg.contains("bogus")),
-        other => panic!("expected NotFound, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 404 => assert!(e.message().contains("bogus")),
+        other => panic!("expected a 404 Error::Server, got {other:?}"),
     }
 }
 
@@ -268,8 +268,8 @@ fn test_start_load_scenarios_sends_put_with_names() {
 fn test_start_load_scenarios_403_is_feature_disabled() {
     let (client, _rx) = stub(403, r#"{"error":"load generation not enabled"}"#);
     match client.start_load_scenarios(&["a"]) {
-        Err(Error::FeatureDisabled(msg)) => assert!(msg.contains("not enabled")),
-        other => panic!("expected FeatureDisabled, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 403 => assert!(e.message().contains("not enabled")),
+        other => panic!("expected a 403 Error::Server, got {other:?}"),
     }
 }
 
@@ -277,8 +277,8 @@ fn test_start_load_scenarios_403_is_feature_disabled() {
 fn test_start_load_scenarios_404_is_not_found() {
     let (client, _rx) = stub(404, r#"{"error":"unknown scenario nope"}"#);
     match client.start_load_scenarios(&["nope"]) {
-        Err(Error::NotFound(msg)) => assert!(msg.contains("nope")),
-        other => panic!("expected NotFound, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 404 => assert!(e.message().contains("nope")),
+        other => panic!("expected a 404 Error::Server, got {other:?}"),
     }
 }
 
@@ -547,8 +547,8 @@ fn test_get_load_scenario_report_junit_appends_format() {
 fn test_get_load_scenario_report_404_is_not_found() {
     let (client, _rx) = stub(404, r#"{"error":"no run for s"}"#);
     match client.get_load_scenario_report("s", None) {
-        Err(Error::NotFound(msg)) => assert!(msg.contains("no run")),
-        other => panic!("expected NotFound, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 404 => assert!(e.message().contains("no run")),
+        other => panic!("expected a 404 Error::Server, got {other:?}"),
     }
 }
 
@@ -597,8 +597,8 @@ fn test_generate_load_scenario_from_openapi_403_is_feature_disabled() {
     let (client, _rx) = stub(403, r#"{"error":"disabled"}"#);
     let body = serde_json::json!({ "name": "x", "specUrlOrPayload": "y" });
     match client.generate_load_scenario_from_openapi(&body) {
-        Err(Error::FeatureDisabled(_)) => {}
-        other => panic!("expected FeatureDisabled, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 403 => {}
+        other => panic!("expected a 403 Error::Server, got {other:?}"),
     }
 }
 
@@ -720,8 +720,8 @@ fn test_verify_slo_403_is_feature_disabled() {
     let (client, _rx) = stub(403, r#"{"error":"SLO tracking not enabled"}"#);
     let criteria = SloCriteria::new(vec![SloObjective::new("ERROR_RATE", "LESS_THAN", 0.01)]);
     match client.verify_slo(&criteria) {
-        Err(Error::FeatureDisabled(msg)) => assert!(msg.contains("not enabled")),
-        other => panic!("expected FeatureDisabled, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 403 => assert!(e.message().contains("not enabled")),
+        other => panic!("expected a 403 Error::Server, got {other:?}"),
     }
 }
 
@@ -730,8 +730,8 @@ fn test_verify_slo_400_is_invalid_request() {
     let (client, _rx) = stub(400, r#"{"error":"objectives must be an array"}"#);
     let criteria = SloCriteria::new(vec![SloObjective::new("ERROR_RATE", "LESS_THAN", 0.01)]);
     match client.verify_slo(&criteria) {
-        Err(Error::InvalidRequest(msg)) => assert!(msg.contains("objectives must be an array")),
-        other => panic!("expected InvalidRequest, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 400 => assert!(e.message().contains("objectives must be an array")),
+        other => panic!("expected a 400 Error::Server, got {other:?}"),
     }
 }
 
@@ -847,8 +847,8 @@ fn test_start_chaos_experiment_400_is_invalid_request() {
     let (client, _rx) = stub(400, r#"{"error":"empty stages"}"#);
     let experiment = ChaosExperiment::new(vec![]);
     match client.start_chaos_experiment(&experiment) {
-        Err(Error::InvalidRequest(msg)) => assert!(msg.contains("stages")),
-        other => panic!("expected InvalidRequest, got {other:?}"),
+        Err(Error::Server(e)) if e.status == 400 => assert!(e.message().contains("stages")),
+        other => panic!("expected a 400 Error::Server, got {other:?}"),
     }
 }
 
@@ -1017,7 +1017,8 @@ fn test_load_check_every_comparator_serializes() {
 #[test]
 fn test_load_step_reads_checks_from_server_echo_with_unknown_key() {
     // The server echoes steps with extra keys (e.g. "valid") and without
-    // "captures"; reading must not fail and must keep the checks.
+    // "captures"; reading must not fail, must keep the checks, and sends the
+    // extra key back as read (the server ignores it in a load scenario).
     let step: LoadStep = serde_json::from_value(serde_json::json!({
         "request": { "method": "GET", "path": "/x" },
         "checks": [
@@ -1036,6 +1037,7 @@ fn test_load_step_reads_checks_from_server_echo_with_unknown_key() {
         ]
     );
     let json = serde_json::to_value(&step).unwrap();
-    assert!(json.get("valid").is_none());
+    assert_eq!(step.extra.get("valid"), Some(&serde_json::json!(true)));
+    assert_eq!(json["valid"], true);
     assert_eq!(json["checks"][0]["headerName"], "X-Id");
 }

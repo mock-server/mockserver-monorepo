@@ -5,6 +5,7 @@
 //! They follow the `RequestExplanation` and `ExplainedExpectation` schemas of
 //! MockServer's OpenAPI specification.
 
+use crate::model::{serde_with_extra, Extra};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -313,7 +314,7 @@ pub struct MismatchReport {
 
 /// Options for [`explain_unmatched`](crate::MockServerClient::explain_unmatched).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ExplainUnmatchedOptions {
     /// How many recent unmatched requests to analyse; `None` leaves the server default (10).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -321,7 +322,14 @@ pub struct ExplainUnmatchedOptions {
     /// Add a [`SuggestedFix`] to each of the five closest non-matching expectations.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suggest_fixes: bool,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(ExplainUnmatchedOptions);
 
 impl ExplainUnmatchedOptions {
     /// Options with the server defaults.

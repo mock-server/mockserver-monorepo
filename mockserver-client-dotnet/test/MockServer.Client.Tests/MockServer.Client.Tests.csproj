@@ -31,6 +31,13 @@
   -->
   <ItemGroup>
     <Content Include="..\..\..\test-fixtures\expectations\*.json" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The shared unknown-field fixtures, which UnknownFieldsTests reads and writes back. -->
+    <Content Include="..\..\..\test-fixtures\unknown-fields\*.json" Link="unknown-fields\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The shared server-error fixtures, which ServerErrorFixtureTests serves from a stub server. -->
+    <Content Include="..\..\..\test-fixtures\errors\*.json" Link="error-fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The shared agent-run check fixtures, which AgentRunFixtureTests serves from a stub handler. -->
+    <Content Include="..\..\..\test-fixtures\agent-runs\*.json" Link="agent-run-fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\test-fixtures\agent-runs\requests\*.json" Link="agent-run-fixtures\requests\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The server's expectation JSON schemas, which the schema probes in RoundTripFidelityTests walk. -->
     <Content Include="..\..\..\mockserver\mockserver-core\src\main\resources\org\mockserver\model\schema\*.json" Link="schemas\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

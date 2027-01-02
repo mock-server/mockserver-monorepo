@@ -94,10 +94,10 @@ describe('browser transport answer handling', function () {
     Object.keys(calls).forEach(function (name) {
         var call = calls[name];
 
-        it(name + ' rejects with a MockServerError "404 Not Found", with the status and body, when MockServer answers 404', async function () {
+        it(name + ' rejects with a MockServerError carrying the server text, the status and body, when MockServer answers 404', async function () {
             var browser = browserClient({status: 404, body: 'no such thing'});
             var outcome = await settledWithin(call(browser.client));
-            assert.equal(String(outcome.rejected), '404 Not Found');
+            assert.equal(String(outcome.rejected), 'no such thing');
             assert.equal(outcome.rejected.name, 'MockServerError');
             assert.equal(outcome.rejected.statusCode, 404);
             assert.equal(outcome.rejected.body, 'no such thing');
@@ -106,12 +106,12 @@ describe('browser transport answer handling', function () {
 
         it(name + ' rejects with a MockServerError carrying the body when MockServer answers 500', async function () {
             var browser = browserClient({status: 500, body: 'java.lang.IllegalStateException: boom'});
-            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: {name: 'MockServerError', message: 'java.lang.IllegalStateException: boom', statusCode: 500, body: 'java.lang.IllegalStateException: boom'}});
+            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: {name: 'MockServerError', message: 'java.lang.IllegalStateException: boom', statusCode: 500, status: 500, body: 'java.lang.IllegalStateException: boom', kind: null, problems: [], fix: null}});
         });
 
         it(name + ' rejects with a MockServerError carrying the body when MockServer answers 401', async function () {
             var browser = browserClient({status: 401, body: 'Unauthorized for control plane'});
-            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: {name: 'MockServerError', message: 'Unauthorized for control plane', statusCode: 401, body: 'Unauthorized for control plane'}});
+            assert.deepEqual(await outcomeOf(call(browser.client)), {rejected: {name: 'MockServerError', message: 'Unauthorized for control plane', statusCode: 401, status: 401, body: 'Unauthorized for control plane', kind: null, problems: [], fix: null}});
         });
 
         it(name + ' rejects when the request gets no response', async function () {

@@ -31,6 +31,8 @@ class LoadCheck implements \JsonSerializable
     private ?string $value;
     private ?string $headerName = null;
     private ?string $jsonPath = null;
+    /** @var array<string, mixed> keys fromArray() read but this class does not model, sent back as written */
+    private array $additionalFields = [];
 
     private function __construct(string $source, string $comparator, ?string $value)
     {
@@ -78,8 +80,9 @@ class LoadCheck implements \JsonSerializable
 
     /**
      * Read a check from a decoded JSON object, such as one in a scenario
-     * definition the server returns. Keys the check does not model (the server
-     * echoes a computed {@code valid} flag, for example) are ignored.
+     * definition the server returns. A key the check does not model (the
+     * server's computed {@code valid} flag, or a mistyped field) is kept and
+     * written back by {@see toArray()} as read, so the server sees it.
      *
      * @param array<string, mixed> $data
      */
@@ -92,6 +95,11 @@ class LoadCheck implements \JsonSerializable
         );
         $check->headerName = self::stringOrNull($data['headerName'] ?? null);
         $check->jsonPath = self::stringOrNull($data['jsonPath'] ?? null);
+        foreach ($data as $key => $value) {
+            if (!in_array((string) $key, ['source', 'comparator', 'value', 'headerName', 'jsonPath'], true)) {
+                $check->additionalFields[(string) $key] = $value;
+            }
+        }
 
         return $check;
     }
@@ -188,6 +196,11 @@ class LoadCheck implements \JsonSerializable
         $result['comparator'] = $this->comparator;
         if ($this->value !== null) {
             $result['value'] = $this->value;
+        }
+        foreach ($this->additionalFields as $key => $value) {
+            if (!array_key_exists($key, $result)) {
+                $result[$key] = $value;
+            }
         }
 
         return $result;

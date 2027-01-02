@@ -549,11 +549,8 @@ func (c *Client) Upsert(expectations ...Expectation) ([]Expectation, error) {
 		return nil, err
 	}
 
-	if statusCode == 400 || statusCode == 406 {
-		return nil, fmt.Errorf("mockserver: invalid expectation (status %d): %s", statusCode, string(respBody))
-	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: create expectation failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 
 	var created []Expectation
@@ -566,13 +563,17 @@ func (c *Client) Upsert(expectations ...Expectation) ([]Expectation, error) {
 	return created, nil
 }
 
-// VerificationError is returned when a verification fails (HTTP 406).
+// VerificationError is returned when a verification fails (HTTP 406). Its
+// Message is the server's whole report, and Body is the answer's body exactly
+// as the server sent it, cut at MaxErrorBody bytes.
 type VerificationError struct {
 	Message string
+	Body    string
 }
 
+// Error returns the server's report, unchanged.
 func (e *VerificationError) Error() string {
-	return fmt.Sprintf("mockserver: verification failed: %s", e.Message)
+	return e.Message
 }
 
 // Verify asserts that a request matching the given builder was received
@@ -596,10 +597,10 @@ func (c *Client) Verify(rb *RequestBuilder, times *VerificationTimes) error {
 	}
 
 	if statusCode == 406 {
-		return &VerificationError{Message: string(respBody)}
+		return &VerificationError{Message: serverText(statusCode, respBody), Body: capped(string(respBody))}
 	}
-	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: verify failed (status %d): %s", statusCode, string(respBody))
+	if statusCode != 202 {
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -633,10 +634,10 @@ func (c *Client) VerifyResponse(rb *RequestBuilder, respB *ResponseBuilder, time
 	}
 
 	if statusCode == 406 {
-		return &VerificationError{Message: string(respBody)}
+		return &VerificationError{Message: serverText(statusCode, respBody), Body: capped(string(respBody))}
 	}
-	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: verify failed (status %d): %s", statusCode, string(respBody))
+	if statusCode != 202 {
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -661,10 +662,10 @@ func (c *Client) VerifyZeroInteractions() error {
 	}
 
 	if statusCode == 406 {
-		return &VerificationError{Message: string(respBody)}
+		return &VerificationError{Message: serverText(statusCode, respBody), Body: capped(string(respBody))}
 	}
-	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: verify failed (status %d): %s", statusCode, string(respBody))
+	if statusCode != 202 {
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -689,10 +690,10 @@ func (c *Client) VerifySequence(builders ...*RequestBuilder) error {
 	}
 
 	if statusCode == 406 {
-		return &VerificationError{Message: string(respBody)}
+		return &VerificationError{Message: serverText(statusCode, respBody), Body: capped(string(respBody))}
 	}
-	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: verify sequence failed (status %d): %s", statusCode, string(respBody))
+	if statusCode != 202 {
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -739,12 +740,104 @@ func (c *Client) VerifyResponseSequence(requestBuilders []*RequestBuilder, respo
 	}
 
 	if statusCode == 406 {
-		return &VerificationError{Message: string(respBody)}
+		return &VerificationError{Message: serverText(statusCode, respBody), Body: capped(string(respBody))}
 	}
-	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: verify sequence failed (status %d): %s", statusCode, string(respBody))
+	if statusCode != 202 {
+		return newServerError(statusCode, respBody)
 	}
 	return nil
+}
+
+// VerifyAgentRun checks one agent run's tool calls and cost
+// (PUT /mockserver/llm/verifyAgentRun). It returns the verdict when the run
+// passed (202). When it did not pass (406), including an INCONCLUSIVE run,
+// the error is a *VerificationError whose message is the verdict's text and
+// whose Body is the verdict JSON, and the decoded verdict is returned too.
+// Any other answer is a *ServerError. Needs MockServer 10.0.0 or later.
+func (c *Client) VerifyAgentRun(check AgentRunCheck) (AgentRunVerdict, error) {
+	statusCode, respBody, err := c.sendAgentCheck("verifyAgentRun", check)
+	if err != nil {
+		return AgentRunVerdict{}, err
+	}
+	if statusCode == 406 {
+		verdict, _ := decodeAgentRunVerdict(statusCode, respBody)
+		return verdict, agentVerificationError(respBody)
+	}
+	return decodeAgentRunVerdict(statusCode, respBody)
+}
+
+// CheckAgentRun is VerifyAgentRun without the error for a run that did not
+// pass: it returns the verdict for both 202 and 406, so a caller can count
+// passes over many runs. Passed is true only for a 202. Any other answer is
+// a *ServerError.
+func (c *Client) CheckAgentRun(check AgentRunCheck) (AgentRunVerdict, error) {
+	statusCode, respBody, err := c.sendAgentCheck("verifyAgentRun", check)
+	if err != nil {
+		return AgentRunVerdict{}, err
+	}
+	return decodeAgentRunVerdict(statusCode, respBody)
+}
+
+// VerifyToolCall counts the recorded calls to one tool
+// (PUT /mockserver/llm/verifyToolCall). A 406 is a *VerificationError with
+// the server's text; any other answer but 202 is a *ServerError.
+func (c *Client) VerifyToolCall(check ToolCallCheck) (AgentCheckResult, error) {
+	return c.verifyAgentResult("verifyToolCall", check)
+}
+
+// CheckToolCall is VerifyToolCall returning the result for both 202 and 406.
+func (c *Client) CheckToolCall(check ToolCallCheck) (AgentCheckResult, error) {
+	return c.checkAgentResult("verifyToolCall", check)
+}
+
+// VerifyCostBudget checks what a run's model calls cost
+// (PUT /mockserver/llm/verifyCostBudget). A 406 is a *VerificationError with
+// the server's text; any other answer but 202 is a *ServerError.
+func (c *Client) VerifyCostBudget(check CostBudgetCheck) (AgentCheckResult, error) {
+	return c.verifyAgentResult("verifyCostBudget", check)
+}
+
+// CheckCostBudget is VerifyCostBudget returning the result for both 202 and 406.
+func (c *Client) CheckCostBudget(check CostBudgetCheck) (AgentCheckResult, error) {
+	return c.checkAgentResult("verifyCostBudget", check)
+}
+
+// VerifyStructuredOutput checks a run's answers against a JSON schema
+// (PUT /mockserver/llm/verifyStructuredOutput). A 406 is a
+// *VerificationError with the server's text; any other answer but 202 is a
+// *ServerError.
+func (c *Client) VerifyStructuredOutput(check StructuredOutputCheck) (AgentCheckResult, error) {
+	return c.verifyAgentResult("verifyStructuredOutput", check)
+}
+
+// CheckStructuredOutput is VerifyStructuredOutput returning the result for
+// both 202 and 406.
+func (c *Client) CheckStructuredOutput(check StructuredOutputCheck) (AgentCheckResult, error) {
+	return c.checkAgentResult("verifyStructuredOutput", check)
+}
+
+// ExplainAgentRun summarises one agent run: its messages, tool calls and call
+// graph (PUT /mockserver/llm/explainAgentRun). Any answer but 200 is a
+// *ServerError.
+func (c *Client) ExplainAgentRun(request AgentRunExplainRequest) (map[string]interface{}, error) {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("mockserver: marshal explainAgentRun: %w", err)
+	}
+	respBody, statusCode, err := c.doRequest("PUT", "/mockserver/llm/explainAgentRun", body, nil)
+	if err != nil {
+		return nil, err
+	}
+	if statusCode != 200 {
+		return nil, newServerError(statusCode, respBody)
+	}
+	result := map[string]interface{}{}
+	if len(respBody) > 0 {
+		if err := json.Unmarshal(respBody, &result); err != nil {
+			return nil, fmt.Errorf("mockserver: unmarshal explainAgentRun: %w", err)
+		}
+	}
+	return result, nil
 }
 
 // ClearType specifies what to clear.
@@ -774,12 +867,12 @@ func (c *Client) Clear(rb *RequestBuilder, clearType ClearType) error {
 		params.Set("type", string(clearType))
 	}
 
-	_, statusCode, err := c.doRequest("PUT", "/mockserver/clear", body, params)
+	respBody, statusCode, err := c.doRequest("PUT", "/mockserver/clear", body, params)
 	if err != nil {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear failed (status %d)", statusCode)
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -797,24 +890,24 @@ func (c *Client) ClearByID(expectationID string, clearType ClearType) error {
 		params.Set("type", string(clearType))
 	}
 
-	_, statusCode, err := c.doRequest("PUT", "/mockserver/clear", body, params)
+	respBody, statusCode, err := c.doRequest("PUT", "/mockserver/clear", body, params)
 	if err != nil {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear by id failed (status %d)", statusCode)
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
 
 // Reset clears all expectations, recorded requests, and logs.
 func (c *Client) Reset() error {
-	_, statusCode, err := c.doRequest("PUT", "/mockserver/reset", nil, nil)
+	respBody, statusCode, err := c.doRequest("PUT", "/mockserver/reset", nil, nil)
 	if err != nil {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: reset failed (status %d)", statusCode)
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -876,7 +969,7 @@ func (c *Client) Retrieve(rb *RequestBuilder, retrieveType RetrieveType, format 
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return respBody, nil
 }
@@ -960,7 +1053,7 @@ func (c *Client) RetrieveByID(expectationID string, retrieveType RetrieveType, f
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve by id failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return respBody, nil
 }
@@ -1058,7 +1151,7 @@ func (c *Client) Status() (*StatusResponse, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: status failed (status %d)", statusCode)
+		return nil, newServerError(statusCode, respBody)
 	}
 	var s StatusResponse
 	if len(respBody) > 0 {
@@ -1082,7 +1175,7 @@ func (c *Client) Bind(ports ...int) ([]int, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: bind failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 
 	var result map[string][]int
@@ -1128,6 +1221,8 @@ func (c *Client) doRequestWithContentType(method, path string, body []byte, para
 		return nil, 0, fmt.Errorf("mockserver: create request: %w", err)
 	}
 	req.Header.Set("Content-Type", contentType)
+	// asks for MockServer's error JSON; an older server ignores it and answers in text
+	req.Header.Set("Accept", "application/json")
 
 	// Attach the control-plane bearer token (if configured) to every
 	// control-plane request. All requests this client sends are control-plane

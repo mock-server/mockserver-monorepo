@@ -276,11 +276,11 @@ func (ws *breakpointWSClient) handleRequest(valueJSON string) {
 		fwdHandler := ws.objectForwardHandler
 		ws.mu.RUnlock()
 		if respHandler != nil {
-			ws.handleObjectResponseCallback(request, correlationID, respHandler)
+			ws.handleObjectResponseCallback([]byte(valueJSON), correlationID, respHandler)
 			return
 		}
 		if fwdHandler != nil {
-			ws.handleObjectForwardCallback(request, correlationID, fwdHandler)
+			ws.handleObjectForwardCallback([]byte(valueJSON), correlationID, fwdHandler)
 			return
 		}
 		// No object-callback handler registered; fall through to the breakpoint
@@ -544,7 +544,7 @@ func (c *Client) AddBreakpoint(
 		return "", err
 	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: register breakpoint failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 
 	var result BreakpointMatcherResponse
@@ -598,7 +598,7 @@ func (c *Client) ListBreakpointMatchers() (*BreakpointMatcherList, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: list breakpoint matchers failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var result BreakpointMatcherList
 	if len(respBody) > 0 {
@@ -619,11 +619,8 @@ func (c *Client) RemoveBreakpointMatcher(id string) error {
 	if err != nil {
 		return err
 	}
-	if statusCode == 404 {
-		return fmt.Errorf("mockserver: breakpoint matcher not found: %s", id)
-	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: remove breakpoint failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 
 	// Remove local handlers
@@ -644,7 +641,7 @@ func (c *Client) ClearBreakpointMatchers() error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear breakpoint matchers failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 
 	// Clear local handlers

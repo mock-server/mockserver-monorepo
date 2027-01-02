@@ -44,8 +44,12 @@ use crate::breakpoint::{
 use crate::diagnostics::{
     ExplainUnmatchedOptions, MismatchReport, RequestExplanation, UnmatchedExplanation,
 };
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, ServerError, VerificationError};
 use crate::model::*;
+use crate::agent_run::{
+    AgentCheckResult, AgentRunCheck, AgentRunExplainRequest, AgentRunVerdict, CostBudgetCheck,
+    StructuredOutputCheck, ToolCallCheck,
+};
 
 // ---------------------------------------------------------------------------
 // ClientBuilder
@@ -247,14 +251,19 @@ impl ClientBuilder {
             Some(token) if !token.is_empty() => Some(format!("Bearer {token}")),
             _ => basic_authorization.clone(),
         };
+        let mut headers = reqwest::header::HeaderMap::new();
+        // asks for MockServer's error JSON; an older server ignores it and answers in text
+        headers.insert(
+            reqwest::header::ACCEPT,
+            reqwest::header::HeaderValue::from_static("application/json"),
+        );
         if let Some(authorization) = &control_plane_authorization {
-            let mut headers = reqwest::header::HeaderMap::new();
             let mut value = reqwest::header::HeaderValue::from_str(authorization)
                 .map_err(|e| Error::InvalidRequest(format!("invalid control-plane authorization: {e}")))?;
             value.set_sensitive(true);
             headers.insert(reqwest::header::AUTHORIZATION, value);
-            builder = builder.default_headers(headers);
         }
+        builder = builder.default_headers(headers);
 
         if let Some(ca) = &self.ca_cert_pem {
             let cert = reqwest::Certificate::from_pem(ca)?;
@@ -352,11 +361,7 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -388,11 +393,7 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -434,11 +435,7 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -482,6 +479,7 @@ impl MockServerClient {
             http_response: None,
             times: Some(times),
             maximum_number_of_request_to_return_in_verification_failure: None,
+            extra: Extra::new(),
         };
         self.do_verify(&verification)
     }
@@ -503,6 +501,7 @@ impl MockServerClient {
             http_response: Some(response),
             times: Some(times),
             maximum_number_of_request_to_return_in_verification_failure: None,
+            extra: Extra::new(),
         };
         self.do_verify(&verification)
     }
@@ -518,6 +517,7 @@ impl MockServerClient {
             http_response: Some(response),
             times: Some(times),
             maximum_number_of_request_to_return_in_verification_failure: None,
+            extra: Extra::new(),
         };
         self.do_verify(&verification)
     }
@@ -545,6 +545,7 @@ impl MockServerClient {
         let verification = VerificationSequence {
             http_requests: Some(requests),
             http_responses: None,
+            extra: Extra::new(),
         };
         self.do_verify_sequence(&verification)
     }
@@ -561,6 +562,7 @@ impl MockServerClient {
         let verification = VerificationSequence {
             http_requests: Some(requests),
             http_responses: Some(responses),
+            extra: Extra::new(),
         };
         self.do_verify_sequence(&verification)
     }
@@ -568,6 +570,107 @@ impl MockServerClient {
     /// Send a fully constructed [`VerificationSequence`] to the server.
     pub fn verify_sequence_raw(&self, verification: &VerificationSequence) -> Result<()> {
         self.do_verify_sequence(verification)
+    }
+
+    // ------------------------------------------------------------------
+    // Agent runs
+    // ------------------------------------------------------------------
+
+    /// Check one agent run's tool calls and cost
+    /// (`PUT /mockserver/llm/verifyAgentRun`).
+    ///
+    /// Returns the verdict when the run passed (202). When it did not pass
+    /// (406), including an INCONCLUSIVE run, returns
+    /// `Err(Error::VerificationFailure)` whose message is the verdict's
+    /// `text` and whose `body` is the verdict JSON as MockServer sent it. Any other answer is [`Error::Server`]. Needs
+    /// MockServer 10.0.0 or later.
+    pub fn verify_agent_run(&self, check: &AgentRunCheck) -> Result<AgentRunVerdict> {
+        let (status, text) = self.send_agent_check("verifyAgentRun", check)?;
+        verification_failure(status, &text)?;
+        Ok(AgentRunVerdict::from_answer(status, &text)?)
+    }
+
+    /// Like [`verify_agent_run`](Self::verify_agent_run), but returns the
+    /// verdict for both 202 and 406, to count passes over many runs.
+    /// `passed` is true only for a 202.
+    pub fn check_agent_run(&self, check: &AgentRunCheck) -> Result<AgentRunVerdict> {
+        let (status, text) = self.send_agent_check("verifyAgentRun", check)?;
+        Ok(AgentRunVerdict::from_answer(status, &text)?)
+    }
+
+    /// Count the recorded calls to one tool (`PUT /mockserver/llm/verifyToolCall`).
+    /// A 406 is `Err(Error::VerificationFailure)` with MockServer's `text`.
+    pub fn verify_tool_call(&self, check: &ToolCallCheck) -> Result<AgentCheckResult> {
+        self.verify_agent_check("verifyToolCall", check)
+    }
+
+    /// Like [`verify_tool_call`](Self::verify_tool_call), returning the result for both 202 and 406.
+    pub fn check_tool_call(&self, check: &ToolCallCheck) -> Result<AgentCheckResult> {
+        self.check_agent_check("verifyToolCall", check)
+    }
+
+    /// Check what a run's model calls cost (`PUT /mockserver/llm/verifyCostBudget`).
+    /// A 406 is `Err(Error::VerificationFailure)` with MockServer's `text`.
+    pub fn verify_cost_budget(&self, check: &CostBudgetCheck) -> Result<AgentCheckResult> {
+        self.verify_agent_check("verifyCostBudget", check)
+    }
+
+    /// Like [`verify_cost_budget`](Self::verify_cost_budget), returning the result for both 202 and 406.
+    pub fn check_cost_budget(&self, check: &CostBudgetCheck) -> Result<AgentCheckResult> {
+        self.check_agent_check("verifyCostBudget", check)
+    }
+
+    /// Check a run's answers against a JSON schema
+    /// (`PUT /mockserver/llm/verifyStructuredOutput`). A 406 is
+    /// `Err(Error::VerificationFailure)` with MockServer's `text`.
+    pub fn verify_structured_output(&self, check: &StructuredOutputCheck) -> Result<AgentCheckResult> {
+        self.verify_agent_check("verifyStructuredOutput", check)
+    }
+
+    /// Like [`verify_structured_output`](Self::verify_structured_output), returning the result for both 202 and 406.
+    pub fn check_structured_output(&self, check: &StructuredOutputCheck) -> Result<AgentCheckResult> {
+        self.check_agent_check("verifyStructuredOutput", check)
+    }
+
+    /// Summarise one agent run: its messages, tool calls and call graph
+    /// (`PUT /mockserver/llm/explainAgentRun`). Any answer but 200 is
+    /// [`Error::Server`].
+    pub fn explain_agent_run(&self, request: &AgentRunExplainRequest) -> Result<Value> {
+        let resp = self
+            .http
+            .put(self.url("/mockserver/llm/explainAgentRun"))
+            .json(request)
+            .send()?;
+        let status = resp.status().as_u16();
+        match status {
+            200 => Ok(crate::agent_run::parse_body(&resp.text()?)?),
+            _ => Err(server_error(status, resp)),
+        }
+    }
+
+    /// Sends one agent-run check; a 202 or 406 is its answer, anything else [`Error::Server`].
+    fn send_agent_check<T: Serialize>(&self, check: &str, body: &T) -> Result<(u16, String)> {
+        let resp = self
+            .http
+            .put(self.url(&format!("/mockserver/llm/{check}")))
+            .json(body)
+            .send()?;
+        let status = resp.status().as_u16();
+        match status {
+            202 | 406 => Ok((status, resp.text()?)),
+            _ => Err(server_error(status, resp)),
+        }
+    }
+
+    fn verify_agent_check<T: Serialize>(&self, check: &str, body: &T) -> Result<AgentCheckResult> {
+        let (status, text) = self.send_agent_check(check, body)?;
+        verification_failure(status, &text)?;
+        Ok(AgentCheckResult::from_answer(status, &text)?)
+    }
+
+    fn check_agent_check<T: Serialize>(&self, check: &str, body: &T) -> Result<AgentCheckResult> {
+        let (status, text) = self.send_agent_check(check, body)?;
+        Ok(AgentCheckResult::from_answer(status, &text)?)
     }
 
     // ------------------------------------------------------------------
@@ -599,11 +702,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -624,11 +723,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -664,11 +759,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -700,10 +791,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1001,10 +1089,7 @@ impl MockServerClient {
                 let text = resp.text()?;
                 Ok(serde_json::from_str(&text)?)
             }
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1025,12 +1110,7 @@ impl MockServerClient {
                 let text = resp.text()?;
                 Ok(serde_json::from_str(&text)?)
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            406 => Err(Error::VerificationFailure(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1063,7 +1143,7 @@ impl MockServerClient {
     ///
     /// A blank id is rejected with [`Error::InvalidRequest`] before anything
     /// is sent. An id that is not in the event log (never received, cleared or
-    /// evicted) is [`Error::NotFound`]; a recorded request that is not an HTTP
+    /// evicted) is [`Error::Server`]; a recorded request that is not an HTTP
     /// request is [`Error::InvalidRequest`].
     ///
     /// ```no_run
@@ -1124,12 +1204,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(serde_json::from_str(&resp.text()?)?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            404 => Err(Error::NotFound(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1193,7 +1268,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         let text = resp.text()?;
         if status >= 400 {
-            return Err(Error::UnexpectedStatus { status, body: text });
+            return Err(ServerError::from_response(status, text).into());
         }
 
         let result: BreakpointMatcherResponse = serde_json::from_str(&text)?;
@@ -1270,7 +1345,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         let text = resp.text()?;
         if status >= 400 {
-            return Err(Error::UnexpectedStatus { status, body: text });
+            return Err(ServerError::from_response(status, text).into());
         }
 
         Ok(serde_json::from_str(&text)?)
@@ -1295,13 +1370,7 @@ impl MockServerClient {
                 }
                 Ok(())
             }
-            404 => Err(Error::InvalidRequest(format!(
-                "Breakpoint matcher not found: {id}"
-            ))),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1316,10 +1385,7 @@ impl MockServerClient {
 
         let status = resp.status().as_u16();
         if status >= 400 {
-            return Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            });
+            return Err(server_error(status, resp));
         }
 
         let guard = self.breakpoint_ws.lock().unwrap();
@@ -1438,11 +1504,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 | 201 => Ok(()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1468,11 +1530,7 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1490,11 +1548,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1542,11 +1596,7 @@ impl MockServerClient {
                     Ok(list.scenarios)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1563,11 +1613,7 @@ impl MockServerClient {
                 let state: ScenarioState = serde_json::from_str(&text)?;
                 Ok(state.current_state)
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1606,16 +1652,12 @@ impl MockServerClient {
     }
 
     /// Map a scenario REST response to `Ok(())` on `200`, surfacing the server's
-    /// error body on `400` and any other status as [`Error::UnexpectedStatus`].
+    /// any other status as [`Error::Server`].
     fn scenario_ok(&self, resp: reqwest::blocking::Response) -> Result<()> {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1632,7 +1674,7 @@ impl MockServerClient {
     /// fetch/delete endpoints.
     ///
     /// Registering is always allowed — even when load generation is disabled on
-    /// the server — so this does not surface [`Error::FeatureDisabled`]. Returns
+    /// the server — so this does not surface [`Error::Server`]. Returns
     /// the raw JSON the server echoes (`{"name":..,"state":"LOADED"}`).
     pub fn load_scenario(&self, scenario: &LoadScenario) -> Result<Value> {
         let body = serde_json::to_value(scenario)?;
@@ -1656,7 +1698,7 @@ impl MockServerClient {
     /// Fetch a single registered load scenario by name.
     ///
     /// Sends a `GET /mockserver/loadScenario/{name}`. Returns
-    /// [`Error::NotFound`] when no scenario with that name is registered.
+    /// [`Error::Server`] when no scenario with that name is registered.
     pub fn get_load_scenario(&self, name: impl AsRef<str>) -> Result<Value> {
         let resp = self
             .http
@@ -1668,7 +1710,7 @@ impl MockServerClient {
     /// Remove a single registered load scenario by name.
     ///
     /// Sends a `DELETE /mockserver/loadScenario/{name}`. Returns
-    /// [`Error::NotFound`] when no scenario with that name is registered.
+    /// [`Error::Server`] when no scenario with that name is registered.
     pub fn delete_load_scenario(&self, name: impl AsRef<str>) -> Result<Value> {
         let resp = self
             .http
@@ -1692,8 +1734,8 @@ impl MockServerClient {
     ///
     /// Sends a `PUT /mockserver/loadScenario/start` with `{"names":[...]}`.
     /// Requires load generation to be enabled on the server — returns
-    /// [`Error::FeatureDisabled`] on `403` (`loadGenerationEnabled=false`) — and
-    /// [`Error::NotFound`] when a name is not registered. Honours each
+    /// [`Error::Server`] on `403` (`loadGenerationEnabled=false`) — and
+    /// [`Error::Server`] when a name is not registered. Honours each
     /// scenario's `startDelayMillis`. Returns the raw JSON
     /// (`{"started":[{"name":..,"state":..}],"status":..}`).
     pub fn start_load_scenarios<S: AsRef<str>>(&self, names: &[S]) -> Result<Value> {
@@ -1730,7 +1772,7 @@ impl MockServerClient {
     /// Equivalent to [`load_scenario`](Self::load_scenario) followed by
     /// [`start_load_scenarios`](Self::start_load_scenarios) with the scenario's
     /// own name. Returns the JSON from the `start` call. Surfaces
-    /// [`Error::FeatureDisabled`] from `start` when load generation is disabled.
+    /// [`Error::Server`] from `start` when load generation is disabled.
     pub fn run_load_scenario(&self, scenario: &LoadScenario) -> Result<Value> {
         self.load_scenario(scenario)?;
         self.start_load_scenarios(&[scenario.name.as_str()])
@@ -1742,7 +1784,7 @@ impl MockServerClient {
     /// `Some("junit")` a `?format=junit` query is appended and the server returns
     /// a JUnit-XML `<testsuite>` document; omit `format` (`None`) for the JSON
     /// report. The raw response body is returned as a string so either form (JSON
-    /// or XML) passes through verbatim. Returns [`Error::NotFound`] when the
+    /// or XML) passes through verbatim. Returns [`Error::Server`] when the
     /// scenario never ran.
     pub fn get_load_scenario_report(
         &self,
@@ -1758,13 +1800,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 | 201 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            403 => Err(Error::FeatureDisabled(resp.text()?)),
-            404 => Err(Error::NotFound(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1875,7 +1911,7 @@ impl MockServerClient {
     /// Sends a `PUT /mockserver/verifySLO`. The HTTP status encodes the verdict:
     /// `200` for PASS or INCONCLUSIVE, `406` for FAIL — both deserialize into a
     /// [`SloVerdict`] (inspect [`SloVerdict::result`]). A `400` (malformed
-    /// criteria, or SLO tracking disabled) surfaces as [`Error::FeatureDisabled`].
+    /// criteria, or SLO tracking disabled) surfaces as [`Error::Server`].
     ///
     /// Returns `Ok(SloVerdict)` for both PASS/INCONCLUSIVE (200) and FAIL (406)
     /// so callers can branch on the verdict; transport/parse failures and `400`
@@ -1896,12 +1932,7 @@ impl MockServerClient {
             }
             // 403 is "SLO tracking is off"; 400 is "these criteria are malformed". They used to
             // be the same status, so a malformed criteria was misreported as a disabled feature.
-            403 => Err(Error::FeatureDisabled(resp.text()?)),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1926,12 +1957,7 @@ impl MockServerClient {
                 let text = resp.text()?;
                 Ok(serde_json::from_str(&text)?)
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            403 => Err(Error::FeatureDisabled(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1950,11 +1976,7 @@ impl MockServerClient {
                 let text = resp.text()?;
                 Ok(serde_json::from_str(&text)?)
             }
-            403 => Err(Error::FeatureDisabled(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -1994,9 +2016,9 @@ impl MockServerClient {
     // ------------------------------------------------------------------
 
     /// Common handler for SRE endpoints returning JSON on `200`, mapping `403`
-    /// to [`Error::FeatureDisabled`] (the feature is disabled on the server),
+    /// to [`Error::Server`] (the feature is disabled on the server),
     /// `400` to [`Error::InvalidRequest`], and any other status to
-    /// [`Error::UnexpectedStatus`]. An empty `200` body deserializes to JSON
+    /// [`Error::Server`]. An empty `200` body deserializes to JSON
     /// `null`.
     fn json_or_feature_error(&self, resp: reqwest::blocking::Response) -> Result<Value> {
         let status = resp.status().as_u16();
@@ -2009,18 +2031,13 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            403 => Err(Error::FeatureDisabled(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
     /// Handler for load-scenario registry endpoints. Like
     /// [`json_or_feature_error`](Self::json_or_feature_error) but additionally
-    /// maps `404` to [`Error::NotFound`] (an unknown scenario name).
+    /// maps `404` to [`Error::Server`] (an unknown scenario name).
     fn load_scenario_json(&self, resp: reqwest::blocking::Response) -> Result<Value> {
         let status = resp.status().as_u16();
         match status {
@@ -2032,13 +2049,7 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            403 => Err(Error::FeatureDisabled(resp.text()?)),
-            404 => Err(Error::NotFound(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2083,11 +2094,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2100,11 +2107,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2130,27 +2133,19 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
     /// Scrape the Prometheus exposition metrics (`GET /mockserver/metrics`).
     /// Returns the exposition text. When metrics are disabled the server replies
-    /// `404`, surfaced as [`Error::NotFound`].
+    /// `404`, surfaced as [`Error::Server`].
     pub fn scrape_metrics(&self) -> Result<String> {
         let resp = self.http.get(self.url("/mockserver/metrics")).send()?;
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            404 => Err(Error::NotFound(resp.text().unwrap_or_default())),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2168,11 +2163,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2193,11 +2184,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2216,10 +2203,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2235,10 +2219,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2285,11 +2266,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2318,11 +2295,7 @@ impl MockServerClient {
                 passed: false,
                 report: resp.text()?,
             }),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2348,18 +2321,14 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 | 201 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
     /// Retrieve a file's raw bytes (`PUT /mockserver/files/retrieve`).
     ///
     /// Returns the raw `200` body bytes. An unknown file (`404`) is surfaced as
-    /// [`Error::NotFound`] (mirroring the crate's status-to-error mapping).
+    /// [`Error::Server`] (mirroring the crate's status-to-error mapping).
     pub fn retrieve_file(&self, name: &str) -> Result<Vec<u8>> {
         let body = serde_json::json!({ "name": name });
         let resp = self
@@ -2370,12 +2339,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.bytes()?.to_vec()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            404 => Err(Error::NotFound(resp.text().unwrap_or_default())),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2397,16 +2361,12 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
     /// Delete a stored file (`PUT /mockserver/files/delete`). An unknown file
-    /// (`404`) is surfaced as [`Error::NotFound`].
+    /// (`404`) is surfaced as [`Error::Server`].
     pub fn delete_file(&self, name: &str) -> Result<()> {
         let body = serde_json::json!({ "name": name });
         let resp = self
@@ -2417,12 +2377,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(()),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            404 => Err(Error::NotFound(resp.text().unwrap_or_default())),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2471,11 +2426,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2486,11 +2437,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2529,11 +2476,7 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2547,12 +2490,8 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 | 202 => Ok(()),
-            406 => Err(Error::VerificationFailure(resp.text()?)),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            406 => Err(Error::VerificationFailure(VerificationError::from_response(resp.text()?))),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2566,12 +2505,8 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 | 202 => Ok(()),
-            406 => Err(Error::VerificationFailure(resp.text()?)),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            406 => Err(Error::VerificationFailure(VerificationError::from_response(resp.text()?))),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2605,11 +2540,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2656,11 +2587,7 @@ impl MockServerClient {
                     Ok(serde_json::from_str(&text)?)
                 }
             }
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 
@@ -2689,11 +2616,7 @@ impl MockServerClient {
         let status = resp.status().as_u16();
         match status {
             200 => Ok(resp.text()?),
-            400 => Err(Error::InvalidRequest(resp.text()?)),
-            _ => Err(Error::UnexpectedStatus {
-                status,
-                body: resp.text().unwrap_or_default(),
-            }),
+            _ => Err(server_error(status, resp)),
         }
     }
 }
@@ -2898,6 +2821,19 @@ impl Scenario<'_> {
     pub fn trigger(&self, new_state: &str) -> Result<()> {
         self.client.scenario_trigger(&self.name, new_state)
     }
+}
+
+/// The [`Error::Server`] for an answer MockServer gave with an error status.
+fn server_error(status: u16, resp: reqwest::blocking::Response) -> Error {
+    ServerError::from_response(status, resp.text().unwrap_or_default()).into()
+}
+
+/// A 406 is a failed verification: its message is the verdict's `text`, and it keeps the body.
+fn verification_failure(status: u16, text: &str) -> Result<()> {
+    if status == 406 {
+        return Err(Error::VerificationFailure(VerificationError::from_verdict(text)));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

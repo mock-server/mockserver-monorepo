@@ -8,6 +8,7 @@ from mockserver.async_client import NO_FILTER, AsyncMockServerClient
 from mockserver.exceptions import MockServerError
 from mockserver.fluent import _UNSET
 from mockserver.models import (
+    AgentCheckResult,
     AnyOfRequestDefinition,
     ConditionalRequestDefinition,
     DebugMismatchResult,
@@ -592,6 +593,38 @@ class MockServerClient:
 
     def verify_zero_interactions(self) -> None:
         return self._run(self._async_client.verify_zero_interactions())
+
+    def verify_agent_run(self, check: dict) -> AgentCheckResult:
+        """Check one agent run; see :meth:`AsyncMockServerClient.verify_agent_run`.
+        A run that did not pass (HTTP 406) raises :class:`MockServerVerificationError`."""
+        return self._run(self._async_client.verify_agent_run(check))
+
+    def check_agent_run(self, check: dict) -> AgentCheckResult:
+        """Check one agent run, returning a run that did not pass (HTTP 406) with
+        ``passed`` false instead of raising."""
+        return self._run(self._async_client.check_agent_run(check))
+
+    def verify_tool_call(self, check: dict) -> AgentCheckResult:
+        return self._run(self._async_client.verify_tool_call(check))
+
+    def check_tool_call(self, check: dict) -> AgentCheckResult:
+        return self._run(self._async_client.check_tool_call(check))
+
+    def verify_cost_budget(self, check: dict) -> AgentCheckResult:
+        return self._run(self._async_client.verify_cost_budget(check))
+
+    def check_cost_budget(self, check: dict) -> AgentCheckResult:
+        return self._run(self._async_client.check_cost_budget(check))
+
+    def verify_structured_output(self, check: dict) -> AgentCheckResult:
+        return self._run(self._async_client.verify_structured_output(check))
+
+    def check_structured_output(self, check: dict) -> AgentCheckResult:
+        return self._run(self._async_client.check_structured_output(check))
+
+    def explain_agent_run(self, request: dict) -> dict:
+        """Summarise one agent run; any answer but a 200 raises :class:`MockServerServerError`."""
+        return self._run(self._async_client.explain_agent_run(request))
 
     def retrieve_recorded_requests(
         self, request: HttpRequest | DnsRequestDefinition | None = None

@@ -14,10 +14,13 @@ from typing import Any, Callable
 from mockserver.exceptions import (
     MockServerConnectionError,
     MockServerError,
+    MockServerServerError,
     MockServerVerificationError,
+    _error_json,
 )
 from mockserver.fluent import ForwardChainExpectation
 from mockserver.models import (
+    AgentCheckResult,
     AnyOfRequestDefinition,
     ConditionalRequestDefinition,
     DebugMismatchResult,
@@ -45,6 +48,23 @@ from mockserver.models import (
 from mockserver.websocket_client import MockServerWebSocketClient
 
 logger = logging.getLogger(__name__)
+
+
+def _agent_verification_error(status: int, body: str | None) -> MockServerVerificationError:
+    """A failed agent-run check (406): the message is the verdict's ``text``,
+    else the whole body as sent; ``body`` is the body as sent."""
+    error = MockServerVerificationError.from_response(status, body)
+    parsed = _error_json(body)
+    if parsed is not None and isinstance(parsed.get("text"), str):
+        return error
+    return MockServerVerificationError(
+        error.body or f"HTTP {status}",
+        status=error.status,
+        kind=error.kind,
+        problems=error.problems,
+        fix=error.fix,
+        body=error.body,
+    )
 
 
 def _log_import_warnings(format: str | None, warnings: object) -> None:
@@ -223,6 +243,8 @@ class AsyncMockServerClient:
             data = None
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Content-Type", content_type)
+        # asks for MockServer's error JSON; an older server ignores it and answers in text
+        req.add_header("Accept", "application/json")
         authorization = self._control_plane_authorization()
         if authorization:
             req.add_header("Authorization", authorization)
@@ -252,12 +274,8 @@ class AsyncMockServerClient:
     async def upsert(self, *expectations: Expectation) -> list[Expectation]:
         body = json.dumps([e.to_dict() for e in expectations])
         status, response_body = await self._request("PUT", "/mockserver/expectation", body)
-        if status == 400:
-            raise MockServerError(f"Invalid expectation: {response_body}")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to upsert expectations (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -268,9 +286,7 @@ class AsyncMockServerClient:
         body = json.dumps(expectation.to_dict())
         status, response_body = await self._request("PUT", "/mockserver/openapi", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to create OpenAPI expectation (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def clear(
         self,
@@ -299,9 +315,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/clear", body, query_params or None
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def _clear_with_filter(
         self,
@@ -330,9 +344,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/clear", body, query_params
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def clear_by_metadata(self, key: str, value: Any) -> None:
         """Clear the expectations whose metadata has ``key`` with a value equal to ``value``.
@@ -363,16 +375,12 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/clear", body, query_params or None
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear by id (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def reset(self) -> None:
         status, response_body = await self._request("PUT", "/mockserver/reset")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to reset (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def freeze_clock(self, instant: str | None = None) -> dict:
         """Freeze the server clock at the given ISO-8601 instant.
@@ -388,9 +396,7 @@ class AsyncMockServerClient:
         body = json.dumps(payload)
         status, response_body = await self._request("PUT", "/mockserver/clock", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to freeze clock (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def advance_clock(self, duration_millis: int) -> dict:
@@ -402,9 +408,7 @@ class AsyncMockServerClient:
         body = json.dumps({"action": "advance", "durationMillis": duration_millis})
         status, response_body = await self._request("PUT", "/mockserver/clock", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to advance clock (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def reset_clock(self) -> dict:
@@ -416,9 +420,7 @@ class AsyncMockServerClient:
         body = json.dumps({"action": "reset"})
         status, response_body = await self._request("PUT", "/mockserver/clock", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to reset clock (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def clock_status(self) -> dict:
@@ -429,9 +431,7 @@ class AsyncMockServerClient:
         """
         status, response_body = await self._request("GET", "/mockserver/clock")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to get clock status (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def retrieve_metrics(self) -> dict:
@@ -445,9 +445,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/retrieve", "", {"type": "METRICS"}
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve metrics (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def scrape_metrics(self) -> str:
@@ -458,15 +456,8 @@ class AsyncMockServerClient:
         (the server responds ``404``).
         """
         status, response_body = await self._request("GET", "/mockserver/metrics")
-        if status == 404:
-            raise MockServerError(
-                "Failed to scrape metrics: metrics are disabled "
-                f"(start MockServer with metricsEnabled to enable it) (status=404): {response_body}"
-            )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to scrape metrics (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def retrieve_configuration(self) -> str:
@@ -477,9 +468,7 @@ class AsyncMockServerClient:
         """
         status, response_body = await self._request("GET", "/mockserver/configuration")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve configuration (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def update_configuration(self, config_json: str) -> str:
@@ -497,9 +486,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/configuration", body
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to update configuration (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def retrieve_drift(self) -> dict:
@@ -513,9 +500,7 @@ class AsyncMockServerClient:
         """
         status, response_body = await self._request("GET", "/mockserver/drift")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve drift (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def clear_drift(self) -> None:
@@ -527,9 +512,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/drift/clear"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear drift (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def pact_import(self, pact_json: str) -> str:
         """Import a Pact v3 contract as expectations.
@@ -544,9 +527,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/pact/import", pact_json
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to import pact (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def pact_export(
@@ -567,9 +548,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/pact", "", query_params or None
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to export pact (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def pact_verify(self, pact_json: str) -> str:
@@ -589,9 +568,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/pact/verify", pact_json
         )
         if status not in (200, 202, 406):
-            raise MockServerError(
-                f"Failed to verify pact (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def store_file(self, name: str, content: str | bytes) -> dict:
@@ -612,9 +589,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/files/store", json.dumps(payload)
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to store file '{name}' (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def retrieve_file(self, name: str) -> str:
@@ -629,12 +604,8 @@ class AsyncMockServerClient:
         status, response_body = await self._request(
             "PUT", "/mockserver/files/retrieve", body
         )
-        if status == 404:
-            raise MockServerError(f"file not found: {name}")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve file '{name}' (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def list_files(self) -> list[str]:
@@ -647,9 +618,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/files/list"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to list files (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -667,9 +636,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/files/delete", body
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to delete file '{name}' (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def import_har(self, har_json: str) -> list[Expectation]:
         """Import a HAR document as expectations.
@@ -719,9 +686,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/import", document_json, query_params
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to import document (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, dict):
@@ -749,9 +714,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/mode", "", {"mode": mode}
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to set mode '{mode}' (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def retrieve_mode(self) -> dict:
@@ -762,9 +725,7 @@ class AsyncMockServerClient:
         """
         status, response_body = await self._request("GET", "/mockserver/mode")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve mode (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def wsdl_expectation(self, wsdl: str) -> list[Expectation]:
@@ -780,9 +741,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/wsdl", wsdl, content_type="text/xml; charset=utf-8"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to generate WSDL expectations (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -806,9 +765,7 @@ class AsyncMockServerClient:
             content_type="application/octet-stream",
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to upload gRPC descriptor (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def retrieve_grpc_services(self) -> list[dict]:
         """Retrieve the gRPC services registered from uploaded descriptor sets.
@@ -821,9 +778,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/grpc/services"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve gRPC services (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else []
 
     async def clear_grpc_descriptors(self) -> None:
@@ -832,9 +787,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/grpc/clear"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear gRPC descriptors (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
     async def set_service_chaos(
         self, host: str, chaos: HttpChaosProfile, ttl_millis: int | None = None
@@ -854,9 +807,7 @@ class AsyncMockServerClient:
         body = json.dumps(payload)
         status, response_body = await self._request("PUT", "/mockserver/serviceChaos", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to set service chaos (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def remove_service_chaos(self, host: str) -> dict:
@@ -864,9 +815,7 @@ class AsyncMockServerClient:
         body = json.dumps({"host": host, "remove": True})
         status, response_body = await self._request("PUT", "/mockserver/serviceChaos", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to remove service chaos (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def clear_service_chaos(self) -> dict:
@@ -874,9 +823,7 @@ class AsyncMockServerClient:
         body = json.dumps({"clear": True})
         status, response_body = await self._request("PUT", "/mockserver/serviceChaos", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear service chaos (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def service_chaos_status(self) -> dict:
@@ -886,9 +833,7 @@ class AsyncMockServerClient:
         """
         status, response_body = await self._request("GET", "/mockserver/serviceChaos")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to get service chaos (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def verify_slo(self, criteria: dict) -> dict:
@@ -902,24 +847,17 @@ class AsyncMockServerClient:
         (HTTP 200). A ``FAIL`` verdict (HTTP 406) raises
         :class:`MockServerVerificationError` so a CI or chaos gate can assert on it
         directly. SLO tracking is off by default — the server returns 403 (raised as
-        :class:`MockServerError`) until started with ``sloTrackingEnabled=true``;
+        :class:`MockServerServerError`) until started with ``sloTrackingEnabled=true``;
         malformed criteria are a separate 400.
         """
         body = json.dumps(criteria)
         status, response_body = await self._request("PUT", "/mockserver/verifySLO", body)
         if status == 406:
-            raise MockServerVerificationError(response_body or "SLO verdict: FAIL")
-        if status == 403:
-            raise MockServerError(
-                "SLO tracking is disabled — start MockServer with "
-                f"sloTrackingEnabled=true: {response_body}"
+            raise MockServerVerificationError(
+                response_body or "SLO verdict: FAIL", status=status, body=response_body
             )
-        if status == 400:
-            raise MockServerError(f"Invalid SLO criteria: {response_body}")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to verify SLO (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def start_chaos_experiment(self, experiment: dict) -> dict:
@@ -942,24 +880,9 @@ class AsyncMockServerClient:
         status, response_body = await self._request(
             "PUT", "/mockserver/chaosExperiment", body
         )
-        if status == 403:
-            raise MockServerError(
-                "Failed to start chaos experiment: control-plane authorization denied "
-                f"(status=403): {response_body}"
-            )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to start chaos experiment (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
-
-    @staticmethod
-    def _load_generation_disabled_error(action: str, response_body: str) -> MockServerError:
-        return MockServerError(
-            f"Failed to {action}: load generation is disabled "
-            "(start MockServer with loadGenerationEnabled to enable it) "
-            f"(status=403): {response_body}"
-        )
 
     async def load_scenario(self, scenario: LoadScenario | dict) -> dict:
         """Register (load) a load-injection scenario in the server-side registry.
@@ -978,9 +901,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/loadScenario", body
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to register load scenario (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def load_scenarios(self) -> dict:
@@ -990,9 +911,7 @@ class AsyncMockServerClient:
         """
         status, response_body = await self._request("GET", "/mockserver/loadScenario")
         if status >= 400:
-            raise MockServerError(
-                f"Failed to list load scenarios (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def get_load_scenario(self, name: str) -> dict:
@@ -1003,14 +922,8 @@ class AsyncMockServerClient:
         status, response_body = await self._request(
             "GET", f"/mockserver/loadScenario/{urllib.parse.quote(name, safe='')}"
         )
-        if status == 404:
-            raise MockServerError(
-                f"Load scenario '{name}' not found (status=404): {response_body}"
-            )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to get load scenario '{name}' (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def delete_load_scenario(self, name: str) -> dict:
@@ -1018,14 +931,8 @@ class AsyncMockServerClient:
         status, response_body = await self._request(
             "DELETE", f"/mockserver/loadScenario/{urllib.parse.quote(name, safe='')}"
         )
-        if status == 404:
-            raise MockServerError(
-                f"Load scenario '{name}' not found (status=404): {response_body}"
-            )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to delete load scenario '{name}' (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def clear_load_scenarios(self) -> dict:
@@ -1034,9 +941,7 @@ class AsyncMockServerClient:
             "DELETE", "/mockserver/loadScenario"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear load scenarios (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def start_load_scenarios(self, names: str | list[str]) -> dict:
@@ -1055,18 +960,8 @@ class AsyncMockServerClient:
         status, response_body = await self._request(
             "PUT", "/mockserver/loadScenario/start", body
         )
-        if status == 403:
-            raise self._load_generation_disabled_error(
-                "start load scenarios", response_body
-            )
-        if status == 404:
-            raise MockServerError(
-                f"Unknown load scenario (status=404): {response_body}"
-            )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to start load scenarios (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def _scenario_request(
@@ -1074,9 +969,7 @@ class AsyncMockServerClient:
     ) -> dict:
         status, response_body = await self._request(method, path, body)
         if status >= 400:
-            raise MockServerError(
-                f"Scenario request failed (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     def scenario(self, name: str) -> AsyncScenarioHandle:
@@ -1112,9 +1005,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/loadScenario/stop", body
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to stop load scenarios (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def run_load_scenario(self, scenario: LoadScenario | dict) -> dict:
@@ -1153,15 +1044,8 @@ class AsyncMockServerClient:
             f"/mockserver/loadScenario/{urllib.parse.quote(name, safe='')}/report",
             query_params=query_params,
         )
-        if status == 404:
-            raise MockServerError(
-                f"No load scenario run for '{name}' (status=404): {response_body}"
-            )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to get load scenario report for '{name}' "
-                f"(status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if format == "junit":
             return response_body
         return json.loads(response_body) if response_body else {}
@@ -1200,10 +1084,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/loadScenario/generateFromOpenAPI", json.dumps(body)
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to generate load scenario from OpenAPI "
-                f"(status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def generate_load_scenario_from_recording(
@@ -1254,10 +1135,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/loadScenario/generateFromRecording", json.dumps(body)
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to generate load scenario from recording "
-                f"(status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def verify(
@@ -1275,11 +1153,9 @@ class AsyncMockServerClient:
         body = json.dumps(verification.to_dict())
         status, response_body = await self._request("PUT", "/mockserver/verify", body)
         if status == 406:
-            raise MockServerVerificationError(response_body)
-        if status >= 400:
-            raise MockServerError(
-                f"Failed to verify (status={status}): {response_body}"
-            )
+            raise MockServerVerificationError.from_response(status, response_body)
+        if status != 202:
+            raise MockServerServerError.from_response(status, response_body)
 
     async def verify_sequence(
         self,
@@ -1295,17 +1171,83 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/verifySequence", body
         )
         if status == 406:
-            raise MockServerVerificationError(response_body)
-        if status >= 400:
-            raise MockServerError(
-                f"Failed to verify sequence (status={status}): {response_body}"
-            )
+            raise MockServerVerificationError.from_response(status, response_body)
+        if status != 202:
+            raise MockServerServerError.from_response(status, response_body)
 
     async def verify_zero_interactions(self) -> None:
         await self.verify(
             HttpRequest(),
             VerificationTimes(at_most=0),
         )
+
+    async def _agent_check(self, path: str, check: Any, answers: tuple[int, ...]) -> AgentCheckResult:
+        """PUT an agent-run check as given; an answer with a status in ``answers``
+        and a JSON (or empty) body is the result, any other raises."""
+        status, response_body = await self._request("PUT", path, json.dumps(check))
+        if status in answers:
+            try:
+                return AgentCheckResult(status, json.loads(response_body) if response_body else {})
+            except ValueError:
+                pass
+        elif status == 406:
+            raise _agent_verification_error(status, response_body)
+        raise MockServerServerError.from_response(status, response_body)
+
+    async def verify_agent_run(self, check: dict) -> AgentCheckResult:
+        """Check one agent run (``PUT /mockserver/llm/verifyAgentRun``): the tools
+        it called, their order and arguments, how many calls and what they cost.
+
+        *check* is sent as given, and MockServer applies its defaults. Returns the
+        :class:`AgentCheckResult` of a pass (HTTP 202), whose ``body`` is the verdict.
+        A run that did not pass, ``FAIL`` or ``INCONCLUSIVE`` (HTTP 406), raises
+        :class:`MockServerVerificationError` whose message is the verdict's ``text``
+        and whose ``body`` is the verdict as sent; any other answer raises
+        :class:`MockServerServerError`.
+        """
+        return await self._agent_check("/mockserver/llm/verifyAgentRun", check, (202,))
+
+    async def check_agent_run(self, check: dict) -> AgentCheckResult:
+        """Like :meth:`verify_agent_run`, but a run that did not pass (HTTP 406) is
+        returned too, with ``passed`` false, for a pass-rate loop."""
+        return await self._agent_check("/mockserver/llm/verifyAgentRun", check, (202, 406))
+
+    async def verify_tool_call(self, check: dict) -> AgentCheckResult:
+        """Check how often a tool was called (``PUT /mockserver/llm/verifyToolCall``);
+        a 406 raises :class:`MockServerVerificationError`."""
+        return await self._agent_check("/mockserver/llm/verifyToolCall", check, (202,))
+
+    async def check_tool_call(self, check: dict) -> AgentCheckResult:
+        """:meth:`verify_tool_call`, returning a 406 answer instead of raising."""
+        return await self._agent_check("/mockserver/llm/verifyToolCall", check, (202, 406))
+
+    async def verify_cost_budget(self, check: dict) -> AgentCheckResult:
+        """Check what the model calls cost (``PUT /mockserver/llm/verifyCostBudget``);
+        a 406 raises :class:`MockServerVerificationError`."""
+        return await self._agent_check("/mockserver/llm/verifyCostBudget", check, (202,))
+
+    async def check_cost_budget(self, check: dict) -> AgentCheckResult:
+        """:meth:`verify_cost_budget`, returning a 406 answer instead of raising."""
+        return await self._agent_check("/mockserver/llm/verifyCostBudget", check, (202, 406))
+
+    async def verify_structured_output(self, check: dict) -> AgentCheckResult:
+        """Check the model's answers against a JSON schema
+        (``PUT /mockserver/llm/verifyStructuredOutput``); a 406 raises
+        :class:`MockServerVerificationError`."""
+        return await self._agent_check("/mockserver/llm/verifyStructuredOutput", check, (202,))
+
+    async def check_structured_output(self, check: dict) -> AgentCheckResult:
+        """:meth:`verify_structured_output`, returning a 406 answer instead of raising."""
+        return await self._agent_check(
+            "/mockserver/llm/verifyStructuredOutput", check, (202, 406)
+        )
+
+    async def explain_agent_run(self, request: dict) -> dict:
+        """Summarise one agent run (``PUT /mockserver/llm/explainAgentRun``): its
+        messages, tool calls and call graph. Returns the decoded summary; any answer
+        but a 200 raises :class:`MockServerServerError`."""
+        result = await self._agent_check("/mockserver/llm/explainAgentRun", request, (200,))
+        return result.body
 
     async def retrieve_recorded_requests(
         self, request: HttpRequest | DnsRequestDefinition | None = None
@@ -1322,9 +1264,7 @@ class AsyncMockServerClient:
             {"type": "REQUESTS", "format": "JSON"},
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve recorded requests (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1351,9 +1291,7 @@ class AsyncMockServerClient:
             query_params,
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve active expectations (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1412,9 +1350,7 @@ class AsyncMockServerClient:
             query_params,
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve recorded expectations (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1446,9 +1382,7 @@ class AsyncMockServerClient:
             expectation_id, {"type": "REQUESTS", "format": "JSON"}
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve recorded requests by id (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1462,9 +1396,7 @@ class AsyncMockServerClient:
             expectation_id, {"type": "ACTIVE_EXPECTATIONS", "format": "JSON"}
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve active expectations by id (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1478,9 +1410,7 @@ class AsyncMockServerClient:
             expectation_id, {"type": "RECORDED_EXPECTATIONS", "format": "JSON"}
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve recorded expectations by id (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1494,9 +1424,7 @@ class AsyncMockServerClient:
             expectation_id, {"type": "REQUEST_RESPONSES", "format": "JSON"}
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve request/responses by id (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1508,9 +1436,7 @@ class AsyncMockServerClient:
             expectation_id, {"type": "LOGS"}
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve log messages by id (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             try:
                 parsed = json.loads(response_body)
@@ -1528,9 +1454,10 @@ class AsyncMockServerClient:
             parsed = json.loads(response_body) if response_body else {}
         except json.JSONDecodeError:
             parsed = None
+        if status >= 400:
+            raise MockServerServerError.from_response(status, response_body)
         if status != 200 or not isinstance(parsed, dict):
-            reason = parsed.get("error") if isinstance(parsed, dict) else None
-            raise MockServerError(f"{failure} (status={status}): {reason or response_body}")
+            raise MockServerError(f"{failure} (status={status}): {response_body}")
         return parsed
 
     async def explain(self, correlation_id: str) -> RequestExplanation:
@@ -1608,9 +1535,7 @@ class AsyncMockServerClient:
             {"type": "ACTIVE_EXPECTATIONS", "format": fmt.upper()},
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve expectations as code (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def retrieve_recorded_expectations_as_code(
@@ -1629,9 +1554,7 @@ class AsyncMockServerClient:
             {"type": "RECORDED_EXPECTATIONS", "format": fmt.upper()},
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve recorded expectations as code (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return response_body or ""
 
     async def retrieve_recorded_requests_and_responses(
@@ -1645,9 +1568,7 @@ class AsyncMockServerClient:
             {"type": "REQUEST_RESPONSES", "format": "JSON"},
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve request/responses (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             if isinstance(parsed, list):
@@ -1665,9 +1586,7 @@ class AsyncMockServerClient:
             {"type": "LOGS"},
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to retrieve log messages (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             try:
                 parsed = json.loads(response_body)
@@ -1681,9 +1600,7 @@ class AsyncMockServerClient:
         body = json.dumps(Ports(ports=list(ports)).to_dict())
         status, response_body = await self._request("PUT", "/mockserver/bind", body)
         if status >= 400:
-            raise MockServerError(
-                f"Failed to bind ports (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         if response_body:
             parsed = json.loads(response_body)
             return Ports.from_dict(parsed).ports
@@ -1840,9 +1757,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/breakpoint/matcher", body
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to register breakpoint matcher (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
 
         parsed = json.loads(response_body) if response_body else {}
         breakpoint_id = parsed.get("id")
@@ -1892,9 +1807,7 @@ class AsyncMockServerClient:
             "GET", "/mockserver/breakpoint/matchers"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to list breakpoint matchers (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         return json.loads(response_body) if response_body else {}
 
     async def remove_breakpoint_matcher(self, breakpoint_id: str) -> dict:
@@ -1909,9 +1822,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/breakpoint/matcher/remove", body
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to remove breakpoint matcher (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         # Remove client-side handlers
         for ws in self._websocket_clients:
             if getattr(ws, '_is_breakpoint_ws', False):
@@ -1927,9 +1838,7 @@ class AsyncMockServerClient:
             "PUT", "/mockserver/breakpoint/matcher/clear"
         )
         if status >= 400:
-            raise MockServerError(
-                f"Failed to clear breakpoint matchers (status={status}): {response_body}"
-            )
+            raise MockServerServerError.from_response(status, response_body)
         # Clear client-side handlers
         for ws in self._websocket_clients:
             if getattr(ws, '_is_breakpoint_ws', False):

@@ -100,7 +100,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: '{"error":"bad"}')
 
       expect { client.load_scenario(sample_scenario) }
-        .to raise_error(MockServer::Error, /Failed to register load scenario/)
+        .to raise_error(MockServer::ServerError, 'bad')
     end
   end
 
@@ -130,7 +130,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: '{"error":"boom"}')
 
       expect { client.load_scenarios }
-        .to raise_error(MockServer::Error, /Failed to list load scenarios/)
+        .to raise_error(MockServer::ServerError, 'boom')
     end
   end
 
@@ -163,7 +163,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 404, body: '')
 
       expect { client.get_load_scenario('missing') }
-        .to raise_error(MockServer::Error, /Load scenario not found/)
+        .to raise_error(MockServer::ServerError, 'HTTP 404')
     end
   end
 
@@ -185,7 +185,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: '{"error":"boom"}')
 
       expect { client.delete_load_scenario('checkout-spike') }
-        .to raise_error(MockServer::Error, /Failed to delete load scenario/)
+        .to raise_error(MockServer::ServerError, 'boom')
     end
   end
 
@@ -207,7 +207,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: '{"error":"boom"}')
 
       expect { client.clear_load_scenarios }
-        .to raise_error(MockServer::Error, /Failed to clear load scenarios/)
+        .to raise_error(MockServer::ServerError, 'boom')
     end
   end
 
@@ -241,7 +241,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 403, body: '')
 
       expect { client.start_load_scenarios('a') }
-        .to raise_error(MockServer::Error, /load generation is disabled/)
+        .to raise_error(MockServer::ServerError, 'HTTP 403')
     end
 
     it 'raises a clear error on 404 (unknown name)' do
@@ -249,7 +249,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 404, body: 'unknown: a')
 
       expect { client.start_load_scenarios('a') }
-        .to raise_error(MockServer::Error, /Load scenario not found/)
+        .to raise_error(MockServer::ServerError, 'unknown: a')
     end
 
     it 'raises Error on other failures' do
@@ -257,7 +257,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: '{"error":"bad"}')
 
       expect { client.start_load_scenarios('a') }
-        .to raise_error(MockServer::Error, /Failed to start load scenarios/)
+        .to raise_error(MockServer::ServerError, 'bad')
     end
   end
 
@@ -301,7 +301,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: '{"error":"boom"}')
 
       expect { client.stop_load_scenarios }
-        .to raise_error(MockServer::Error, /Failed to stop load scenarios/)
+        .to raise_error(MockServer::ServerError, 'boom')
     end
   end
 
@@ -473,7 +473,8 @@ RSpec.describe MockServer::Client do
                       'checks' => [{ 'comparator' => 'GTE', 'source' => 'STATUS', 'valid' => true, 'value' => '200' }] }]
       }
       check = MockServer::LoadScenario.from_hash(definition).steps[0].checks[0]
-      expect(check.to_h).to eq('source' => 'STATUS', 'comparator' => 'GTE', 'value' => '200')
+      # The server's computed valid flag is not modelled, so it is kept and sent back as read.
+      expect(check.to_h).to eq('source' => 'STATUS', 'comparator' => 'GTE', 'value' => '200', 'valid' => true)
     end
 
     it 'omits the new advanced fields when unset so existing scenarios serialise unchanged' do
@@ -538,7 +539,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 404, body: '')
 
       expect { client.get_load_scenario_report('missing') }
-        .to raise_error(MockServer::Error, /Load scenario report not found/)
+        .to raise_error(MockServer::ServerError, 'HTTP 404')
     end
   end
 
@@ -584,7 +585,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: '{"error":"bad spec"}')
 
       expect { client.generate_load_scenario_from_openapi('p', 'bad') }
-        .to raise_error(MockServer::Error, /Failed to generate load scenario from OpenAPI/)
+        .to raise_error(MockServer::ServerError, 'bad spec')
     end
   end
 
@@ -630,7 +631,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: '{"error":"no recorded requests"}')
 
       expect { client.generate_load_scenario_from_recording('replay') }
-        .to raise_error(MockServer::Error, /Failed to generate load scenario from recording/)
+        .to raise_error(MockServer::ServerError, 'no recorded requests')
     end
   end
 end

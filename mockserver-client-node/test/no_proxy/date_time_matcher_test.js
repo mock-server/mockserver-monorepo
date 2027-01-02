@@ -42,7 +42,8 @@ function makeStub(method) {
                     ? jsonBody
                     : JSON.parse(JSON.stringify(jsonBody))
             });
-            return Promise.resolve({statusCode: 201, body: JSON.stringify({})});
+            // MockServer answers a verification that passes with 202, and an expectation with 201
+            return Promise.resolve({statusCode: urlPath.indexOf('/mockserver/verify') === 0 ? 202 : 201, body: JSON.stringify({})});
         };
     };
 }

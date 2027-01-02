@@ -393,6 +393,41 @@ mockServerClient("localhost", 1080)
 
 For the full documentation see [MockServer - Verifying Requests](https://mock-server.com/mock_server/verification.html).
 
+## Agent Runs
+
+Check an AI agent's run, recorded as MockServer mocked its model calls: the tools it called, their order and
+arguments, how many calls and what they cost. Needs MockServer 10.0.0 or later. The check is sent as given, and <!-- version-ref:keep -->
+MockServer applies its defaults.
+
+```js
+var client = mockServerClient("localhost", 1080);
+var run = {source: "header", name: "x-eval-run", value: "paris-3"};
+
+// resolves on a pass; a run that did not pass rejects with a MockServerError (status 406)
+var passed = await client.verifyAgentRun({run: run, expectedTools: [{name: "search"}]});
+
+// checkAgentRun resolves {statusCode, passed, result, summary, text, problems, body} whether the run passed or not
+var count = 0;
+for (var value of ["run-1", "run-2", "run-3"]) {
+    var result = await client.checkAgentRun({run: {source: "header", name: "x-eval-run", value: value}, expectedTools: [{name: "search"}]});
+    if (result.passed) count++;
+}
+console.log("pass rate " + count / 3);
+```
+
+A rejected `verify*` call's message is MockServer's `text` for the verdict, such as
+`FAIL: book was called before search` followed by one line per problem with its fix; the verdict's JSON, as sent, is
+the error's `body`. An `INCONCLUSIVE` verdict is not a pass: MockServer could not tell, for example because no price
+is known for the model, and the message starts `INCONCLUSIVE:`. `verifyToolCall`, `verifyCostBudget` and
+`verifyStructuredOutput` (each with a `check*` form) and `explainAgentRun` work the same way. See
+[AI agent evals](https://www.mock-server.com/mock_server/ai_agent_evals.html).
+
+Empty and zero values are sent as written, so leave a field out to get MockServer's default. For example,
+`order: "STRICT"` with `expectedTools: []` means the run must make no tool calls, and `maxToolCalls: 0` allows
+none. `path` matches a model call's path exactly or as a regex. The TypeScript types are `AgentRunCheck`, `AgentRun`,
+`ExpectedTool`, `ToolCallCheck`, `CostBudgetCheck`, `StructuredOutputCheck`, `AgentRunExplainRequest` and, for the
+answers, `AgentCheckResult`, `AgentCheckVerdict`, `AgentRunVerdict` and `AgentRunProblem`.
+
 ## Interactive Breakpoints
 
 The client supports matcher-driven interactive breakpoints over the callback WebSocket. Register a breakpoint matcher to pause forwarded/proxied exchanges at specific phases and inspect/modify/continue them via callback handlers.
@@ -536,12 +571,27 @@ const client = mockServerClient('localhost', 1080, undefined, false, undefined, 
 
 ### Errors and timeouts
 
-When MockServer gives an answer the method could not use (usually 4xx or 5xx), the
-promise rejects with a `MockServerError`. Its `statusCode` and `body` are MockServer's
+When MockServer answers with an error (4xx or 5xx), the promise rejects with a
+`MockServerError`. Its `status` (also `statusCode`) and `body` are MockServer's
 answer, so you can tell a rejected matcher (`400`) from a failed verification
-(`406`) or a server error (`500`). Its `message`, and `String(error)`, is the text
-the rejection carried before: `"404 Not Found"` for a 404, otherwise the body or
-the method's explanation of it, such as `"Request not found at least once"`.
+(`406`) or a server error (`500`). The client asks for MockServer's error JSON,
+so `kind` (such as `INVALID_EXPECTATION`), `problems` (each with a `location`,
+`message` and often a `hint`) and `fix` say what went wrong and what to do.
+Its `message`, and `String(error)`, is MockServer's own text, unchanged: for a
+failed verification that is the whole report, starting
+`"Request not found at least once"`. An older MockServer answers in text, and
+then the message is the body as it was sent, and `kind` is `null`. Match on
+`kind` and `status`, not on the wording. A verification passes only on a `202`;
+any other answer, such as a `200` from something that is not MockServer,
+rejects with a `MockServerError` carrying its status. An error keeps at most
+1 MiB of its message and of its body, and ends a longer one with
+`[truncated by the client]`. See
+[the errors page](https://www.mock-server.com/mock_server/errors.html).
+
+The client sends the objects you pass as you wrote them, unknown keys included,
+so MockServer can name a typo: `{ httpRequest: { paht: '/x' } }` is refused with a
+`400` whose problem is at `httpRequest.paht` with the hint `did you mean "path"?`.
+This includes the options of `explainUnmatched` and `scenario(name).set`.
 
 ```js
 const { mockServerClient, MockServerError } = require('mockserver-client');
@@ -550,7 +600,7 @@ try {
     await mockServerClient('localhost', 1080).verify({ path: '/somePath' });
 } catch (error) {
     if (error instanceof MockServerError && error.statusCode === 406) {
-        console.log('verification failed: ' + error.message);
+        console.log(error.message);
     } else {
         throw error;
     }

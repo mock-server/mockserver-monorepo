@@ -293,6 +293,13 @@ public sealed class HttpRequest
     /// </summary>
     public static HttpRequest OpenApi(string specUrlOrPayload, string? operationId = null)
         => new() { SpecUrlOrPayload = specUrlOrPayload ?? throw new ArgumentNullException(nameof(specUrlOrPayload)), OperationId = operationId };
+
+    // JSON the typed properties cannot hold, such as a schema path, with where it came from; see HttpRequestConverter.
+    internal List<(string[] Path, JsonElement Value)>? KeptValues { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -348,6 +355,10 @@ public sealed class ClientCertificate
     [JsonPropertyName("fingerprintSha256")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? FingerprintSha256 { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -371,4 +382,8 @@ public sealed class ClientCertificateInfo
     [JsonPropertyName("signatureAlgorithmName")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SignatureAlgorithmName { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

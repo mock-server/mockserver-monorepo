@@ -200,8 +200,7 @@ func (c *Client) Explain(correlationID string) (*RequestExplanation, error) {
 		return nil, err
 	}
 	if statusCode != 200 {
-		return nil, fmt.Errorf("mockserver: explain failed for correlation ID %q (status %d): %s",
-			correlationID, statusCode, serverError(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var explanation RequestExplanation
 	if err := unmarshalDiagnostic(respBody, &explanation, "explanation"); err != nil {
@@ -250,7 +249,7 @@ func (c *Client) DebugMismatch(rb *RequestBuilder) (*MismatchReport, error) {
 		return nil, err
 	}
 	if statusCode != 200 {
-		return nil, fmt.Errorf("mockserver: debug mismatch failed (status %d): %s", statusCode, serverError(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var report MismatchReport
 	if err := unmarshalDiagnostic(respBody, &report, "mismatch report"); err != nil {
@@ -337,25 +336,13 @@ func (c *Client) ExplainUnmatched(opts *ExplainUnmatchedOptions) (*UnmatchedExpl
 		return nil, err
 	}
 	if statusCode != 200 {
-		return nil, fmt.Errorf("mockserver: explain unmatched failed (status %d): %s", statusCode, serverError(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var explanation UnmatchedExplanation
 	if err := unmarshalDiagnostic(respBody, &explanation, "unmatched explanation"); err != nil {
 		return nil, err
 	}
 	return &explanation, nil
-}
-
-// serverError returns the "error" text of a diagnostic error body, or the
-// body itself when it has none.
-func serverError(respBody []byte) string {
-	var e struct {
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(respBody, &e) == nil && e.Error != "" {
-		return e.Error
-	}
-	return string(respBody)
 }
 
 func unmarshalDiagnostic(respBody []byte, into interface{}, what string) error {

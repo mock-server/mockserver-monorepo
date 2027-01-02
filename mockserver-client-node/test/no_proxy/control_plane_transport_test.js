@@ -189,8 +189,8 @@ describe('a rejection for an error status', {timeout: 30000}, function () {
     Object.keys(calls).forEach(function (name) {
         [
             {status: 400, body: 'incorrect request matcher json format', message: 'incorrect request matcher json format'},
-            {status: 404, body: 'no load scenario named someScenario', message: '404 Not Found'},
-            {status: 404, body: '', message: '404 Not Found'},
+            {status: 404, body: 'no load scenario named someScenario', message: 'no load scenario named someScenario'},
+            {status: 404, body: '', message: 'HTTP 404'},
             {status: 500, body: 'java.lang.IllegalStateException: boom', message: 'java.lang.IllegalStateException: boom'}
         ].forEach(function (answer) {
             it(name + ' carries the status and body of a ' + answer.status + (answer.body ? '' : ' with no body'), async function () {
@@ -209,7 +209,7 @@ describe('a rejection for an error status', {timeout: 30000}, function () {
         });
     });
 
-    it('a failed verify carries the 406 and the simplified failure message', async function () {
+    it('a failed verify carries the 406 and the whole failure report', async function () {
         var failure = 'Request not found at least once, expected:<{\n  "path" : "/somePath"\n}> but was:<[ ]>';
         await withFakeServer(function () {
             return {status: 406, body: failure};
@@ -218,7 +218,7 @@ describe('a rejection for an error status', {timeout: 30000}, function () {
             assert.ok(outcome.rejected instanceof mockServer.MockServerError, JSON.stringify(outcome));
             assert.equal(outcome.rejected.statusCode, 406);
             assert.equal(outcome.rejected.body, failure);
-            assert.equal(String(outcome.rejected), 'Request not found at least once');
+            assert.equal(String(outcome.rejected), failure);
         });
     });
 

@@ -26,4 +26,8 @@ public sealed class RecoverAfter
     [JsonPropertyName("idempotencyHeader")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? IdempotencyHeader { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

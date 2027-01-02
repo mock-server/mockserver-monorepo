@@ -260,17 +260,17 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             assert.fail("should have thrown");
         } catch (error) {
             assert.equal(error.statusCode, 400, "should be MockServer's 400, got: " + error);
-            // Use substring matching — the server's schema validation message
-            // varies across versions.
-            assert.ok(String(error).indexOf("incorrect expectation json format for:") !== -1,
+            // Use substring matching: the server's message varies across versions. 10.0.0 and later
+            // no longer echo the request, and end with a kind and a link to the errors page.
+            assert.ok(String(error).indexOf("incorrect expectation json format") !== -1,
                 "should contain preamble, got: " + error);
-            assert.ok(String(error).indexOf("\"paths\" : \"/somePath\"") !== -1,
-                "should echo the invalid field, got: " + error);
+            assert.equal(error.kind, "INVALID_EXPECTATION", "should be an invalid expectation, got: " + error.kind);
             // the released server says "is not defined in the schema", 10.0.0 and later "field is not allowed"
             assert.ok(String(error).indexOf("$.httpRequest.paths: is not defined in the schema") !== -1
                 || String(error).indexOf("$.httpRequest.paths: field is not allowed") !== -1,
                 "should flag the unknown property, got: " + error);
-            assert.ok(String(error).indexOf("Documentation: https://mock-server.com/mock_server/creating_expectations.html") !== -1,
+            assert.ok(String(error).indexOf("Documentation: https://mock-server.com/mock_server/creating_expectations.html") !== -1
+                || String(error).indexOf("docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION") !== -1,
                 "should link to documentation, got: " + error);
         }
     });
@@ -801,7 +801,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'path': '/verifyDefaultNever' });
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(String(message), "Request not found at least once");
+            assert.match(String(message), /^Request not found at least once, expected:</);
         }
     });
 
@@ -826,7 +826,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'path': '/someOtherPath' }, 1);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(String(message), "Request not found at least once");
+            assert.match(String(message), /^Request not found at least once, expected:</);
         }
     });
 
@@ -839,7 +839,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'method': 'POST', 'path': '/somePath', 'body': 'someBody' }, 2, 3);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(String(message), "Request not found between 2 and 3 times");
+            assert.match(String(message), /^Request not found between 2 and 3 times, expected:</);
         }
     });
 
@@ -852,7 +852,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.verify({ 'method': 'POST', 'path': '/somePath', 'body': 'someBody' }, 2);
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(String(message), "Request not found at least 2 times");
+            assert.match(String(message), /^Request not found at least 2 times, expected:</);
         }
     });
 
@@ -881,7 +881,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         }
 
         assert.equal(successHandlerRan, false, "the success handler must not run for a FAILED verification");
-        assert.equal(String(rejection), "Request not found at least once",
+        assert.match(String(rejection), /^Request not found at least once, expected:</,
             "a failed verification consumed with a single-argument then must reject, not silently resolve");
     });
 
@@ -917,7 +917,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
                 await client.verify({ 'path': '/someOtherPath' }, 1);
             },
             function (message) {
-                assert.equal(String(message), "Request not found at least once");
+                assert.match(String(message), /^Request not found at least once, expected:</);
                 return true;
             }
         );
@@ -940,7 +940,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         });
 
         assert.equal(outcome.handler, 'error', "the error callback must run for a FAILED verification");
-        assert.equal(String(outcome.message), "Request not found at least once");
+        assert.match(String(outcome.message), /^Request not found at least once, expected:</);
     });
 
     it('should reject when a failed verifySLO is consumed with a single-argument then', async function () {
@@ -1020,7 +1020,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             );
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(String(message), "Request sequence not found");
+            assert.match(String(message), /^Request sequence not found, expected:</);
         }
     });
 
@@ -1040,7 +1040,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             );
             assert.fail("should have thrown");
         } catch (message) {
-            assert.equal(String(message), "Request sequence not found");
+            assert.match(String(message), /^Request sequence not found, expected:</);
         }
     });
 
@@ -1708,7 +1708,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         } catch (err) {
             rejected = true;
             var message = (typeof err === "string") ? err : String(err);
-            assert.ok(message.indexOf("404") !== -1, "expected a 404 but got: " + message);
+            assert.equal(err.status, 404, "expected a 404 but got: " + message);
         }
         assert.equal(rejected, true, "getLoadScenario should reject for an unknown scenario");
     });
@@ -1720,11 +1720,9 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.startLoadScenarios(loadScenarioDefinition.name);
         } catch (err) {
             rejected = true;
-            var message = (typeof err === "string") ? err : String(err);
-            assert.ok(
-                message.toLowerCase().indexOf("load generation is not enabled") !== -1,
-                "expected a clear 'load generation is not enabled' message but got: " + message
-            );
+            // decided by status and kind, not wording: 403 FEATURE_DISABLED (no kind from a 9.x server)
+            assert.equal(err && err.status, 403, "expected the server's 403 but got: " + err);
+            assert.ok(err.kind === null || err.kind === "FEATURE_DISABLED", "expected FEATURE_DISABLED but got: " + err.kind);
         }
         assert.equal(rejected, true, "startLoadScenarios should reject when loadGenerationEnabled=false");
     });
@@ -1736,11 +1734,9 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.startLoadScenarios([loadScenarioDefinition.name]);
         } catch (err) {
             rejected = true;
-            var message = (typeof err === "string") ? err : String(err);
-            assert.ok(
-                message.toLowerCase().indexOf("load generation is not enabled") !== -1,
-                "expected a clear 'load generation is not enabled' message but got: " + message
-            );
+            // decided by status and kind, not wording: 403 FEATURE_DISABLED (no kind from a 9.x server)
+            assert.equal(err && err.status, 403, "expected the server's 403 but got: " + err);
+            assert.ok(err.kind === null || err.kind === "FEATURE_DISABLED", "expected FEATURE_DISABLED but got: " + err.kind);
         }
         assert.equal(rejected, true, "startLoadScenarios(array) should reject when loadGenerationEnabled=false");
     });
@@ -1777,11 +1773,9 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             await client.runLoadScenario(loadScenarioDefinition);
         } catch (err) {
             rejected = true;
-            var message = (typeof err === "string") ? err : String(err);
-            assert.ok(
-                message.toLowerCase().indexOf("load generation is not enabled") !== -1,
-                "expected a clear 'load generation is not enabled' message but got: " + message
-            );
+            // decided by status and kind, not wording: 403 FEATURE_DISABLED (no kind from a 9.x server)
+            assert.equal(err && err.status, 403, "expected the server's 403 but got: " + err);
+            assert.ok(err.kind === null || err.kind === "FEATURE_DISABLED", "expected FEATURE_DISABLED but got: " + err.kind);
         }
         assert.equal(rejected, true, "runLoadScenario should reject when loadGenerationEnabled=false");
         // even though start failed, registration should have succeeded
@@ -1869,7 +1863,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         } catch (err) {
             rejected = true;
             var message = (typeof err === "string") ? err : String(err);
-            assert.ok(message.indexOf("404") !== -1, "expected a 404 but got: " + message);
+            assert.equal(err.status, 404, "expected a 404 but got: " + message);
         }
         assert.equal(rejected, true, "getLoadScenarioReport should reject for a scenario that never ran");
     });
@@ -1885,7 +1879,7 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         } catch (err) {
             rejected = true;
             var message = (typeof err === "string") ? err : String(err);
-            assert.ok(message.indexOf("404") !== -1, "expected a 404 but got: " + message);
+            assert.equal(err.status, 404, "expected a 404 but got: " + message);
         }
         assert.equal(rejected, true, "getLoadScenarioReport(name, 'junit') should reject for a scenario that never ran");
     });
@@ -2142,10 +2136,9 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
             failure = err;
         }
         assert.ok(failure !== null, "an unknown expectation id should be rejected");
-        assert.ok(
-            JSON.stringify(failure).indexOf('No expectation found with id no-such-expectation-id') !== -1,
-            "expected the server error to be surfaced, got: " + JSON.stringify(failure)
-        );
+        // decided by status and kind, not wording: a 400 with INVALID_REQUEST (no kind from a 9.x server)
+        assert.equal(failure.status, 400, "expected MockServer's 400, got: " + failure);
+        assert.ok(failure.kind === null || failure.kind === 'INVALID_REQUEST', "expected an invalid request, got: " + failure.kind);
     });
 
     it('should verify zero interactions', async function () {
@@ -2286,10 +2279,15 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
     it('should retrieve and update configuration', async function () {
         var config = await client.retrieveConfiguration();
         assert.ok(config && typeof config === 'object', "retrieveConfiguration should resolve an object");
-        // Partial update: flip a single boolean and confirm it round-trips.
-        var updated = await client.updateConfiguration({ logLevel: "WARN" });
-        assert.ok(updated && typeof updated === 'object', "updateConfiguration should resolve the updated config");
-        assert.equal(updated.logLevel, "WARN", "updateConfiguration should apply logLevel");
+        try {
+            // Partial update: flip a single boolean and confirm it round-trips.
+            var updated = await client.updateConfiguration({ logLevel: "WARN" });
+            assert.ok(updated && typeof updated === 'object', "updateConfiguration should resolve the updated config");
+            assert.equal(updated.logLevel, "WARN", "updateConfiguration should apply logLevel");
+        } finally {
+            // reset does not restore the log level, and WARN hides the entries the log tests count
+            await client.updateConfiguration({ logLevel: config.logLevel });
+        }
     });
 
     // --- File store --------------------------------------------------------
@@ -2313,7 +2311,8 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
         await assert.rejects(
             async function () { await client.retrieveFile(name); },
             function (err) {
-                return err instanceof Error && err.message.indexOf("file not found") !== -1;
+                // decided by status, not wording: a 10.x server says 404 NOT_FOUND, a 9.x server 404 with no kind
+                return err instanceof Error && err.status === 404 && (err.kind === null || err.kind === "NOT_FOUND");
             },
             "retrieveFile should reject with a not-found Error for an unknown file"
         );
@@ -2329,17 +2328,22 @@ describe('mock server node client (no proxy)', { concurrency: 1 }, function () {
 
     // --- Operating mode ----------------------------------------------------
     it('should set and retrieve the operating mode', async function () {
-        var spy = await client.setMode(mockServer.MockMode.SPY);
-        assert.equal(spy.mode, "SPY");
-        assert.equal(spy.proxyUnmatchedRequests, true, "SPY should enable proxy-on-no-match");
+        var original = await client.retrieveMode();
+        try {
+            var spy = await client.setMode(mockServer.MockMode.SPY);
+            assert.equal(spy.mode, "SPY");
+            assert.equal(spy.proxyUnmatchedRequests, true, "SPY should enable proxy-on-no-match");
 
-        var current = await client.retrieveMode();
-        assert.equal(current.mode, "SPY");
+            var current = await client.retrieveMode();
+            assert.equal(current.mode, "SPY");
 
-        // Reset to the default so later tests are unaffected.
-        var simulate = await client.setMode("simulate");
-        assert.equal(simulate.mode, "SIMULATE");
-        assert.equal(simulate.proxyUnmatchedRequests, false, "SIMULATE should disable proxy-on-no-match");
+            var simulate = await client.setMode("simulate");
+            assert.equal(simulate.mode, "SIMULATE");
+            assert.equal(simulate.proxyUnmatchedRequests, false, "SIMULATE should disable proxy-on-no-match");
+        } finally {
+            // reset does not restore the mode, and SIMULATE changes what the log tests see
+            await client.setMode(original.mode);
+        }
     });
 
     // --- Import (HAR) ------------------------------------------------------

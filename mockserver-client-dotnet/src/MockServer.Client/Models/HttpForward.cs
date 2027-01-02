@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -36,4 +37,8 @@ public sealed class HttpForward
     /// Creates a new HttpForward builder.
     /// </summary>
     public static HttpForwardBuilder Forward() => new();
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

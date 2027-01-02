@@ -4,6 +4,7 @@ require 'base64'
 require 'json'
 require 'set'
 require 'erb'
+require_relative 'unknown_fields'
 
 module MockServer
   # Explicit mapping from Ruby snake_case field names to the camelCase
@@ -241,12 +242,21 @@ module MockServer
   end
 
   # @api private
-  # With a key_match_style (MATCHING_KEY or SUB_SET) the collection is written in
-  # the object form, the only form that carries keyMatchStyle.
+  # With a key_match_style (MATCHING_KEY or SUB_SET), or an entry read with a parameterStyle,
+  # the collection is written in the object form, the only form that carries those.
   def self.serialize_key_multi_values(items, key_match_style = nil)
-    if key_match_style
-      map = { 'keyMatchStyle' => key_match_style }
-      (items || []).each { |item| (map[item.name] ||= []).concat(serialize_matcher_values(Array(item.values))) }
+    if key_match_style || items&.any? { |item| UnknownFields.fields_of(item).key?('parameterStyle') }
+      map = key_match_style ? { 'keyMatchStyle' => key_match_style } : {}
+      (items || []).each do |item|
+        entry = object_form_entry(item)
+        if entry.nil? && !map[item.name].is_a?(Hash)
+          (map[item.name] ||= []).concat(serialize_matcher_values(Array(item.values)))
+        elsif map.key?(item.name)
+          raise ArgumentError, "#{item.name.inspect} is given twice, and one entry has keys the object form cannot merge"
+        else
+          map[item.name] = entry
+        end
+      end
       return map
     end
     return nil if items.nil?
@@ -290,13 +300,16 @@ module MockServer
     return deserialize_cookies(stringify_keys(value)) if value.is_a?(Hash)
     raise TypeError, "Expected a Hash or an Array of KeyToMultiValue, got #{value.class.name}" unless value.is_a?(Array)
 
-    value.map do |item|
-      next item unless item.is_a?(Hash)
+    value.map { |item| item.is_a?(Hash) ? cookie_from_hash(item) : item }
+  end
 
-      item = stringify_keys(item)
-      values = item.key?('value') ? [item['value']] : item.fetch('values', [])
-      KeyToMultiValue.new(name: item.fetch('name', ''), values: deserialize_matcher_values(values))
-    end
+  # @api private
+  # A { 'name', 'value' } list entry; a key it does not read stays on the KeyToMultiValue.
+  def self.cookie_from_hash(item)
+    entry = UnknownFields::ReadTrackingHash.track(stringify_keys(item))
+    values = entry.key?('value') ? [entry['value']] : entry.fetch('values', [])
+    cookie = KeyToMultiValue.new(name: entry.fetch('name', ''), values: deserialize_matcher_values(values))
+    UnknownFields.keep(cookie, entry.unread)
   end
 
   # @api private
@@ -340,7 +353,32 @@ module MockServer
   def self.serialize_key_multi_values_object(items)
     return nil if items.nil?
 
-    items.each_with_object({}) { |item, map| map[item.name] = serialize_matcher_values(item.values) }
+    # A nottable name cannot be an object key, so send the array form, which the server also reads.
+    return items.map(&:to_h) if items.any? { |item| !item.name.is_a?(String) }
+
+    items.each_with_object({}) do |item, map|
+      map[item.name] = object_form_entry(item) || serialize_matcher_values(item.values)
+    end
+  end
+
+  # @api private
+  # An entry with keys the model does not read, such as parameterStyle or a typo, is written as
+  # the object it was read from: { 'parameterStyle' => .., 'values' => [..] }. nil for any other.
+  def self.object_form_entry(item)
+    extras = UnknownFields.fields_of(item)
+    extras.empty? ? nil : extras.merge('values' => serialize_matcher_values(item.values))
+  end
+
+  # @api private
+  # In the object form a name maps to its values, or to { 'parameterStyle' => .., 'values' => [..] }.
+  def self.key_multi_value_from_object_form(name, value)
+    unless value.is_a?(Hash) && (value.key?('values') || value.key?('parameterStyle'))
+      return KeyToMultiValue.new(name: name, values: deserialize_matcher_values(value.is_a?(Array) ? value : [value]))
+    end
+
+    entry = UnknownFields::ReadTrackingHash.track(stringify_keys(value))
+    item = KeyToMultiValue.new(name: name, values: deserialize_matcher_values(entry.fetch('values', [])))
+    UnknownFields.keep(item, entry.unread)
   end
 
   # @api private
@@ -348,8 +386,7 @@ module MockServer
     return nil if data.nil?
 
     if data.is_a?(Hash)
-      return data.reject { |k, _v| k == 'keyMatchStyle' }
-                 .map { |k, v| KeyToMultiValue.new(name: k, values: deserialize_matcher_values(v.is_a?(Array) ? v : [v])) }
+      return data.reject { |k, _v| k == 'keyMatchStyle' }.map { |k, v| key_multi_value_from_object_form(k, v) }
     end
 
     data.map do |item|
@@ -369,6 +406,9 @@ module MockServer
   def self.serialize_cookies(items)
     return nil if items.nil?
 
+    # The object form cannot carry a key the model does not know, so send the array form.
+    return items.map { |item| cookie_list_entry(item) } if items.any? { |item| !UnknownFields.fields_of(item).empty? }
+
     items.each_with_object({}) do |item, map|
       map[item.name] = serialize_matcher_value(item.values.is_a?(Array) ? item.values.first : item.values)
     end
@@ -382,8 +422,17 @@ module MockServer
       return data.map { |k, v| KeyToMultiValue.new(name: k, values: deserialize_matcher_values(v.is_a?(Array) ? v : [v])) }
     end
 
-    # tolerate the legacy array form on read
-    deserialize_key_multi_values(data)
+    # tolerate the array form on read
+    data.map { |item| item.is_a?(Hash) ? cookie_from_hash(item) : deserialize_key_multi_values([item]).first }
+  end
+
+  # @api private
+  def self.cookie_list_entry(item)
+    value = item.values.is_a?(Array) ? item.values.first : item.values
+    entry = { 'name' => item.name }
+    entry['value'] = serialize_matcher_value(value) unless value.nil?
+    UnknownFields.fields_of(item).each { |key, v| entry[key] = v unless entry.key?(key) }
+    entry
   end
 
   # -------------------------------------------------------------------
@@ -692,7 +741,7 @@ module MockServer
       fields = { operator: @operator, expected: @expected, actual_format: @actual_format,
                  truncate_expected: @truncate_expected, truncate_actual: @truncate_actual,
                  apply_truncation_last: @apply_truncation_last, zone: @zone, not_matcher: @not_matcher }
-      self.class.new(**fields.merge(changes))
+      UnknownFields.copy(self, self.class.new(**fields.merge(changes)))
     end
   end
 
@@ -4616,8 +4665,61 @@ module MockServer
     end
   end
 
+  # The answer to an agent-run check: +status+ is MockServer's HTTP status,
+  # +passed?+ is true only for a 202, and +body+ is its JSON, decoded and kept
+  # whole, fields this client does not know included. +result+ (PASS, FAIL,
+  # INCONCLUSIVE, or another a newer server sends), +summary+, +text+ and
+  # +problems+ are read from +body+: nil (+[]+ for +problems+) when it lacks them.
+  class AgentCheckResult
+    attr_reader :status, :body
+
+    def initialize(status, body)
+      @status = status
+      @body = body
+    end
+
+    def passed?
+      status == 202
+    end
+
+    # @return [String, nil]
+    def result
+      string_field('result')
+    end
+
+    # @return [String, nil]
+    def summary
+      string_field('summary')
+    end
+
+    # The verdict worded for a failure message: "<RESULT>: <summary>", then a
+    # line per problem with its fix.
+    # @return [String, nil]
+    def text
+      string_field('text')
+    end
+
+    # Each problem as sent (kind, location, expected, found, message, hint, ...);
+    # +kind+ may be one this client does not know.
+    # @return [Array<Hash>]
+    def problems
+      problems = body.is_a?(Hash) ? body['problems'] : nil
+      problems.is_a?(Array) ? problems.select { |p| p.is_a?(Hash) } : []
+    end
+
+    private
+
+    def string_field(name)
+      value = body.is_a?(Hash) ? body[name] : nil
+      value.is_a?(String) ? value : nil
+    end
+  end
+
   # Alias matching the Python client
   RequestDefinition = HttpRequest
+
+  # Before the symbol-key normaliser, so it runs inside it and tracks the normalised hash.
+  UnknownFields.preserve(self)
 
   constants.map { |name| const_get(name) }.each do |model|
     model.singleton_class.prepend(SymbolKeyTolerantFromHash) if model.is_a?(Class) && model.respond_to?(:from_hash)

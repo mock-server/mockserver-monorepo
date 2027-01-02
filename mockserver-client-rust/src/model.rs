@@ -16,6 +16,180 @@ use std::collections::HashMap;
 /// is invisible on the wire unless the server actually sent unknown fields.
 pub type Extra = serde_json::Map<String, serde_json::Value>;
 
+/// A serializer that writes a map key at most once, dropping any later entry
+/// with a key already written. The typed fields of a struct come before its
+/// flattened `extra`, so a key set both as a typed field and in `extra` is sent
+/// once, with the typed value. Only the outermost map is affected.
+pub(crate) struct FirstKeyWins<S>(pub(crate) S);
+
+/// The map state of [`FirstKeyWins`].
+pub(crate) struct FirstKeyWinsMap<M> {
+    inner: M,
+    written: std::collections::HashSet<String>,
+    skip_value: bool,
+}
+
+impl<M> FirstKeyWinsMap<M> {
+    /// Whether `key` is new at this level. A key that is not a string is always new.
+    fn first<K: ?Sized + Serialize>(&mut self, key: &K) -> bool {
+        match serde_json::to_value(key) {
+            Ok(serde_json::Value::String(name)) => self.written.insert(name),
+            _ => true,
+        }
+    }
+}
+
+impl<M: serde::ser::SerializeMap> serde::ser::SerializeMap for FirstKeyWinsMap<M> {
+    type Ok = M::Ok;
+    type Error = M::Error;
+
+    fn serialize_key<K: ?Sized + Serialize>(&mut self, key: &K) -> Result<(), M::Error> {
+        self.skip_value = !self.first(key);
+        if self.skip_value {
+            return Ok(());
+        }
+        self.inner.serialize_key(key)
+    }
+
+    fn serialize_value<V: ?Sized + Serialize>(&mut self, value: &V) -> Result<(), M::Error> {
+        if std::mem::take(&mut self.skip_value) {
+            return Ok(());
+        }
+        self.inner.serialize_value(value)
+    }
+
+    fn serialize_entry<K: ?Sized + Serialize, V: ?Sized + Serialize>(
+        &mut self,
+        key: &K,
+        value: &V,
+    ) -> Result<(), M::Error> {
+        if !self.first(key) {
+            return Ok(());
+        }
+        self.inner.serialize_entry(key, value)
+    }
+
+    fn end(self) -> Result<M::Ok, M::Error> {
+        self.inner.end()
+    }
+}
+
+/// Forwards each listed `Serializer` method to the wrapped serializer.
+macro_rules! forward_serializer_methods {
+    ($($method:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
+        $(fn $method(self, $($arg: $ty),*) -> Result<$ret, S::Error> {
+            self.0.$method($($arg),*)
+        })*
+    };
+}
+
+impl<S: serde::Serializer> serde::Serializer for FirstKeyWins<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+    type SerializeSeq = S::SerializeSeq;
+    type SerializeTuple = S::SerializeTuple;
+    type SerializeTupleStruct = S::SerializeTupleStruct;
+    type SerializeTupleVariant = S::SerializeTupleVariant;
+    type SerializeMap = FirstKeyWinsMap<S::SerializeMap>;
+    type SerializeStruct = S::SerializeStruct;
+    type SerializeStructVariant = S::SerializeStructVariant;
+
+    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, S::Error> {
+        Ok(FirstKeyWinsMap {
+            inner: self.0.serialize_map(len)?,
+            written: std::collections::HashSet::new(),
+            skip_value: false,
+        })
+    }
+
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<S::Ok, S::Error> {
+        self.0.serialize_some(value)
+    }
+
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<S::Ok, S::Error> {
+        self.0.serialize_newtype_struct(name, value)
+    }
+
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        name: &'static str,
+        index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<S::Ok, S::Error> {
+        self.0
+            .serialize_newtype_variant(name, index, variant, value)
+    }
+
+    fn is_human_readable(&self) -> bool {
+        self.0.is_human_readable()
+    }
+
+    forward_serializer_methods! {
+        serialize_bool(v: bool) -> S::Ok;
+        serialize_i8(v: i8) -> S::Ok;
+        serialize_i16(v: i16) -> S::Ok;
+        serialize_i32(v: i32) -> S::Ok;
+        serialize_i64(v: i64) -> S::Ok;
+        serialize_i128(v: i128) -> S::Ok;
+        serialize_u8(v: u8) -> S::Ok;
+        serialize_u16(v: u16) -> S::Ok;
+        serialize_u32(v: u32) -> S::Ok;
+        serialize_u64(v: u64) -> S::Ok;
+        serialize_u128(v: u128) -> S::Ok;
+        serialize_f32(v: f32) -> S::Ok;
+        serialize_f64(v: f64) -> S::Ok;
+        serialize_char(v: char) -> S::Ok;
+        serialize_str(v: &str) -> S::Ok;
+        serialize_bytes(v: &[u8]) -> S::Ok;
+        serialize_none() -> S::Ok;
+        serialize_unit() -> S::Ok;
+        serialize_unit_struct(name: &'static str) -> S::Ok;
+        serialize_unit_variant(name: &'static str, index: u32, variant: &'static str) -> S::Ok;
+        serialize_seq(len: Option<usize>) -> S::SerializeSeq;
+        serialize_tuple(len: usize) -> S::SerializeTuple;
+        serialize_tuple_struct(name: &'static str, len: usize) -> S::SerializeTupleStruct;
+        serialize_tuple_variant(name: &'static str, index: u32, variant: &'static str, len: usize) -> S::SerializeTupleVariant;
+        serialize_struct(name: &'static str, len: usize) -> S::SerializeStruct;
+        serialize_struct_variant(name: &'static str, index: u32, variant: &'static str, len: usize) -> S::SerializeStructVariant;
+    }
+}
+
+/// `Serialize`/`Deserialize` for a struct that derives them with
+/// `#[serde(remote = "Self")]` and has a flattened `extra` field. Deserializing is
+/// the derived code. Serializing is the derived code too, through [`FirstKeyWins`]
+/// when `extra` holds anything, so a key in `extra` never repeats a typed field.
+///
+/// `remote = "Self"` also makes the derived functions inherent, so a path call
+/// such as `Times::serialize(&times, serializer)` runs the derived code without
+/// that check; `serde_json::to_*` and `<Times as Serialize>::serialize` use it.
+macro_rules! serde_with_extra {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl serde::Serialize for $ty {
+                fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                    if self.extra.is_empty() {
+                        <$ty>::serialize(self, serializer)
+                    } else {
+                        <$ty>::serialize(self, $crate::model::FirstKeyWins(serializer))
+                    }
+                }
+            }
+
+            impl<'de> serde::Deserialize<'de> for $ty {
+                fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                    <$ty>::deserialize(deserializer)
+                }
+            }
+        )+
+    };
+}
+pub(crate) use serde_with_extra;
+
 /// Deserialize a MockServer `oneOf: [ <T>, [ <T> ] ]` field (a single object or
 /// an array of objects) into a `Vec<T>`. Used by `beforeActions`, `afterActions`
 /// and `capture`, which the server accepts in either shape.
@@ -135,9 +309,8 @@ const OPTIONAL_CHAR: char = '?';
 /// ```
 ///
 /// A date-time matcher is stored in [`value`](Self::value) in an internal
-/// encoding (the fields of this struct are public, so a new field would break
-/// struct literals); inspect it with [`is_date_time`](Self::is_date_time) rather
-/// than reading `value`.
+/// encoding; inspect it with [`is_date_time`](Self::is_date_time) rather than
+/// reading `value`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MatcherValue {
     /// The matcher text, taken verbatim — markers in it are not parsed.
@@ -146,6 +319,10 @@ pub struct MatcherValue {
     pub not: bool,
     /// Mark the header/parameter/cookie as optional (`"optional": true`).
     pub optional: bool,
+    /// Fields of the object form this model does not name, kept when read and
+    /// sent back unchanged. A non-empty map makes the value go out in the object
+    /// form; a key that is also a field written here is sent once, with the typed value.
+    pub extra: Extra,
 }
 
 /// Mirrors Java's `StringUtils.isBlank`: empty or whitespace only.
@@ -208,6 +385,7 @@ impl MatcherValue {
             value: value.into(),
             not: false,
             optional: false,
+            extra: Extra::new(),
         }
     }
 
@@ -217,6 +395,7 @@ impl MatcherValue {
             value: value.into(),
             not: true,
             optional: false,
+            extra: Extra::new(),
         }
     }
 
@@ -226,6 +405,7 @@ impl MatcherValue {
             value: value.into(),
             not: false,
             optional: true,
+            extra: Extra::new(),
         }
     }
 
@@ -234,6 +414,7 @@ impl MatcherValue {
             value: spec.encode(),
             not: false,
             optional: false,
+            extra: Extra::new(),
         }
     }
 
@@ -388,6 +569,7 @@ impl MatcherValue {
             value: rest.to_string(),
             not,
             optional,
+            extra: Extra::new(),
         }
     }
 
@@ -396,7 +578,7 @@ impl MatcherValue {
     /// for a leading marker, so it stays correct for compound markers (`?!`,
     /// `!?`) and any marker added later.
     fn ambiguous(&self) -> bool {
-        if self.is_date_time() {
+        if self.is_date_time() || !self.extra.is_empty() {
             // Has no plain-string form; it must be sent as an object.
             return true;
         }
@@ -443,6 +625,19 @@ impl Serialize for MatcherValue {
     where
         S: serde::Serializer,
     {
+        if self.extra.is_empty() {
+            self.serialize_form(serializer)
+        } else {
+            self.serialize_form(FirstKeyWins(serializer))
+        }
+    }
+}
+
+impl MatcherValue {
+    fn serialize_form<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
         use serde::ser::SerializeMap;
         if let Some(spec) = self.date_time_spec() {
             // Like Java's writeDateTime: "not" only when true, then the operator
@@ -474,10 +669,34 @@ impl Serialize for MatcherValue {
             if self.optional {
                 map.serialize_entry("optional", &true)?;
             }
+            for (key, value) in &self.extra {
+                map.serialize_entry(key, value)?;
+            }
             return map.end();
         }
         if !self.ambiguous() {
             return serializer.serialize_str(&self.serialise());
+        }
+        if !self.extra.is_empty() {
+            // An object with fields this model does not name, such as a `schema`
+            // matcher, goes out as MockServer writes it: each of "not", "optional"
+            // and "value" only when set (or when `extra` repeats it, so the typed
+            // value wins), then the other fields unchanged.
+            let mut map = serializer.serialize_map(None)?;
+            let repeated = |key: &str| self.extra.contains_key(key);
+            if self.not || repeated("not") {
+                map.serialize_entry("not", &self.not)?;
+            }
+            if self.optional || repeated("optional") {
+                map.serialize_entry("optional", &self.optional)?;
+            }
+            if !self.value.is_empty() || repeated("value") {
+                map.serialize_entry("value", &self.value)?;
+            }
+            for (key, value) in &self.extra {
+                map.serialize_entry(key, value)?;
+            }
+            return map.end();
         }
         // "not" is written even when false so the intent is unmistakable to a
         // reader and to the other clients, rather than relying on absent==false.
@@ -530,6 +749,7 @@ impl<'de> Deserialize<'de> for MatcherValue {
                 let mut not = false;
                 let mut optional = false;
                 let mut date_time = DateTimeSpec::default();
+                let mut extra = Extra::new();
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "value" => value = Some(map.next_value()?),
@@ -545,10 +765,8 @@ impl<'de> Deserialize<'de> for MatcherValue {
                             date_time.apply_truncation_last = Some(map.next_value()?)
                         }
                         "zone" => date_time.zone = Some(map.next_value()?),
-                        // Ignore any other key so the object form stays
-                        // forward-compatible with fields added later.
                         _ => {
-                            let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            extra.insert(key, map.next_value()?);
                         }
                     }
                 }
@@ -559,6 +777,7 @@ impl<'de> Deserialize<'de> for MatcherValue {
                             value: date_time.encode(),
                             not,
                             optional,
+                            extra,
                         });
                     }
                     1 => {
@@ -573,84 +792,23 @@ impl<'de> Deserialize<'de> for MatcherValue {
                         ));
                     }
                 }
-                let value = value.ok_or_else(|| serde::de::Error::missing_field("value"))?;
+                // A matcher with other fields, such as `{"schema": {...}}`, needs no "value".
+                let value = match value {
+                    Some(value) => value,
+                    None if !extra.is_empty() => String::new(),
+                    None => return Err(serde::de::Error::missing_field("value")),
+                };
                 Ok(MatcherValue {
                     value,
                     not,
                     optional,
+                    extra,
                 })
             }
         }
 
         deserializer.deserialize_any(MatcherValueVisitor)
     }
-}
-
-/// Lenient deserializer for `path` / `method`, which this model represents as
-/// plain strings. When an expectation carries their object (nottable) form —
-/// which the plain-string field cannot hold — the object is discarded rather
-/// than failing the whole expectation, so the rest of the request (headers,
-/// query parameters, the enclosing response, …) still decodes. The dropped
-/// field is recorded in the round-trip fidelity harness's known-gaps ledger as
-/// `httpRequest.path` / `httpRequest.method`.
-fn de_lenient_optional_string<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct LenientString;
-
-    impl<'de> serde::de::Visitor<'de> for LenientString {
-        type Value = Option<String>;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a string, or an object matcher form that is discarded")
-        }
-
-        fn visit_str<E>(self, v: &str) -> std::result::Result<Option<String>, E>
-        where
-            E: serde::de::Error,
-        {
-            Ok(Some(v.to_owned()))
-        }
-
-        fn visit_none<E>(self) -> std::result::Result<Option<String>, E>
-        where
-            E: serde::de::Error,
-        {
-            Ok(None)
-        }
-
-        fn visit_unit<E>(self) -> std::result::Result<Option<String>, E>
-        where
-            E: serde::de::Error,
-        {
-            Ok(None)
-        }
-
-        fn visit_some<D>(self, deserializer: D) -> std::result::Result<Option<String>, D::Error>
-        where
-            D: serde::Deserializer<'de>,
-        {
-            deserializer.deserialize_any(self)
-        }
-
-        fn visit_map<A>(self, mut map: A) -> std::result::Result<Option<String>, A::Error>
-        where
-            A: serde::de::MapAccess<'de>,
-        {
-            // The object (nottable) form cannot be represented as a plain string;
-            // drain it and discard so the surrounding decode still succeeds.
-            while map
-                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                .is_some()
-            {}
-            Ok(None)
-        }
-    }
-
-    deserializer.deserialize_any(LenientString)
 }
 
 // ---------------------------------------------------------------------------
@@ -772,6 +930,17 @@ pub struct HttpRequest {
 
     /// Forward-compatibility catch-all for request fields the typed model does
     /// not yet name (e.g. `clientCertificate`, `localAddress`, `remoteAddress`).
+    ///
+    /// A `headers` or `queryStringParameters` entry that is not a list, such as
+    /// `"page": {"parameterStyle": "FORM", "values": ["1"]}` or `"X-Id": "a"`,
+    /// is held here under `"<field>.<name>"` (`"queryStringParameters.page"`) and
+    /// sent back inside that field, unless the typed map has the same name.
+    ///
+    /// A field whose value its typed field cannot hold, such as a `path` of
+    /// `{"not": true, "value": "/x"}` or `{"schema": {...}}`, or a list-form
+    /// `headers`, is held here under its wire name (`"path"`, `"headers"`) with the
+    /// typed field left `None`, and sent back as it came. Setting the typed field
+    /// replaces it.
     pub extra: Extra,
 }
 
@@ -982,6 +1151,186 @@ impl<'de, V: serde::de::DeserializeOwned> Deserialize<'de> for StyledMap<V> {
     }
 }
 
+/// A request field as read: the typed value, or, when the typed field cannot
+/// hold it (an object-form `path`, a list-form `headers`), the JSON as it came,
+/// which the caller keeps in `extra` under the field's wire name.
+enum OrKept<T> {
+    Typed(T),
+    Kept(serde_json::Value),
+}
+
+impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for OrKept<T> {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match T::deserialize(&value) {
+            Ok(typed) => OrKept::Typed(typed),
+            Err(_) => OrKept::Kept(value),
+        })
+    }
+}
+
+/// The typed value of `field`, or `None` with the JSON kept in `extra`.
+fn typed_or_kept<T>(field: &str, value: Option<OrKept<T>>, extra: &mut Extra) -> Option<T> {
+    match value? {
+        OrKept::Typed(typed) => Some(typed),
+        OrKept::Kept(value) => {
+            extra.insert(field.to_owned(), value);
+            None
+        }
+    }
+}
+
+/// One key's value in `headers` or `queryStringParameters`: the list form, or a
+/// form the list type cannot hold (a single string, or an object such as
+/// `{"parameterStyle": "FORM", "values": [...]}`), which is kept as written.
+enum KeyValues {
+    List(Vec<MatcherValue>),
+    Kept(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for KeyValues {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct KeyValuesVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for KeyValuesVisitor {
+            type Value = KeyValues;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a list of values, a string, or an object with \"values\"")
+            }
+
+            fn visit_seq<A>(self, seq: A) -> std::result::Result<KeyValues, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let deserializer = serde::de::value::SeqAccessDeserializer::new(seq);
+                Ok(KeyValues::List(Vec::deserialize(deserializer)?))
+            }
+
+            fn visit_map<A>(self, map: A) -> std::result::Result<KeyValues, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let deserializer = serde::de::value::MapAccessDeserializer::new(map);
+                Ok(KeyValues::Kept(serde_json::Value::Object(
+                    Extra::deserialize(deserializer)?,
+                )))
+            }
+
+            fn visit_str<E>(self, v: &str) -> std::result::Result<KeyValues, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(KeyValues::Kept(serde_json::Value::from(v)))
+            }
+        }
+
+        deserializer.deserialize_any(KeyValuesVisitor)
+    }
+}
+
+/// The `extra` key that holds a kept `field` entry for `name`, such as
+/// `"queryStringParameters.page"`. No request field has a `.` in its name.
+fn kept_key(field: &str, name: &str) -> String {
+    format!("{field}.{name}")
+}
+
+/// Move each kept entry of a decoded `field` into `extra`. A field that held
+/// only kept entries decodes as absent, so it is rebuilt from `extra` alone.
+fn keep_key_values(
+    field: &str,
+    map: Option<StyledMap<KeyValues>>,
+    extra: &mut Extra,
+) -> Option<StyledMap<Vec<MatcherValue>>> {
+    let map = map?;
+    let mut kept_any = false;
+    let mut entries = HashMap::new();
+    for (name, values) in map.entries {
+        match values {
+            KeyValues::List(list) => {
+                entries.insert(name, list);
+            }
+            KeyValues::Kept(value) => {
+                extra.insert(kept_key(field, &name), value);
+                kept_any = true;
+            }
+        }
+    }
+    if kept_any && entries.is_empty() && map.key_match_style.is_none() {
+        return None;
+    }
+    Some(StyledMap {
+        key_match_style: map.key_match_style,
+        entries,
+    })
+}
+
+/// A `headers` or `queryStringParameters` field for the wire: the typed
+/// entries, then any kept entry whose name they do not have, then the style.
+struct WithKept<'a> {
+    map: Option<StyledMap<Vec<MatcherValue>>>,
+    kept: Vec<(&'a str, &'a serde_json::Value)>,
+}
+
+impl<'a> WithKept<'a> {
+    fn new(
+        field: &str,
+        map: Option<StyledMap<Vec<MatcherValue>>>,
+        extra: &'a Extra,
+    ) -> Option<Self> {
+        let prefix = format!("{field}.");
+        let kept: Vec<_> = extra
+            .iter()
+            .filter_map(|(k, v)| k.strip_prefix(prefix.as_str()).map(|name| (name, v)))
+            .collect();
+        if map.is_none() && kept.is_empty() {
+            return None;
+        }
+        Some(WithKept { map, kept })
+    }
+}
+
+impl Serialize for WithKept<'_> {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        let map = match (&self.map, self.kept.is_empty()) {
+            (Some(map), true) => return map.serialize(serializer),
+            (map, _) => map,
+        };
+        let mut out = serializer.serialize_map(None)?;
+        let typed = |name: &str| map.as_ref().is_some_and(|m| m.entries.contains_key(name));
+        if let Some(map) = map {
+            for (k, v) in &map.entries {
+                out.serialize_entry(k, v)?;
+            }
+        }
+        for (name, value) in &self.kept {
+            if !typed(name) {
+                out.serialize_entry(name, value)?;
+            }
+        }
+        if let Some(style) = map.as_ref().and_then(|m| m.key_match_style.as_ref()) {
+            out.serialize_entry(KEY_MATCH_STYLE, style)?;
+        }
+        out.end()
+    }
+}
+
+/// Whether `key` in a request's `extra` holds a kept `headers` or
+/// `queryStringParameters` entry, which is written inside that field instead.
+fn is_kept_key(key: &str) -> bool {
+    key.starts_with("headers.") || key.starts_with("queryStringParameters.")
+}
+
 impl Serialize for HttpRequest {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where
@@ -995,9 +1344,9 @@ impl Serialize for HttpRequest {
             #[serde(skip_serializing_if = "Option::is_none")]
             path: &'a Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            query_string_parameters: Option<StyledMap<Vec<MatcherValue>>>,
+            query_string_parameters: Option<WithKept<'a>>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            headers: Option<StyledMap<Vec<MatcherValue>>>,
+            headers: Option<WithKept<'a>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             body: &'a Option<Body>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -1032,19 +1381,39 @@ impl Serialize for HttpRequest {
             extra: &'a Extra,
         }
 
-        Wire {
+        let unkept;
+        let extra = if self.extra.keys().any(|k| is_kept_key(k)) {
+            unkept = self
+                .extra
+                .iter()
+                .filter(|(k, _)| !is_kept_key(k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            &unkept
+        } else {
+            &self.extra
+        };
+        let wire = Wire {
             method: &self.method,
             path: &self.path,
-            query_string_parameters: StyledMap::styled(
-                effective_multi(
-                    &self.query_string_parameters,
-                    &self.query_string_parameter_matchers,
+            query_string_parameters: WithKept::new(
+                "queryStringParameters",
+                StyledMap::styled(
+                    effective_multi(
+                        &self.query_string_parameters,
+                        &self.query_string_parameter_matchers,
+                    ),
+                    self.query_string_parameter_key_match_style,
                 ),
-                self.query_string_parameter_key_match_style,
+                &self.extra,
             ),
-            headers: StyledMap::styled(
-                effective_multi(&self.headers, &self.header_matchers),
-                self.header_key_match_style,
+            headers: WithKept::new(
+                "headers",
+                StyledMap::styled(
+                    effective_multi(&self.headers, &self.header_matchers),
+                    self.header_key_match_style,
+                ),
+                &self.extra,
             ),
             body: &self.body,
             jwt: &self.jwt,
@@ -1064,9 +1433,13 @@ impl Serialize for HttpRequest {
             spec_url_or_payload: &self.spec_url_or_payload,
             operation_id: &self.operation_id,
             context_path_prefix: &self.context_path_prefix,
-            extra: &self.extra,
+            extra,
+        };
+        if extra.is_empty() {
+            wire.serialize(serializer)
+        } else {
+            wire.serialize(FirstKeyWins(serializer))
         }
-        .serialize(serializer)
     }
 }
 
@@ -1078,70 +1451,94 @@ impl<'de> Deserialize<'de> for HttpRequest {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Wire {
-            #[serde(default, deserialize_with = "de_lenient_optional_string")]
-            method: Option<String>,
-            #[serde(default, deserialize_with = "de_lenient_optional_string")]
-            path: Option<String>,
             #[serde(default)]
-            query_string_parameters: Option<StyledMap<Vec<MatcherValue>>>,
+            method: Option<OrKept<String>>,
             #[serde(default)]
-            headers: Option<StyledMap<Vec<MatcherValue>>>,
+            path: Option<OrKept<String>>,
             #[serde(default)]
-            body: Option<Body>,
+            query_string_parameters: Option<OrKept<StyledMap<KeyValues>>>,
             #[serde(default)]
-            jwt: Option<Jwt>,
+            headers: Option<OrKept<StyledMap<KeyValues>>>,
             #[serde(default)]
-            socket_address: Option<SocketAddress>,
+            body: Option<OrKept<Body>>,
             #[serde(default)]
-            not: Option<bool>,
+            jwt: Option<OrKept<Jwt>>,
             #[serde(default)]
-            secure: Option<bool>,
+            socket_address: Option<OrKept<SocketAddress>>,
             #[serde(default)]
-            keep_alive: Option<bool>,
+            not: Option<OrKept<bool>>,
             #[serde(default)]
-            protocol: Option<String>,
+            secure: Option<OrKept<bool>>,
             #[serde(default)]
-            path_parameters: Option<StyledMap<ParameterValues>>,
+            keep_alive: Option<OrKept<bool>>,
             #[serde(default)]
-            cookies: Option<HashMap<String, MatcherValue>>,
+            protocol: Option<OrKept<String>>,
+            #[serde(default)]
+            path_parameters: Option<OrKept<StyledMap<ParameterValues>>>,
+            #[serde(default)]
+            cookies: Option<OrKept<HashMap<String, MatcherValue>>>,
             #[serde(default, rename = "if")]
-            if_request: Option<Box<HttpRequest>>,
+            if_request: Option<OrKept<Box<HttpRequest>>>,
             #[serde(default, rename = "then")]
-            then_request: Option<Box<HttpRequest>>,
+            then_request: Option<OrKept<Box<HttpRequest>>>,
             #[serde(default, rename = "else")]
-            else_request: Option<Box<HttpRequest>>,
+            else_request: Option<OrKept<Box<HttpRequest>>>,
             #[serde(default)]
             spec_url_or_payload: Option<serde_json::Value>,
             #[serde(default)]
-            operation_id: Option<String>,
+            operation_id: Option<OrKept<String>>,
             #[serde(default)]
-            context_path_prefix: Option<String>,
+            context_path_prefix: Option<OrKept<String>>,
             #[serde(flatten)]
             extra: Extra,
         }
 
         let wire = Wire::deserialize(deserializer)?;
-        let (headers, header_key_match_style) = StyledMap::unstyled(wire.headers);
+        let mut extra = wire.extra;
+        let x = &mut extra;
+        let method = typed_or_kept("method", wire.method, x);
+        let path = typed_or_kept("path", wire.path, x);
+        let headers = typed_or_kept("headers", wire.headers, x);
+        let query_string_parameters =
+            typed_or_kept("queryStringParameters", wire.query_string_parameters, x);
+        let body = typed_or_kept("body", wire.body, x);
+        let jwt = typed_or_kept("jwt", wire.jwt, x);
+        let socket_address = typed_or_kept("socketAddress", wire.socket_address, x);
+        let not = typed_or_kept("not", wire.not, x);
+        let secure = typed_or_kept("secure", wire.secure, x);
+        let keep_alive = typed_or_kept("keepAlive", wire.keep_alive, x);
+        let protocol = typed_or_kept("protocol", wire.protocol, x);
+        let path_parameters = typed_or_kept("pathParameters", wire.path_parameters, x);
+        let cookies = typed_or_kept("cookies", wire.cookies, x);
+        let if_request = typed_or_kept("if", wire.if_request, x);
+        let then_request = typed_or_kept("then", wire.then_request, x);
+        let else_request = typed_or_kept("else", wire.else_request, x);
+        let operation_id = typed_or_kept("operationId", wire.operation_id, x);
+        let context_path_prefix = typed_or_kept("contextPathPrefix", wire.context_path_prefix, x);
+        let headers = keep_key_values("headers", headers, x);
+        let query_string_parameters =
+            keep_key_values("queryStringParameters", query_string_parameters, x);
+        let (headers, header_key_match_style) = StyledMap::unstyled(headers);
         let (headers, header_matchers) = split_multi(headers);
         let (query_string_parameters, query_string_parameter_key_match_style) =
-            StyledMap::unstyled(wire.query_string_parameters);
+            StyledMap::unstyled(query_string_parameters);
         let (query_string_parameters, query_string_parameter_matchers) =
             split_multi(query_string_parameters);
         let (path_parameters, path_parameter_key_match_style) =
-            StyledMap::unstyled(wire.path_parameters);
-        let (cookies, cookie_matchers) = split_single(wire.cookies);
+            StyledMap::unstyled(path_parameters);
+        let (cookies, cookie_matchers) = split_single(cookies);
         Ok(HttpRequest {
-            method: wire.method,
-            path: wire.path,
+            method,
+            path,
             query_string_parameters,
             headers,
-            body: wire.body,
-            jwt: wire.jwt,
-            socket_address: wire.socket_address,
-            not: wire.not,
-            secure: wire.secure,
-            keep_alive: wire.keep_alive,
-            protocol: wire.protocol,
+            body,
+            jwt,
+            socket_address,
+            not,
+            secure,
+            keep_alive,
+            protocol,
             path_parameters,
             cookies,
             header_matchers,
@@ -1150,13 +1547,13 @@ impl<'de> Deserialize<'de> for HttpRequest {
             header_key_match_style,
             query_string_parameter_key_match_style,
             path_parameter_key_match_style,
-            if_request: wire.if_request,
-            then_request: wire.then_request,
-            else_request: wire.else_request,
+            if_request,
+            then_request,
+            else_request,
             spec_url_or_payload: wire.spec_url_or_payload,
-            operation_id: wire.operation_id,
-            context_path_prefix: wire.context_path_prefix,
-            extra: wire.extra,
+            operation_id,
+            context_path_prefix,
+            extra,
         })
     }
 }
@@ -2105,10 +2502,14 @@ impl<'de> Deserialize<'de> for Body {
                     .and_then(|v| v.as_str())
                     .unwrap_or("JSON")
                     .to_string();
-                let templated_file_path =
-                    map.get("templatedFilePath").and_then(|v| v.as_bool()) == Some(true);
-                if body_type == "FILE" && templated_file_path {
-                    // Body::File has no field for the flag; keep the object verbatim.
+                // Only these keys, each a string, fit the File and AllOf variants;
+                // any other key (such as "not" or "optional") keeps the object verbatim.
+                let only = |keys: &[&str]| map.keys().all(|k| keys.contains(&k.as_str()));
+                let file_fits = only(&["type", "filePath", "contentType", "templateType"])
+                    && map.values().all(|v| v.is_string());
+                let all_of_fits = only(&["type", "bodyAllOf"])
+                    && map.get("bodyAllOf").is_some_and(|v| v.is_array());
+                if (body_type == "FILE" && !file_fits) || (body_type == "ALL_OF" && !all_of_fits) {
                     Ok(Body::Object(map))
                 } else if body_type == "FILE" {
                     let file_path = map
@@ -2215,7 +2616,7 @@ impl<'de> Deserialize<'de> for Body {
 ///     .scheme("Bearer");
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Jwt {
     /// Claim name → exact-or-regex value (leading `!` negates).
     pub claims: HashMap<String, String>,
@@ -2234,7 +2635,14 @@ pub struct Jwt {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheme: Option<String>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(Jwt);
 
 impl Jwt {
     /// Create a new empty JWT matcher (no claims, no constraints).
@@ -2346,25 +2754,6 @@ pub struct HttpResponse {
     pub extra: Extra,
 }
 
-/// Serialises an [`Extra`] map, optionally leaving out one key.
-struct ExtraWithout<'a> {
-    extra: &'a Extra,
-    skip: Option<&'static str>,
-}
-
-impl Serialize for ExtraWithout<'_> {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.collect_map(
-            self.extra
-                .iter()
-                .filter(|(k, _)| Some(k.as_str()) != self.skip),
-        )
-    }
-}
-
 impl Serialize for HttpResponse {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where
@@ -2398,10 +2787,10 @@ impl Serialize for HttpResponse {
             #[serde(skip_serializing_if = "Option::is_none")]
             primary: &'a Option<bool>,
             #[serde(flatten)]
-            extra: ExtraWithout<'a>,
+            extra: &'a Extra,
         }
 
-        Wire {
+        let wire = Wire {
             status_code: &self.status_code,
             headers: &self.headers,
             body: &self.body,
@@ -2414,14 +2803,15 @@ impl Serialize for HttpResponse {
             connection_options: &self.connection_options,
             recover_after: &self.recover_after,
             primary: &self.primary,
-            // A string `body` and an `extra["body"]` must never both reach the
-            // wire as duplicate keys; the typed string field wins.
-            extra: ExtraWithout {
-                extra: &self.extra,
-                skip: self.body.as_ref().map(|_| "body"),
-            },
+            extra: &self.extra,
+        };
+        // A non-string body lives in `extra["body"]`; a string `body` is written
+        // first, so FirstKeyWins drops the other and the typed field wins.
+        if self.extra.is_empty() {
+            wire.serialize(serializer)
+        } else {
+            wire.serialize(FirstKeyWins(serializer))
         }
-        .serialize(serializer)
     }
 }
 
@@ -2651,7 +3041,7 @@ impl HttpResponse {
 ///     .template_file("/path/to/template.vm");
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpTemplate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_type: Option<String>,
@@ -2677,7 +3067,14 @@ pub struct HttpTemplate {
     /// and remove, a condition, JSON patches), kept as free-form JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_modifier: Option<serde_json::Value>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(HttpTemplate);
 
 impl HttpTemplate {
     /// Create a template action with the given type and inline template body.
@@ -2801,10 +3198,13 @@ macro_rules! serde_with_template_parameters {
         impl Serialize for $ty {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
                 const WIRE_KEYS: &[&str] = &[$($wire_key),+];
-                if !has_template_parameters(&self.extra, WIRE_KEYS) {
+                if self.extra.is_empty() {
                     return <$ty>::serialize(self, serializer);
                 }
-                let mut value = <$ty>::serialize(self, serde_json::value::Serializer).map_err(serde::ser::Error::custom)?;
+                if !has_template_parameters(&self.extra, WIRE_KEYS) {
+                    return <$ty>::serialize(self, FirstKeyWins(serializer));
+                }
+                let mut value = <$ty>::serialize(self, FirstKeyWins(serde_json::value::Serializer)).map_err(serde::ser::Error::custom)?;
                 fold_template_parameters(&mut value, WIRE_KEYS);
                 value.serialize(serializer)
             }
@@ -2838,7 +3238,7 @@ macro_rules! serde_with_template_parameters {
 /// let forward = HttpForward::new("backend.local", 8080);
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpForward {
     pub host: String,
 
@@ -2860,6 +3260,8 @@ pub struct HttpForward {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(HttpForward);
 
 impl HttpForward {
     /// Create a forward action to the given host and port.
@@ -2911,7 +3313,7 @@ impl HttpForward {
 /// let cb = HttpClassCallback::new("com.example.MyCallback").primary(true);
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpClassCallback {
     pub callback_class: String,
 
@@ -2920,7 +3322,14 @@ pub struct HttpClassCallback {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary: Option<bool>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(HttpClassCallback);
 
 impl HttpClassCallback {
     /// Create a class callback referencing the fully-qualified class name of a
@@ -2930,6 +3339,7 @@ impl HttpClassCallback {
             callback_class: callback_class.into(),
             delay: None,
             primary: None,
+            extra: Extra::new(),
         }
     }
 
@@ -2964,7 +3374,7 @@ impl HttpClassCallback {
 /// which opens the shared WebSocket, registers the closure, and wires up the
 /// `client_id` automatically.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpObjectCallback {
     pub client_id: String,
 
@@ -2976,7 +3386,14 @@ pub struct HttpObjectCallback {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary: Option<bool>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(HttpObjectCallback);
 
 impl HttpObjectCallback {
     /// Create an object callback bound to the given callback-WebSocket client id.
@@ -2986,6 +3403,7 @@ impl HttpObjectCallback {
             response_callback: None,
             delay: None,
             primary: None,
+            extra: Extra::new(),
         }
     }
 
@@ -3014,7 +3432,7 @@ impl HttpObjectCallback {
 
 /// Error action — return a connection-level error to the caller.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drop_connection: Option<bool>,
@@ -3040,6 +3458,8 @@ pub struct HttpError {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(HttpError);
 
 impl HttpError {
     /// Create a new error action.
@@ -3101,7 +3521,7 @@ impl HttpError {
 ///
 /// Maps to the `events[]` entries of the `httpSseResponse` wire shape.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SseEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
@@ -3121,7 +3541,14 @@ pub struct SseEvent {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay: Option<Delay>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(SseEvent);
 
 impl SseEvent {
     /// Create a new empty SSE event.
@@ -3181,7 +3608,7 @@ impl SseEvent {
 ///     .close_connection(true);
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpSseResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_code: Option<u16>,
@@ -3218,6 +3645,8 @@ pub struct HttpSseResponse {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(HttpSseResponse);
 
 impl HttpSseResponse {
     /// Create a new empty SSE response.
@@ -3296,7 +3725,7 @@ impl HttpSseResponse {
 /// When set on an [`HttpWebSocketResponse`], incoming subscribe messages are
 /// AST-matched against this filter.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct GraphqlSubscriptionFilter {
     pub query: String,
 
@@ -3316,6 +3745,8 @@ pub struct GraphqlSubscriptionFilter {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(GraphqlSubscriptionFilter);
 
 impl GraphqlSubscriptionFilter {
     /// Create a filter for the given subscription query.
@@ -3354,7 +3785,7 @@ impl GraphqlSubscriptionFilter {
 /// Either `text` or `binary` should be set. Binary data is base64-encoded
 /// on the wire (the schema declares `binary` as `format: byte`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WebSocketMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -3364,7 +3795,14 @@ pub struct WebSocketMessage {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay: Option<Delay>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(WebSocketMessage);
 
 impl WebSocketMessage {
     /// Create a text WebSocket message.
@@ -3373,6 +3811,7 @@ impl WebSocketMessage {
             text: Some(text.into()),
             binary: None,
             delay: None,
+            extra: Extra::new(),
         }
     }
 
@@ -3382,6 +3821,7 @@ impl WebSocketMessage {
             text: None,
             binary: Some(BASE64.encode(data.as_ref())),
             delay: None,
+            extra: Extra::new(),
         }
     }
 
@@ -3391,6 +3831,7 @@ impl WebSocketMessage {
             text: None,
             binary: Some(base64.into()),
             delay: None,
+            extra: Extra::new(),
         }
     }
 
@@ -3408,7 +3849,7 @@ impl WebSocketMessage {
 /// Unknown fields are captured in [`extra`](Self::extra) so the shape round-trips
 /// without loss.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WebSocketMatcher {
     /// Frame type to match: `"TEXT"`, `"BINARY"`, `"PING"`, `"PONG"` or `"ANY"`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3426,6 +3867,8 @@ pub struct WebSocketMatcher {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(WebSocketMatcher);
 
 impl WebSocketMatcher {
     /// Create a new empty matcher rule.
@@ -3477,7 +3920,7 @@ impl WebSocketMatcher {
 ///     .close_connection(true);
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpWebSocketResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subprotocol: Option<String>,
@@ -3511,6 +3954,8 @@ pub struct HttpWebSocketResponse {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(HttpWebSocketResponse);
 
 impl HttpWebSocketResponse {
     /// Create a new empty WebSocket response.
@@ -3585,7 +4030,7 @@ impl HttpWebSocketResponse {
 
 /// A single DNS resource record in a [`DnsResponse`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct DnsRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -3610,7 +4055,14 @@ pub struct DnsRecord {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(DnsRecord);
 
 impl DnsRecord {
     /// Create a new empty DNS record.
@@ -3700,7 +4152,7 @@ impl DnsRecord {
 ///     .answer_record(DnsRecord::a("example.com", "1.2.3.4").ttl(300));
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct DnsResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer_records: Option<Vec<DnsRecord>>,
@@ -3725,6 +4177,8 @@ pub struct DnsResponse {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(DnsResponse);
 
 impl DnsResponse {
     /// Create a new empty DNS response.
@@ -3798,7 +4252,7 @@ impl DnsResponse {
 /// let resp = BinaryResponse::from_bytes([0xDE, 0xAD, 0xBE, 0xEF]);
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct BinaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary_data: Option<String>,
@@ -3819,6 +4273,8 @@ pub struct BinaryResponse {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(BinaryResponse);
 
 /// What happens upstream to a message a binary expectation matches on a
 /// connection MockServer relays to an upstream
@@ -3897,7 +4353,7 @@ impl BinaryResponse {
 
 /// A single gRPC stream message in a [`GrpcStreamResponse`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct GrpcStreamMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub json: Option<String>,
@@ -3909,7 +4365,14 @@ pub struct GrpcStreamMessage {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay: Option<Delay>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(GrpcStreamMessage);
 
 impl GrpcStreamMessage {
     /// Create a gRPC stream message from a JSON-encoded protobuf message string.
@@ -3918,6 +4381,7 @@ impl GrpcStreamMessage {
             json: Some(json.into()),
             template_type: None,
             delay: None,
+            extra: Extra::new(),
         }
     }
 
@@ -3948,7 +4412,7 @@ impl GrpcStreamMessage {
 ///     .close_connection(true);
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct GrpcStreamResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_name: Option<String>,
@@ -3976,6 +4440,8 @@ pub struct GrpcStreamResponse {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(GrpcStreamResponse);
 
 impl GrpcStreamResponse {
     /// Create a new empty gRPC stream response.
@@ -4054,7 +4520,7 @@ impl GrpcStreamResponse {
 /// .operation("showPetById", "200");
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct OpenApiExpectation {
     pub spec_url_or_payload: String,
 
@@ -4068,7 +4534,14 @@ pub struct OpenApiExpectation {
     /// under the same key replaces the previous version's expectations.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spec_key: Option<String>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(OpenApiExpectation);
 
 impl OpenApiExpectation {
     /// Create an OpenAPI import from a spec URL, file path, classpath resource,
@@ -4079,6 +4552,7 @@ impl OpenApiExpectation {
             operations_and_responses: None,
             context_path_prefix: None,
             spec_key: None,
+            extra: Extra::new(),
         }
     }
 
@@ -4124,7 +4598,7 @@ impl OpenApiExpectation {
 
 /// A time delay (e.g., for response delays).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Delay {
     pub time_unit: String,
     pub value: u64,
@@ -4141,7 +4615,14 @@ pub struct Delay {
     /// Engine for `template`: `VELOCITY` or `MUSTACHE`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_type: Option<String>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(Delay);
 
 impl Delay {
     /// Create a delay of `value` in the given time unit (e.g. `"MINUTES"`).
@@ -4152,6 +4633,7 @@ impl Delay {
             distribution: None,
             template: None,
             template_type: None,
+            extra: Extra::new(),
         }
     }
 
@@ -4188,7 +4670,7 @@ impl Delay {
 /// `min` and `max`, `LOG_NORMAL` uses `median` and `p99`, `GAUSSIAN` uses
 /// `mean` and `std_dev`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct DelayDistribution {
     #[serde(rename = "type")]
     pub distribution_type: String,
@@ -4210,7 +4692,14 @@ pub struct DelayDistribution {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub std_dev: Option<u64>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(DelayDistribution);
 
 impl DelayDistribution {
     /// A delay drawn uniformly between `min` and `max` milliseconds.
@@ -4235,14 +4724,21 @@ impl DelayDistribution {
 
 /// How many times an expectation should be matched.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Times {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_times: Option<u32>,
 
     #[serde(default)]
     pub unlimited: bool,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(Times);
 
 impl Times {
     /// Match unlimited times.
@@ -4250,6 +4746,7 @@ impl Times {
         Self {
             remaining_times: None,
             unlimited: true,
+            extra: Extra::new(),
         }
     }
 
@@ -4258,6 +4755,7 @@ impl Times {
         Self {
             remaining_times: Some(n),
             unlimited: false,
+            extra: Extra::new(),
         }
     }
 
@@ -4273,7 +4771,7 @@ impl Times {
 
 /// How long an expectation remains active.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct TimeToLive {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<String>,
@@ -4289,7 +4787,14 @@ pub struct TimeToLive {
 
     #[serde(default)]
     pub unlimited: bool,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(TimeToLive);
 
 impl TimeToLive {
     /// Unlimited TTL (never expires).
@@ -4299,6 +4804,7 @@ impl TimeToLive {
             time_to_live: None,
             end_date: None,
             unlimited: true,
+            extra: Extra::new(),
         }
     }
 
@@ -4309,6 +4815,7 @@ impl TimeToLive {
             time_to_live: Some(seconds),
             end_date: None,
             unlimited: false,
+            extra: Extra::new(),
         }
     }
 
@@ -4319,6 +4826,7 @@ impl TimeToLive {
             time_to_live: Some(millis),
             end_date: None,
             unlimited: false,
+            extra: Extra::new(),
         }
     }
 }
@@ -4332,13 +4840,20 @@ impl TimeToLive {
 /// A `None` bound is left out of the JSON. The server reads a missing bound as
 /// unbounded, and a `times` with no bound at all as its default (at least once).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct VerificationTimes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_least: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_most: Option<u32>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(VerificationTimes);
 
 impl VerificationTimes {
     /// Require at least `n` matching requests.
@@ -4346,6 +4861,7 @@ impl VerificationTimes {
         Self {
             at_least: Some(n),
             at_most: None,
+            extra: Extra::new(),
         }
     }
 
@@ -4354,6 +4870,7 @@ impl VerificationTimes {
         Self {
             at_least: None,
             at_most: Some(n),
+            extra: Extra::new(),
         }
     }
 
@@ -4362,6 +4879,7 @@ impl VerificationTimes {
         Self {
             at_least: Some(n),
             at_most: Some(n),
+            extra: Extra::new(),
         }
     }
 
@@ -4370,6 +4888,7 @@ impl VerificationTimes {
         Self {
             at_least: Some(min),
             at_most: Some(max),
+            extra: Extra::new(),
         }
     }
 }
@@ -4445,7 +4964,7 @@ pub enum CrossProtocolTrigger {
 /// .match_pattern("api.example.com");
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct CrossProtocolScenario {
     pub trigger: CrossProtocolTrigger,
 
@@ -4455,7 +4974,14 @@ pub struct CrossProtocolScenario {
     pub scenario_name: String,
 
     pub target_state: String,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(CrossProtocolScenario);
 
 impl CrossProtocolScenario {
     /// Create a cross-protocol scenario for the given trigger that advances
@@ -4470,6 +4996,7 @@ impl CrossProtocolScenario {
             match_pattern: None,
             scenario_name: scenario_name.into(),
             target_state: target_state.into(),
+            extra: Extra::new(),
         }
     }
 
@@ -4487,7 +5014,7 @@ impl CrossProtocolScenario {
 /// Connection-level options for an [`HttpResponse`] — control content-length,
 /// chunking, keep-alive and socket-close behaviour.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ConnectionOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suppress_content_length_header: Option<bool>,
@@ -4517,6 +5044,8 @@ pub struct ConnectionOptions {
     pub extra: Extra,
 }
 
+serde_with_extra!(ConnectionOptions);
+
 impl ConnectionOptions {
     /// Create a new empty set of connection options.
     pub fn new() -> Self {
@@ -4527,7 +5056,7 @@ impl ConnectionOptions {
 /// Circuit-breaker style policy on an [`HttpResponse`]: fail the first
 /// `fail_times` requests with `fail_response`, then serve the real response.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct RecoverAfter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fail_times: Option<i64>,
@@ -4542,6 +5071,8 @@ pub struct RecoverAfter {
     pub extra: Extra,
 }
 
+serde_with_extra!(RecoverAfter);
+
 impl RecoverAfter {
     /// Create a new empty recover-after policy.
     pub fn new() -> Self {
@@ -4555,7 +5086,7 @@ impl RecoverAfter {
 
 /// Declarative, protocol-agnostic rate limit / quota attached to an expectation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct RateLimit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -4585,6 +5116,8 @@ pub struct RateLimit {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(RateLimit);
 
 impl RateLimit {
     /// Create a new empty rate limit.
@@ -4621,7 +5154,7 @@ impl RateLimit {
 /// Forward action that falls back to a canned response when the upstream fails
 /// (serialised as `httpForwardWithFallback`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpForwardWithFallback {
     pub http_forward: HttpForward,
 
@@ -4642,6 +5175,8 @@ pub struct HttpForwardWithFallback {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(HttpForwardWithFallback);
 
 impl HttpForwardWithFallback {
     /// Create a forward-with-fallback action.
@@ -4673,7 +5208,7 @@ impl HttpForwardWithFallback {
 /// Forward action that also validates request/response against an OpenAPI spec
 /// (serialised as `httpForwardValidateAction`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpForwardValidateAction {
     pub spec_url_or_payload: String,
 
@@ -4704,6 +5239,8 @@ pub struct HttpForwardValidateAction {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(HttpForwardValidateAction);
 
 impl HttpForwardValidateAction {
     /// Create a forward-and-validate action against the given spec and host.
@@ -4839,7 +5376,7 @@ impl HttpOverrideForwardedRequest {
 /// an expectation's main action fires: an out-of-band request, or a class/object
 /// callback.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ExpectationAction {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_request: Option<HttpRequest>,
@@ -4866,6 +5403,8 @@ pub struct ExpectationAction {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(ExpectationAction);
 
 impl ExpectationAction {
     /// Create a before/after action that fires an out-of-band HTTP request.
@@ -4908,7 +5447,7 @@ impl ExpectationAction {
 /// A capture rule (`capture`) — extract a value from the matched request and
 /// bind it into scenario/template state under `into`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct CaptureRule {
     /// One of `jsonPath`, `xpath`, `header`, `queryStringParameter`, `cookie`,
     /// `pathParameter`.
@@ -4921,6 +5460,8 @@ pub struct CaptureRule {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(CaptureRule);
 
 impl CaptureRule {
     /// Create a capture rule binding `expression` (evaluated against `source`)
@@ -4942,7 +5483,7 @@ impl CaptureRule {
 /// One step of a multi-step expectation (`steps`) — used to script a sequence of
 /// responder/side-effect actions for a single match.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ExpectationStep {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_request: Option<HttpRequest>,
@@ -4985,6 +5526,8 @@ pub struct ExpectationStep {
     pub extra: Extra,
 }
 
+serde_with_extra!(ExpectationStep);
+
 impl ExpectationStep {
     /// Create a new empty step.
     pub fn new() -> Self {
@@ -5007,7 +5550,7 @@ impl ExpectationStep {
 
 /// A single message in a [`GrpcBidiResponse`] (or one of its rule responses).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct GrpcBidiMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub json: Option<String>,
@@ -5023,6 +5566,8 @@ pub struct GrpcBidiMessage {
     pub extra: Extra,
 }
 
+serde_with_extra!(GrpcBidiMessage);
+
 impl GrpcBidiMessage {
     /// Create a bidi message from a JSON-encoded protobuf message string.
     pub fn json(json: impl Into<String>) -> Self {
@@ -5036,7 +5581,7 @@ impl GrpcBidiMessage {
 /// A request-keyed rule in a [`GrpcBidiResponse`] — when an incoming message
 /// matches `match_json`, the paired `responses` are sent.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct GrpcBidiRule {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_json: Option<String>,
@@ -5048,9 +5593,11 @@ pub struct GrpcBidiRule {
     pub extra: Extra,
 }
 
+serde_with_extra!(GrpcBidiRule);
+
 /// A gRPC bidirectional-streaming response action (`grpcBidiResponse`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct GrpcBidiResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_name: Option<String>,
@@ -5080,6 +5627,8 @@ pub struct GrpcBidiResponse {
     pub extra: Extra,
 }
 
+serde_with_extra!(GrpcBidiResponse);
+
 impl GrpcBidiResponse {
     /// Create a new empty gRPC bidi response.
     pub fn new() -> Self {
@@ -5105,7 +5654,7 @@ impl GrpcBidiResponse {
 
 /// A single tool call in an [`LlmCompletion`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LlmToolCall {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -5120,9 +5669,11 @@ pub struct LlmToolCall {
     pub extra: Extra,
 }
 
+serde_with_extra!(LlmToolCall);
+
 /// Token-usage accounting for an [`LlmCompletion`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LlmUsage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_tokens: Option<i64>,
@@ -5143,9 +5694,11 @@ pub struct LlmUsage {
     pub extra: Extra,
 }
 
+serde_with_extra!(LlmUsage);
+
 /// Streaming timing model (physics) for an [`LlmCompletion`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LlmStreamingPhysics {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_to_first_token: Option<Delay>,
@@ -5165,6 +5718,8 @@ pub struct LlmStreamingPhysics {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(LlmStreamingPhysics);
 
 /// An integral `f64` as a JSON integer (`250`, not `250.0`), so a value written
 /// as an integer round-trips to the same `serde_json::Value`.
@@ -5186,7 +5741,7 @@ fn ser_compact_f64<S: serde::Serializer>(v: &Option<f64>, s: S) -> std::result::
 /// A log-normal distribution in an [`LlmCompletionGeneration`]: `median`, the
 /// `sigma` spread of the underlying normal, and a `min` clamp.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LlmLogNormal {
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
     pub median: Option<f64>,
@@ -5201,10 +5756,12 @@ pub struct LlmLogNormal {
     pub extra: Extra,
 }
 
+serde_with_extra!(LlmLogNormal);
+
 /// Time-to-first-token model in an [`LlmCompletionGeneration`]:
 /// `baseMs + msPerKiloInputTokens * inputTokens / 1000`, with relative `jitter`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LlmTtft {
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "ser_compact_f64")]
     pub base_ms: Option<f64>,
@@ -5219,9 +5776,11 @@ pub struct LlmTtft {
     pub extra: Extra,
 }
 
+serde_with_extra!(LlmTtft);
+
 /// The `generate` block of an [`LlmCompletion`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LlmCompletionGeneration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_tokens: Option<LlmLogNormal>,
@@ -5239,9 +5798,11 @@ pub struct LlmCompletionGeneration {
     pub extra: Extra,
 }
 
+serde_with_extra!(LlmCompletionGeneration);
+
 /// The chat/text completion of an [`HttpLlmResponse`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LlmCompletion {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -5288,6 +5849,8 @@ pub struct LlmCompletion {
     pub extra: Extra,
 }
 
+serde_with_extra!(LlmCompletion);
+
 impl LlmCompletion {
     /// Create a completion with the given assistant text.
     pub fn text(text: impl Into<String>) -> Self {
@@ -5303,7 +5866,7 @@ impl LlmCompletion {
 /// optional and every unknown/nested field is preserved via its own `extra`
 /// catch-all so full LLM configs round-trip.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpLlmResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay: Option<Delay>,
@@ -5350,6 +5913,8 @@ pub struct HttpLlmResponse {
     #[serde(flatten, default)]
     pub extra: Extra,
 }
+
+serde_with_extra!(HttpLlmResponse);
 
 impl HttpLlmResponse {
     /// Create a new empty LLM response.
@@ -5983,7 +6548,7 @@ impl Expectation {
 /// the server matches against the recorded response's status code, headers,
 /// and body.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Verification {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_request: Option<HttpRequest>,
@@ -5996,7 +6561,14 @@ pub struct Verification {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maximum_number_of_request_to_return_in_verification_failure: Option<u32>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(Verification);
 
 /// A verification sequence request.
 ///
@@ -6004,14 +6576,21 @@ pub struct Verification {
 /// constrains the response that must have been returned for the
 /// corresponding request.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct VerificationSequence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_requests: Option<Vec<HttpRequest>>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_responses: Option<Vec<HttpResponse>>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(VerificationSequence);
 
 // ---------------------------------------------------------------------------
 // Ports
@@ -6569,7 +7148,7 @@ pub struct GrpcService {
 /// Maps to MockServer's `SocketAddress` model. Used by load-scenario steps to
 /// target a specific upstream rather than relying on the `Host` header.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SocketAddress {
     /// The downstream host name or IP.
     pub host: String,
@@ -6581,7 +7160,14 @@ pub struct SocketAddress {
     /// on the server when omitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheme: Option<String>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(SocketAddress);
 
 impl SocketAddress {
     /// Create a plain HTTP socket address.
@@ -6590,6 +7176,7 @@ impl SocketAddress {
             host: host.into(),
             port,
             scheme: None,
+            extra: Extra::new(),
         }
     }
 
@@ -6661,7 +7248,7 @@ pub enum LoadStageType {
 /// rather than building the struct directly so only the relevant fields are set
 /// (and therefore serialized).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadStage {
     /// The kind of stage — `VU`, `RATE` or `PAUSE`.
     #[serde(rename = "type")]
@@ -6701,7 +7288,14 @@ pub struct LoadStage {
     /// RATE stage only: optional cap on the auto-scaling virtual-user pool.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_vus: Option<u32>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadStage);
 
 impl LoadStage {
     fn base(stage_type: LoadStageType, duration_millis: u64) -> Self {
@@ -6716,6 +7310,7 @@ impl LoadStage {
             start_rate: None,
             end_rate: None,
             max_vus: None,
+            extra: Extra::new(),
         }
     }
 
@@ -6817,7 +7412,7 @@ pub enum LoadShapeMetric {
 /// [`LoadShape::ramp_hold`] so only the relevant fields are set (and therefore
 /// serialized).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadShape {
     /// The named shape — `SPIKE`, `STAIRS` or `RAMP_HOLD`.
     #[serde(rename = "type")]
@@ -6879,7 +7474,14 @@ pub struct LoadShape {
     /// RAMP_HOLD: duration of the 0 to target ramp.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ramp_millis: Option<u64>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadShape);
 
 impl LoadShape {
     fn base(shape_type: LoadShapeType) -> Self {
@@ -6899,6 +7501,7 @@ impl LoadShape {
             step_duration_millis: None,
             target: None,
             ramp_millis: None,
+            extra: Extra::new(),
         }
     }
 
@@ -7014,7 +7617,7 @@ pub enum LoadComparator {
 /// against a value. All thresholds must hold for the run verdict to be PASS
 /// (logical AND). Maps to the `LoadThreshold` schema.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadThreshold {
     /// The per-run metric to evaluate.
     pub metric: LoadThresholdMetric,
@@ -7026,7 +7629,14 @@ pub struct LoadThreshold {
     /// fraction for `ERROR_RATE` or `CHECK_FAILURE_RATE`, requests/second for
     /// `THROUGHPUT_RPS`).
     pub threshold: f64,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadThreshold);
 
 impl LoadThreshold {
     /// Create a threshold comparing `metric` to `threshold` using `comparator`.
@@ -7035,6 +7645,7 @@ impl LoadThreshold {
             metric,
             comparator,
             threshold,
+            extra: Extra::new(),
         }
     }
 }
@@ -7062,7 +7673,7 @@ pub enum LoadPacingMode {
 /// per-virtual-user iteration cycle time. Applies only to the closed-model VU
 /// loop. Maps to the `LoadPacing` schema.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadPacing {
     /// How the target iteration cycle is derived from `value`.
     pub mode: LoadPacingMode,
@@ -7071,12 +7682,23 @@ pub struct LoadPacing {
     /// `CONSTANT_THROUGHPUT` the target iterations/second per VU. Must be > 0
     /// when `mode` is not `NONE`.
     pub value: f64,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadPacing);
 
 impl LoadPacing {
     /// Create a pacing rule with the given mode and value.
     pub fn new(mode: LoadPacingMode, value: f64) -> Self {
-        Self { mode, value }
+        Self {
+            mode,
+            value,
+            extra: Extra::new(),
+        }
     }
 
     /// `CONSTANT_PACING`: target a per-VU iteration cycle of `cycle_millis`.
@@ -7131,7 +7753,7 @@ pub enum LoadFeederStrategy {
 /// iteration's templates as `$iteration.data.<column>`. Supply EITHER `rows`
 /// (the primary form) OR `data` + `format`. Maps to the `LoadFeeder` schema.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadFeeder {
     /// Inline dataset: a list of column-name to value maps, one per row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -7148,7 +7770,14 @@ pub struct LoadFeeder {
     /// How a row is chosen each iteration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strategy: Option<LoadFeederStrategy>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadFeeder);
 
 impl LoadFeeder {
     /// A feeder from an inline list of column-name to value rows.
@@ -7199,7 +7828,7 @@ pub enum LoadCaptureSource {
 /// iteration can reference via `$iteration.captured.<name>`. Best-effort. Maps
 /// to the `LoadCapture` schema.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadCapture {
     /// The variable name later steps reference.
     pub name: String,
@@ -7213,7 +7842,14 @@ pub struct LoadCapture {
     /// Optional fallback value bound when extraction yields nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_value: Option<String>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadCapture);
 
 impl LoadCapture {
     /// Create a capture binding `name` to the value extracted from `source` via
@@ -7228,6 +7864,7 @@ impl LoadCapture {
             source,
             expression: expression.into(),
             default_value: None,
+            extra: Extra::new(),
         }
     }
 
@@ -7285,7 +7922,7 @@ pub enum LoadCheckComparator {
 /// the request; failures feed the `CHECK_FAILURE_RATE` threshold. Maps to the
 /// `LoadCheck` schema.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadCheck {
     /// Where to read the observed value from.
     pub source: LoadCheckSource,
@@ -7305,7 +7942,14 @@ pub struct LoadCheck {
     /// The expected value / comparand.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadCheck);
 
 impl LoadCheck {
     /// Create a check reading from `source` and comparing with `comparator`.
@@ -7316,6 +7960,7 @@ impl LoadCheck {
             json_path: None,
             comparator,
             value: None,
+            extra: Extra::new(),
         }
     }
 
@@ -7390,7 +8035,7 @@ pub enum LoadStepSelection {
 /// constructors [`LoadProfile::constant`] / [`LoadProfile::linear`] for a single
 /// VU stage, or [`LoadProfile::shaped`] for a named shape.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadProfile {
     /// Ordered stages run one after another. Omitted (empty) when a `shape` is
     /// used.
@@ -7401,7 +8046,14 @@ pub struct LoadProfile {
     /// `stages`, not both.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<LoadShape>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadProfile);
 
 impl LoadProfile {
     /// A profile from an explicit list of stages.
@@ -7409,6 +8061,7 @@ impl LoadProfile {
         Self {
             stages,
             shape: None,
+            extra: Extra::new(),
         }
     }
 
@@ -7417,6 +8070,7 @@ impl LoadProfile {
         Self {
             stages: Vec::new(),
             shape: Some(shape),
+            extra: Extra::new(),
         }
     }
 
@@ -7446,7 +8100,7 @@ impl LoadProfile {
 /// A single templated request step in a load scenario. Maps to the `LoadStep`
 /// schema.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadStep {
     /// Optional step name, used as the `step` metric label in place of the
     /// step index.
@@ -7481,7 +8135,14 @@ pub struct LoadStep {
     /// under the default `SEQUENTIAL` mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadStep);
 
 impl LoadStep {
     /// Create a step from a request matcher/template.
@@ -7494,6 +8155,7 @@ impl LoadStep {
             captures: Vec::new(),
             checks: Vec::new(),
             weight: None,
+            extra: Extra::new(),
         }
     }
 
@@ -7542,7 +8204,7 @@ impl LoadStep {
 /// registry key used by `start`/`stop` and the per-scenario `GET`/`DELETE`
 /// endpoints.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct LoadScenario {
     /// Human-readable scenario name.
     pub name: String,
@@ -7599,7 +8261,14 @@ pub struct LoadScenario {
 
     /// Ordered list of request steps fired in sequence each iteration (max 50).
     pub steps: Vec<LoadStep>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(LoadScenario);
 
 impl LoadScenario {
     /// Create a scenario with the given name, profile and steps.
@@ -7618,6 +8287,7 @@ impl LoadScenario {
             step_selection: None,
             profile,
             steps,
+            extra: Extra::new(),
         }
     }
 
@@ -7690,7 +8360,7 @@ impl LoadScenario {
 /// A single service-level objective over the recorded SLI samples. Maps to the
 /// `SloObjective` schema.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SloObjective {
     /// The indicator to evaluate — one of `LATENCY_P50`, `LATENCY_P95`,
     /// `LATENCY_P99`, `ERROR_RATE`.
@@ -7709,7 +8379,14 @@ pub struct SloObjective {
     /// `"INBOUND"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(SloObjective);
 
 impl SloObjective {
     /// Create an objective.
@@ -7719,6 +8396,7 @@ impl SloObjective {
             comparator: comparator.into(),
             threshold,
             scope: None,
+            extra: Extra::new(),
         }
     }
 
@@ -7732,7 +8410,7 @@ impl SloObjective {
 /// The time window of an SLO evaluation. Maps to the `SloCriteria.window`
 /// object.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SloWindow {
     /// `"LOOKBACK"` (default) or `"EXPLICIT"`.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -7749,7 +8427,14 @@ pub struct SloWindow {
     /// EXPLICIT: window end in epoch milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_epoch_millis: Option<u64>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(SloWindow);
 
 impl SloWindow {
     /// A LOOKBACK window of `millis` ending now.
@@ -7775,7 +8460,7 @@ impl SloWindow {
 /// A named set of service-level objectives over a time window. Maps to the
 /// `SloCriteria` schema (the body of `PUT /mockserver/verifySLO`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SloCriteria {
     /// Human-readable criteria name, echoed back in the verdict.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7796,7 +8481,14 @@ pub struct SloCriteria {
 
     /// The objectives (the verdict is the logical AND of all of them).
     pub objectives: Vec<SloObjective>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(SloCriteria);
 
 impl SloCriteria {
     /// Create criteria from a set of objectives.
@@ -7807,6 +8499,7 @@ impl SloCriteria {
             minimum_sample_count: None,
             upstream_hosts: None,
             objectives,
+            extra: Extra::new(),
         }
     }
 
@@ -7899,7 +8592,7 @@ impl SloVerdict {
 /// Preemption simulation parameters (all fields optional). Maps to the
 /// `PreemptionRequest` schema (the body of `PUT /mockserver/preemption`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PreemptionRequest {
     /// How draining is signalled — `"reject503"`, `"goaway"` or `"both"`
     /// (default).
@@ -7919,7 +8612,14 @@ pub struct PreemptionRequest {
     /// server choose.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_stream_id: Option<i64>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(PreemptionRequest);
 
 impl PreemptionRequest {
     /// An empty request (server defaults: mode "both", default drain, no TTL).
@@ -7982,7 +8682,7 @@ pub struct PreemptionStatus {
 /// the `HttpChaosProfile` schema. Captures the commonly-used fields; the model
 /// carries an `extra` map for any additional server-supported keys.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpChaosProfile {
     /// HTTP error status code to return instead of the real response.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -8085,6 +8785,8 @@ pub struct HttpChaosProfile {
     pub extra: HashMap<String, serde_json::Value>,
 }
 
+serde_with_extra!(HttpChaosProfile);
+
 impl HttpChaosProfile {
     /// Create an empty chaos profile.
     pub fn new() -> Self {
@@ -8129,14 +8831,21 @@ impl HttpChaosProfile {
 /// A single stage of a chaos experiment. Maps to a `ChaosExperiment.stages[]`
 /// entry.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ChaosStage {
     /// How long this stage runs before advancing (max 86_400_000 = 24h).
     pub duration_millis: u64,
 
     /// Map of host -> chaos profile to apply during this stage.
     pub profiles: HashMap<String, HttpChaosProfile>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(ChaosStage);
 
 impl ChaosStage {
     /// Create a stage running for `duration_millis`.
@@ -8144,6 +8853,7 @@ impl ChaosStage {
         Self {
             duration_millis,
             profiles: HashMap::new(),
+            extra: Extra::new(),
         }
     }
 
@@ -8157,7 +8867,7 @@ impl ChaosStage {
 /// A scheduled multi-stage chaos experiment definition. Maps to the
 /// `ChaosExperiment` schema (the body of `PUT /mockserver/chaosExperiment`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ChaosExperiment {
     /// Human-readable experiment name.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -8170,7 +8880,14 @@ pub struct ChaosExperiment {
 
     /// The ordered sequence of stages.
     pub stages: Vec<ChaosStage>,
+
+    /// Fields this model does not name, kept when read and sent back unchanged.
+    /// A key that is also a typed field here is sent once, with the typed value.
+    #[serde(flatten, default)]
+    pub extra: Extra,
 }
+
+serde_with_extra!(ChaosExperiment);
 
 impl ChaosExperiment {
     /// Create an experiment from an ordered list of stages.
@@ -8179,6 +8896,7 @@ impl ChaosExperiment {
             name: None,
             loop_back: None,
             stages,
+            extra: Extra::new(),
         }
     }
 

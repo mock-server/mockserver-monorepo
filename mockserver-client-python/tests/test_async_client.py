@@ -11,6 +11,7 @@ from mockserver.async_client import AsyncMockServerClient
 from mockserver.exceptions import (
     MockServerConnectionError,
     MockServerError,
+    MockServerServerError,
     MockServerVerificationError,
 )
 from mockserver.fluent import ForwardChainExpectation
@@ -211,7 +212,7 @@ class TestUpsert:
         MockHandler.response_status = 400
         MockHandler.response_body = "Bad Request"
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="Invalid expectation"):
+        with pytest.raises(MockServerServerError, match="^Bad Request$"):
             await client.upsert(Expectation())
 
 
@@ -247,6 +248,10 @@ class TestReset:
 
 
 class TestVerify:
+    @pytest.fixture(autouse=True)
+    def _verify_passes_with_202(self, mock_server):
+        MockHandler.response_status = 202
+
     @pytest.mark.asyncio
     async def test_verify_success(self, mock_server):
         client = AsyncMockServerClient("127.0.0.1", mock_server)
@@ -316,6 +321,10 @@ class TestVerify:
 
 
 class TestVerifySequence:
+    @pytest.fixture(autouse=True)
+    def _verify_passes_with_202(self, mock_server):
+        MockHandler.response_status = 202
+
     @pytest.mark.asyncio
     async def test_verify_sequence_success(self, mock_server):
         client = AsyncMockServerClient("127.0.0.1", mock_server)
@@ -534,6 +543,10 @@ class TestOpenApiExpectation:
 
 
 class TestVerifyZeroInteractions:
+    @pytest.fixture(autouse=True)
+    def _verify_passes_with_202(self, mock_server):
+        MockHandler.response_status = 202
+
     @pytest.mark.asyncio
     async def test_verify_zero_interactions(self, mock_server):
         client = AsyncMockServerClient("127.0.0.1", mock_server)
@@ -677,7 +690,7 @@ class TestGrpcDescriptors:
         MockHandler.response_status = 400
         MockHandler.response_body = "descriptor set body is empty"
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="Failed to upload gRPC descriptor"):
+        with pytest.raises(MockServerServerError, match="^descriptor set body is empty$"):
             await client.upload_grpc_descriptor(b"\x01\x02")
 
     @pytest.mark.asyncio
@@ -716,7 +729,7 @@ class TestGrpcDescriptors:
         MockHandler.response_status = 400
         MockHandler.response_body = "boom"
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="Failed to retrieve gRPC services"):
+        with pytest.raises(MockServerServerError, match="^boom$"):
             await client.retrieve_grpc_services()
 
     @pytest.mark.asyncio
@@ -731,7 +744,7 @@ class TestGrpcDescriptors:
         MockHandler.response_status = 500
         MockHandler.response_body = "boom"
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="Failed to clear gRPC descriptors"):
+        with pytest.raises(MockServerServerError, match="^boom$"):
             await client.clear_grpc_descriptors()
 
 
@@ -794,7 +807,7 @@ class TestAsyncChaosExperiment:
         MockHandler.response_status = 403
         MockHandler.response_body = "Forbidden for control plane"
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="control-plane authorization denied"):
+        with pytest.raises(MockServerServerError, match="^Forbidden for control plane$"):
             await client.start_chaos_experiment({"name": "x", "stages": []})
 
 
@@ -855,7 +868,7 @@ class TestAsyncLoadScenario:
         MockHandler.response_status = 404
         MockHandler.response_body = '{"error": "no such scenario"}'
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="not found"):
+        with pytest.raises(MockServerServerError, match="^no such scenario$"):
             await client.get_load_scenario("missing")
 
     @pytest.mark.asyncio
@@ -902,7 +915,7 @@ class TestAsyncLoadScenario:
         MockHandler.response_status = 403
         MockHandler.response_body = '{"error": "disabled"}'
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="load generation is disabled"):
+        with pytest.raises(MockServerServerError, match="^disabled$"):
             await client.start_load_scenarios("checkout-flow")
 
     @pytest.mark.asyncio
@@ -910,7 +923,7 @@ class TestAsyncLoadScenario:
         MockHandler.response_status = 404
         MockHandler.response_body = '{"error": "unknown"}'
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="Unknown load scenario"):
+        with pytest.raises(MockServerServerError, match="^unknown$"):
             await client.start_load_scenarios("missing")
 
     @pytest.mark.asyncio
@@ -1036,7 +1049,7 @@ class TestAsyncLoadScenario:
         MockHandler.response_status = 404
         MockHandler.response_body = '{"error": "never ran"}'
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="No load scenario run"):
+        with pytest.raises(MockServerServerError, match="^never ran$"):
             await client.get_load_scenario_report("missing")
 
     @pytest.mark.asyncio
@@ -1106,7 +1119,7 @@ class TestAsyncLoadScenario:
         MockHandler.response_status = 400
         MockHandler.response_body = '{"error": "no recorded requests"}'
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="Failed to generate load scenario from recording"):
+        with pytest.raises(MockServerServerError, match="^no recorded requests$"):
             await client.generate_load_scenario_from_recording("x")
 
 
@@ -1169,5 +1182,5 @@ class TestAsyncScenario:
         MockHandler.response_status = 400
         MockHandler.response_body = '{"error": "bad"}'
         client = AsyncMockServerClient("127.0.0.1", mock_server)
-        with pytest.raises(MockServerError, match="Scenario request failed"):
+        with pytest.raises(MockServerServerError, match="^bad$"):
             await client.scenario("Deploy").set("Deploying")

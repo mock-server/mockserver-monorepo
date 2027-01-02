@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -34,4 +35,8 @@ public sealed class VerificationTimes
     /// Verifies the request was received exactly once.
     /// </summary>
     public static VerificationTimes Once() => ExactlyTimes(1);
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

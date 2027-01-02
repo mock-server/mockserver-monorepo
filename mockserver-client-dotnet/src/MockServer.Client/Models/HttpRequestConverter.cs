@@ -29,9 +29,15 @@ namespace MockServer.Client.Models;
 /// carries an escaped value — written by this client, a MockServer, or another client — round-trips.
 /// A field whose values all survive the plain form is mirrored into the plain map (matcher map left
 /// null), so ordinary traffic decodes exactly as before. An object-form <c>path</c> or <c>method</c>,
-/// which this model types as a plain string, is flattened to its plain string rather than abandoning
-/// the whole request (that would drop the response); it is recorded as a residual gap in the
-/// round-trip fidelity ledger.
+/// which this model types as a plain string, is flattened to its plain string when that reads back the
+/// same; it is recorded as a residual gap in the round-trip fidelity ledger.
+/// </para>
+/// <para>
+/// Any other value the typed properties cannot hold is left out of them and sent back as it came, where it
+/// came from, unless the typed value is set by then: an object-form <c>path</c>, <c>method</c>,
+/// <c>clientIp</c>, client-certificate or JWT field (a schema matcher, a literal starting with <c>!</c>, a
+/// typo); a list-form <c>headers</c>, <c>queryStringParameters</c>, <c>cookies</c> or <c>pathParameters</c>;
+/// and an entry of one of those that the matcher maps cannot hold, such as the <c>parameterStyle</c> form.
 /// </para>
 /// </remarks>
 public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
@@ -82,7 +88,48 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
             node["anyOf"] = JsonSerializer.SerializeToNode(value.AnyOf, options);
         }
 
+        if (value.KeptValues is not null)
+        {
+            foreach (var (path, raw) in value.KeptValues)
+            {
+                Restore(node, path, raw);
+            }
+        }
+
+        // A matcher map or key-match style can add its key after the unknown fields; put those last again.
+        if (value.UnknownFields is not null)
+        {
+            foreach (var key in value.UnknownFields.Keys)
+            {
+                if (node.TryGetPropertyValue(key, out var unknown))
+                {
+                    node.Remove(key);
+                    node[key] = unknown;
+                }
+            }
+        }
+
         node.WriteTo(writer, options);
+    }
+
+    // A value the model could not hold goes back where it came from, unless the typed value was written there (it
+    // wins) or its parent object was not written at all (the user cleared it).
+    private static void Restore(JsonObject node, string[] path, JsonElement raw)
+    {
+        var parent = node;
+        for (var i = 0; i < path.Length - 1; i++)
+        {
+            if (parent[path[i]] is not JsonObject child)
+            {
+                return;
+            }
+            parent = child;
+        }
+        var key = path[path.Length - 1];
+        if (!parent.ContainsKey(key))
+        {
+            parent[key] = JsonNode.Parse(raw.GetRawText());
+        }
     }
 
     private static void ReplaceWithMatchers<TMap>(JsonObject node, string key, TMap? matchers, JsonSerializerOptions options)
@@ -154,22 +201,65 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         // Detach the matcher-capable object-map fields so the default deserialisation below does not
         // choke on an object-form value in a string-typed field. A non-object (e.g. array) form is left
         // in place and decodes exactly as it did before (which for this model means it is unsupported).
+        // JSON this model cannot hold is taken out here and put back on write: a list-form field, a
+        // keyToMultiValue entry in a form the maps cannot hold (parameterStyle, a kept matcher object), and an
+        // object-form value in a string-typed field.
+        var kept = new List<(string[] Path, JsonElement Value)>();
+        foreach (var field in new[] { "headers", "queryStringParameters", "cookies", "pathParameters" })
+        {
+            if (node[field] is JsonArray)
+            {
+                Take(node, field, kept, field);
+            }
+        }
         var headers = DetachObject(node, "headers");
         var query = DetachObject(node, "queryStringParameters");
         var cookies = DetachObject(node, "cookies");
         var headerKeyMatchStyle = TakeKeyMatchStyle(headers);
         var queryKeyMatchStyle = TakeKeyMatchStyle(query);
+        TakeUnheldEntries(headers, "headers", kept);
+        TakeUnheldEntries(query, "queryStringParameters", kept);
         // pathParameters is left in place: it deserialises into List<JsonElement>, which round-trips the
         // nottable and date-time object forms AND the schema-matcher form ({"schema":{...}}) losslessly.
         // Its string keyMatchStyle entry is taken out first, as a string is not a List<JsonElement>.
         var pathKeyMatchStyle = node.TryGetPropertyValue("pathParameters", out var pathParameters)
             ? TakeKeyMatchStyle(pathParameters)
             : (null, null);
+        if (pathParameters is JsonObject pathParameterEntries)
+        {
+            // each entry must be a list to fit List<JsonElement>
+            foreach (var name in pathParameterEntries.Where(e => e.Value is not JsonArray).Select(e => e.Key).ToList())
+            {
+                Take(pathParameterEntries, name, kept, "pathParameters", name);
+            }
+        }
 
-        // path/method are plain strings on this model; tolerate an object-form (nottable) value by
-        // flattening it to the plain string, so the rest of the request still decodes.
-        FlattenScalar(node, "path");
-        FlattenScalar(node, "method");
+        // path/method are plain strings on this model; an object-form (nottable) value whose plain string reads
+        // back the same is flattened to it, so the rest of the request still decodes. Any other object is kept.
+        FlattenScalar(node, "path", kept);
+        FlattenScalar(node, "method", kept);
+        TakeObject(node, "clientIp", kept, "clientIp");
+        if (node["clientCertificate"] is JsonObject certificate)
+        {
+            foreach (var key in new[] { "subject", "issuer", "fingerprintSha256" })
+            {
+                TakeObject(certificate, key, kept, "clientCertificate", key);
+            }
+        }
+        if (node["jwt"] is JsonObject jwt)
+        {
+            foreach (var key in new[] { "issuer", "audience", "algorithm" })
+            {
+                TakeObject(jwt, key, kept, "jwt", key);
+            }
+            if (jwt["claims"] is JsonObject claims)
+            {
+                foreach (var name in claims.Where(e => e.Value is JsonObject).Select(e => e.Key).ToList())
+                {
+                    Take(claims, name, kept, "jwt", "claims", name);
+                }
+            }
+        }
 
         // Conditional and anyOf branches are read back through this converter (recursively), so a branch's
         // object-form matcher values decode as they do at the top level.
@@ -184,6 +274,7 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         }
 
         var request = node.Deserialize<HttpRequest>(Inner(options))!;
+        request.KeptValues = kept.Count > 0 ? kept : null;
 
         request.If = ifBranch?.Deserialize<HttpRequest>(options) ?? request.If;
         request.Then = thenBranch?.Deserialize<HttpRequest>(options) ?? request.Then;
@@ -210,11 +301,47 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         return null;
     }
 
-    private static void FlattenScalar(JsonObject node, string key)
+    private static void FlattenScalar(JsonObject node, string key, List<(string[] Path, JsonElement Value)> kept)
     {
         if (node.TryGetPropertyValue(key, out var value) && value is JsonObject obj)
         {
-            node[key] = JsonValue.Create(obj.Deserialize<MatcherValue>().Serialise());
+            var matcher = obj.Deserialize<MatcherValue>();
+            if (matcher.Raw is not null || matcher.IsAmbiguous())
+            {
+                Take(node, key, kept, key);
+                return;
+            }
+            node[key] = JsonValue.Create(matcher.Serialise());
+        }
+    }
+
+    private static void Take(JsonObject parent, string key, List<(string[] Path, JsonElement Value)> kept, params string[] path)
+    {
+        var value = parent[key];
+        parent.Remove(key);
+        using var doc = JsonDocument.Parse(value?.ToJsonString() ?? "null");
+        kept.Add((path, doc.RootElement.Clone()));
+    }
+
+    private static void TakeObject(JsonObject parent, string key, List<(string[] Path, JsonElement Value)> kept, params string[] path)
+    {
+        if (parent[key] is JsonObject)
+        {
+            Take(parent, key, kept, path);
+        }
+    }
+
+    // A keyToMultiValue entry that is an object the matcher maps cannot hold as one list element.
+    private static void TakeUnheldEntries(JsonNode? field, string name, List<(string[] Path, JsonElement Value)> kept)
+    {
+        if (field is not JsonObject entries)
+        {
+            return;
+        }
+        foreach (var key in entries.Where(e => e.Value is JsonObject obj && obj.Deserialize<MatcherValue>().Raw is not null)
+                     .Select(e => e.Key).ToList())
+        {
+            Take(entries, key, kept, name, key);
         }
     }
 
@@ -238,7 +365,7 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
             {
                 foreach (var element in array)
                 {
-                    var matcher = element is null ? MatcherValue.Literal(string.Empty) : element.Deserialize<MatcherValue>(options);
+                    var matcher = element is null ? MatcherValue.Null : element.Deserialize<MatcherValue>(options);
                     values.Add(matcher);
                     needsMatchers |= matcher.IsAmbiguous();
                 }
@@ -278,7 +405,7 @@ public sealed class HttpRequestConverter : JsonConverter<HttpRequest>
         var needsMatchers = false;
         foreach (var entry in obj)
         {
-            var matcher = entry.Value is null ? MatcherValue.Literal(string.Empty) : entry.Value.Deserialize<MatcherValue>(options);
+            var matcher = entry.Value is null ? MatcherValue.Null : entry.Value.Deserialize<MatcherValue>(options);
             decoded[entry.Key] = matcher;
             needsMatchers |= matcher.IsAmbiguous();
         }

@@ -104,6 +104,13 @@ describe('client.scenario(name)', function () {
         assert.deepEqual(captured[0].body, {state: 'Deploying', transitionAfterMs: 5000, nextState: 'Deployed'});
     });
 
+    it('.set(state, options) sends an option it does not know as written, never replacing state', async function () {
+        var client = clientWith(JSON.stringify({scenarioName: 'Deploy', currentState: 'Deploying'}));
+        await client.scenario('Deploy').set('Deploying', {nxtState: 'Deployed', state: 'Other'});
+
+        assert.deepEqual(captured[0].body, {state: 'Deploying', nxtState: 'Deployed'});
+    });
+
     it('.set(state) omits transitionAfterMs/nextState when no options are given', async function () {
         var client = clientWith(JSON.stringify({scenarioName: 'Deploy', currentState: 'Idle'}));
         await client.scenario('Deploy').set('Idle');

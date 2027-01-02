@@ -49,7 +49,7 @@ func (h *ScenarioHandle) State() (string, error) {
 		return "", err
 	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: get scenario state failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 	var s ScenarioState
 	if len(respBody) > 0 {
@@ -86,7 +86,7 @@ func (h *ScenarioHandle) set(payload map[string]interface{}) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: set scenario state failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -103,7 +103,7 @@ func (h *ScenarioHandle) Trigger(newState string) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: trigger scenario failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -116,7 +116,7 @@ func (c *Client) Scenarios() ([]ScenarioState, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: list scenarios failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var result scenariosResponse
 	if len(respBody) > 0 {

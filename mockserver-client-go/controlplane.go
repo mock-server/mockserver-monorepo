@@ -60,7 +60,7 @@ func (c *Client) clockAction(payload interface{}) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clock action failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -74,7 +74,7 @@ func (c *Client) ClockStatus() (string, error) {
 		return "", err
 	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: clock status failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 	return string(respBody), nil
 }
@@ -97,7 +97,7 @@ func (c *Client) RetrieveMetrics() (map[string]int64, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve metrics failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	result := map[string]int64{}
 	if len(respBody) > 0 {
@@ -116,11 +116,8 @@ func (c *Client) ScrapeMetrics() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if statusCode == 404 {
-		return "", fmt.Errorf("mockserver: metrics scrape endpoint disabled (status 404)")
-	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: scrape metrics failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 	return string(respBody), nil
 }
@@ -140,7 +137,7 @@ func (c *Client) RetrieveConfiguration() (string, error) {
 		return "", err
 	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: retrieve configuration failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 	return string(respBody), nil
 }
@@ -157,7 +154,7 @@ func (c *Client) UpdateConfiguration(configJSON string) (string, error) {
 		return "", err
 	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: update configuration failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 	return string(respBody), nil
 }
@@ -180,7 +177,7 @@ func (c *Client) RetrieveDrift() (map[string]interface{}, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve drift failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	result := map[string]interface{}{}
 	if len(respBody) > 0 {
@@ -199,7 +196,7 @@ func (c *Client) ClearDrift() error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear drift failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -223,7 +220,7 @@ func (c *Client) PactImport(pactJSON string) ([]Expectation, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: pact import failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return unmarshalExpectations(respBody, "pact import")
 }
@@ -245,7 +242,7 @@ func (c *Client) PactExport(consumer, provider string) (string, error) {
 		return "", err
 	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: pact export failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 	return string(respBody), nil
 }
@@ -270,7 +267,7 @@ func (c *Client) PactVerify(pactJSON string) (passed bool, report string, err er
 	case 406:
 		return false, string(respBody), nil
 	default:
-		return false, string(respBody), fmt.Errorf("mockserver: pact verify failed (status %d): %s", statusCode, string(respBody))
+		return false, string(respBody), newServerError(statusCode, respBody)
 	}
 }
 
@@ -296,7 +293,7 @@ func (c *Client) StoreFile(name, content string) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: store file failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -319,7 +316,7 @@ func (c *Client) StoreFileBytes(name string, content []byte) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: store file failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -337,11 +334,8 @@ func (c *Client) RetrieveFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if statusCode == 404 {
-		return nil, fmt.Errorf("mockserver: file not found: %s", name)
-	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve file failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return respBody, nil
 }
@@ -354,7 +348,7 @@ func (c *Client) ListFiles() ([]string, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: list files failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var names []string
 	if len(respBody) > 0 {
@@ -378,11 +372,8 @@ func (c *Client) DeleteFile(name string) error {
 	if err != nil {
 		return err
 	}
-	if statusCode == 404 {
-		return fmt.Errorf("mockserver: file not found: %s", name)
-	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: delete file failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -419,7 +410,7 @@ func (c *Client) importDocument(doc, format string) ([]Expectation, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: import (%s) failed (status %d): %s", format, statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return unmarshalExpectations(respBody, "import")
 }
@@ -461,7 +452,7 @@ func (c *Client) SetMode(mode Mode) (*ModeStatus, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: set mode failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return unmarshalModeStatus(respBody)
 }
@@ -474,7 +465,7 @@ func (c *Client) RetrieveMode() (*ModeStatus, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve mode failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return unmarshalModeStatus(respBody)
 }
@@ -506,7 +497,7 @@ func (c *Client) WsdlExpectation(wsdl string) ([]Expectation, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: wsdl expectation failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	return unmarshalExpectations(respBody, "wsdl")
 }

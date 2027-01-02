@@ -381,17 +381,49 @@ var mockServerClient;
         return null;
     };
 
+    // the most characters of an error's message, and of its body, a MockServerError keeps; a 10.x server bounds its
+    // own text far below this, an older server or a proxy may not
+    var MAX_ERROR_BODY = 1024 * 1024;
+    var _capped = function (value) {
+        if (typeof value !== 'string' || value.length <= MAX_ERROR_BODY) {
+            return value;
+        }
+        // never keep half of a surrogate pair
+        var last = value.charCodeAt(MAX_ERROR_BODY - 1);
+        var end = last >= 0xD800 && last <= 0xDBFF ? MAX_ERROR_BODY - 1 : MAX_ERROR_BODY;
+        return value.substring(0, end) + "\n[truncated by the client]";
+    };
+
+    // MockServer's error JSON ({message, kind, problems, fix, text, ...}), or null for any other body
+    var _errorJson = function (body) {
+        if (typeof body !== 'string' || body.trim().charAt(0) !== '{') {
+            return null;
+        }
+        try {
+            var json = JSON.parse(body);
+            return json !== null && typeof json === 'object' && !Array.isArray(json) ? json : null;
+        } catch (e) {
+            return null;
+        }
+    };
+
     /**
-     * The rejection for a control-plane request whose answer the method could not use (usually 4xx or 5xx):
-     * statusCode and body are MockServer's answer. Its message, and String(error), is the text such a rejection
-     * carried before it had a status: "404 Not Found" for a 404, otherwise the body or the method's own
-     * explanation of it.
+     * An error answer from MockServer: the request reached it and was refused, or failed inside it. status (also
+     * statusCode) and body are MockServer's answer; kind, problems and fix are read from its error JSON, and are
+     * null, [] and null for any other body. Match on kind and status, not on the wording, which may improve.
      */
     var MockServerError = function (message, statusCode, body) {
+        var json = _errorJson(body);
         this.name = 'MockServerError';
-        this.message = message;
+        this.message = _capped(message);
         this.statusCode = statusCode;
-        this.body = body;
+        this.status = statusCode;
+        this.body = _capped(body);
+        this.kind = json && typeof json.kind === 'string' ? json.kind : null;
+        this.problems = json && Array.isArray(json.problems) ? json.problems.filter(function (problem) {
+            return problem !== null && typeof problem === 'object';
+        }) : [];
+        this.fix = json && typeof json.fix === 'string' ? json.fix : null;
         if (Error.captureStackTrace) {
             Error.captureStackTrace(this, MockServerError);
         } else {
@@ -402,6 +434,20 @@ var mockServerClient;
     MockServerError.prototype.constructor = MockServerError;
     MockServerError.prototype.toString = function () {
         return this.message;
+    };
+    /**
+     * The error for an answer with this status and body. Its message, and String(error), is the server's text:
+     * the error JSON's text (or an older server's JSON message or error), else the body as sent (an older server
+     * answers in text), else "HTTP <status>".
+     */
+    MockServerError.fromResponse = function (statusCode, body) {
+        var json = _errorJson(body);
+        var text = json ? ['text', 'message', 'error'].map(function (field) {
+            return json[field];
+        }).filter(function (value) {
+            return typeof value === 'string';
+        })[0] : undefined;
+        return new MockServerError(text !== undefined ? text : (body ? String(body) : "HTTP " + statusCode), statusCode, body);
     };
 
     // options.requestTimeoutMillis when it is a number zero or more (zero waits for ever), else 60000; used by
@@ -526,7 +572,7 @@ var mockServerClient;
                         xmlhttp.addEventListener("load", function () {
                             if (!resolveEveryStatus && this.status >= 400 && this.status < 600) {
                                 if (error) {
-                                    error(new MockServerError(this.status === 404 ? "404 Not Found" : this.responseText, this.status, this.responseText));
+                                    error(MockServerError.fromResponse(this.status, this.responseText));
                                 }
                             } else if (sucess) {
                                 sucess({
@@ -547,6 +593,8 @@ var mockServerClient;
                         });
                         xmlhttp.open(method, _browserUrl(host, port, path));
                         xmlhttp.timeout = _requestTimeoutMillis;
+                        // asks for MockServer's error JSON; an older server ignores it and answers in text
+                        xmlhttp.setRequestHeader("Accept", "application/json");
                         if (contentType) {
                             xmlhttp.setRequestHeader("Content-Type", contentType);
                         }
@@ -909,9 +957,19 @@ var mockServerClient;
             });
         };
 
+        // MockServer's answer to a retrieve by an id it does not hold: a 400 (INVALID_REQUEST, or no kind from a
+        // 9.x server), or a 404 NOT_FOUND; decided by status and kind, never by the message's wording
+        var isUnknownExpectationId = function (reason) {
+            if (!(reason instanceof MockServerError)) {
+                return false;
+            }
+            return (reason.status === 400 && (reason.kind === null || reason.kind === 'INVALID_REQUEST')) ||
+                (reason.status === 404 && reason.kind === 'NOT_FOUND');
+        };
+
         /*
-         * Resolves with the active expectation that has this id, or null when MockServer does not hold it
-         * (it answers 400 for an unknown id); rejects when MockServer cannot say.
+         * Resolves with the active expectation that has this id, or null when MockServer does not hold it;
+         * rejects when MockServer cannot say.
          */
         var findActiveExpectation = function (expectationId) {
             return new Promise(function (resolve, reject) {
@@ -921,7 +979,7 @@ var mockServerClient;
                         return expectation.id === expectationId;
                     })[0] || null);
                 }, function (reason) {
-                    if (String(reason).indexOf("No expectation found with id") !== -1) {
+                    if (isUnknownExpectationId(reason)) {
                         resolve(null);
                     } else {
                         reject(reason);
@@ -1645,16 +1703,6 @@ var mockServerClient;
         var respondWithGrpcStream = function (requestMatcher, grpcStreamResponse, times, priority, timeToLive, id) {
             return mockAnyResponse(createAdvancedResponseExpectation("grpcStreamResponse", requestMatcher, grpcStreamResponse, times, priority, timeToLive, id));
         };
-        var simplifyVerificationError = function (failure) {
-            var simplify = function (message) {
-                var idx = message.indexOf(", expected:<");
-                return idx !== -1 ? message.substring(0, idx) : message;
-            };
-            if (failure instanceof MockServerError) {
-                return new MockServerError(simplify(String(failure.message)), failure.statusCode, failure.body);
-            }
-            return typeof failure === "string" ? simplify(failure) : failure;
-        };
         // With no count, times is left out and the server checks at least once.
         var verificationTimes = function (atLeast, atMost) {
             if (atLeast === undefined && atMost === undefined) {
@@ -1690,21 +1738,26 @@ var mockServerClient;
          * listener, so it becomes an uncaught exception there rather than a
          * catchable rejection. Loud in both cases, which is the point.
          */
+        // only a 202 passes: a 406 (and any 4xx or 5xx) already rejected, and any other answer is not MockServer's
+        // verdict, so it rejects as a MockServerError with its status
         var verificationRequest = function (path, body, sucess, error) {
+            var failed = function (failure) {
+                if (error) {
+                    error(failure);
+                    return;
+                }
+                throw failure;
+            };
             return makeRequest(host, port, path, body).then(
-                function () {
+                function (response) {
+                    if (!response || response.statusCode !== 202) {
+                        return failed(MockServerError.fromResponse(response && response.statusCode, response && response.body));
+                    }
                     if (sucess) {
                         sucess();
                     }
                 },
-                function (result) {
-                    var failure = simplifyVerificationError(result);
-                    if (error) {
-                        error(failure);
-                        return;
-                    }
-                    throw failure;
-                }
+                failed
             );
         };
         /**
@@ -1897,6 +1950,138 @@ var mockServerClient;
          */
         var verifyZeroInteractions = function () {
             return verify({}, 0, 0);
+        };
+        // Sends an agent-run check as given (PUT /mockserver/llm/<check>). An answer whose status isAnswer accepts
+        // resolves {statusCode, passed, result, summary, text, problems, body}, where passed means a 202 and the
+        // rest is read from the decoded JSON body. A 406 that isAnswer refuses rejects with the verdict's text as
+        // the message (else the whole body) and the body on the error; any other answer as fromResponse.
+        var agentRunRequest = function (path, check, isAnswer) {
+            return {
+                then: function (sucess, error) {
+                    var failed = function (failure) {
+                        if (error) {
+                            error(failure);
+                            return;
+                        }
+                        throw failure;
+                    };
+                    return makeRawRequest(host, port, path, check).then(function (response) {
+                        var body;
+                        try {
+                            body = response.body ? JSON.parse(response.body) : {};
+                        } catch (e) {
+                            body = undefined;
+                        }
+                        if (!isAnswer(response.statusCode) && response.statusCode === 406) {
+                            var verdict = _errorJson(response.body);
+                            var text = verdict && typeof verdict.text === 'string' ? verdict.text : undefined;
+                            return failed(new MockServerError(text !== undefined ? text : (response.body ? String(response.body) : "HTTP 406"), 406, response.body));
+                        }
+                        if (!isAnswer(response.statusCode) || body === undefined) {
+                            return failed(MockServerError.fromResponse(response.statusCode, response.body));
+                        }
+                        if (sucess) {
+                            var fields = body !== null && typeof body === 'object' && !Array.isArray(body) ? body : {};
+                            var stringField = function (name) {
+                                return typeof fields[name] === 'string' ? fields[name] : undefined;
+                            };
+                            sucess({
+                                statusCode: response.statusCode,
+                                passed: response.statusCode === 202,
+                                result: stringField('result'),
+                                summary: stringField('summary'),
+                                text: stringField('text'),
+                                problems: Array.isArray(fields.problems) ? fields.problems : [],
+                                body: body
+                            });
+                        }
+                    }, failed);
+                }
+            };
+        };
+        var passedOnly = function (status) {
+            return status === 202;
+        };
+        var passedOrNot = function (status) {
+            return status === 202 || status === 406;
+        };
+        /**
+         * Check one agent run (PUT /mockserver/llm/verifyAgentRun): the tools it called, their order and
+         * arguments, how many calls and what they cost. The check is sent as given and MockServer applies its
+         * defaults, for example:
+         *
+         *   await client.verifyAgentRun({
+         *       run: {source: 'header', name: 'x-eval-run', value: 'paris-3'},
+         *       expectedTools: [{name: 'search'}]
+         *   });
+         *
+         * Resolves {statusCode: 202, passed: true, result, summary, text, problems, body: verdict} when the run
+         * passed. A run that did not pass, FAIL or INCONCLUSIVE, rejects with a MockServerError with status 406
+         * whose message is the verdict's text ("FAIL: ..." or "INCONCLUSIVE: ...") and whose body is the verdict
+         * as sent; any other answer rejects with MockServerError.fromResponse.
+         */
+        var verifyAgentRun = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyAgentRun", check, passedOnly);
+        };
+        /**
+         * The same check as verifyAgentRun, resolving {statusCode, passed, result, ...} whether the run passed
+         * (202) or not (406), for a pass-rate loop; any other answer rejects with MockServerError.fromResponse.
+         */
+        var checkAgentRun = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyAgentRun", check, passedOrNot);
+        };
+        /**
+         * Check how often a tool was called (PUT /mockserver/llm/verifyToolCall), resolving {statusCode: 202,
+         * passed: true, ..., body} on a pass and rejecting with a MockServerError with status 406 otherwise.
+         */
+        var verifyToolCall = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyToolCall", check, passedOnly);
+        };
+        /** verifyToolCall resolving {statusCode, passed, result, summary, text, problems, body} for a 202 and a 406 alike */
+        var checkToolCall = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyToolCall", check, passedOrNot);
+        };
+        /**
+         * Check what the model calls cost against a budget (PUT /mockserver/llm/verifyCostBudget), resolving
+         * {statusCode: 202, passed: true, ..., body} on a pass and rejecting with a MockServerError with status 406
+         * otherwise.
+         */
+        var verifyCostBudget = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyCostBudget", check, passedOnly);
+        };
+        /** verifyCostBudget resolving {statusCode, passed, result, summary, text, problems, body} for a 202 and a 406 alike */
+        var checkCostBudget = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyCostBudget", check, passedOrNot);
+        };
+        /**
+         * Check the model's answers against a JSON schema (PUT /mockserver/llm/verifyStructuredOutput), resolving
+         * {statusCode: 202, passed: true, ..., body} on a pass and rejecting with a MockServerError with status 406
+         * otherwise.
+         */
+        var verifyStructuredOutput = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyStructuredOutput", check, passedOnly);
+        };
+        /** verifyStructuredOutput resolving {statusCode, passed, result, summary, text, problems, body} for a 202 and a 406 alike */
+        var checkStructuredOutput = function (check) {
+            return agentRunRequest("/mockserver/llm/verifyStructuredOutput", check, passedOrNot);
+        };
+        /**
+         * Summarise one agent run (PUT /mockserver/llm/explainAgentRun): its messages, tool calls and call graph.
+         * Resolves with the decoded summary; any answer but a 200 rejects with MockServerError.fromResponse.
+         */
+        var explainAgentRun = function (request) {
+            var answer = agentRunRequest("/mockserver/llm/explainAgentRun", request, function (status) {
+                return status === 200;
+            });
+            return {
+                then: function (sucess, error) {
+                    return answer.then(function (result) {
+                        if (sucess) {
+                            sucess(result.body);
+                        }
+                    }, error);
+                }
+            };
         };
         /**
          * Close the callback WebSockets the clients of this MockServer have opened in this process (for
@@ -2325,8 +2510,8 @@ var mockServerClient;
         // -------------------------------------------------------------------
         // Diagnostics (explain / debugMismatch / explainUnmatched)
         // -------------------------------------------------------------------
-        // Resolves with the parsed 200 body; any other status, or a body that is
-        // not JSON, rejects with failurePrefix + the server's {error} or the body.
+        // Resolves with the parsed 200 body; any other status rejects with the server's error, and a 200 body
+        // that is not JSON with failurePrefix and the body.
         var diagnosticRequest = function (path, body, failurePrefix) {
             return {
                 then: function (sucess, error) {
@@ -2338,9 +2523,15 @@ var mockServerClient;
                             } catch (e) {
                                 parsed = null;
                             }
-                            if (result.statusCode !== 200 || parsed === null) {
+                            if (result.statusCode !== 200) {
                                 if (error) {
-                                    error(new MockServerError(failurePrefix + ((parsed && parsed.error) || result.body || ("status " + result.statusCode)), result.statusCode, result.body));
+                                    error(MockServerError.fromResponse(result.statusCode, result.body));
+                                }
+                                return;
+                            }
+                            if (parsed === null) {
+                                if (error) {
+                                    error(new MockServerError(failurePrefix + result.body, result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -2405,13 +2596,13 @@ var mockServerClient;
          * @return promise resolving to the parsed ExplainUnmatchedResult
          */
         var explainUnmatched = function (options) {
+            // Every option the caller set is sent as written, so the server can name a mistyped one.
             var body = {};
-            if (options && options.limit !== undefined && options.limit !== null) {
-                body.limit = options.limit;
-            }
-            if (options && options.suggestFixes !== undefined && options.suggestFixes !== null) {
-                body.suggestFixes = options.suggestFixes;
-            }
+            Object.keys(options || {}).forEach(function (key) {
+                if (options[key] !== undefined && options[key] !== null) {
+                    body[key] = options[key];
+                }
+            });
             return diagnosticRequest("/mockserver/explainUnmatched", Object.keys(body).length ? body : "", "explainUnmatched failed: ");
         };
 
@@ -2662,11 +2853,11 @@ var mockServerClient;
                                 parsed = null;
                             }
                             // 2xx = pass, 406 = fail (both carry the report); any
-                            // other status rejects with its {error} or its body.
+                            // other status rejects with the server's error.
                             var isReport = (result.statusCode >= 200 && result.statusCode < 300) || result.statusCode === 406;
                             if (!isReport || parsed === null) {
                                 if (error) {
-                                    error(new MockServerError((parsed && parsed.error) || result.body || ("pactVerify failed with status " + result.statusCode), result.statusCode, result.body));
+                                    error(MockServerError.fromResponse(result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -2764,7 +2955,7 @@ var mockServerClient;
                         .then(function (result) {
                             if (result.statusCode >= 400) {
                                 if (error) {
-                                    error(new MockServerError(result.body || ("file not found: " + name), result.statusCode, result.body));
+                                    error(MockServerError.fromResponse(result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -2963,7 +3154,7 @@ var mockServerClient;
                         .then(function (result) {
                             if (result.statusCode >= 400) {
                                 if (error) {
-                                    error(new MockServerError(result.body, result.statusCode, result.body));
+                                    error(MockServerError.fromResponse(result.statusCode, result.body));
                                 }
                                 return;
                             }
@@ -3082,15 +3273,13 @@ var mockServerClient;
                             var failure;
                             if (parsed && parsed.result === "FAIL") {
                                 failure = "SLO verdict FAIL: " + body;
-                            } else if (parsed && parsed.error) {
-                                // the server's message already says whether SLO tracking is disabled (403)
-                                // or the criteria are malformed (400)
-                                failure = "verifySLO failed: " + parsed.error;
+                                if (answered) {
+                                    failure = new MockServerError(failure, err.statusCode, err.body);
+                                }
                             } else {
-                                failure = "invalid SLO criteria: " + body;
-                            }
-                            if (answered) {
-                                failure = new MockServerError(failure, err.statusCode, err.body);
+                                // an error, such as SLO tracking being disabled (403) or malformed criteria (400),
+                                // in the server's own words
+                                failure = err;
                             }
                             // As with verify*, a FAILED verdict must stay failed: hand it
                             // to the error callback when one was supplied, otherwise
@@ -3255,11 +3444,7 @@ var mockServerClient;
                             }
                         }, function (err) {
                             if (error) {
-                                if (err instanceof MockServerError && String(err.body).toLowerCase().indexOf("load generation not enabled") !== -1) {
-                                    error(new MockServerError("load generation is not enabled on this MockServer - start it with loadGenerationEnabled=true to use load scenarios", err.statusCode, err.body));
-                                } else {
-                                    error(err);
-                                }
+                                error(err);
                             }
                         });
                 }
@@ -3449,12 +3634,12 @@ var mockServerClient;
                 set: function (state, options) {
                     options = options || {};
                     var body = {state: state};
-                    if (options.transitionAfterMs !== undefined && options.transitionAfterMs !== null) {
-                        body.transitionAfterMs = options.transitionAfterMs;
-                    }
-                    if (options.nextState !== undefined && options.nextState !== null) {
-                        body.nextState = options.nextState;
-                    }
+                    // Every option the caller set is sent as written, so the server can name a mistyped one.
+                    Object.keys(options).forEach(function (key) {
+                        if (key !== 'state' && options[key] !== undefined && options[key] !== null) {
+                            body[key] = options[key];
+                        }
+                    });
                     return {
                         then: function (sucess, error) {
                             makeRequest(host, port, scenarioPath, body)
@@ -3827,6 +4012,15 @@ var mockServerClient;
             verifySequenceWithResponses: verifySequenceWithResponses,
             verifySequenceById: verifySequenceById,
             verifyZeroInteractions: verifyZeroInteractions,
+            verifyAgentRun: verifyAgentRun,
+            checkAgentRun: checkAgentRun,
+            verifyToolCall: verifyToolCall,
+            checkToolCall: checkToolCall,
+            verifyCostBudget: verifyCostBudget,
+            checkCostBudget: checkCostBudget,
+            verifyStructuredOutput: verifyStructuredOutput,
+            checkStructuredOutput: checkStructuredOutput,
+            explainAgentRun: explainAgentRun,
             reset: reset,
             close: close,
             clear: clear,

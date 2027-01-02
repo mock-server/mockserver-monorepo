@@ -246,6 +246,58 @@ println!("Listening on: {:?}", ports.ports);
 client.reset()?;
 ```
 
+### Agent runs
+
+Check one agent run, picked out by the header (or query parameter or cookie)
+it sends on every model call. Needs MockServer 10.0.0 or later. <!-- version-ref:keep -->
+
+```rust,no_run
+use mockserver_client::*;
+use serde_json::json;
+
+let client = ClientBuilder::new("localhost", 1080).build().unwrap();
+// Err(Error::VerificationFailure(failure)) when the run did not pass: failure reads
+// as MockServer's text for the verdict, and failure.body is the verdict JSON
+let verdict = client.verify_agent_run(
+    &AgentRunCheck::new(AgentRun::header("x-eval-run", "paris-3"))
+        .expected_tool(ExpectedTool::new("search").arguments(json!({"city": "Paris"})))
+        .max_cost_usd(0.05),
+)?;
+
+// STRICT with an empty list: the run must make no tool calls
+client.verify_agent_run(
+    &AgentRunCheck::new(AgentRun::header("x-eval-run", "paris-3")).order("STRICT").expected_tools([]),
+)?;
+
+// check_agent_run returns the verdict whether or not the run passed: a pass rate
+let mut passed = 0;
+for run in ["run-1", "run-2", "run-3"] {
+    let check = AgentRunCheck::new(AgentRun::header("x-eval-run", run))
+        .expected_tool(ExpectedTool::new("search"));
+    if client.check_agent_run(&check)?.passed {
+        passed += 1;
+    }
+}
+println!("pass rate {passed}/3");
+# Ok::<(), Error>(())
+```
+
+A field left `None` is not sent, and MockServer applies its default. A field
+you set is sent as written, so `""`, `0` and an empty list are sent too: an
+empty `expected_tools` with order `STRICT` means no tool calls, while no
+`expected_tools` at all checks nothing about tools. `path` matches a model
+call's path exactly or as a regex.
+
+`passed` is true only when MockServer answered `202`. An `INCONCLUSIVE`
+verdict is not a pass: MockServer could not tell from what it recorded.
+`verify_tool_call`, `verify_cost_budget` and `verify_structured_output` (and
+their `check_*` forms) return an `AgentCheckResult` with the verdict's
+`result`, `summary`, `text` and `problems`, and the server's whole JSON in
+`body`. When one of them did not pass, the `Error::VerificationFailure` reads as
+MockServer's `text` (the whole body if there is none) and its `body` is the body
+as sent. `explain_agent_run` summarises a run. See
+[AI agent evals](https://www.mock-server.com/mock_server/ai_agent_evals.html).
+
 ### Header, query-string, cookie and path parameter value matchers
 
 Plain values passed to `header`, `query_param`, `cookie` and `path_param` are
@@ -554,7 +606,51 @@ let unmatched = client.explain_unmatched(Some(
 ```
 
 `explain` returns `Error::InvalidRequest` for a blank correlation id (without calling the
-server) and `Error::NotFound` for one that is no longer in the event log.
+server) and an `Error::Server` with status `404` for one that is no longer in the event log.
+
+### Errors
+
+Every call returns one of these errors:
+
+| Variant | When |
+|---|---|
+| `Error::Server(ServerError)` | MockServer answered with an error: it refused the request, or failed inside |
+| `Error::VerificationFailure(VerificationError)` | a verification failed (406); it derefs to MockServer's whole report, and `body` is the answer's body |
+| `Error::InvalidRequest(String)` | the client could not turn the call into a request, so nothing was sent |
+| `Error::Transport(reqwest::Error)` | MockServer could not be reached, or did not answer |
+
+The client asks for MockServer's error JSON, so a `ServerError` has `status`, `kind`
+(such as `INVALID_EXPECTATION`), `problems`, `fix` and the raw `body`. Each `Problem` has
+optional `kind`, `schema_type`, `keyword`, `location`, `pointer`, `message`, `hint`,
+`expected` and `found`. A `ServerError`'s `Display`, and `message()`, is MockServer's own
+text, unchanged. An older MockServer answers in text: then the message is the body as it
+was sent, and `kind` is `None`. Match on `kind` and `status`, not on the wording. See
+[the errors page](https://www.mock-server.com/mock_server/errors.html).
+
+```rust
+match client.upsert(&expectations) {
+    Err(Error::Server(e)) if e.kind.as_deref() == Some("INVALID_EXPECTATION") => {
+        for problem in &e.problems {
+            eprintln!("{:?}: {:?} {:?}", problem.location, problem.message, problem.hint);
+        }
+    }
+    other => { other?; }
+}
+```
+
+`Error::NotFound`, `Error::FeatureDisabled` and `Error::UnexpectedStatus` are deprecated
+and no longer returned: their answers are `Error::Server`, with the status `404`, `403`
+or the one MockServer sent.
+
+A 400 from MockServer, such as a rejected expectation, is now an `Error::Server` with
+`status` `400`. `Error::InvalidRequest` now means only a call the client could not send.
+An existing `Err(Error::InvalidRequest(..))` arm for a rejected expectation still
+compiles, because the variant remains and `Error` is `#[non_exhaustive]` (so the `match`
+already has a `_` arm), but it silently never matches. Match
+`Err(Error::Server(e)) if e.status == 400` instead.
+
+A `ServerError` keeps at most `MAX_ERROR_BODY` (1 MiB) of the body, and of the message.
+A longer one is cut at a character boundary and ends with `[truncated by the client]`.
 
 ### Enums and newer MockServer versions
 
@@ -568,6 +664,61 @@ instead of failing the whole response. The original value is not kept, so `Unkno
 cannot be sent back: serialising it, or sending an expectation or load scenario that
 holds it, returns an error and nothing reaches the server. To re-submit server JSON
 unchanged, use `upsert_raw`.
+
+### Fields the client does not know
+
+When you read JSON into a typed model, for example an expectation from a file with
+`serde_json::from_str::<Expectation>`, any field the model does not name is kept in
+that object's public `extra` map, at every level, and sent back as it was. A typo such
+as `"httpRequst"` therefore reaches MockServer, which refuses the expectation with a
+`400` `INVALID_EXPECTATION` that names the field and suggests the right one
+(`did you mean "httpRequest"?`), instead of the field vanishing silently. A field a
+newer MockServer added survives a retrieve and re-submit in the same way. If a key in
+`extra` is also a typed field of the same object, it is sent once, with the typed value.
+
+The same holds inside header, query-string, cookie and path parameter matchers. A
+matcher object such as `{"schema": {...}}`, `{"not": true, "schema": {...}}` or a
+mistyped `{"vaule": "a"}` is kept in that `MatcherValue`'s `extra` and sent back as it
+came, and a query-string parameter written as an object, such as
+`{"parameterStyle": "FORM", "values": ["a"]}`, is kept too (in the request's `extra`,
+under `"queryStringParameters.<name>"`). A request field the typed model cannot hold is kept
+whole in the request's `extra` under its own name: a `path` or `method` written as
+`{"not": true, "value": "/x"}` or `{"schema": {...}}`, a list-form `headers`,
+`cookies` or `pathParameters`, a `FILE` or `ALL_OF` body with `not` or `optional`,
+and so on. Its typed field is then `None`, and setting it to a value replaces the kept
+value. Setting it back to `None` does not clear it, because `extra` still holds it; to
+send neither, remove it by its wire name, such as `request.extra.remove("path")`. So a
+matcher is never sent back looser than it came: MockServer still refuses the typo, a
+schema that allows only `a` still does not match `zzz`, and a negated path still does
+not match that path.
+
+Two limits come from `serde_json`. The unknown keys of one object are sent sorted,
+after the known fields, not in the order you wrote them. An unknown integer beyond the
+64-bit range, or a decimal with more digits than a double holds, is sent as the nearest
+double.
+
+Every such struct now has a public `extra` field, so code that lists their fields
+changes:
+
+- A struct literal needs one more field: add `..Default::default()`, or
+  `extra: Extra::new()` for a type without `Default` (such as `Times`, `Delay` or
+  `Verification`).
+- A struct pattern that names every field, such as `let Times { remaining_times, unlimited } = t;`,
+  needs `..` at the end.
+- A `const` or `static` of one of these types cannot be written any more, because
+  `Extra` (a `serde_json::Map`) cannot be built in a constant. Make a `const` a function,
+  and a `static` a `std::sync::LazyLock`:
+
+```rust
+use mockserver_client::Times;
+use std::sync::LazyLock;
+
+fn once() -> Times { Times::exactly(1) }
+static TWICE: LazyLock<Times> = LazyLock::new(|| Times::exactly(2));
+```
+
+Builder methods and constructors are unchanged, and code that uses them and ends
+patterns with `..` compiles against both 9.x and 10.
 
 ## Start / Launch MockServer
 

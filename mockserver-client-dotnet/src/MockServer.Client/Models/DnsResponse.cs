@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -61,6 +62,10 @@ public sealed class DnsRecord
 
     /// <summary>A pointer (PTR) record.</summary>
     public static DnsRecord PtrRecord(string name, string pointer) => new() { Name = name, Type = "PTR", Value = pointer };
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -97,4 +102,8 @@ public sealed class DnsResponse
     /// Creates a new DNS response builder.
     /// </summary>
     public static DnsResponseBuilder Response() => new();
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

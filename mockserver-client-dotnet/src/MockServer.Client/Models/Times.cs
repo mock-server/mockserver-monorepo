@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -29,4 +30,8 @@ public sealed class Times
     /// Creates a Times that matches exactly once.
     /// </summary>
     public static Times Once() => Exactly(1);
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

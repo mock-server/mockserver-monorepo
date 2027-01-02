@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -38,6 +39,10 @@ public sealed class WebSocketMessage
     /// Creates a binary WebSocket message from an already-Base64-encoded payload.
     /// </summary>
     public static WebSocketMessage OfBase64(string base64) => new() { Binary = base64 };
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -62,6 +67,10 @@ public sealed class WebSocketFrameMatcher
     [JsonPropertyName("responses")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<WebSocketMessage>? Responses { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -103,4 +112,8 @@ public sealed class HttpWebSocketResponse
     /// Creates a new WebSocket response builder.
     /// </summary>
     public static WebSocketResponseBuilder Response() => new();
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

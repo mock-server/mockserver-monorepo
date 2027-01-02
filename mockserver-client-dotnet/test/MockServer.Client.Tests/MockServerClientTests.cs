@@ -86,7 +86,7 @@ public class MockServerClientTests
         };
 
         var act = () => client.Upsert(expectation);
-        act.Should().Throw<MockServerClientException>().WithMessage("*Invalid expectation*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 400).WithMessage("Invalid expectation format");
     }
 
     [Fact]

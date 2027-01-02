@@ -372,7 +372,7 @@ class MockServerClientSreTest extends TestCase
         ]);
 
         $this->expectException(FeatureNotEnabledException::class);
-        $this->expectExceptionMessage('loadGenerationEnabled=true');
+        $this->expectExceptionMessage('load generation disabled');
 
         $client->startLoadScenarios('a');
     }
@@ -593,7 +593,7 @@ class MockServerClientSreTest extends TestCase
         ]);
 
         $this->expectException(FeatureNotEnabledException::class);
-        $this->expectExceptionMessage('sloTrackingEnabled=true');
+        $this->expectExceptionMessage('SLO tracking not enabled');
 
         $client->verifySlo(['objectives' => []]);
     }
@@ -605,7 +605,7 @@ class MockServerClientSreTest extends TestCase
         ]);
 
         $this->expectException(InvalidRequestException::class);
-        $this->expectExceptionMessage('Invalid SLO criteria');
+        $this->expectExceptionMessage('objectives must be an array');
 
         $client->verifySlo(['objectives' => []]);
     }
@@ -951,7 +951,8 @@ class MockServerClientSreTest extends TestCase
         $this->assertSame('STATUS', $check->getSource());
         $this->assertSame('GTE', $check->getComparator());
         $this->assertSame('200', $check->getValue());
-        $this->assertSame(['source' => 'STATUS', 'comparator' => 'GTE', 'value' => '200'], $check->toArray());
+        // The server's computed valid flag is not modelled, so it is kept and sent back as read.
+        $this->assertSame(['source' => 'STATUS', 'comparator' => 'GTE', 'value' => '200', 'valid' => true], $check->toArray());
     }
 
     public function testLoadProfileFromShapeSpike(): void

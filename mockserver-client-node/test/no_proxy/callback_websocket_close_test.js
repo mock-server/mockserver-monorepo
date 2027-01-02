@@ -76,12 +76,12 @@ function assertExited(result) {
     assert.doesNotMatch(result.stderr, /reconnecting/, 'a closed WebSocket reconnected');
 }
 
-function sendRawRequest(method, requestPath) {
+function sendRawRequest(method, requestPath, withErrorKind) {
     return new Promise(function (resolve, reject) {
         var req = http.request({host: mockServerHost, port: mockServerPort, method: method, path: requestPath, timeout: 10000}, function (res) {
             res.resume();
             res.on('end', function () {
-                resolve(res.statusCode);
+                resolve(withErrorKind ? res.statusCode + ' ' + res.headers['x-mockserver-error-kind'] : res.statusCode);
             });
         });
         req.on('error', reject);
@@ -152,7 +152,7 @@ describe('closing callback WebSockets', function () {
                 return {statusCode: 202};
             });
             await client.close();
-            assert.equal(await sendRequest(requestPath + '/before'), 404, 'a callback answered after close()');
+            assert.equal(await sendRawRequest('GET', requestPath + '/before', true), '502 CALLBACK_FAILED', 'a callback answered after close()');
 
             await client.mockWithCallback({path: requestPath + '/after'}, function () {
                 return {statusCode: 203};

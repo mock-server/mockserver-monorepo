@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass, field, replace
 from typing import Any, Union
 
+from mockserver._unknown_fields import copy_unknown_fields, preserve_unknown_fields, tracking_reads, unknown_fields
+
 
 _FIELD_MAP = {
     "error_status": "errorStatus",
@@ -257,22 +259,22 @@ class DateTimeMatcher:
         return cls(operator="equalToDateTime", expected=expected)
 
     def with_actual_format(self, actual_format: str) -> DateTimeMatcher:
-        return replace(self, actual_format=actual_format)
+        return copy_unknown_fields(self, replace(self, actual_format=actual_format))
 
     def with_truncate_expected(self, truncate_expected: str) -> DateTimeMatcher:
-        return replace(self, truncate_expected=truncate_expected)
+        return copy_unknown_fields(self, replace(self, truncate_expected=truncate_expected))
 
     def with_truncate_actual(self, truncate_actual: str) -> DateTimeMatcher:
-        return replace(self, truncate_actual=truncate_actual)
+        return copy_unknown_fields(self, replace(self, truncate_actual=truncate_actual))
 
     def with_apply_truncation_last(self, apply_truncation_last: bool) -> DateTimeMatcher:
-        return replace(self, apply_truncation_last=apply_truncation_last)
+        return copy_unknown_fields(self, replace(self, apply_truncation_last=apply_truncation_last))
 
     def with_zone(self, zone: str) -> DateTimeMatcher:
-        return replace(self, zone=zone)
+        return copy_unknown_fields(self, replace(self, zone=zone))
 
     def with_not(self, not_: bool) -> DateTimeMatcher:
-        return replace(self, not_=not_)
+        return copy_unknown_fields(self, replace(self, not_=not_))
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -334,15 +336,24 @@ def _serialize_matcher_values(values: Any) -> Any:
 def _serialize_key_multi_values(
     items: list[KeyToMultiValue] | None, key_match_style: str | None = None, field_name: str = ""
 ) -> list[dict] | dict | None:
-    # keyMatchStyle can only be carried by the {name: [values]} object form.
-    if key_match_style is not None:
-        result: dict = {"keyMatchStyle": key_match_style}
+    # keyMatchStyle, and an entry read with a parameterStyle, can only be carried by the
+    # {name: [values]} object form.
+    if key_match_style is not None or any("parameterStyle" in unknown_fields(item) for item in items or []):
+        result: dict = {} if key_match_style is None else {"keyMatchStyle": key_match_style}
         for item in items or []:
             if not isinstance(item.name, str):
                 raise ValueError(
-                    f"{field_name} with keyMatchStyle needs plain string names, got {item.name!r}"
+                    f"{field_name} with keyMatchStyle or parameterStyle needs plain string names, got {item.name!r}"
                 )
-            result.setdefault(item.name, []).extend(_serialize_matcher_values(item.values))
+            entry = _object_form_entry(item)
+            if entry is None and not isinstance(result.get(item.name), dict):
+                result.setdefault(item.name, []).extend(_serialize_matcher_values(item.values))
+            elif item.name in result:
+                raise ValueError(
+                    f"{field_name} gives {item.name!r} twice, and one entry has keys the object form cannot merge"
+                )
+            else:
+                result[item.name] = entry
         return result
     if items is None:
         return None
@@ -379,13 +390,14 @@ def _coerce_cookies(value: Any) -> list[KeyToMultiValue] | None:
         raise TypeError(f"expected a dict or a list of KeyToMultiValue, got {type(value).__name__}")
     if isinstance(value, list) and not any(isinstance(item, dict) for item in value):
         return value
-    result = []
-    for item in value:
-        if isinstance(item, dict):
-            values = _deserialize_matcher_values([item["value"]] if "value" in item else item.get("values", []))
-            item = KeyToMultiValue(name=item.get("name", ""), values=values)
-        result.append(item)
-    return result
+    return [_cookie_from_dict(item) if isinstance(item, dict) else item for item in value]
+
+
+@tracking_reads
+def _cookie_from_dict(data: dict) -> KeyToMultiValue:
+    # A {"name", "value"} list entry; a key it does not read stays on the KeyToMultiValue.
+    values = [data["value"]] if "value" in data else data.get("values", [])
+    return KeyToMultiValue(name=data.get("name", ""), values=_deserialize_matcher_values(values))
 
 
 def _serialize_key_multi_values_map(items: list[KeyToMultiValue] | None) -> dict | None:
@@ -395,15 +407,37 @@ def _serialize_key_multi_values_map(items: list[KeyToMultiValue] | None) -> dict
     # multipart matcher is silently dropped), so this is the canonical wire shape.
     if items is None:
         return None
-    return {item.name: list(_serialize_matcher_values(item.values)) for item in items}
+    return {item.name: _object_form_entry(item) or list(_serialize_matcher_values(item.values)) for item in items}
+
+
+def _object_form_entry(item: KeyToMultiValue) -> dict | None:
+    # An entry with keys the model does not read, such as parameterStyle or a typo, is written as
+    # the object it was read from: {"parameterStyle": .., "values": [..]}. None for any other.
+    extras = unknown_fields(item)
+    return {**extras, "values": _serialize_matcher_values(item.values)} if extras else None
+
+
+@tracking_reads
+def _key_multi_value_from_object_form(name: Any, data: dict) -> KeyToMultiValue:
+    return KeyToMultiValue(name=name, values=_deserialize_matcher_values(data.get("values", [])))
+
+
+def _serialize_path_parameters(items: list[KeyToMultiValue] | None) -> list[dict] | dict | None:
+    # A nottable name cannot be a map key, so send the list form, which the server also reads.
+    if items is not None and any(not isinstance(item.name, str) for item in items):
+        return [item.to_dict() for item in items]
+    return _serialize_key_multi_values_map(items)
 
 
 def _deserialize_key_multi_values(data: list | dict | None) -> list[KeyToMultiValue] | None:
     if data is None:
         return None
     if isinstance(data, dict):
+        # In the object form a name maps to its values, or to {"parameterStyle": .., "values": [..]}.
         return [
-            KeyToMultiValue(name=k, values=_deserialize_matcher_values(v if isinstance(v, list) else [v]))
+            _key_multi_value_from_object_form(k, v)
+            if isinstance(v, dict) and ("values" in v or "parameterStyle" in v)
+            else KeyToMultiValue(name=k, values=_deserialize_matcher_values(v if isinstance(v, list) else [v]))
             for k, v in data.items()
             if k != "keyMatchStyle"
         ]
@@ -423,7 +457,19 @@ def _serialize_cookies(items: list[KeyToMultiValue] | None) -> dict | None:
     # single-value {name: value} object map, not a [{name, values}] array.
     if items is None:
         return None
+    if any(unknown_fields(item) for item in items):
+        # The map form cannot carry a key the model does not know, so send the list form.
+        return [_cookie_list_entry(item) for item in items]
     return {item.name: (_serialize_matcher_value(item.values[0]) if item.values else "") for item in items}
+
+
+def _cookie_list_entry(item: KeyToMultiValue) -> dict:
+    entry: dict = {"name": item.name}
+    if item.values:
+        entry["value"] = _serialize_matcher_value(item.values[0])
+    for key, value in unknown_fields(item).items():
+        entry.setdefault(key, value)
+    return entry
 
 
 def _deserialize_cookies(data: dict | list | None) -> list[KeyToMultiValue] | None:
@@ -434,8 +480,8 @@ def _deserialize_cookies(data: dict | list | None) -> list[KeyToMultiValue] | No
             KeyToMultiValue(name=k, values=_deserialize_matcher_values(v if isinstance(v, list) else [v]))
             for k, v in data.items()
         ]
-    # tolerate the legacy array form on read
-    return _deserialize_key_multi_values(data)
+    # tolerate the list form on read
+    return _coerce_cookies(data)
 
 
 @dataclass
@@ -1397,7 +1443,7 @@ class HttpRequest:
                 _coerce_key_multi_values(self.path_parameters), self.path_parameters_key_match_style, "path_parameters"
             )
         else:
-            path_parameters = _serialize_key_multi_values_map(_coerce_key_multi_values(self.path_parameters))
+            path_parameters = _serialize_path_parameters(_coerce_key_multi_values(self.path_parameters))
         return _strip_none({
             "not": self.not_request,
             "method": self.method,
@@ -4744,4 +4790,55 @@ class ExplainUnmatchedResult:
         )
 
 
+
+@dataclass
+class AgentCheckResult:
+    """The answer to an agent-run check: ``status`` is MockServer's HTTP status,
+    ``passed`` is true only for a 202, and ``body`` is its JSON, decoded and kept
+    whole, fields this client does not know included.
+
+    ``result`` (``PASS``, ``FAIL``, ``INCONCLUSIVE``, or another a newer server
+    sends), ``summary``, ``text`` and ``problems`` are read from ``body``: each is
+    ``None`` (``[]`` for ``problems``) when the body does not have it."""
+
+    status: int
+    body: Any
+
+    @property
+    def passed(self) -> bool:
+        return self.status == 202
+
+    def _string_field(self, name: str) -> str | None:
+        value = self.body.get(name) if isinstance(self.body, dict) else None
+        return value if isinstance(value, str) else None
+
+    @property
+    def result(self) -> str | None:
+        return self._string_field("result")
+
+    @property
+    def summary(self) -> str | None:
+        return self._string_field("summary")
+
+    @property
+    def text(self) -> str | None:
+        """The verdict worded for a failure message: ``"<RESULT>: <summary>"``,
+        then a line per problem with its fix."""
+        return self._string_field("text")
+
+    @property
+    def problems(self) -> list[dict[str, Any]]:
+        """Each problem as sent (``kind``, ``location``, ``expected``, ``found``,
+        ``message``, ``hint``, ...); ``kind`` may be one this client does not know."""
+        problems = self.body.get("problems") if isinstance(self.body, dict) else None
+        return [p for p in problems if isinstance(p, dict)] if isinstance(problems, list) else []
+
+
 RequestDefinition = HttpRequest
+
+
+# Keep every key a from_dict did not read and send it back from to_dict, at every level, so the
+# server sees what the caller wrote (and can name a mistyped field) instead of a silently
+# shortened expectation. The body reader builds some body types directly, so it is tracked too.
+_deserialize_body = tracking_reads(_deserialize_body)
+preserve_unknown_fields(globals())

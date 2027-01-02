@@ -154,7 +154,7 @@ mock_server/_includes/openapi_request_matcher_code_examples.html#button_match_by
     API tab inlines it.
 mock_server/interactive_breakpoints.html#button_breakpoint_client_api:
   status: raised
-  digest: bd0003e76516
+  digest: 26ebdb12b8cc
   reason: Opens the breakpoint WebSocket first, which the check does not serve, so
     nothing is registered.
 mock_server/mockserver_clients.html#button_client_create_expectation_over_tls:

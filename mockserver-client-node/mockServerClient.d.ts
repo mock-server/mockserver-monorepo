@@ -85,20 +85,43 @@ export interface MockServerClientOptions {
     requestTimeoutMillis?: number;
 }
 
+/** One problem MockServer found in a request: where it is and what is wrong there. */
+export interface MockServerErrorProblem {
+    kind?: string;
+    location?: string;
+    pointer?: string;
+    message?: string;
+    hint?: string;
+    expected?: string;
+    found?: string;
+    [key: string]: any;
+}
+
 /**
- * The rejection for a control-plane request that MockServer gave an answer the
- * method could not use (usually 4xx or 5xx; a diagnostic or pactVerify answer
- * whose body is not a usable report can be 2xx). `message`, and `String(error)`, is the text such a
- * rejection carried before: "404 Not Found" for a 404, otherwise the body or the
- * method's own explanation of it. A request that gets no answer rejects with a
- * string instead.
+ * The rejection for a control-plane request that MockServer answered with an
+ * error (4xx or 5xx; a diagnostic or pactVerify answer whose body is not a
+ * usable report can be 2xx). `message`, and `String(error)`, is the server's own
+ * text: the `text` of its error JSON, else the body as sent (an older server
+ * answers in text), else `"HTTP <status>"` for an empty body. Match on `kind`
+ * and `status`, not on the wording. A request that gets no answer rejects with
+ * a string instead, and an argument the client cannot send throws an `Error`.
  */
 export declare class MockServerError extends Error {
     constructor(message: string, statusCode: number, body: string);
+    /** The error for an answer with this status and body, with the server's text as its message */
+    static fromResponse(statusCode: number, body: string): MockServerError;
     /** MockServer's status code, for example 400, 404, 406 or 500 */
     statusCode: number;
-    /** MockServer's response body, which can be empty */
+    /** The same as statusCode */
+    status: number;
+    /** MockServer's response body exactly as sent, which can be empty */
     body: string;
+    /** The error's kind, such as "INVALID_EXPECTATION", or null when the body is not MockServer's error JSON */
+    kind: string | null;
+    /** Each problem MockServer listed, in its order; empty when it listed none */
+    problems: MockServerErrorProblem[];
+    /** What to do about the error, in MockServer's words, or null */
+    fix: string | null;
 }
 // Retains backwards compatability.
 export type KeysToMultiValues = KeyToMultiValue;
@@ -181,6 +204,132 @@ export interface ModeStatus {
 export interface StoredFile {
     name: string;
     size: number;
+}
+
+/** Which recorded requests belong to one agent run: those carrying this header, query parameter or cookie value. */
+export interface AgentRun {
+    /** header, queryParameter or cookie */
+    source?: string;
+    name?: string;
+    value?: string;
+}
+
+/** A tool the run must call; arguments is any JSON, an object or a body matcher. */
+export interface ExpectedTool {
+    name?: string;
+    arguments?: any;
+    minCalls?: number;
+    maxCalls?: number;
+    [key: string]: any;
+}
+
+/** An agent-run check, sent as given: MockServer applies the defaults of the fields left out. */
+export interface AgentRunCheck {
+    provider?: string;
+    run?: AgentRun;
+    /** STRICT, IN_ORDER or ANY_ORDER */
+    order?: string;
+    expectedTools?: ExpectedTool[];
+    maxToolCalls?: number;
+    maxCostUsd?: number;
+    /** only model calls whose path matches this, exactly or as a regex */
+    path?: string;
+    model?: string;
+    [key: string]: any;
+}
+
+export interface ToolCallCheck {
+    provider?: string;
+    toolName?: string;
+    argumentsRegex?: string;
+    atLeast?: number;
+    atMost?: number;
+    /** only model calls whose path matches this, exactly or as a regex */
+    path?: string;
+    run?: AgentRun;
+    [key: string]: any;
+}
+
+export interface CostBudgetCheck {
+    provider?: string;
+    maxCostUsd?: number;
+    model?: string;
+    /** only model calls whose path matches this, exactly or as a regex */
+    path?: string;
+    run?: AgentRun;
+    [key: string]: any;
+}
+
+export interface StructuredOutputCheck {
+    provider?: string;
+    /** a JSON schema, as an object or its text */
+    schema?: any;
+    /** only model calls whose path matches this, exactly or as a regex */
+    path?: string;
+    run?: AgentRun;
+    [key: string]: any;
+}
+
+export interface AgentRunExplainRequest {
+    provider?: string;
+    /** only model calls whose path matches this, exactly or as a regex */
+    path?: string;
+    run?: AgentRun;
+    [key: string]: any;
+}
+
+/** One thing wrong with an agent run. kind is a string: a newer server may send a kind this client does not know. */
+export interface AgentRunProblem {
+    kind: string;
+    location?: string;
+    expected?: string;
+    found?: string;
+    message: string;
+    hint?: string;
+    schemaProblems?: any[];
+    [key: string]: any;
+}
+
+/**
+ * MockServer's answer to an agent-run check. result is PASS, FAIL or INCONCLUSIVE, or another a newer server sends;
+ * text is the verdict worded for a failure message; the check's own fields follow.
+ */
+export interface AgentCheckVerdict {
+    result: string;
+    passed: boolean;
+    run?: AgentRun;
+    summary: string;
+    text: string;
+    problems: AgentRunProblem[];
+    [key: string]: any;
+}
+
+/** MockServer's verdict on an agent run (verifyAgentRun): an AgentCheckVerdict with what the run was seen to do. */
+export interface AgentRunVerdict extends AgentCheckVerdict {
+    observed: {
+        modelCalls: number;
+        toolCallCount: number;
+        toolCalls: string[];
+        costUsd?: number;
+        costLowUsd?: number;
+        priceSource?: string;
+        pricesAsOf?: string;
+        [key: string]: any;
+    };
+}
+
+/**
+ * An agent-run check's answer: passed means MockServer answered 202 (never read from the body); result, summary,
+ * text and problems are read from the body, which is its JSON, decoded and kept whole.
+ */
+export interface AgentCheckResult<T = AgentCheckVerdict> {
+    statusCode: number;
+    passed: boolean;
+    result?: string;
+    summary?: string;
+    text?: string;
+    problems: AgentRunProblem[];
+    body: T;
 }
 
 /** Result of pactVerify — the verification report. Inspect `verified`. */
@@ -508,6 +657,37 @@ export interface MockServerClient {
     verifySequenceById(...expectationIds: ExpectationId[]): Promise<void | string>;
 
     verifyZeroInteractions(): Promise<void | string>;
+
+    /**
+     * Check one agent run (PUT /mockserver/llm/verifyAgentRun), sent as given. Resolves on a pass (202);
+     * a run that did not pass, FAIL or INCONCLUSIVE, rejects with a MockServerError with status 406 whose
+     * message is the verdict's text and whose body is the verdict as sent. Needs MockServer 10.0.0 or later.
+     */
+    verifyAgentRun(check: AgentRunCheck): Promise<AgentCheckResult<AgentRunVerdict>>;
+
+    /** verifyAgentRun resolving for a pass (202) and a run that did not pass (406) alike, for a pass-rate loop */
+    checkAgentRun(check: AgentRunCheck): Promise<AgentCheckResult<AgentRunVerdict>>;
+
+    /** Check how often a tool was called (PUT /mockserver/llm/verifyToolCall); a 406 rejects as verifyAgentRun's does */
+    verifyToolCall(check: ToolCallCheck): Promise<AgentCheckResult>;
+
+    /** verifyToolCall resolving for a 202 and a 406 alike */
+    checkToolCall(check: ToolCallCheck): Promise<AgentCheckResult>;
+
+    /** Check what the model calls cost (PUT /mockserver/llm/verifyCostBudget); a 406 rejects as verifyAgentRun's does */
+    verifyCostBudget(check: CostBudgetCheck): Promise<AgentCheckResult>;
+
+    /** verifyCostBudget resolving for a 202 and a 406 alike */
+    checkCostBudget(check: CostBudgetCheck): Promise<AgentCheckResult>;
+
+    /** Check the model's answers against a JSON schema (PUT /mockserver/llm/verifyStructuredOutput); a 406 rejects */
+    verifyStructuredOutput(check: StructuredOutputCheck): Promise<AgentCheckResult>;
+
+    /** verifyStructuredOutput resolving for a 202 and a 406 alike */
+    checkStructuredOutput(check: StructuredOutputCheck): Promise<AgentCheckResult>;
+
+    /** Summarise one agent run (PUT /mockserver/llm/explainAgentRun); any answer but a 200 rejects */
+    explainAgentRun(request: AgentRunExplainRequest): Promise<{ [key: string]: any }>;
 
     /**
      * Resets MockServer, clearing its expectations, recorded requests and logs, and closes the callback

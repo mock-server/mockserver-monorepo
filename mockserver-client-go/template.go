@@ -15,6 +15,8 @@ type HttpTemplate struct {
 	// Parameters are values the template reads as parameters, such as $parameters.greeting (Velocity),
 	// {{ parameters.greeting }} (Mustache) or parameters.greeting (JavaScript). Each value is any JSON value.
 	Parameters map[string]interface{} `json:"parameters,omitempty"`
+
+	unknown unknownFields
 }
 
 // TemplateBuilder provides a fluent API for building HttpTemplate actions.

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -64,6 +65,10 @@ public sealed class Delay
     [JsonPropertyName("distribution")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DelayDistribution? Distribution { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -100,6 +105,10 @@ public sealed class DelayDistribution
     [JsonPropertyName("stdDev")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? StdDev { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

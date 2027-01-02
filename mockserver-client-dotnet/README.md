@@ -75,6 +75,51 @@ client.VerifySequence(
 );
 ```
 
+### Agent Runs
+
+Check one agent run, picked out by the header (or query parameter or cookie) it sends on every
+model call. Needs MockServer 10.0.0 or later. <!-- version-ref:keep -->
+
+```csharp
+// Throws VerificationException when the run did not pass: its Message is MockServer's
+// text for the verdict, and its Body is the verdict JSON
+var verdict = client.VerifyAgentRun(new AgentRunCheck
+{
+    Run = AgentRun.Header("x-eval-run", "paris-3"),
+    ExpectedTools = new List<ExpectedTool> { new() { Name = "search", Arguments = new { city = "Paris" } } },
+    MaxCostUsd = 0.05
+});
+
+// CheckAgentRun returns the verdict whether or not the run passed: a pass rate
+var passed = 0;
+foreach (var run in new[] { "run-1", "run-2", "run-3" })
+{
+    var check = client.CheckAgentRun(new AgentRunCheck
+    {
+        Run = AgentRun.Header("x-eval-run", run),
+        ExpectedTools = new List<ExpectedTool> { new() { Name = "search" } }
+    });
+    if (check.Passed) passed++;
+}
+Console.WriteLine($"pass rate {passed}/3");
+```
+
+A property left `null` is not sent, and MockServer applies its default. A property you set is
+sent as written, so `""`, `0` and an empty list are sent too: an empty `ExpectedTools` with
+`Order = "STRICT"` means the run must make no tool calls, while a `null` one checks nothing about
+tools. `Path` matches a model call's path exactly or as a regex. The keys of `Arguments` and
+`Schema` (an anonymous object, a dictionary or a `JsonElement`) are sent exactly as written,
+without the client's camel-case naming.
+
+`Passed` is true only when MockServer answered `202`. An `INCONCLUSIVE` verdict is not a pass:
+MockServer could not tell from what it recorded. `VerifyToolCall`, `VerifyCostBudget` and
+`VerifyStructuredOutput` (and their `Check*` forms, all with `Async` versions) return an
+`AgentCheckResult` with the verdict's `Result`, `Summary`, `Text` and `Problems`, and the
+server's whole JSON in `Body`. When one of them did not pass, the `VerificationException`'s
+`Message` is MockServer's `text` (the whole body if there is none) and its `Body` is the body as
+sent. `ExplainAgentRun` summarises a run. See
+[AI agent evals](https://www.mock-server.com/mock_server/ai_agent_evals.html).
+
 ### Retrieve Recorded Requests
 
 ```csharp
@@ -266,6 +311,71 @@ await client.VerifyAsync(
     VerificationTimes.AtLeastTimes(1)
 );
 ```
+
+### Errors
+
+Every call throws one of these:
+
+| Exception | When |
+|---|---|
+| `MockServerServerException` | MockServer answered with an error: it refused the request, or failed inside |
+| `VerificationException` | a verification failed (406); the message is MockServer's whole report, and `Body` is the answer's body |
+| `ArgumentException` and its subclasses | the client could not make the call, so nothing was sent |
+| `HttpRequestException`, `TaskCanceledException` | MockServer could not be reached, or did not answer in time |
+
+Both MockServer exceptions derive from `MockServerClientException`. The client asks for
+MockServer's error JSON, so a `MockServerServerException` has `Status`, `Kind` (such as
+`INVALID_EXPECTATION`), `Problems`, `Fix` and the raw `Body`. Each `MockServerProblem` has
+nullable `Kind`, `SchemaType`, `Keyword`, `Location`, `Pointer`, `Message`, `Hint`,
+`Expected` and `Found`. The exception's `Message` is MockServer's own text, unchanged. An older
+MockServer answers in text: then the message is the body as it was sent, and `Kind` is
+null. Match on `Kind` and `Status`, not on the wording. See
+[the errors page](https://www.mock-server.com/mock_server/errors.html).
+
+A verification passes only when MockServer answers `202`; any status other than `202` or
+`406` throws a `MockServerServerException`. A `MockServerServerException` keeps at most
+`MaxErrorBody` (1,048,576) characters of the body, and of the message; a longer one is cut
+and ends with `[truncated by the client]`.
+
+```csharp
+try
+{
+    client.Upsert(expectation);
+}
+catch (MockServerServerException e) when (e.Kind == "INVALID_EXPECTATION")
+{
+    foreach (var problem in e.Problems)
+        Console.WriteLine($"{problem.Location}: {problem.Message} {problem.Hint}");
+}
+```
+
+#### Fields the model does not know are sent as written
+
+When you read JSON into a model, for example an `Expectation` from a file, an expectation you
+retrieved, or the request in a forward callback, any field the model has no property for is kept
+and sent back unchanged, in nested objects and arrays too. So is a matcher the model cannot hold: it
+goes back as it came, never as `""` (which would match any value) and never as no matcher. Examples
+are a schema matcher or a matcher object with a typo in a header, query parameter, cookie, path,
+method, client IP, JWT or client certificate; a path that starts with `!` literally; a query
+parameter in the `parameterStyle` form; and headers, query parameters or cookies in the list form. A typo therefore reaches
+MockServer, which refuses it and suggests the field you meant:
+
+```csharp
+var expectation = JsonSerializer.Deserialize<Expectation>("{\"httpRequst\":{\"path\":\"/a\"}}");
+client.Upsert(expectation!); // 400 INVALID_EXPECTATION: did you mean "httpRequest"?
+```
+
+A field added by a newer MockServer also survives being retrieved and upserted again. If you set a
+property yourself, your value is the one sent. A model built in code is sent exactly as before.
+
+What this does not cover:
+
+- To read matcher objects in headers, query parameters or cookies, add the client's converter:
+  `new JsonSerializerOptions { Converters = { new HttpRequestConverter() } }`. Without it,
+  `JsonSerializer` throws on them.
+- If you serialize with your own `JsonSerializerContext` (source generation), nothing extra is kept,
+  and you get no warning: source generation skips the client's internal members.
+- A key named after a property that is never sent, such as `headerMatchers` (from `HeaderMatchers`), is dropped.
 
 ### Interactive Breakpoints
 

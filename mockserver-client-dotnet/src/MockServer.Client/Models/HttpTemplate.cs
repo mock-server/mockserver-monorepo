@@ -53,6 +53,10 @@ public sealed class HttpTemplate
     /// Creates a new HttpTemplate builder with the specified template type.
     /// </summary>
     public static HttpTemplateBuilder OfType(TemplateType type) => new(type);
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>

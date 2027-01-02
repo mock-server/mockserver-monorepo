@@ -170,7 +170,7 @@ public class ControlPlaneTests
         handler.ResponseBody = "Invalid configuration JSON";
 
         var act = () => client.UpdateConfiguration("{bad}");
-        act.Should().Throw<MockServerClientException>().WithMessage("*Invalid configuration*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 400).WithMessage("Invalid configuration JSON");
     }
 
     // ---------------- Drift detection ----------------
@@ -313,7 +313,7 @@ public class ControlPlaneTests
         handler.ResponseBody = "file not found: a.txt";
 
         var act = () => client.RetrieveFile("a.txt");
-        act.Should().Throw<MockServerClientException>().WithMessage("*not found*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 404).WithMessage("file not found: a.txt");
     }
 
     [Fact]
@@ -349,7 +349,7 @@ public class ControlPlaneTests
         handler.ResponseBody = "file not found: a.txt";
 
         var act = () => client.DeleteFile("a.txt");
-        act.Should().Throw<MockServerClientException>().WithMessage("*not found*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 404).WithMessage("file not found: a.txt");
     }
 
     // ---------------- Import ----------------

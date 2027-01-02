@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -51,4 +52,8 @@ public sealed class HttpError
     /// Creates a new HttpError builder.
     /// </summary>
     public static HttpErrorBuilder Error() => new();
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

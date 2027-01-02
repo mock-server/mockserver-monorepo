@@ -122,9 +122,8 @@ RSpec.describe MockServer::Client do
         .to_return(status: 404, body: JSON.generate('error' => 'no request is recorded with correlationId unknown'))
 
       expect { client.explain('unknown') }.to raise_error(
-        MockServer::Error,
-        'explain failed for correlationId "unknown" (status=404): no request is recorded with correlationId unknown'
-      )
+        MockServer::ServerError, 'no request is recorded with correlationId unknown'
+      ) { |e| expect(e.status).to eq(404) }
     end
 
     it 'raises ArgumentError for a blank correlation id without calling the server' do
@@ -245,7 +244,7 @@ RSpec.describe MockServer::Client do
       stub_request(:put, "#{base_url}/mockserver/explainUnmatched").to_return(status: 500, body: 'boom')
 
       expect { client.explain_unmatched }
-        .to raise_error(MockServer::Error, 'explainUnmatched failed (status=500): boom')
+        .to raise_error(MockServer::ServerError, 'boom')
     end
   end
 

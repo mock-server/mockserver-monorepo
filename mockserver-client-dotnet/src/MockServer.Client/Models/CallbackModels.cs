@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -38,6 +39,10 @@ public sealed class HttpClassCallback
     /// Convenience factory for a class callback referencing <paramref name="callbackClass"/>.
     /// </summary>
     public static HttpClassCallback Of(string callbackClass) => new() { CallbackClass = callbackClass };
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -79,4 +84,8 @@ public sealed class HttpObjectCallback
     [JsonPropertyName("primary")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Primary { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

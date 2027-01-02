@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -16,4 +17,8 @@ internal sealed class VerificationSequence
     [JsonPropertyName("httpResponses")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<HttpResponse>? HttpResponses { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

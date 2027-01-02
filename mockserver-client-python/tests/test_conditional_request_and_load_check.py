@@ -278,4 +278,6 @@ class TestLoadCheck:
         }
         check = LoadScenario.from_dict(definition).steps[0].checks[0]
         assert isinstance(check, LoadCheck)
-        assert check.to_dict() == {"source": "STATUS", "comparator": "GTE", "value": "200"}
+        # A key the model has no attribute for (here the server's computed "valid") is kept
+        # and sent back as written, so the server, not the client, decides what it means.
+        assert check.to_dict() == {"source": "STATUS", "comparator": "GTE", "value": "200", "valid": True}

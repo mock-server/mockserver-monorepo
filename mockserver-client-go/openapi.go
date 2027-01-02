@@ -23,6 +23,8 @@ type OpenAPIExpectation struct {
 	SpecURLOrPayload       string            `json:"specUrlOrPayload,omitempty"`
 	OperationsAndResponses map[string]string `json:"operationsAndResponses,omitempty"`
 	SpecKey                string            `json:"specKey,omitempty"`
+
+	unknown unknownFields
 }
 
 // OpenAPIBuilder provides a fluent API for building an OpenAPIExpectation.
@@ -72,11 +74,8 @@ func (c *Client) UpsertOpenAPI(b *OpenAPIBuilder) error {
 		return err
 	}
 
-	if statusCode == 400 || statusCode == 406 {
-		return fmt.Errorf("mockserver: invalid openapi expectation (status %d): %s", statusCode, string(respBody))
-	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: create openapi expectation failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }

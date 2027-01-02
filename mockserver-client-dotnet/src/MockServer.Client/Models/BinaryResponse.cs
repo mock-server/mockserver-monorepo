@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -36,6 +37,10 @@ public sealed class BinaryResponse
     /// Creates a new binary response builder.
     /// </summary>
     public static BinaryResponseBuilder Response() => new();
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>

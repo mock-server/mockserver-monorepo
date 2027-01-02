@@ -15,6 +15,7 @@ use MockServer\Exception\ConnectionException;
 use MockServer\Exception\FeatureNotEnabledException;
 use MockServer\Exception\InvalidRequestException;
 use MockServer\Exception\MockServerException;
+use MockServer\Exception\ServerErrorException;
 use MockServer\Exception\VerificationException;
 
 /**
@@ -130,7 +131,19 @@ class MockServerClient
             ],
         ];
 
-        $this->httpClient = new GuzzleClient(array_merge($defaultOptions, $guzzleOptions));
+        $options = array_merge($defaultOptions, $guzzleOptions);
+        $headers = $options[RequestOptions::HEADERS] ?? [];
+        $hasAccept = false;
+        foreach (array_keys($headers) as $name) {
+            $hasAccept = $hasAccept || strcasecmp((string) $name, 'Accept') === 0;
+        }
+        if (!$hasAccept) {
+            // asks for MockServer's error JSON; an older server ignores it and answers in text
+            $headers['Accept'] = 'application/json';
+        }
+        $options[RequestOptions::HEADERS] = $headers;
+
+        $this->httpClient = new GuzzleClient($options);
     }
 
     // -----------------------------------------------------------------
@@ -336,12 +349,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400 || $status === 406) {
-            throw new InvalidRequestException("Invalid expectation: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to create expectation (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -387,10 +396,10 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status === 406) {
-            throw new VerificationException($responseBody ?: 'Verification failed');
+            throw new VerificationException(ServerErrorException::fromResponse($status, $responseBody)->getMessage());
         }
-        if ($status >= 400) {
-            throw new MockServerException("Verification request failed (HTTP {$status}): {$responseBody}");
+        if ($status !== 202) {
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -407,6 +416,161 @@ class MockServerClient
     public function verifyZeroInteractions(): void
     {
         $this->verify(HttpRequest::request(), VerificationTimes::atMost(0));
+    }
+
+    /**
+     * Check one agent run (PUT /mockserver/llm/verifyAgentRun): the tools it called, their order and arguments,
+     * how many calls and what they cost. The check is sent as given, and MockServer applies its defaults; use a
+     * {@code \stdClass} for an empty JSON object. Needs MockServer 10.0.0 or later.
+     *
+     * @param array<string, mixed>|object $check The check, shaped as MockServer takes it
+     * @return AgentCheckResult A pass (HTTP 202), whose body is the verdict
+     * @throws VerificationException If the run did not pass, FAIL or INCONCLUSIVE (HTTP 406); the message is
+     *         the verdict's text, and getBody() the verdict as sent
+     * @throws ServerErrorException On any other answer
+     * @throws MockServerException On communication errors
+     */
+    public function verifyAgentRun(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyAgentRun', $check, [202]);
+    }
+
+    /**
+     * {@see verifyAgentRun()}, returning a run that did not pass (HTTP 406) too, with passed false, for a
+     * pass-rate loop.
+     *
+     * @param array<string, mixed>|object $check
+     * @throws ServerErrorException On any answer but a 202 or a 406
+     */
+    public function checkAgentRun(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyAgentRun', $check, [202, 406]);
+    }
+
+    /**
+     * Check how often a tool was called (PUT /mockserver/llm/verifyToolCall).
+     *
+     * @param array<string, mixed>|object $check
+     * @throws VerificationException If the check did not pass (HTTP 406)
+     * @throws ServerErrorException On any other answer
+     */
+    public function verifyToolCall(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyToolCall', $check, [202]);
+    }
+
+    /**
+     * {@see verifyToolCall()}, returning a 406 answer instead of throwing.
+     *
+     * @param array<string, mixed>|object $check
+     */
+    public function checkToolCall(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyToolCall', $check, [202, 406]);
+    }
+
+    /**
+     * Check what the model calls cost (PUT /mockserver/llm/verifyCostBudget).
+     *
+     * @param array<string, mixed>|object $check
+     * @throws VerificationException If the check did not pass (HTTP 406)
+     * @throws ServerErrorException On any other answer
+     */
+    public function verifyCostBudget(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyCostBudget', $check, [202]);
+    }
+
+    /**
+     * {@see verifyCostBudget()}, returning a 406 answer instead of throwing.
+     *
+     * @param array<string, mixed>|object $check
+     */
+    public function checkCostBudget(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyCostBudget', $check, [202, 406]);
+    }
+
+    /**
+     * Check the model's answers against a JSON schema (PUT /mockserver/llm/verifyStructuredOutput).
+     *
+     * @param array<string, mixed>|object $check
+     * @throws VerificationException If the check did not pass (HTTP 406)
+     * @throws ServerErrorException On any other answer
+     */
+    public function verifyStructuredOutput(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyStructuredOutput', $check, [202]);
+    }
+
+    /**
+     * {@see verifyStructuredOutput()}, returning a 406 answer instead of throwing.
+     *
+     * @param array<string, mixed>|object $check
+     */
+    public function checkStructuredOutput(array|object $check): AgentCheckResult
+    {
+        return $this->agentCheck('/mockserver/llm/verifyStructuredOutput', $check, [202, 406]);
+    }
+
+    /**
+     * Summarise one agent run (PUT /mockserver/llm/explainAgentRun): its messages, tool calls and call graph.
+     *
+     * @param array<string, mixed>|object $request
+     * @return mixed The decoded summary
+     * @throws ServerErrorException On any answer but a 200
+     */
+    public function explainAgentRun(array|object $request): mixed
+    {
+        return $this->agentCheck('/mockserver/llm/explainAgentRun', $request, [200])->body;
+    }
+
+    /**
+     * PUT an agent-run check as given; an answer with a status in $answers and a JSON (or empty) body is the
+     * result, any other throws.
+     *
+     * @param array<string, mixed>|object $check
+     * @param list<int> $answers
+     */
+    private function agentCheck(string $path, array|object $check, array $answers): AgentCheckResult
+    {
+        // a check is a JSON object, so an empty array here can only mean {}
+        $response = $this->put($path, json_encode($check === [] ? new \stdClass() : $check, JSON_THROW_ON_ERROR));
+        $status = $response->getStatusCode();
+        $responseBody = (string) $response->getBody();
+
+        if (in_array($status, $answers, true)) {
+            try {
+                return new AgentCheckResult(
+                    $status,
+                    $responseBody === '' ? [] : json_decode($responseBody, true, 512, JSON_THROW_ON_ERROR),
+                );
+            } catch (\JsonException) {
+                throw ServerErrorException::fromResponse($status, $responseBody);
+            }
+        }
+        if ($status === 406) {
+            throw self::agentVerificationFailure($status, $responseBody);
+        }
+        throw ServerErrorException::fromResponse($status, $responseBody);
+    }
+
+    /**
+     * A failed agent-run check (HTTP 406): the message is the verdict's text, else the whole body as sent; the body
+     * as sent is {@see VerificationException::getBody()}.
+     */
+    private static function agentVerificationFailure(int $status, string $responseBody): VerificationException
+    {
+        $answer = ServerErrorException::fromResponse($status, $responseBody);
+        try {
+            $verdict = json_decode($responseBody, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            $verdict = null;
+        }
+        $message = is_array($verdict) && isset($verdict['text']) && is_string($verdict['text'])
+            ? $answer->getMessage()
+            : ($answer->getBody() !== '' ? $answer->getBody() : "HTTP {$status}");
+        return new VerificationException($message, body: $answer->getBody());
     }
 
     /**
@@ -456,10 +620,10 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status === 406) {
-            throw new VerificationException($responseBody ?: 'Verification failed');
+            throw new VerificationException(ServerErrorException::fromResponse($status, $responseBody)->getMessage());
         }
-        if ($status >= 400) {
-            throw new MockServerException("Verification request failed (HTTP {$status}): {$responseBody}");
+        if ($status !== 202) {
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -483,10 +647,10 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status === 406) {
-            throw new VerificationException($responseBody ?: 'Sequence verification failed');
+            throw new VerificationException(ServerErrorException::fromResponse($status, $responseBody)->getMessage());
         }
-        if ($status >= 400) {
-            throw new MockServerException("Verify sequence request failed (HTTP {$status}): {$responseBody}");
+        if ($status !== 202) {
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -548,10 +712,10 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status === 406) {
-            throw new VerificationException($responseBody ?: 'Sequence verification failed');
+            throw new VerificationException(ServerErrorException::fromResponse($status, $responseBody)->getMessage());
         }
-        if ($status >= 400) {
-            throw new MockServerException("Verify sequence request failed (HTTP {$status}): {$responseBody}");
+        if ($status !== 202) {
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -574,7 +738,7 @@ class MockServerClient
         $status = $response->getStatusCode();
         if ($status >= 400) {
             $responseBody = (string) $response->getBody();
-            throw new MockServerException("Clear failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -597,7 +761,7 @@ class MockServerClient
         $status = $response->getStatusCode();
         if ($status >= 400) {
             $responseBody = (string) $response->getBody();
-            throw new MockServerException("Clear by ID failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -630,7 +794,7 @@ class MockServerClient
         $status = $response->getStatusCode();
         if ($status >= 400) {
             $responseBody = (string) $response->getBody();
-            throw new MockServerException("Clear failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -673,7 +837,7 @@ class MockServerClient
         $status = $response->getStatusCode();
         if ($status >= 400) {
             $responseBody = (string) $response->getBody();
-            throw new MockServerException("Reset failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -1033,7 +1197,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Status request failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -1061,7 +1225,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Bind failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -1188,12 +1352,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400 || $status === 406) {
-            throw new InvalidRequestException("Invalid OpenAPI expectation: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to create OpenAPI expectation (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -1227,12 +1387,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Invalid gRPC descriptor: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to upload gRPC descriptor (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -1253,7 +1409,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to retrieve gRPC services (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -1278,7 +1434,7 @@ class MockServerClient
         $status = $response->getStatusCode();
         if ($status >= 400) {
             $responseBody = (string) $response->getBody();
-            throw new MockServerException("Failed to clear gRPC descriptors (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -1520,16 +1676,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 404) {
-            throw new InvalidRequestException(
-                "Failed to get load scenario report '{$name}': not found (HTTP 404): {$responseBody}"
-            );
-        }
         if ($status >= 400) {
-            throw new MockServerException(
-                "Failed to get load scenario report '{$name}' (HTTP {$status}): {$responseBody}"
-            );
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         // The JUnit form is returned as raw XML; hand it back verbatim.
@@ -1722,15 +1870,10 @@ class MockServerClient
             throw new VerificationException($responseBody ?: 'SLO verdict: FAIL');
         }
         if ($status === 403) {
-            throw new FeatureNotEnabledException(
-                "SLO tracking is disabled (start MockServer with sloTrackingEnabled=true) (HTTP 403): {$responseBody}"
-            );
-        }
-        if ($status === 400) {
-            throw new InvalidRequestException("Invalid SLO criteria (HTTP 400): {$responseBody}");
+            throw FeatureNotEnabledException::fromResponse($status, $responseBody);
         }
         if ($status >= 400) {
-            throw new MockServerException("Verify SLO failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -1915,7 +2058,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to get clock status (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -1944,7 +2087,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to retrieve metrics (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -1970,13 +2113,10 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status === 404) {
-            throw new FeatureNotEnabledException(
-                'Failed to scrape metrics: metrics are disabled '
-                . '(start MockServer with metricsEnabled=true to enable them) (HTTP 404)'
-            );
+            throw FeatureNotEnabledException::fromResponse($status, $responseBody);
         }
         if ($status >= 400) {
-            throw new MockServerException("Failed to scrape metrics (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2003,7 +2143,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to retrieve configuration (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2029,12 +2169,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Invalid configuration JSON: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to update configuration (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2064,7 +2200,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to retrieve drift (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2085,7 +2221,7 @@ class MockServerClient
         $status = $response->getStatusCode();
         if ($status >= 400) {
             $responseBody = (string) $response->getBody();
-            throw new MockServerException("Failed to clear drift (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -2115,12 +2251,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Invalid pact contract: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to import pact (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2158,7 +2290,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to export pact (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2197,11 +2329,8 @@ class MockServerClient
         if ($status === 406) {
             return false;
         }
-        if ($status === 400) {
-            throw new InvalidRequestException("Invalid pact contract: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to verify pact (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         // Any other 2xx (unexpected) is treated as a pass.
@@ -2234,12 +2363,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Failed to store file: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to store file (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $this;
@@ -2268,14 +2393,8 @@ class MockServerClient
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
 
-        if ($status === 404) {
-            throw new InvalidRequestException("file not found: {$name}");
-        }
-        if ($status === 400) {
-            throw new InvalidRequestException("Failed to retrieve file (HTTP 400): {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to retrieve file (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2298,7 +2417,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to list files (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -2330,12 +2449,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400 || $status === 404) {
-            throw new InvalidRequestException("Failed to delete file (HTTP {$status}): {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to delete file (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $this;
@@ -2399,12 +2514,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Invalid operating mode: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to set operating mode (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $this;
@@ -2427,7 +2538,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Failed to retrieve operating mode (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -2467,12 +2578,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Invalid WSDL: {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to generate WSDL expectations (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -2504,12 +2611,8 @@ class MockServerClient
     ): void {
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Failed to {$action} (HTTP 400): {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to {$action} (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
     }
 
@@ -2530,12 +2633,8 @@ class MockServerClient
 
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400) {
-            throw new InvalidRequestException("Failed to {$action} (HTTP 400): {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to {$action} (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -2609,7 +2708,7 @@ class MockServerClient
      * @param \Psr\Http\Message\ResponseInterface $response
      * @param string $action Human-readable action used in error messages.
      * @param string|null $featureFlag When set, a 403 is surfaced as a
-     *        {@see FeatureNotEnabledException} naming the server flag to enable.
+     *        {@see FeatureNotEnabledException}, in the server's words.
      * @param bool $preserveObjects Keep an empty JSON object as a {@code \stdClass}.
      * @return array<string, mixed>
      * @throws FeatureNotEnabledException
@@ -2626,21 +2725,10 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status === 403) {
-            $hint = $featureFlag !== null
-                ? " (start MockServer with {$featureFlag}=true to enable it)"
-                : '';
-            throw new FeatureNotEnabledException(
-                "Failed to {$action}: feature is disabled{$hint} (HTTP 403): {$responseBody}"
-            );
-        }
-        if ($status === 400) {
-            throw new InvalidRequestException("Failed to {$action} (HTTP 400): {$responseBody}");
-        }
-        if ($status === 404) {
-            throw new InvalidRequestException("Failed to {$action}: not found (HTTP 404): {$responseBody}");
+            throw FeatureNotEnabledException::fromResponse($status, $responseBody);
         }
         if ($status >= 400) {
-            throw new MockServerException("Failed to {$action} (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($preserveObjects) {
@@ -2658,14 +2746,13 @@ class MockServerClient
     }
 
     /**
-     * Decode a match-diagnostic JSON response, reporting the server's
-     * {@code error} message on failure.
+     * Decode a match-diagnostic JSON response, raising the server's error on failure.
      *
      * @param \Psr\Http\Message\ResponseInterface $response
      * @param string $action Human-readable action used in error messages.
      * @return array<string, mixed>
-     * @throws InvalidRequestException On HTTP 400 or 404.
-     * @throws MockServerException On other errors, or a body that is not a JSON object.
+     * @throws ServerErrorException On an error answer (an {@see InvalidRequestException}).
+     * @throws MockServerException On a body that is not a JSON object.
      */
     private function decodeDiagnosticResponse(
         \Psr\Http\Message\ResponseInterface $response,
@@ -2676,11 +2763,7 @@ class MockServerClient
         $parsed = $responseBody !== '' ? json_decode($responseBody, true) : [];
 
         if ($status >= 400) {
-            $reason = is_array($parsed) && is_string($parsed['error'] ?? null) ? $parsed['error'] : $responseBody;
-            $message = "Failed to {$action} (HTTP {$status}): {$reason}";
-            throw $status === 400 || $status === 404
-                ? new InvalidRequestException($message)
-                : new MockServerException($message);
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
         if (!is_array($parsed) || (array_is_list($parsed) && $parsed !== [])) {
             throw new MockServerException("Unable to parse {$action} response: {$responseBody}");
@@ -2705,12 +2788,8 @@ class MockServerClient
     ): array {
         $status = $response->getStatusCode();
         $responseBody = (string) $response->getBody();
-
-        if ($status === 400 || $status === 406) {
-            throw new InvalidRequestException("Failed to {$action} (HTTP {$status}): {$responseBody}");
-        }
         if ($status >= 400) {
-            throw new MockServerException("Failed to {$action} (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -2742,7 +2821,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Retrieve ({$type}) failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -2817,7 +2896,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Retrieve ({$type}) failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2889,7 +2968,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Retrieve by ID ({$type}) failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         if ($responseBody !== '') {
@@ -2921,7 +3000,7 @@ class MockServerClient
         $responseBody = (string) $response->getBody();
 
         if ($status >= 400) {
-            throw new MockServerException("Retrieve ({$type}) failed (HTTP {$status}): {$responseBody}");
+            throw ServerErrorException::fromResponse($status, $responseBody);
         }
 
         return $responseBody;
@@ -2954,11 +3033,7 @@ class MockServerClient
         try {
             return $this->httpClient->request('PUT', $path, $options);
         } catch (ConnectException $e) {
-            throw new ConnectionException(
-                "Failed to connect to MockServer at {$this->baseUri}: {$e->getMessage()}",
-                (int) $e->getCode(),
-                $e
-            );
+            throw $this->connectionFailure($e);
         } catch (GuzzleException $e) {
             throw new ConnectionException(
                 "Request to MockServer at {$this->baseUri} failed: {$e->getMessage()}",
@@ -2966,6 +3041,19 @@ class MockServerClient
                 $e
             );
         }
+    }
+
+    private function connectionFailure(ConnectException $e): ConnectionException
+    {
+        // Guzzle raises a cURL timeout (CURLE_OPERATION_TIMEDOUT, 28) as a ConnectException too
+        $timedOut = ($e->getHandlerContext()['errno'] ?? null) === 28;
+        return new ConnectionException(
+            $timedOut
+                ? "MockServer at {$this->baseUri} did not answer in time: {$e->getMessage()}"
+                : "Failed to connect to MockServer at {$this->baseUri}: {$e->getMessage()}",
+            (int) $e->getCode(),
+            $e
+        );
     }
 
     /**
@@ -3007,11 +3095,7 @@ class MockServerClient
         try {
             return $this->httpClient->request($method, $path, $options);
         } catch (ConnectException $e) {
-            throw new ConnectionException(
-                "Failed to connect to MockServer at {$this->baseUri}: {$e->getMessage()}",
-                (int) $e->getCode(),
-                $e
-            );
+            throw $this->connectionFailure($e);
         } catch (GuzzleException $e) {
             throw new ConnectionException(
                 "Request to MockServer at {$this->baseUri} failed: {$e->getMessage()}",

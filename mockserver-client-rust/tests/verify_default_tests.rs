@@ -38,6 +38,7 @@ fn verification(times: Option<VerificationTimes>) -> Verification {
         http_response: None,
         times,
         maximum_number_of_request_to_return_in_verification_failure: None,
+        extra: Extra::new(),
     }
 }
 

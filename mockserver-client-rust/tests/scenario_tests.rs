@@ -320,5 +320,5 @@ fn test_scenarios_list_sends_get_and_parses_array() {
 fn test_scenario_set_400_is_invalid_request() {
     let (client, _rx) = stub(400, r#"{"error":"'state' field is required"}"#);
     let err = client.scenario("Deploy").set("").unwrap_err();
-    assert!(matches!(err, Error::InvalidRequest(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 400));
 }

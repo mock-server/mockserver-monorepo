@@ -18,6 +18,8 @@ type HttpResponse struct {
 	ConnectionOptions *ConnectionOptions `json:"connectionOptions,omitempty"`
 	// Primary marks this as the primary action when multiple are present.
 	Primary *bool `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // Delay represents a response delay. Value/TimeUnit give a fixed delay;
@@ -29,6 +31,8 @@ type Delay struct {
 	Template     string             `json:"template,omitempty"`
 	TemplateType string             `json:"templateType,omitempty"`
 	Distribution *DelayDistribution `json:"distribution,omitempty"`
+
+	unknown unknownFields
 }
 
 // ConnectionOptions represents connection-level response options.
@@ -41,6 +45,8 @@ type ConnectionOptions struct {
 	KeepAliveOverride           *bool  `json:"keepAliveOverride,omitempty"`
 	CloseSocket                 *bool  `json:"closeSocket,omitempty"`
 	CloseSocketDelay            *Delay `json:"closeSocketDelay,omitempty"`
+
+	unknown unknownFields
 }
 
 // FileBody represents a FILE response body with optional template processing.

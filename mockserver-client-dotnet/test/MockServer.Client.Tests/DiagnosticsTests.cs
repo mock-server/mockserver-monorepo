@@ -199,8 +199,8 @@ public class DiagnosticsTests
 
         var act = () => client.Explain("gone");
 
-        act.Should().Throw<MockServerClientException>()
-            .WithMessage("*HTTP 404*no request is recorded with correlationId \"gone\"*");
+        act.Should().Throw<MockServerServerException>()
+            .Where(e => e.Status == 404).WithMessage("no request is recorded with correlationId \"gone\"");
     }
 
     [Fact]
@@ -310,8 +310,8 @@ public class DiagnosticsTests
 
         var act = () => client.DebugMismatch(HttpRequest.Request());
 
-        act.Should().Throw<MockServerClientException>()
-            .WithMessage("*HTTP 400*debugMismatch only supports HttpRequest definitions*");
+        act.Should().Throw<MockServerServerException>()
+            .Where(e => e.Status == 400).WithMessage("debugMismatch only supports HttpRequest definitions");
     }
 
     [Fact]
@@ -505,7 +505,7 @@ public class DiagnosticsTests
 
         var act = () => client.ExplainUnmatched();
 
-        act.Should().Throw<MockServerClientException>().WithMessage("*HTTP 500*boom*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 500).WithMessage("boom");
     }
 
     [Fact]

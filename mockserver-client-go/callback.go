@@ -3,6 +3,7 @@ package mockserver
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // HttpClassCallback is a declarative (REST-only) callback that references a
@@ -18,6 +19,8 @@ type HttpClassCallback struct {
 	CallbackClass string `json:"callbackClass"`
 	Delay         *Delay `json:"delay,omitempty"`
 	Primary       *bool  `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // HttpObjectCallback is a closure/object callback driven over the callback
@@ -34,6 +37,8 @@ type HttpObjectCallback struct {
 	ResponseCallback *bool  `json:"responseCallback,omitempty"`
 	Delay            *Delay `json:"delay,omitempty"`
 	Primary          *bool  `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // --- Class-callback builder methods on ForwardChainExpectation ---
@@ -175,8 +180,8 @@ func (c *Client) MockWithForwardCallback(
 // handleObjectResponseCallback handles an incoming object-callback request frame
 // (an org.mockserver.model.HttpRequest with no breakpoint id) by invoking the
 // registered response handler and replying with an HttpResponse envelope.
-func (ws *breakpointWSClient) handleObjectResponseCallback(request map[string]interface{}, correlationID string, handler ObjectResponseCallback) {
-	httpReq := decodeHttpRequest(request)
+func (ws *breakpointWSClient) handleObjectResponseCallback(raw []byte, correlationID string, handler ObjectResponseCallback) {
+	httpReq := decodeHttpRequest(raw)
 
 	var resp *HttpResponse
 	func() {
@@ -188,18 +193,23 @@ func (ws *breakpointWSClient) handleObjectResponseCallback(request map[string]in
 		resp = handler(httpReq)
 	}()
 
-	// Build the reply value as a generic map so the WebSocketCorrelationId header
-	// can be merged in alongside whatever the handler set.
-	respMap := httpResponseToMap(resp)
-	setHeader(respMap, "WebSocketCorrelationId", correlationID)
-	ws.sendEnvelope("org.mockserver.model.HttpResponse", respMap)
+	// A nil response becomes an empty 200 response.
+	reply := []byte("{}")
+	if resp != nil {
+		if out, err := json.Marshal(resp); err == nil {
+			reply = out
+		}
+	}
+	ws.sendEnvelope("org.mockserver.model.HttpResponse", json.RawMessage(withHeaderJSON(reply, "WebSocketCorrelationId", correlationID)))
 }
 
 // handleObjectForwardCallback handles an incoming object-callback request frame
 // for a forward callback by invoking the registered forward handler and replying
-// with an HttpRequest envelope (the request to forward upstream).
-func (ws *breakpointWSClient) handleObjectForwardCallback(request map[string]interface{}, correlationID string, handler ObjectForwardCallback) {
-	httpReq := decodeHttpRequest(request)
+// with an HttpRequest envelope (the request to forward upstream). The replies
+// are built from JSON text rather than a generic map, so numbers keep their
+// exact text and members their order.
+func (ws *breakpointWSClient) handleObjectForwardCallback(raw []byte, correlationID string, handler ObjectForwardCallback) {
+	httpReq := decodeHttpRequest(raw)
 
 	var fwd *HttpRequest
 	func() {
@@ -211,57 +221,66 @@ func (ws *breakpointWSClient) handleObjectForwardCallback(request map[string]int
 		fwd = handler(httpReq)
 	}()
 
-	var reqMap map[string]interface{}
+	// nil forwards the original request unchanged
+	reply := raw
 	if fwd != nil {
-		reqMap = httpRequestToMap(fwd)
-	} else {
-		// Forward the original request unchanged.
-		reqMap = request
+		out, err := json.Marshal(fwd)
+		if err != nil {
+			out = []byte("{}")
+		}
+		reply = out
 	}
-	setHeader(reqMap, "WebSocketCorrelationId", correlationID)
-	ws.sendEnvelope("org.mockserver.model.HttpRequest", reqMap)
+	ws.sendEnvelope("org.mockserver.model.HttpRequest", json.RawMessage(withHeaderJSON(reply, "WebSocketCorrelationId", correlationID)))
 }
 
-// decodeHttpRequest converts the raw request map received over the WebSocket into
-// a typed *HttpRequest. It round-trips through JSON so the same field mapping as
-// the rest of the client is used. On any error it returns an empty *HttpRequest
-// rather than nil so handlers can always dereference it.
-func decodeHttpRequest(request map[string]interface{}) *HttpRequest {
+// decodeHttpRequest converts the request JSON received over the WebSocket into
+// a typed *HttpRequest. On any error it returns what decoded, never nil, so
+// handlers can always dereference it.
+func decodeHttpRequest(raw []byte) *HttpRequest {
 	out := &HttpRequest{}
-	raw, err := json.Marshal(request)
-	if err != nil {
-		return out
-	}
 	_ = json.Unmarshal(raw, out)
 	return out
 }
 
-// httpResponseToMap converts an *HttpResponse to a generic map suitable for the
-// reply envelope. A nil response becomes an empty map (an empty 200 response).
-func httpResponseToMap(resp *HttpResponse) map[string]interface{} {
-	if resp == nil {
-		return make(map[string]interface{})
+// withHeaderJSON sets header name to the single value in the JSON object obj,
+// as setHeader does for a map: it replaces a header of exactly that name or
+// adds one, and replaces a headers value that is not an object. Every other
+// member is kept as written.
+func withHeaderJSON(obj []byte, name, value string) []byte {
+	if value == "" {
+		return obj
 	}
-	raw, err := json.Marshal(resp)
-	if err != nil {
-		return make(map[string]interface{})
-	}
-	out := make(map[string]interface{})
-	_ = json.Unmarshal(raw, &out)
-	return out
-}
+	quotedName, _ := json.Marshal(name)
+	values, _ := json.Marshal([]string{value})
+	header := string(quotedName) + ":" + string(values)
 
-// httpRequestToMap converts an *HttpRequest to a generic map suitable for the
-// reply envelope.
-func httpRequestToMap(req *HttpRequest) map[string]interface{} {
-	if req == nil {
-		return make(map[string]interface{})
+	var members []string
+	found := false
+	forEachMember(obj, func(key, raw []byte) {
+		if keyName(key) != "headers" {
+			members = append(members, string(key)+":"+string(raw))
+			return
+		}
+		found = true
+		var headers []string
+		replaced := false
+		forEachMember(raw, func(headerKey, headerValue []byte) {
+			if keyName(headerKey) == name {
+				if !replaced {
+					headers = append(headers, header)
+				}
+				replaced = true
+				return
+			}
+			headers = append(headers, string(headerKey)+":"+string(headerValue))
+		})
+		if !replaced {
+			headers = append(headers, header)
+		}
+		members = append(members, string(key)+":{"+strings.Join(headers, ",")+"}")
+	})
+	if !found {
+		members = append(members, `"headers":{`+header+"}")
 	}
-	raw, err := json.Marshal(req)
-	if err != nil {
-		return make(map[string]interface{})
-	}
-	out := make(map[string]interface{})
-	_ = json.Unmarshal(raw, &out)
-	return out
+	return []byte("{" + strings.Join(members, ",") + "}")
 }

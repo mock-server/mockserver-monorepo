@@ -1,5 +1,5 @@
-import {mockServerClient, MockServerError, ClockStatus, ExpectationFilter, RecordedExpectationsOptions, GrpcService, Har, MockServerClient, ScenarioHandle, ScenarioList, ScenarioState, llm as llmFactory, mcpMock, a2aMock} from '../index';
-import {RequestResponse} from '../mockServerClient';
+import {mockServerClient, MockServerError, ClockStatus, ExpectationFilter, RecordedExpectationsOptions, GrpcService, Har, MockServerClient, ScenarioHandle, ScenarioList, ScenarioState, llm as llmFactory, mcpMock, a2aMock, AgentRun, ExpectedTool} from '../index';
+import {AgentCheckResult, AgentRunCheck, AgentRunVerdict, RequestResponse} from '../mockServerClient';
 import {ChaosExperiment, CrossProtocolScenario, Expectation, ExpectationStep, GenerateLoadScenarioFromOpenAPIRequest, GenerateLoadScenarioFromRecordingRequest, HttpChaosProfile, HttpOverrideForwardedRequest, HttpRequest, HttpResponse, LoadScenario, LoadScenarioEntry, LoadScenarioGenerationResult, LoadScenarioList, LoadScenarioRegistration, LoadScenarioReport, LoadScenarioStartResult, LoadScenarioStopResult, RequestDefinition, SloCriteria, SloVerdict, RequestExplanation, ExplainedExpectation, DebugMismatchResult, ExplainUnmatchedResult, ArrivalForwardFailure} from '../mockServer';
 
 const client: MockServerClient = mockServerClient('mockhttp', 1080);
@@ -353,6 +353,30 @@ async function test() {
         ]
     };
     const sloVerdict: SloVerdict = await client.verifySLO(sloCriteria);
+
+    // agent runs
+    const agentRun: AgentRun = {source: "header", name: "x-eval-run", value: "paris-3"};
+    const expectedTools: ExpectedTool[] = [{name: "search", arguments: {city: "Paris"}}, {name: "book", maxCalls: 1}];
+    const agentRunCheck: AgentRunCheck = {
+        run: agentRun,
+        expectedTools: expectedTools,
+        maxToolCalls: 4,
+        maxCostUsd: 0.05
+    };
+    const agentRunPassed: AgentCheckResult<AgentRunVerdict> = await client.verifyAgentRun(agentRunCheck);
+    const agentRunChecked: AgentCheckResult<AgentRunVerdict> = await client.checkAgentRun(agentRunCheck);
+    const agentRunResult: string = agentRunChecked.body.result;
+    const firstProblemKind: string | undefined = agentRunChecked.body.problems.map(p => p.kind)[0];
+    const agentRunText: string = agentRunChecked.body.text;
+    const toolCallResult: AgentCheckResult = await client.checkToolCall({toolName: "search", atMost: 1, run: agentRunCheck.run});
+    const toolCallVerdict: string | undefined = toolCallResult.result;
+    const toolCallSummary: string | undefined = toolCallResult.summary;
+    const toolCallText: string | undefined = toolCallResult.text;
+    const toolCallHint: string | undefined = toolCallResult.problems.map(p => p.hint)[0];
+    const toolCallBodyText: string = toolCallResult.body.text;
+    const costResult: AgentCheckResult = await client.verifyCostBudget({maxCostUsd: 0.05, run: agentRunCheck.run});
+    const structuredResult: AgentCheckResult = await client.checkStructuredOutput({schema: {type: "object"}, run: agentRunCheck.run});
+    const agentRunSummary: { [key: string]: any } = await client.explainAgentRun({run: agentRunCheck.run});
 
     // diagnostics
     const explanation: RequestExplanation = await client.explain("abc-123-def-456");

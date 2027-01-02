@@ -346,7 +346,7 @@ public class ScenarioTests
         handler.ResponseBody = "boom";
 
         var act = () => client.Scenario("Deploy").State();
-        act.Should().Throw<MockServerClientException>().WithMessage("*Deploy*");
+        act.Should().Throw<MockServerServerException>().Where(e => e.Status == 500).WithMessage("boom");
     }
 
     [Fact]

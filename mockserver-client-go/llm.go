@@ -51,6 +51,8 @@ type ToolUse struct {
 	ID        string `json:"id,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewToolUse creates a ToolUse with the given name.
@@ -87,6 +89,8 @@ type Usage struct {
 	CachedInputTokens   *int `json:"cachedInputTokens,omitempty"`
 	CacheCreationTokens *int `json:"cacheCreationTokens,omitempty"`
 	ReasoningTokens     *int `json:"reasoningTokens,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewUsage creates an empty Usage.
@@ -122,6 +126,8 @@ type StreamingPhysics struct {
 	// SubwordStreaming splits streamed tokens at sub-word boundaries (server
 	// default true); the pointer preserves an explicit false.
 	SubwordStreaming *bool `json:"subwordStreaming,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewStreamingPhysics creates an empty StreamingPhysics.
@@ -181,6 +187,8 @@ type Completion struct {
 	// Generate makes the server generate the text, usage and streaming physics
 	// for each request instead of serving the fixed Text.
 	Generate *CompletionGeneration `json:"generate,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewCompletion creates an empty Completion.
@@ -268,6 +276,8 @@ type LogNormal struct {
 	Median *float64 `json:"median,omitempty"`
 	Sigma  *float64 `json:"sigma,omitempty"`
 	Min    *float64 `json:"min,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewLogNormal creates an empty LogNormal (mirrors Java Llm.logNormal()).
@@ -309,6 +319,8 @@ type Ttft struct {
 	BaseMs               *float64 `json:"baseMs,omitempty"`
 	MsPerKiloInputTokens *float64 `json:"msPerKiloInputTokens,omitempty"`
 	Jitter               *float64 `json:"jitter,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewTtft creates an empty Ttft (mirrors Java Llm.ttft()).
@@ -354,6 +366,8 @@ type CompletionGeneration struct {
 	// Seed is combined with a per-request seed derived from the method, path and
 	// body, so a run is reproducible while distinct requests still vary.
 	Seed *int64 `json:"seed,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewCompletionGeneration creates an empty CompletionGeneration (mirrors Java
@@ -397,6 +411,8 @@ type EmbeddingResponse struct {
 	Dimensions             *int   `json:"dimensions,omitempty"`
 	DeterministicFromInput *bool  `json:"deterministicFromInput,omitempty"`
 	Seed                   *int64 `json:"seed,omitempty"`
+
+	unknown unknownFields
 }
 
 // NewEmbedding creates an empty EmbeddingResponse.
@@ -430,6 +446,8 @@ type NormalizationOptions struct {
 	SortJSONKeys              *bool    `json:"sortJsonKeys,omitempty"`
 	DropBuiltInVolatileFields *bool    `json:"dropBuiltInVolatileFields,omitempty"`
 	DropVolatileFields        []string `json:"dropVolatileFields,omitempty"`
+
+	unknown unknownFields
 }
 
 // ConversationPredicates carries the per-turn matching predicates serialized
@@ -442,6 +460,8 @@ type ConversationPredicates struct {
 	ContainsToolResultFor string                `json:"containsToolResultFor,omitempty"`
 	SemanticMatchAgainst  string                `json:"semanticMatchAgainst,omitempty"`
 	Normalization         *NormalizationOptions `json:"normalization,omitempty"`
+
+	unknown unknownFields
 }
 
 // RerankResponse is a mocked reranking response (shape, determinism), a sibling
@@ -450,6 +470,8 @@ type RerankResponse struct {
 	TopN                   *int   `json:"topN,omitempty"`
 	DeterministicFromInput *bool  `json:"deterministicFromInput,omitempty"`
 	Seed                   *int64 `json:"seed,omitempty"`
+
+	unknown unknownFields
 }
 
 // ModerationResponse is a mocked content-moderation verdict
@@ -457,6 +479,8 @@ type RerankResponse struct {
 type ModerationResponse struct {
 	FlaggedCategories []string `json:"flaggedCategories,omitempty"`
 	Model             string   `json:"model,omitempty"`
+
+	unknown unknownFields
 }
 
 // ContentFilterResponse is a mocked Azure-style content-filter verdict
@@ -467,6 +491,8 @@ type ContentFilterResponse struct {
 	Sexual   string `json:"sexual,omitempty"`
 	Violence string `json:"violence,omitempty"`
 	SelfHarm string `json:"selfHarm,omitempty"`
+
+	unknown unknownFields
 }
 
 // HttpLlmResponse is the httpLlmResponse action payload of an LLM expectation.
@@ -483,6 +509,8 @@ type HttpLlmResponse struct {
 	Delay                  *Delay                  `json:"delay,omitempty"`
 	// Primary marks this response as the primary action when multiple are present.
 	Primary *bool `json:"primary,omitempty"`
+
+	unknown unknownFields
 }
 
 // ---------------------------------------------------------------------------

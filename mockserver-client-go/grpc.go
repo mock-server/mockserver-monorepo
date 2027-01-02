@@ -43,7 +43,7 @@ func (c *Client) UploadGrpcDescriptor(descriptorBytes []byte) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: upload gRPC descriptor failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -57,7 +57,7 @@ func (c *Client) RetrieveGrpcServices() ([]GrpcService, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: retrieve gRPC services failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	if len(respBody) == 0 {
 		return nil, nil
@@ -78,7 +78,7 @@ func (c *Client) ClearGrpcDescriptors() error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear gRPC descriptors failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using MockServer.Client.Models;
 
@@ -69,6 +70,10 @@ public sealed class ToolUse
         Arguments = argumentsJson;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -140,6 +145,10 @@ public sealed class Usage
         ReasoningTokens = reasoningTokens;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -213,6 +222,10 @@ public sealed class StreamingPhysics
         SubwordStreaming = subwordStreaming;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -264,6 +277,10 @@ public sealed class LogNormal
         Min = min;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -312,6 +329,10 @@ public sealed class Ttft
         Jitter = jitter;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -374,6 +395,10 @@ public sealed class CompletionGeneration
         Seed = seed;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -539,6 +564,10 @@ public sealed class Completion
         Generate = generate;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -578,6 +607,10 @@ public sealed class EmbeddingResponse
         Seed = seed;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -618,6 +651,10 @@ public sealed class RerankResponse
         Seed = seed;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -648,6 +685,10 @@ public sealed class ModerationResponse
         Model = model;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -673,6 +714,10 @@ public sealed class ContentFilterResponse
     public string? SelfHarm { get; set; }
 
     public static ContentFilterResponse Create() => new();
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -732,6 +777,10 @@ public sealed class NormalizationOptions
         DropVolatileFields = new List<string>(fields);
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -777,6 +826,10 @@ public sealed class ConversationPredicates
         || LatestMessageRole != null
         || ContainsToolResultFor != null
         || SemanticMatchAgainst != null;
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -884,6 +937,10 @@ public sealed class HttpLlmResponse
         Primary = primary;
         return this;
     }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>

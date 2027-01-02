@@ -110,11 +110,9 @@ public sealed class HttpRequestBuilder
     /// Adds a path-parameter matcher whose values are taken verbatim. See <see cref="WithHeaderMatcher"/>.
     /// </summary>
     /// <remarks>
-    /// String-valued and object-form (nottable or date-time) entries already set through
-    /// <see cref="HttpRequest.PathParameters"/> are carried over so the two APIs compose. The
-    /// schema-matcher form (<c>{"schema":{...}}</c>) cannot be expressed as a <see cref="MatcherValue"/>,
-    /// so it is NOT carried by this API — do not mix a schema-matcher path parameter with this method on
-    /// the same request.
+    /// Entries already set through <see cref="HttpRequest.PathParameters"/> are carried over so the two
+    /// APIs compose. One the <see cref="MatcherValue"/> fields cannot hold, such as the schema-matcher form
+    /// (<c>{"schema":{...}}</c>), is carried over and sent as it was set.
     /// </remarks>
     public HttpRequestBuilder WithPathParameterMatcher(string name, params MatcherValue[] values)
     {
@@ -125,11 +123,7 @@ public sealed class HttpRequestBuilder
             {
                 foreach (var existing in _request.PathParameters)
                 {
-                    _request.PathParameterMatchers[existing.Key] = existing.Value
-                        .Where(element => element.ValueKind == JsonValueKind.String
-                                          || (element.ValueKind == JsonValueKind.Object && !element.TryGetProperty("schema", out _)))
-                        .Select(element => element.Deserialize<MatcherValue>())
-                        .ToList();
+                    _request.PathParameterMatchers[existing.Key] = existing.Value.Select(MatcherValue.FromJson).ToList();
                 }
             }
         }

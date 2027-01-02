@@ -21,6 +21,8 @@ import (
 // server (e.g. loadGenerationEnabled=false or sloTrackingEnabled=false). It is
 // returned when MockServer responds with the status code it uses to signal a
 // disabled feature for that endpoint.
+//
+// Its Error is the server's text; errors.As also finds the *ServerError it wraps.
 type FeatureDisabledError struct {
 	Feature string
 	Status  int
@@ -28,7 +30,12 @@ type FeatureDisabledError struct {
 }
 
 func (e *FeatureDisabledError) Error() string {
-	return fmt.Sprintf("mockserver: %s is disabled on the server (status %d): %s", e.Feature, e.Status, e.Body)
+	return e.Unwrap().Error()
+}
+
+// Unwrap returns the *ServerError for the answer.
+func (e *FeatureDisabledError) Unwrap() error {
+	return newServerError(e.Status, []byte(e.Body))
 }
 
 // -----------------------------------------------------------------------------
@@ -594,7 +601,7 @@ func (c *Client) LoadScenario(scenario LoadScenario) (*LoadScenarioRef, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: register load scenario failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var ref LoadScenarioRef
 	if len(respBody) > 0 {
@@ -613,7 +620,7 @@ func (c *Client) LoadScenarios() (*LoadScenarioList, error) {
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: list load scenarios failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var list LoadScenarioList
 	if len(respBody) > 0 {
@@ -632,11 +639,8 @@ func (c *Client) GetLoadScenario(name string) (*LoadScenarioEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if statusCode == 404 {
-		return nil, fmt.Errorf("mockserver: load scenario %q not found", name)
-	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: get load scenario failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var entry LoadScenarioEntry
 	if len(respBody) > 0 {
@@ -655,7 +659,7 @@ func (c *Client) DeleteLoadScenario(name string) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: delete load scenario failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -668,7 +672,7 @@ func (c *Client) ClearLoadScenarios() error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear load scenarios failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -692,7 +696,7 @@ func (c *Client) StartLoadScenarios(names ...string) (*LoadScenarioStartResult, 
 		return nil, &FeatureDisabledError{Feature: "load generation", Status: statusCode, Body: string(respBody)}
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: start load scenarios failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var result LoadScenarioStartResult
 	if len(respBody) > 0 {
@@ -721,7 +725,7 @@ func (c *Client) StopLoadScenarios(names ...string) (*LoadScenarioStopResult, er
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: stop load scenarios failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var result LoadScenarioStopResult
 	if len(respBody) > 0 {
@@ -762,7 +766,7 @@ func (c *Client) GetLoadScenarioReport(name string, format string) (string, erro
 		return "", fmt.Errorf("mockserver: load scenario %q has no run report", name)
 	}
 	if statusCode >= 400 {
-		return "", fmt.Errorf("mockserver: get load scenario report failed (status %d): %s", statusCode, string(respBody))
+		return "", newServerError(statusCode, respBody)
 	}
 	return string(respBody), nil
 }
@@ -799,7 +803,7 @@ func (c *Client) generateLoadScenario(path, action string, body interface{}) (in
 		return nil, err
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: %s failed (status %d): %s", action, statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var result interface{}
 	if len(respBody) > 0 {
@@ -870,11 +874,8 @@ func (c *Client) SetServiceChaos(host string, profile ServiceChaosProfile, ttlMi
 	if err != nil {
 		return err
 	}
-	if statusCode == 403 {
-		return fmt.Errorf("mockserver: set service chaos forbidden by control-plane authorization (status 403): %s", string(respBody))
-	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: set service chaos failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -893,7 +894,7 @@ func (c *Client) RemoveServiceChaos(host string) error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: remove service chaos failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -912,7 +913,7 @@ func (c *Client) ClearServiceChaos() error {
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear service chaos failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -1010,11 +1011,8 @@ func (c *Client) VerifySLO(criteria SloCriteria) (SloVerdict, error) {
 	if statusCode == 403 {
 		return verdict, &FeatureDisabledError{Feature: "SLO tracking", Status: statusCode, Body: string(respBody)}
 	}
-	if statusCode == 400 {
-		return verdict, fmt.Errorf("mockserver: invalid SLO criteria: %s", string(respBody))
-	}
 	if statusCode != 200 && statusCode != 406 {
-		return verdict, fmt.Errorf("mockserver: verify SLO failed (status %d): %s", statusCode, string(respBody))
+		return verdict, newServerError(statusCode, respBody)
 	}
 
 	if len(respBody) > 0 {
@@ -1078,7 +1076,7 @@ func (c *Client) SetPreemption(req PreemptionRequest) error {
 		return &FeatureDisabledError{Feature: "preemption simulation", Status: statusCode, Body: string(respBody)}
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: set preemption failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -1094,7 +1092,7 @@ func (c *Client) PreemptionStatus() (*PreemptionStatus, error) {
 		return nil, &FeatureDisabledError{Feature: "preemption simulation", Status: statusCode, Body: string(respBody)}
 	}
 	if statusCode >= 400 {
-		return nil, fmt.Errorf("mockserver: preemption status failed (status %d): %s", statusCode, string(respBody))
+		return nil, newServerError(statusCode, respBody)
 	}
 	var status PreemptionStatus
 	if len(respBody) > 0 {
@@ -1116,7 +1114,7 @@ func (c *Client) ClearPreemption() error {
 		return &FeatureDisabledError{Feature: "preemption simulation", Status: statusCode, Body: string(respBody)}
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: clear preemption failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }
@@ -1163,11 +1161,8 @@ func (c *Client) StartChaosExperiment(experiment ChaosExperiment) error {
 	if err != nil {
 		return err
 	}
-	if statusCode == 403 {
-		return fmt.Errorf("mockserver: start chaos experiment forbidden by control-plane authorization (status 403): %s", string(respBody))
-	}
 	if statusCode >= 400 {
-		return fmt.Errorf("mockserver: start chaos experiment failed (status %d): %s", statusCode, string(respBody))
+		return newServerError(statusCode, respBody)
 	}
 	return nil
 }

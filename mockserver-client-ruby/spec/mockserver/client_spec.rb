@@ -97,7 +97,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'invalid')
 
       exp = MockServer::Expectation.new
-      expect { client.upsert(exp) }.to raise_error(MockServer::Error, /Invalid expectation/)
+      expect { client.upsert(exp) }.to raise_error(MockServer::ServerError, 'invalid')
     end
 
     it 'raises Error on 500 response' do
@@ -105,7 +105,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: 'server error')
 
       exp = MockServer::Expectation.new
-      expect { client.upsert(exp) }.to raise_error(MockServer::Error, /Failed to upsert/)
+      expect { client.upsert(exp) }.to raise_error(MockServer::ServerError, 'server error')
     end
 
     it 'sends correct JSON body' do
@@ -339,7 +339,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: 'server error')
 
       req = MockServer::HttpRequest.new(path: '/test')
-      expect { client.verify(req) }.to raise_error(MockServer::Error, /Failed to verify/)
+      expect { client.verify(req) }.to raise_error(MockServer::ServerError, 'server error')
     end
 
     it 'sends httpResponse when response keyword is given' do
@@ -979,7 +979,7 @@ RSpec.describe MockServer::Client do
       stub_request(:put, "#{base_url}/mockserver/clock")
         .to_return(status: 400, body: '{"error":"bad"}')
 
-      expect { client.freeze_clock }.to raise_error(MockServer::Error, /Failed to freeze clock/)
+      expect { client.freeze_clock }.to raise_error(MockServer::ServerError, 'bad')
     end
   end
 
@@ -1007,7 +1007,7 @@ RSpec.describe MockServer::Client do
       stub_request(:put, "#{base_url}/mockserver/clock")
         .to_return(status: 400, body: '{"error":"bad"}')
 
-      expect { client.advance_clock(1000) }.to raise_error(MockServer::Error, /Failed to advance clock/)
+      expect { client.advance_clock(1000) }.to raise_error(MockServer::ServerError, 'bad')
     end
   end
 
@@ -1032,7 +1032,7 @@ RSpec.describe MockServer::Client do
       stub_request(:put, "#{base_url}/mockserver/clock")
         .to_return(status: 400, body: '{"error":"bad"}')
 
-      expect { client.reset_clock }.to raise_error(MockServer::Error, /Failed to reset clock/)
+      expect { client.reset_clock }.to raise_error(MockServer::ServerError, 'bad')
     end
   end
 
@@ -1057,7 +1057,7 @@ RSpec.describe MockServer::Client do
       stub_request(:get, "#{base_url}/mockserver/clock")
         .to_return(status: 400, body: '{"error":"bad"}')
 
-      expect { client.clock_status }.to raise_error(MockServer::Error, /Failed to get clock status/)
+      expect { client.clock_status }.to raise_error(MockServer::ServerError, 'bad')
     end
   end
 
@@ -1131,7 +1131,7 @@ RSpec.describe MockServer::Client do
       stub_request(:get, "#{base_url}/mockserver/serviceChaos")
         .to_return(status: 400, body: '{"error":"bad"}')
 
-      expect { client.service_chaos_status }.to raise_error(MockServer::Error, /Failed to get service chaos/)
+      expect { client.service_chaos_status }.to raise_error(MockServer::ServerError, 'bad')
     end
   end
 
@@ -1170,7 +1170,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 400, body: 'bad descriptor')
 
       expect { client.upload_grpc_descriptor(descriptor_bytes) }
-        .to raise_error(MockServer::Error, /Failed to upload gRPC descriptor/)
+        .to raise_error(MockServer::ServerError, 'bad descriptor')
     end
   end
 
@@ -1215,7 +1215,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: 'server error')
 
       expect { client.retrieve_grpc_services }
-        .to raise_error(MockServer::Error, /Failed to retrieve gRPC services/)
+        .to raise_error(MockServer::ServerError, 'server error')
     end
   end
 
@@ -1234,7 +1234,7 @@ RSpec.describe MockServer::Client do
         .to_return(status: 500, body: 'server error')
 
       expect { client.clear_grpc_descriptors }
-        .to raise_error(MockServer::Error, /Failed to clear gRPC descriptors/)
+        .to raise_error(MockServer::ServerError, 'server error')
     end
   end
 end

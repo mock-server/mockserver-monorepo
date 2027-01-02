@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from mockserver.client import MockServerClient, SyncForwardChainExpectation
-from mockserver.exceptions import MockServerError, MockServerVerificationError
+from mockserver.exceptions import MockServerError, MockServerServerError, MockServerVerificationError
 from mockserver.models import (
     Delay,
     DnsRequestDefinition,
@@ -157,6 +157,10 @@ class TestSyncReset:
 
 
 class TestSyncVerify:
+    @pytest.fixture(autouse=True)
+    def _verify_passes_with_202(self, sync_mock_server):
+        SyncMockHandler.response_status = 202
+
     def test_verify_success(self, sync_mock_server):
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
             client.verify(HttpRequest(path="/test"))
@@ -527,7 +531,7 @@ class TestSyncClockControl:
         SyncMockHandler.response_status = 400
         SyncMockHandler.response_body = '{"error": "bad request"}'
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="Failed to freeze clock"):
+            with pytest.raises(MockServerServerError, match="^bad request$"):
                 client.freeze_clock()
 
 
@@ -578,7 +582,7 @@ class TestSyncServiceChaos:
         SyncMockHandler.response_status = 400
         SyncMockHandler.response_body = '{"error": "invalid chaos profile"}'
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="Failed to set service chaos"):
+            with pytest.raises(MockServerServerError, match="^invalid chaos profile$"):
                 client.set_service_chaos("payments.svc", HttpChaosProfile(error_status=503))
 
     def test_service_chaos_status(self, sync_mock_server):
@@ -628,14 +632,14 @@ class TestSyncVerifySlo:
         SyncMockHandler.response_status = 403
         SyncMockHandler.response_body = "SLO tracking not enabled"
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="sloTrackingEnabled=true"):
+            with pytest.raises(MockServerServerError, match="^SLO tracking not enabled$"):
                 client.verify_slo({"name": "x"})
 
     def test_verify_slo_malformed_criteria_raises_invalid_error(self, sync_mock_server):
         SyncMockHandler.response_status = 400
         SyncMockHandler.response_body = "objectives must be an array"
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="Invalid SLO criteria"):
+            with pytest.raises(MockServerServerError, match="^objectives must be an array$"):
                 client.verify_slo({"name": "x"})
 
 
@@ -666,14 +670,14 @@ class TestSyncChaosExperiment:
         SyncMockHandler.response_status = 403
         SyncMockHandler.response_body = "Forbidden for control plane"
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="control-plane authorization denied"):
+            with pytest.raises(MockServerServerError, match="^Forbidden for control plane$"):
                 client.start_chaos_experiment({"name": "x", "stages": []})
 
     def test_start_chaos_experiment_invalid_raises(self, sync_mock_server):
         SyncMockHandler.response_status = 400
         SyncMockHandler.response_body = '{"error": "invalid"}'
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="Failed to start chaos experiment"):
+            with pytest.raises(MockServerServerError, match="^invalid$"):
                 client.start_chaos_experiment({"name": "x"})
 
 
@@ -930,7 +934,7 @@ class TestSyncLoadScenario:
         SyncMockHandler.response_status = 404
         SyncMockHandler.response_body = '{"error": "never ran"}'
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="No load scenario run"):
+            with pytest.raises(MockServerServerError, match="^never ran$"):
                 client.get_load_scenario_report("missing")
 
     def test_generate_load_scenario_from_openapi(self, sync_mock_server):
@@ -976,14 +980,14 @@ class TestSyncLoadScenario:
         SyncMockHandler.response_status = 400
         SyncMockHandler.response_body = '{"error": "invalid scenario"}'
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="Failed to register load scenario"):
+            with pytest.raises(MockServerServerError, match="^invalid scenario$"):
                 client.load_scenario(self._scenario())
 
     def test_start_load_scenarios_forbidden_when_disabled(self, sync_mock_server):
         SyncMockHandler.response_status = 403
         SyncMockHandler.response_body = '{"error": "load generation disabled"}'
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="load generation is disabled"):
+            with pytest.raises(MockServerServerError, match="^load generation disabled$"):
                 client.start_load_scenarios("checkout-flow")
 
 
@@ -1124,5 +1128,5 @@ class TestSyncScenario:
         SyncMockHandler.response_status = 400
         SyncMockHandler.response_body = '{"error": "scenario name is required in the path"}'
         with MockServerClient("127.0.0.1", sync_mock_server) as client:
-            with pytest.raises(MockServerError, match="Scenario request failed"):
+            with pytest.raises(MockServerServerError, match="^scenario name is required in the path$"):
                 client.scenario("Deploy").set("Deploying")

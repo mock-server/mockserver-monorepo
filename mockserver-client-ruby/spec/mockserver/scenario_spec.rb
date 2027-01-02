@@ -132,7 +132,7 @@ RSpec.describe 'Stateful scenarios' do
         .to_return(status: 500, body: 'boom')
 
       expect { client.scenario('Deploy').state }
-        .to raise_error(MockServer::Error, /Scenario request failed/)
+        .to raise_error(MockServer::ServerError, 'boom')
     end
   end
 

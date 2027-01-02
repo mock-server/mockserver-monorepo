@@ -46,7 +46,7 @@ class EmptyRequestMatcherTest extends TestCase
     public function testAVerificationWithAnEmptyRequestSendsAnObject(): void
     {
         $history = [];
-        $this->client($history)->verify(HttpRequest::request(), VerificationTimes::exactly(0));
+        $this->client($history, new Response(202))->verify(HttpRequest::request(), VerificationTimes::exactly(0));
 
         $sent = (string) $history[0]['request']->getBody();
         $this->assertStringContainsString('"httpRequest":{}', $sent);

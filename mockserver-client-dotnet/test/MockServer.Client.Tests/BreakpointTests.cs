@@ -454,8 +454,8 @@ public class BreakpointTests
         handler.ResponseStatusCode = HttpStatusCode.NotFound;
 
         var act = () => client.RemoveBreakpointMatcher("missing");
-        act.Should().Throw<Exceptions.MockServerClientException>()
-            .WithMessage("*not found*");
+        act.Should().Throw<Exceptions.MockServerServerException>()
+            .Where(e => e.Status == 404).WithMessage("HTTP 404");
     }
 
     [Fact]

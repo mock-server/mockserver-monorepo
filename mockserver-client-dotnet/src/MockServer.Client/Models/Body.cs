@@ -173,7 +173,8 @@ public sealed class Body
 
     /// <summary>
     /// Any object-body properties this typed model does not recognise, preserved verbatim so a body
-    /// from a newer server round-trips without losing fields.
+    /// from a newer server round-trips without losing fields. An entry whose name a typed field above
+    /// also writes is not sent: the typed value wins.
     /// </summary>
     public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
 

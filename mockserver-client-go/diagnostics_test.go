@@ -2,6 +2,7 @@ package mockserver
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -214,9 +215,9 @@ func TestClient_Explain_UnknownCorrelationIDReturnsServerReason(t *testing.T) {
 	if err == nil || explanation != nil {
 		t.Fatalf("expected an error, got %+v", explanation)
 	}
-	if !strings.Contains(err.Error(), "status 404") || !strings.Contains(err.Error(), "no request is recorded with this correlationId") ||
-		strings.Contains(err.Error(), `"error"`) {
-		t.Errorf("error = %v", err)
+	var serverError *ServerError
+	if !errors.As(err, &serverError) || serverError.Status != 404 || err.Error() != "no request is recorded with this correlationId" {
+		t.Errorf("error = %T %v", err, err)
 	}
 }
 
@@ -399,7 +400,9 @@ func TestClient_ExplainUnmatched_ServerFailureIsAnError(t *testing.T) {
 	ts := cpStub(t, 500, `{"error":"boom"}`, &cap)
 	defer ts.Close()
 
-	if _, err := NewFromURL(ts.URL).ExplainUnmatched(nil); err == nil || !strings.Contains(err.Error(), "status 500") {
-		t.Fatalf("error = %v", err)
+	_, err := NewFromURL(ts.URL).ExplainUnmatched(nil)
+	var serverError *ServerError
+	if !errors.As(err, &serverError) || serverError.Status != 500 || err.Error() != "boom" {
+		t.Fatalf("error = %T %v", err, err)
 	}
 }

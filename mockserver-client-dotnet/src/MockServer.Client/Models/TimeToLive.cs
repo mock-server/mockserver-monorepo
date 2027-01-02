@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -38,4 +39,8 @@ public sealed class TimeToLive
     /// </summary>
     public static TimeToLive ExactlyTtl(TimeUnit timeUnit, long value)
         => new() { TimeUnit = timeUnit, Value = value, Unlimited = false };
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

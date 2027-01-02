@@ -173,10 +173,10 @@ fn explain_of_an_unknown_correlation_id_is_not_found() {
     );
 
     match client.explain("nope") {
-        Err(Error::NotFound(body)) => {
-            assert!(body.contains("no request is recorded with this correlationId"))
+        Err(Error::Server(e)) if e.status == 404 => {
+            assert!(e.message().contains("no request is recorded with this correlationId"))
         }
-        other => panic!("expected NotFound, got {other:?}"),
+        other => panic!("expected a 404 Error::Server, got {other:?}"),
     }
 }
 
@@ -264,10 +264,10 @@ fn debug_mismatch_of_a_rejected_definition_is_an_invalid_request() {
     );
 
     match client.debug_mismatch(HttpRequest::new()) {
-        Err(Error::InvalidRequest(body)) => {
-            assert!(body.contains("debugMismatch only supports HttpRequest definitions"))
+        Err(Error::Server(e)) if e.status == 400 => {
+            assert!(e.message().contains("debugMismatch only supports HttpRequest definitions"))
         }
-        other => panic!("expected InvalidRequest, got {other:?}"),
+        other => panic!("expected a 400 Error::Server, got {other:?}"),
     }
 }
 
@@ -373,8 +373,8 @@ fn explain_unmatched_server_failure_is_an_unexpected_status() {
     let (client, _rx) = stub(500, r#"{"error":"boom"}"#);
 
     match client.explain_unmatched(None) {
-        Err(Error::UnexpectedStatus { status, .. }) => assert_eq!(status, 500),
-        other => panic!("expected UnexpectedStatus, got {other:?}"),
+        Err(Error::Server(e)) => assert_eq!(e.status, 500),
+        other => panic!("expected Error::Server, got {other:?}"),
     }
 }
 

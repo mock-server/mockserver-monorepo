@@ -206,9 +206,9 @@ mock_server/mockserver_clients.html#loose-0b82426148df:
   status: not_compared
   digest: 0b82426148df
   reason: Outside any accordion, so there is no REST API tab to compare with.
-mock_server/mockserver_clients.html#loose-c633344e146a:
+mock_server/mockserver_clients.html#loose-a4db52b38e82:
   status: not_compared
-  digest: c633344e146a
+  digest: a4db52b38e82
   reason: Outside any accordion, so there is no REST API tab to compare with.
 mock_server/mockserver_testcontainers.html#loose-46445e783ca4:
   status: not_compared

@@ -670,7 +670,9 @@ test.describe('mockServerClient browser client', () => {
       }, [MOCKSERVER_HOST, MOCKSERVER_PORT, uuid]);
 
       expect(result[0]).toBe(202);
-      expect(result[1]).toBe(404);
+      // the closed callback no longer answers: a 10.x server says so with a 502, and the 9.x snapshot image
+      // this suite's CI step may still run against answers 404
+      expect([404, 502]).toContain(result[1]);
     } finally {
       await context.close();
     }
@@ -1003,7 +1005,7 @@ test.describe('mockServerClient browser client', () => {
       }, [MOCKSERVER_HOST, MOCKSERVER_PORT, uuid]);
 
       expect(result.verified).toBe(false);
-      expect(result.error).toBe("Request not found at least once");
+      expect(result.error).toMatch(/^Request not found at least once, expected:</);
       expect(result.statusCode).toBe(406);
     } finally {
       await context.close();
@@ -1037,7 +1039,8 @@ test.describe('mockServerClient browser client', () => {
       }, [MOCKSERVER_HOST, MOCKSERVER_PORT, uuid]);
 
       expect(result.verified).toBe(false);
-      expect(result.error).toBe("Request not found between 2 and 3 times");
+      expect(result.error).toMatch(/^Request not found between 2 and 3 times, expected:</);
+      expect(result.statusCode).toBe(406);
     } finally {
       await context.close();
     }
@@ -1070,7 +1073,8 @@ test.describe('mockServerClient browser client', () => {
       }, [MOCKSERVER_HOST, MOCKSERVER_PORT, uuid]);
 
       expect(result.verified).toBe(false);
-      expect(result.error).toBe("Request not found at least 2 times");
+      expect(result.error).toMatch(/^Request not found at least 2 times, expected:</);
+      expect(result.statusCode).toBe(406);
     } finally {
       await context.close();
     }
@@ -1167,7 +1171,8 @@ test.describe('mockServerClient browser client', () => {
       }, [MOCKSERVER_HOST, MOCKSERVER_PORT, uuid]);
 
       expect(result.verified).toBe(false);
-      expect(result.error).toBe("Request sequence not found");
+      expect(result.error).toMatch(/^Request sequence not found, expected:</);
+      expect(result.statusCode).toBe(406);
     } finally {
       await context.close();
     }
@@ -1216,7 +1221,8 @@ test.describe('mockServerClient browser client', () => {
       }, [MOCKSERVER_HOST, MOCKSERVER_PORT, uuid]);
 
       expect(result.verified).toBe(false);
-      expect(result.error).toBe("Request sequence not found");
+      expect(result.error).toMatch(/^Request sequence not found, expected:</);
+      expect(result.statusCode).toBe(406);
     } finally {
       await context.close();
     }

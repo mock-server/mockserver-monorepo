@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MockServer.Client.Models;
@@ -60,6 +61,10 @@ public sealed class AfterAction
     [JsonPropertyName("failurePolicy")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ActionFailurePolicy? FailurePolicy { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -116,6 +121,10 @@ public sealed class ExpectationStep
     [JsonPropertyName("failurePolicy")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ActionFailurePolicy? FailurePolicy { get; set; }
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>
@@ -142,4 +151,8 @@ public sealed class CaptureRule
     /// <summary>Creates a capture rule.</summary>
     public static CaptureRule Of(string source, string expression, string into) =>
         new() { Source = source, Expression = expression, Into = into };
+
+    [JsonExtensionData]
+    [JsonInclude]
+    internal Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }

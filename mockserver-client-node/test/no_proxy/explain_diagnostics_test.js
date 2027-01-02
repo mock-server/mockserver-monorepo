@@ -105,14 +105,14 @@ describe('explain(correlationId)', function () {
         var result = await callAgainst(404, JSON.stringify({error: 'no request is recorded with correlationId unknown'}), function (client) {
             return client.explain('unknown');
         });
-        assert.deepEqual(result.outcome, {rejected: 'explain failed for correlationId "unknown": no request is recorded with correlationId unknown', statusCode: 404});
+        assert.deepEqual(result.outcome, {rejected: 'no request is recorded with correlationId unknown', statusCode: 404});
     });
 
-    it('rejects with the body when the answer is not JSON', async function () {
+    it('rejects with the body as sent when the error is not JSON', async function () {
         var result = await callAgainst(500, 'boom', function (client) {
             return client.explain('abc');
         });
-        assert.deepEqual(result.outcome, {rejected: 'explain failed for correlationId "abc": boom', statusCode: 500});
+        assert.deepEqual(result.outcome, {rejected: 'boom', statusCode: 500});
     });
 
     it('throws for a blank correlation id without calling the server', function () {
@@ -153,7 +153,7 @@ describe('debugMismatch(requestDefinition)', function () {
         var result = await callAgainst(400, JSON.stringify({error: 'debugMismatch only supports HttpRequest definitions'}), function (client) {
             return client.debugMismatch({specUrlOrPayload: 'x'});
         });
-        assert.deepEqual(result.outcome, {rejected: 'debugMismatch failed: debugMismatch only supports HttpRequest definitions', statusCode: 400});
+        assert.deepEqual(result.outcome, {rejected: 'debugMismatch only supports HttpRequest definitions', statusCode: 400});
     });
 
     it('throws for a missing request definition', function () {
@@ -187,6 +187,13 @@ describe('explainUnmatched(options)', function () {
         assert.deepEqual(result.outcome, {resolved: REPORT});
     });
 
+    it('sends an option it does not know as written, so the server can name a typo', async function () {
+        var result = await callAgainst(200, JSON.stringify(REPORT), function (client) {
+            return client.explainUnmatched({limt: 5, suggestFixes: true});
+        });
+        assert.deepEqual(JSON.parse(result.received[0].body), {limt: 5, suggestFixes: true});
+    });
+
     it('sends no body without options, so the server defaults apply', async function () {
         var result = await callAgainst(200, JSON.stringify(REPORT), function (client) {
             return client.explainUnmatched();
@@ -198,7 +205,7 @@ describe('explainUnmatched(options)', function () {
         var result = await callAgainst(500, 'failure', function (client) {
             return client.explainUnmatched();
         });
-        assert.deepEqual(result.outcome, {rejected: 'explainUnmatched failed: failure', statusCode: 500});
+        assert.deepEqual(result.outcome, {rejected: 'failure', statusCode: 500});
     });
 });
 

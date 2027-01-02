@@ -227,10 +227,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(expectations, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/expectation", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid expectation: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to upsert expectations (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -256,10 +254,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(expectation, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/openapi", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid OpenAPI expectation: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to create OpenAPI expectation (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -293,9 +289,9 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/verify", json).ConfigureAwait(false);
 
         if (statusCode == 406)
-            throw new VerificationException(body ?? "Verification failed");
-        if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to verify (HTTP {statusCode}): {body}");
+            throw VerificationException.FromResponse(body);
+        if (statusCode != 202)
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -320,9 +316,9 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/verify", json).ConfigureAwait(false);
 
         if (statusCode == 406)
-            throw new VerificationException(body ?? "Verification failed");
-        if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to verify (HTTP {statusCode}): {body}");
+            throw VerificationException.FromResponse(body);
+        if (statusCode != 202)
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -355,9 +351,9 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/verifySequence", json).ConfigureAwait(false);
 
         if (statusCode == 406)
-            throw new VerificationException(body ?? "Verification sequence failed");
-        if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to verify sequence (HTTP {statusCode}): {body}");
+            throw VerificationException.FromResponse(body);
+        if (statusCode != 202)
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -385,9 +381,184 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/verifySequence", json).ConfigureAwait(false);
 
         if (statusCode == 406)
-            throw new VerificationException(body ?? "Verification sequence failed");
-        if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to verify sequence (HTTP {statusCode}): {body}");
+            throw VerificationException.FromResponse(body);
+        if (statusCode != 202)
+            throw MockServerServerException.FromResponse(statusCode, body);
+    }
+
+    // -------------------------------------------------------------------
+    // Agent runs: /mockserver/llm/verifyAgentRun and the other per-run checks
+    // -------------------------------------------------------------------
+
+    /// <summary>
+    /// Check one agent run's tool calls and cost (PUT /mockserver/llm/verifyAgentRun).
+    /// Returns the verdict when the run passed (HTTP 202). Needs MockServer 10.0.0 or later.
+    /// </summary>
+    /// <exception cref="VerificationException">
+    /// If the run did not pass (HTTP 406), including an INCONCLUSIVE run; the message is the verdict's
+    /// <c>text</c> and <see cref="VerificationException.Body"/> is the verdict JSON.
+    /// </exception>
+    /// <exception cref="MockServerServerException">For any other answer.</exception>
+    public AgentRunVerdict VerifyAgentRun(AgentRunCheck check)
+        => VerifyAgentRunAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Check one agent run (async). See <see cref="VerifyAgentRun"/>.</summary>
+    public async Task<AgentRunVerdict> VerifyAgentRunAsync(AgentRunCheck check)
+    {
+        var (statusCode, body) = await SendAgentCheckAsync("verifyAgentRun", check, verify: true).ConfigureAwait(false);
+        return AgentRunVerdictOf(statusCode, body);
+    }
+
+    /// <summary>
+    /// Like <see cref="VerifyAgentRun"/>, but returns the verdict for both HTTP 202 and 406, to count
+    /// passes over many runs. <see cref="AgentRunVerdict.Passed"/> is true only for a 202.
+    /// </summary>
+    /// <exception cref="MockServerServerException">For any answer but 202 or 406.</exception>
+    public AgentRunVerdict CheckAgentRun(AgentRunCheck check)
+        => CheckAgentRunAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Check one agent run without throwing for a run that did not pass (async).</summary>
+    public async Task<AgentRunVerdict> CheckAgentRunAsync(AgentRunCheck check)
+    {
+        var (statusCode, body) = await SendAgentCheckAsync("verifyAgentRun", check, verify: false).ConfigureAwait(false);
+        return AgentRunVerdictOf(statusCode, body);
+    }
+
+    /// <summary>
+    /// Count the recorded calls to one tool (PUT /mockserver/llm/verifyToolCall).
+    /// </summary>
+    /// <exception cref="VerificationException">If the tool was not called as expected (HTTP 406).</exception>
+    /// <exception cref="MockServerServerException">For any other answer but 202.</exception>
+    public AgentCheckResult VerifyToolCall(ToolCallCheck check)
+        => VerifyToolCallAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Count the recorded calls to one tool (async).</summary>
+    public Task<AgentCheckResult> VerifyToolCallAsync(ToolCallCheck check)
+        => AgentCheckAsync("verifyToolCall", check, verify: true);
+
+    /// <summary>Like <see cref="VerifyToolCall"/>, returning the result for both HTTP 202 and 406.</summary>
+    public AgentCheckResult CheckToolCall(ToolCallCheck check)
+        => CheckToolCallAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Like <see cref="VerifyToolCallAsync"/>, returning the result for both HTTP 202 and 406.</summary>
+    public Task<AgentCheckResult> CheckToolCallAsync(ToolCallCheck check)
+        => AgentCheckAsync("verifyToolCall", check, verify: false);
+
+    /// <summary>
+    /// Check what a run's model calls cost (PUT /mockserver/llm/verifyCostBudget).
+    /// </summary>
+    /// <exception cref="VerificationException">If the calls cost more than the budget (HTTP 406).</exception>
+    /// <exception cref="MockServerServerException">For any other answer but 202.</exception>
+    public AgentCheckResult VerifyCostBudget(CostBudgetCheck check)
+        => VerifyCostBudgetAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Check what a run's model calls cost (async).</summary>
+    public Task<AgentCheckResult> VerifyCostBudgetAsync(CostBudgetCheck check)
+        => AgentCheckAsync("verifyCostBudget", check, verify: true);
+
+    /// <summary>Like <see cref="VerifyCostBudget"/>, returning the result for both HTTP 202 and 406.</summary>
+    public AgentCheckResult CheckCostBudget(CostBudgetCheck check)
+        => CheckCostBudgetAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Like <see cref="VerifyCostBudgetAsync"/>, returning the result for both HTTP 202 and 406.</summary>
+    public Task<AgentCheckResult> CheckCostBudgetAsync(CostBudgetCheck check)
+        => AgentCheckAsync("verifyCostBudget", check, verify: false);
+
+    /// <summary>
+    /// Check a run's answers against a JSON schema (PUT /mockserver/llm/verifyStructuredOutput).
+    /// </summary>
+    /// <exception cref="VerificationException">If an answer does not conform (HTTP 406).</exception>
+    /// <exception cref="MockServerServerException">For any other answer but 202.</exception>
+    public AgentCheckResult VerifyStructuredOutput(StructuredOutputCheck check)
+        => VerifyStructuredOutputAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Check a run's answers against a JSON schema (async).</summary>
+    public Task<AgentCheckResult> VerifyStructuredOutputAsync(StructuredOutputCheck check)
+        => AgentCheckAsync("verifyStructuredOutput", check, verify: true);
+
+    /// <summary>Like <see cref="VerifyStructuredOutput"/>, returning the result for both HTTP 202 and 406.</summary>
+    public AgentCheckResult CheckStructuredOutput(StructuredOutputCheck check)
+        => CheckStructuredOutputAsync(check).GetAwaiter().GetResult();
+
+    /// <summary>Like <see cref="VerifyStructuredOutputAsync"/>, returning the result for both HTTP 202 and 406.</summary>
+    public Task<AgentCheckResult> CheckStructuredOutputAsync(StructuredOutputCheck check)
+        => AgentCheckAsync("verifyStructuredOutput", check, verify: false);
+
+    /// <summary>
+    /// Summarise one agent run: its messages, tool calls and call graph (PUT /mockserver/llm/explainAgentRun).
+    /// </summary>
+    /// <exception cref="MockServerServerException">For any answer but 200.</exception>
+    public JsonElement ExplainAgentRun(AgentRunExplainRequest request)
+        => ExplainAgentRunAsync(request).GetAwaiter().GetResult();
+
+    /// <summary>Summarise one agent run (async). See <see cref="ExplainAgentRun"/>.</summary>
+    public async Task<JsonElement> ExplainAgentRunAsync(AgentRunExplainRequest request)
+    {
+        var json = JsonSerializer.Serialize(request, JsonOptions);
+        var (statusCode, body) = await PutAsync("/mockserver/llm/explainAgentRun", json).ConfigureAwait(false);
+        if (statusCode != 200)
+            throw MockServerServerException.FromResponse(statusCode, body);
+        return ParseJson(statusCode, body);
+    }
+
+    // A 202 or 406 is the check's answer; with verify, a 406 is a failed verification.
+    private async Task<(int StatusCode, string Body)> SendAgentCheckAsync<T>(string check, T payload, bool verify)
+    {
+        var json = JsonSerializer.Serialize(payload, JsonOptions);
+        var (statusCode, body) = await PutAsync("/mockserver/llm/" + check, json).ConfigureAwait(false);
+        if (verify && statusCode == 406)
+            throw VerificationException.FromVerdict(body);
+        if (statusCode != 202 && statusCode != 406)
+            throw MockServerServerException.FromResponse(statusCode, body);
+        return (statusCode, body);
+    }
+
+    private async Task<AgentCheckResult> AgentCheckAsync<T>(string check, T payload, bool verify)
+    {
+        var (statusCode, body) = await SendAgentCheckAsync(check, payload, verify).ConfigureAwait(false);
+        var result = DecodeAnswer<AgentCheckResult>(statusCode, body, out var raw);
+        result.StatusCode = statusCode;
+        result.Passed = statusCode == 202;
+        result.Body = raw;
+        return result;
+    }
+
+    private static AgentRunVerdict AgentRunVerdictOf(int statusCode, string body)
+    {
+        var verdict = DecodeAnswer<AgentRunVerdict>(statusCode, body, out var raw);
+        verdict.StatusCode = statusCode;
+        verdict.Passed = statusCode == 202;
+        verdict.Raw = raw;
+        return verdict;
+    }
+
+    // An answer that is not the JSON it should be is the server's fault: the server-error type.
+    private static T DecodeAnswer<T>(int statusCode, string body, out JsonElement raw) where T : new()
+    {
+        raw = ParseJson(statusCode, body);
+        if (raw.ValueKind == JsonValueKind.Undefined) return new T();
+        try
+        {
+            return raw.Deserialize<T>(JsonOptions) ?? new T();
+        }
+        catch (JsonException)
+        {
+            throw MockServerServerException.FromResponse(statusCode, body);
+        }
+    }
+
+    private static JsonElement ParseJson(int statusCode, string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return default;
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            throw MockServerServerException.FromResponse(statusCode, body);
+        }
     }
 
     /// <summary>
@@ -411,7 +582,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync(path, json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -433,7 +604,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync(path, json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear by id (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -464,7 +635,7 @@ public sealed class MockServerClient : IDisposable
             .ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear by filter (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -509,7 +680,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/reset", "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to reset (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -527,7 +698,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/retrieve?type=requests&format=json", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve recorded requests (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -552,7 +723,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/retrieve?type=active_expectations&format=json", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve active expectations (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -577,7 +748,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/retrieve?type=recorded_expectations&format=json", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve recorded expectations (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -671,7 +842,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync(path, json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve {description} (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -694,7 +865,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/retrieve?" + typeAndFormat, json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve by id (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return body ?? "";
     }
@@ -811,7 +982,7 @@ public sealed class MockServerClient : IDisposable
             json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve expectations as code (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return body ?? "";
     }
@@ -839,7 +1010,7 @@ public sealed class MockServerClient : IDisposable
             json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve recorded expectations as code (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return body ?? "";
     }
@@ -859,7 +1030,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/retrieve?type=logs", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve log messages (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -908,8 +1079,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await SendAsync(request).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException(
-                $"Failed to explain request '{correlationId}' (HTTP {statusCode}): {ErrorMessage(body)}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return DeserializeDiagnostic<RequestExplanation>(body, "explain");
     }
 
@@ -934,7 +1104,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/debugMismatch", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to debug mismatch (HTTP {statusCode}): {ErrorMessage(body)}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return DeserializeDiagnostic<MismatchDebugResult>(body, "debugMismatch");
     }
 
@@ -966,7 +1136,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/explainUnmatched", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to explain unmatched requests (HTTP {statusCode}): {ErrorMessage(body)}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return DeserializeDiagnostic<UnmatchedExplanation>(body, "explainUnmatched");
     }
 
@@ -983,24 +1153,6 @@ public sealed class MockServerClient : IDisposable
         }
     }
 
-    /// <summary>The <c>error</c> field of a JSON error body, or the body itself.</summary>
-    private static string ErrorMessage(string body)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("error", out var error)
-                && error.ValueKind == JsonValueKind.String)
-                return error.GetString() ?? body;
-        }
-        catch (JsonException)
-        {
-            // not JSON: report the body as sent
-        }
-        return body;
-    }
-
     /// <summary>
     /// Check MockServer status (returns bound ports).
     /// </summary>
@@ -1014,7 +1166,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/status", "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to get status (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1039,7 +1191,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/bind", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to bind ports (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1130,7 +1282,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/breakpoint/matcher", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new Exceptions.MockServerClientException($"Failed to register breakpoint (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         var result = JsonSerializer.Deserialize<BreakpointMatcherResponse>(body, JsonOptions);
         var id = result?.Id ?? throw new Exceptions.MockServerClientException("No breakpoint id in response");
@@ -1177,7 +1329,7 @@ public sealed class MockServerClient : IDisposable
     {
         var (statusCode, body) = await GetAsync("/mockserver/breakpoint/matchers").ConfigureAwait(false);
         if (statusCode >= 400)
-            throw new Exceptions.MockServerClientException($"Failed to list breakpoint matchers (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return JsonSerializer.Deserialize<BreakpointMatcherList>(body, JsonOptions) ?? new BreakpointMatcherList();
     }
@@ -1195,10 +1347,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(new { id }, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/breakpoint/matcher/remove", json).ConfigureAwait(false);
 
-        if (statusCode == 404)
-            throw new Exceptions.MockServerClientException($"Breakpoint matcher not found: {id}");
         if (statusCode >= 400)
-            throw new Exceptions.MockServerClientException($"Failed to remove breakpoint matcher (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         _breakpointWs?.RemoveHandlers(id);
     }
@@ -1215,7 +1365,7 @@ public sealed class MockServerClient : IDisposable
     {
         var (statusCode, body) = await PutAsync("/mockserver/breakpoint/matcher/clear", "").ConfigureAwait(false);
         if (statusCode >= 400)
-            throw new Exceptions.MockServerClientException($"Failed to clear breakpoint matchers (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         _breakpointWs?.ClearHandlers();
     }
@@ -1374,7 +1524,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutBytesAsync("/mockserver/grpc/descriptors", descriptor).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to upload gRPC descriptor (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -1391,7 +1541,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/grpc/services", "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve gRPC services (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1415,7 +1565,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/grpc/clear", "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear gRPC descriptors (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     // -------------------------------------------------------------------
@@ -1444,10 +1594,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(scenario, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/loadScenario", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid load scenario: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to register load scenario (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1471,7 +1619,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/loadScenario").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to list load scenarios (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1496,10 +1644,8 @@ public sealed class MockServerClient : IDisposable
         if (name == null) throw new ArgumentNullException(nameof(name));
         var (statusCode, body) = await GetAsync($"/mockserver/loadScenario/{Uri.EscapeDataString(name)}").ConfigureAwait(false);
 
-        if (statusCode == 404)
-            throw new MockServerClientException($"No load scenario registered with name '{name}' (HTTP 404): {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to get load scenario '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1524,7 +1670,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await DeleteAsync($"/mockserver/loadScenario/{Uri.EscapeDataString(name)}").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to delete load scenario '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -1541,7 +1687,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await DeleteAsync("/mockserver/loadScenario").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear load scenarios (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -1567,14 +1713,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(new Dictionary<string, object> { ["names"] = names }, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/loadScenario/start", json).ConfigureAwait(false);
 
-        if (statusCode == 403)
-            throw new MockServerClientException(
-                "Failed to start load scenario: load generation is disabled " +
-                $"(start MockServer with loadGenerationEnabled=true) (HTTP 403): {body}");
-        if (statusCode == 404)
-            throw new MockServerClientException($"Failed to start load scenario: unknown scenario name (HTTP 404): {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to start load scenario (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1603,7 +1743,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/loadScenario/stop", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to stop load scenario (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1656,10 +1796,8 @@ public sealed class MockServerClient : IDisposable
             path += $"?format={Uri.EscapeDataString(format)}";
         var (statusCode, body) = await GetAsync(path).ConfigureAwait(false);
 
-        if (statusCode == 404)
-            throw new MockServerClientException($"No load scenario run for name '{name}' (HTTP 404): {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to get load scenario report '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return body;
     }
@@ -1697,10 +1835,8 @@ public sealed class MockServerClient : IDisposable
         }, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/loadScenario/generateFromOpenAPI", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid generateFromOpenAPI request: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to generate load scenario from OpenAPI (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1749,10 +1885,8 @@ public sealed class MockServerClient : IDisposable
         }, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/loadScenario/generateFromRecording", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid generateFromRecording request: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to generate load scenario from recording (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -1791,10 +1925,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(payload, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/serviceChaos", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid service chaos profile: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to set service chaos (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -1813,7 +1945,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/serviceChaos", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to remove service chaos (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     /// <summary>
@@ -1830,7 +1962,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/serviceChaos", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear service chaos (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     // -------------------------------------------------------------------
@@ -1870,16 +2002,7 @@ public sealed class MockServerClient : IDisposable
             return new SloVerdict();
         }
 
-        // 403 is "SLO tracking is off"; 400 is "these criteria are malformed". They used to be the
-        // same status, so a malformed criteria was misreported as a disabled feature and vice versa.
-        if (statusCode == 403)
-            throw new MockServerClientException(
-                "Failed to verify SLO: SLO tracking is disabled " +
-                $"(start MockServer with sloTrackingEnabled=true) (HTTP 403): {body}");
-        if (statusCode == 400)
-            throw new MockServerClientException(
-                $"Failed to verify SLO: malformed criteria (HTTP 400): {body}");
-        throw new MockServerClientException($"Failed to verify SLO (HTTP {statusCode}): {body}");
+        throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     // -------------------------------------------------------------------
@@ -1902,10 +2025,8 @@ public sealed class MockServerClient : IDisposable
         var json = request != null ? JsonSerializer.Serialize(request, JsonOptions) : "";
         var (statusCode, body) = await PutAsync("/mockserver/preemption", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid preemption request: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to set preemption (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return DeserializePreemptionStatus(body);
     }
@@ -1924,7 +2045,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/preemption").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to get preemption status (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return DeserializePreemptionStatus(body);
     }
@@ -1942,7 +2063,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await DeleteAsync("/mockserver/preemption").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear preemption (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     private static PreemptionStatus DeserializePreemptionStatus(string body)
@@ -1975,10 +2096,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(experiment, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/chaosExperiment", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid chaos experiment: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to start chaos experiment (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     // -------------------------------------------------------------------
@@ -2011,7 +2130,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/scenario").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to list scenarios (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -2026,7 +2145,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync($"/mockserver/scenario/{Uri.EscapeDataString(name)}").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to get scenario '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return DeserializeScenarioState(body);
     }
@@ -2040,10 +2159,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(payload, JsonOptions);
         var (statusCode, body) = await PutAsync($"/mockserver/scenario/{Uri.EscapeDataString(name)}", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid scenario state: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to set scenario '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return DeserializeScenarioState(body);
     }
@@ -2053,10 +2170,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(new { newState }, JsonOptions);
         var (statusCode, body) = await PutAsync($"/mockserver/scenario/{Uri.EscapeDataString(name)}/trigger", json).ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid scenario trigger: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to trigger scenario '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         return DeserializeScenarioState(body);
     }
@@ -2095,7 +2210,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/clock", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to freeze clock (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return this;
     }
 
@@ -2117,7 +2232,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/clock", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to advance clock (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return this;
     }
 
@@ -2137,7 +2252,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/clock", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to reset clock (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return this;
     }
 
@@ -2156,7 +2271,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/clock").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to get clock status (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return body ?? "";
     }
 
@@ -2180,7 +2295,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/retrieve?type=METRICS", "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve metrics (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return body ?? "";
     }
 
@@ -2201,7 +2316,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/metrics").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to scrape metrics (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return body ?? "";
     }
 
@@ -2224,7 +2339,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/configuration").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve configuration (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return body ?? "";
     }
 
@@ -2245,10 +2360,8 @@ public sealed class MockServerClient : IDisposable
     {
         var (statusCode, body) = await PutAsync("/mockserver/configuration", configJson ?? "").ConfigureAwait(false);
 
-        if (statusCode == 400)
-            throw new MockServerClientException($"Invalid configuration: {body}");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to update configuration (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return body ?? "";
     }
 
@@ -2274,7 +2387,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/drift").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve drift (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return body ?? "";
     }
 
@@ -2292,7 +2405,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/drift/clear", "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to clear drift (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     // -------------------------------------------------------------------
@@ -2318,7 +2431,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/pact/import", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to import pact (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return DeserializeExpectations(body);
     }
 
@@ -2342,7 +2455,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync(path, "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to export pact (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return body ?? "";
     }
 
@@ -2366,7 +2479,7 @@ public sealed class MockServerClient : IDisposable
 
         if (statusCode == 202) return true;
         if (statusCode == 406) return false;
-        throw new MockServerClientException($"Failed to verify pact (HTTP {statusCode}): {body}");
+        throw MockServerServerException.FromResponse(statusCode, body);
     }
 
     // -------------------------------------------------------------------
@@ -2392,7 +2505,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/files/store", json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to store file '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return this;
     }
 
@@ -2413,11 +2526,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["name"] = name }, JsonOptions);
         var (statusCode, body) = await PutBytesResponseAsync("/mockserver/files/retrieve", json).ConfigureAwait(false);
 
-        if (statusCode == 404)
-            throw new MockServerClientException($"File not found: {name} (HTTP 404)");
         if (statusCode >= 400)
-            throw new MockServerClientException(
-                $"Failed to retrieve file '{name}' (HTTP {statusCode}): {Encoding.UTF8.GetString(body)}");
+            throw MockServerServerException.FromResponse(statusCode, Encoding.UTF8.GetString(body));
         return body;
     }
 
@@ -2435,7 +2545,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync("/mockserver/files/list", "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to list files (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         if (!string.IsNullOrEmpty(body))
         {
@@ -2462,10 +2572,8 @@ public sealed class MockServerClient : IDisposable
         var json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["name"] = name }, JsonOptions);
         var (statusCode, body) = await PutAsync("/mockserver/files/delete", json).ConfigureAwait(false);
 
-        if (statusCode == 404)
-            throw new MockServerClientException($"File not found: {name} (HTTP 404)");
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to delete file '{name}' (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return this;
     }
 
@@ -2511,7 +2619,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync(path, json).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to import {format} document (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return DeserializeExpectations(body);
     }
 
@@ -2535,7 +2643,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await PutAsync(path, "").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to set mode (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return this;
     }
 
@@ -2554,7 +2662,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await GetAsync("/mockserver/mode").ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to retrieve mode (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
 
         var mode = string.Empty;
         if (!string.IsNullOrEmpty(body))
@@ -2599,7 +2707,7 @@ public sealed class MockServerClient : IDisposable
         var (statusCode, body) = await SendAsync(request).ConfigureAwait(false);
 
         if (statusCode >= 400)
-            throw new MockServerClientException($"Failed to generate WSDL expectations (HTTP {statusCode}): {body}");
+            throw MockServerServerException.FromResponse(statusCode, body);
         return DeserializeExpectations(body);
     }
 
@@ -2627,9 +2735,17 @@ public sealed class MockServerClient : IDisposable
     // HTTP transport
     // -------------------------------------------------------------------
 
+    // asks for MockServer's error JSON; an older server ignores it and answers in text
+    private void AcceptErrorJson(HttpRequestMessage request)
+    {
+        if (request.Headers.Accept.Count == 0 && _httpClient.DefaultRequestHeaders.Accept.Count == 0)
+            request.Headers.Accept.ParseAdd("application/json");
+    }
+
     private async Task<(int StatusCode, string Body)> SendAsync(HttpRequestMessage request)
     {
         ApplyControlPlaneAuth(request);
+        AcceptErrorJson(request);
         using (request)
         {
             using var response = await _httpClient.SendAsync(request).ConfigureAwait(false);
@@ -2641,6 +2757,7 @@ public sealed class MockServerClient : IDisposable
     private async Task<(int StatusCode, byte[] Body)> SendBytesAsync(HttpRequestMessage request)
     {
         ApplyControlPlaneAuth(request);
+        AcceptErrorJson(request);
         using (request)
         {
             using var response = await _httpClient.SendAsync(request).ConfigureAwait(false);

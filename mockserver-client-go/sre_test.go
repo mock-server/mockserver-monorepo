@@ -903,8 +903,9 @@ func TestClient_VerifySLO_MalformedCriteria(t *testing.T) {
 	if errors.As(err, &fde) {
 		t.Fatalf("a malformed criteria must not be reported as a disabled feature: %v", err)
 	}
-	if !strings.Contains(err.Error(), "invalid SLO criteria") {
-		t.Errorf("expected the error to name the criteria, got %v", err)
+	var serverError *ServerError
+	if !errors.As(err, &serverError) || serverError.Status != 400 {
+		t.Errorf("expected a *ServerError with status 400, got %T %v", err, err)
 	}
 }
 
@@ -1063,8 +1064,9 @@ func TestClient_ChaosForbidden_IsNotAFeatureDisabledError(t *testing.T) {
 		if errors.As(err, &fde) {
 			t.Errorf("%s: a 403 is control-plane authorization, not a disabled feature: %v", name, err)
 		}
-		if !strings.Contains(err.Error(), "control-plane authorization") || !strings.Contains(err.Error(), "Forbidden for control plane") {
-			t.Errorf("%s: expected the error to name control-plane authorization and carry the body, got %v", name, err)
+		var serverError *ServerError
+		if !errors.As(err, &serverError) || serverError.Status != 403 || err.Error() != "Forbidden for control plane" {
+			t.Errorf("%s: expected the server's 403 text, got %T %v", name, err, err)
 		}
 	}
 }

@@ -133,7 +133,7 @@ fn test_advance_clock() {
 fn test_advance_clock_non_positive_maps_400() {
     let (client, _rx) = stub(400, r#"{"error":"durationMillis must be positive"}"#);
     let err = client.advance_clock(0).unwrap_err();
-    assert!(matches!(err, Error::InvalidRequest(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 400));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn test_scrape_metrics() {
 fn test_scrape_metrics_disabled_maps_404() {
     let (client, _rx) = stub(404, "");
     let err = client.scrape_metrics().unwrap_err();
-    assert!(matches!(err, Error::NotFound(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 404));
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +299,7 @@ fn test_pact_verify_fail_406() {
 fn test_pact_verify_bad_input_400() {
     let (client, _rx) = stub(400, r#"{"error":"Pact contract JSON must not be empty"}"#);
     let err = client.pact_verify("").unwrap_err();
-    assert!(matches!(err, Error::InvalidRequest(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 400));
 }
 
 // ---------------------------------------------------------------------------
@@ -336,7 +336,7 @@ fn test_retrieve_file_returns_raw_bytes() {
 fn test_retrieve_file_unknown_maps_404() {
     let (client, _rx) = stub(404, "file not found: nope");
     let err = client.retrieve_file("nope").unwrap_err();
-    assert!(matches!(err, Error::NotFound(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 404));
 }
 
 #[test]
@@ -363,7 +363,7 @@ fn test_delete_file() {
 fn test_delete_file_unknown_maps_404() {
     let (client, _rx) = stub(404, "file not found: nope");
     let err = client.delete_file("nope").unwrap_err();
-    assert!(matches!(err, Error::NotFound(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 404));
 }
 
 // ---------------------------------------------------------------------------
@@ -421,7 +421,7 @@ fn test_retrieve_mode() {
 fn test_set_mode_invalid_maps_400() {
     let (client, _rx) = stub(400, "unknown mode");
     let err = client.set_mode(MockMode::Capture).unwrap_err();
-    assert!(matches!(err, Error::InvalidRequest(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 400));
 }
 
 // ---------------------------------------------------------------------------
@@ -444,7 +444,7 @@ fn test_wsdl_expectation() {
 fn test_wsdl_invalid_maps_400() {
     let (client, _rx) = stub(400, "invalid wsdl");
     let err = client.wsdl_expectation("<bad/>").unwrap_err();
-    assert!(matches!(err, Error::InvalidRequest(_)));
+    assert!(matches!(err, Error::Server(ref e) if e.status == 400));
 }
 
 // ---------------------------------------------------------------------------

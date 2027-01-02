@@ -574,6 +574,7 @@ fn test_verification_times_with_no_bounds_sends_no_bounds() {
     let vt = VerificationTimes {
         at_least: None,
         at_most: None,
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&vt).unwrap();
     assert_eq!(json, serde_json::json!({}));
@@ -698,6 +699,7 @@ fn test_verification_json() {
         http_response: None,
         times: Some(VerificationTimes::at_least(1)),
         maximum_number_of_request_to_return_in_verification_failure: None,
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&v).unwrap();
     assert_eq!(json["httpRequest"]["method"], "GET");
@@ -722,6 +724,7 @@ fn test_verification_with_response_json() {
         ),
         times: Some(VerificationTimes::exactly(1)),
         maximum_number_of_request_to_return_in_verification_failure: None,
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&v).unwrap();
     assert_eq!(json["httpRequest"]["method"], "POST");
@@ -742,6 +745,7 @@ fn test_verification_response_only_json() {
         http_response: Some(HttpResponse::new().status_code(500)),
         times: Some(VerificationTimes::at_most(0)),
         maximum_number_of_request_to_return_in_verification_failure: None,
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&v).unwrap();
     // httpRequest should be ABSENT (not null) for response-only verification
@@ -760,6 +764,7 @@ fn test_verification_with_max_failures() {
         http_response: None,
         times: Some(VerificationTimes::at_least(1)),
         maximum_number_of_request_to_return_in_verification_failure: Some(5),
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&v).unwrap();
     assert_eq!(
@@ -776,6 +781,7 @@ fn test_verification_sequence_json() {
             HttpRequest::new().path("/second"),
         ]),
         http_responses: None,
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&vs).unwrap();
     let requests = json["httpRequests"].as_array().unwrap();
@@ -797,6 +803,7 @@ fn test_verification_sequence_with_responses_json() {
             HttpResponse::new().status_code(200),
             HttpResponse::new().status_code(201).body("{\"id\":1}"),
         ]),
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&vs).unwrap();
 
@@ -821,6 +828,7 @@ fn test_verification_sequence_responses_only_json() {
             HttpResponse::new().status_code(200),
             HttpResponse::new().status_code(404),
         ]),
+        extra: Extra::new(),
     };
     let json = serde_json::to_value(&vs).unwrap();
     // httpRequests should be absent
