@@ -68,6 +68,7 @@ public class HttpStateAddUnderReservationTest {
 
         // then
         assertThat(response.getStatusCode(), is(403));
+        assertThat(response.getBodyAsString(), containsString("fix: use one of the namespaces these credentials are mapped to, or ask an administrator"));
         assertThat(httpState.getRequestMatchers().storedExpectation("x-1").getNamespace(), is("search"));
     }
 

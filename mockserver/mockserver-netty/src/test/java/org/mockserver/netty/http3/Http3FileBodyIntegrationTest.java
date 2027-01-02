@@ -23,6 +23,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
@@ -89,7 +90,8 @@ public class Http3FileBodyIntegrationTest {
 
             Http3TestClient.Exchange missing = client.send(requestHeaders("/missing"));
             assertThat(missing.status(), is(500));
-            assertThat(missing.body(), is("Error reading file for response body"));
+            assertThat(missing.body(), containsString("matched, but its response body file could not be read\n"));
+            assertThat(missing.body(), containsString("\nkind: INTERNAL_ERROR\n"));
         }
         ThreadPoolExecutor fileReads = (ThreadPoolExecutor) mockServer.getScheduler().getFileReadExecutor();
         assertThat(fileReads, notNullValue());

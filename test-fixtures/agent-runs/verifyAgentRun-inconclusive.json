@@ -1,0 +1,45 @@
+{
+  "description": "the run's model has no list price, so the cost cannot be checked either way",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyAgentRun",
+    "body": {
+      "provider": "AUTO",
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "local-1"
+      },
+      "maxCostUsd": 0.05
+    }
+  },
+  "response": {
+    "status": 406,
+    "json": {
+      "result": "INCONCLUSIVE",
+      "passed": false,
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "local-1"
+      },
+      "summary": "inconclusive: no price is known for acme-local-7b",
+      "text": "INCONCLUSIVE: no price is known for acme-local-7b\n- no price is known for acme-local-7b. Fix: Name a model with a known price in model, to price every call as that model",
+      "observed": {
+        "modelCalls": 2,
+        "toolCallCount": 1,
+        "toolCalls": [
+          "search"
+        ]
+      },
+      "problems": [
+        {
+          "kind": "INCOMPLETE_EVIDENCE",
+          "location": "$.maxCostUsd",
+          "message": "no price is known for acme-local-7b",
+          "hint": "Name a model with a known price in model, to price every call as that model"
+        }
+      ]
+    }
+  }
+}

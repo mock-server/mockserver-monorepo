@@ -1,0 +1,28 @@
+{
+  "description" : "loading an AsyncAPI document that is not valid YAML, which quotes the line where reading stopped",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/asyncapi",
+    "body" : "asyncapi: 3.0.0\ninfo: {title: orders ["
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 2, column 22\n  hint: while parsing a flow mapping, expected ',' or '}', but got [; correct the document there and send it again\nexcerpt:\n    info: {title: orders [\n                         ^\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 2, column 22",
+      "message" : "the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 2, column 22",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "it is not valid JSON or YAML at line 2, column 22",
+        "hint" : "while parsing a flow mapping, expected ',' or '}', but got [; correct the document there and send it again"
+      } ],
+      "excerpt" : "info: {title: orders [\n                     ^",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 2, column 22\n  hint: while parsing a flow mapping, expected ',' or '}', but got [; correct the document there and send it again\nexcerpt:\n    info: {title: orders [\n                         ^\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

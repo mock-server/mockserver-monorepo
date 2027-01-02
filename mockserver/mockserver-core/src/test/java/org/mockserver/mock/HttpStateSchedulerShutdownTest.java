@@ -1,5 +1,6 @@
 package org.mockserver.mock;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.After;
 import org.junit.Before;
@@ -100,6 +101,22 @@ public class HttpStateSchedulerShutdownTest {
         assertThat(response.getBodyAsString(), response.getStatusCode(), is(503));
         // a fixed message: the rejection's own message names the executor and its pool sizes
         assertThat(response.getBodyAsString(), is("{\"error\":\"unable to schedule traffic validation: MockServer is stopping\"}"));
+        assertAnsweredOnce(responseWriter);
+    }
+
+    @Test
+    public void answersAnAgentRunCheckWith503InTheErrorFormat() throws Exception {
+        CapturingResponseWriter responseWriter = new CapturingResponseWriter(configuration);
+
+        assertThat(httpState.handle(request("/mockserver/llm/verifyAgentRun").withMethod("PUT")
+            .withBody("{\"provider\":\"OPENAI\",\"maxToolCalls\":1}"), responseWriter, false), is(true));
+
+        HttpResponse response = responseWriter.awaitResponse();
+        assertThat(response.getBodyAsString(), response.getStatusCode(), is(503));
+        JsonNode error = OBJECT_MAPPER.readTree(response.getBodyAsString());
+        assertThat(error.path("kind").asText(), is("UNAVAILABLE"));
+        assertThat(error.path("message").asText(), is("the agent run check was not started, as MockServer is stopping"));
+        assertThat(error.path("fix").asText(), is("start MockServer again, then send the check again"));
         assertAnsweredOnce(responseWriter);
     }
 

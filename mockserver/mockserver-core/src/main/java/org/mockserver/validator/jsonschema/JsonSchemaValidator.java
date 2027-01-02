@@ -218,7 +218,7 @@ public class JsonSchemaValidator extends ObjectWithReflectiveEqualsHashCodeToStr
         } else if (schema.trim().endsWith("}")) {
             this.schema = schema;
         } else {
-            throw new IllegalArgumentException("Schema must either be a path reference to a *.json file or a json string");
+            throw new IllegalArgumentException("a JSON schema must be an object, or a path to a .json file; true and false are not supported here");
         }
         this.schemaJsonNode = getSchemaJsonNode();
         this.validator = getSchemaRegistry(this.schemaJsonNode).getSchema(loadable(this.schema), InputFormat.JSON);

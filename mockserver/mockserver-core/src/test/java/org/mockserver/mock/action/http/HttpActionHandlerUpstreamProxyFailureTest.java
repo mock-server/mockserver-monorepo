@@ -78,7 +78,7 @@ public class HttpActionHandlerUpstreamProxyFailureTest {
                     Outcome throughProxy = outcome(route, delivered.apply(unreachable(cause.getKey())));
 
                     assertThat(throughProxy.toString(), throughProxy.answer.getStatusCode(), is(502));
-                    assertThat(throughProxy.answer.getBodyAsString(), is("upstream proxy set by forwardHttpProxy could not be reached (" + cause.getValue() + "): check the proxy is running and its host and port are correct"));
+                    assertThat(throughProxy.answer.getBodyAsString(), startsWith("upstream proxy set by forwardHttpProxy could not be reached (" + cause.getValue() + ")\nfix: check the proxy is running and its host and port are correct; "));
                     assertThat(withoutProxy.toString(), withoutProxy.answer.getBodyAsString(), not(startsWith("upstream proxy")));
                     assertThat(throughProxy.levels, is(withoutProxy.levels));
                     assertThat(throughProxy.toString(), not(containsString(UpstreamProxyUnreachableException.class.getSimpleName())));

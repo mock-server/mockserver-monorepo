@@ -1,0 +1,28 @@
+{
+  "description" : "configuring SAML with a misspelt field",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/saml",
+    "body" : "{\"entityIdd\" : \"x\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid SAML provider configuration: $.entityIdd: field is not allowed\n  hint: did you mean \"spEntityId\"?\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid SAML provider configuration: $.entityIdd: field is not allowed",
+      "message" : "invalid SAML provider configuration: $.entityIdd: field is not allowed",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "NOT_ALLOWED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.entityIdd",
+        "pointer" : "/entityIdd",
+        "message" : "field is not allowed",
+        "hint" : "did you mean \"spEntityId\"?"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid SAML provider configuration: $.entityIdd: field is not allowed\n  hint: did you mean \"spEntityId\"?\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

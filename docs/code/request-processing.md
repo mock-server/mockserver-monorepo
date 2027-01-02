@@ -329,8 +329,26 @@ scheduler-run `/llm/optimisationReport` and `/llm/diffRuns` answer through `Cont
 
 | Thrown | Status | Body | Log |
 |--------|--------|------|-----|
-| `IllegalArgumentException` (every deserializer reports unreadable or schema-invalid JSON this way), `UnsupportedOperationException`, a Jackson `JsonProcessingException` other than a write failure (`StreamWriteException`) or `InvalidDefinitionException` | `400` | the exception's message, `text/plain` | one `ERROR` entry with the message |
+| `MockServerErrorException` (`org.mockserver.error`: the expectation, verification and verification sequence deserializers, and `ExpectationSchemaCheck`'s refusal) | the error's status, a `4xx` | the error in the house format (see below), in the endpoint's form the exception carries (`text/plain` by default) unless `Accept` prefers the other | one `ERROR` entry with the message |
+| `MockServerFaultException` (a `5xx` `MockServerError`; none is raised yet) | the error's status | the error with the correlation id, in the endpoint's form unless `Accept` prefers the other | one `ERROR` entry with the stack trace and correlation id |
+| any other `IllegalArgumentException` (the other deserializers report unreadable or schema-invalid JSON this way), `UnsupportedOperationException`, a Jackson `JsonProcessingException` other than a write failure (`StreamWriteException`) or `InvalidDefinitionException` | `400` | the exception's message, `text/plain` | one `ERROR` entry with the message |
 | anything else, `Error`s included | `500` | `unexpected error processing request, see the MockServer log for correlation id: <id>`, `text/plain` | one `ERROR` entry with the stack trace under that correlation id |
+
+**House error format.** `org.mockserver.error.MockServerError` is the one immutable error: a `kind`
+(`ErrorKind`, each with a default status, fix and `errors.html` anchor), a one-line message, `problems` (U4's
+`SchemaProblem`, so the save-time `ExpectationSchemaCheck` refusals and schema problems share one item), a fix, and
+optional example, setting and correlation id. `build()` masks, then shortens, then escapes every text: the producer's
+mask, then scheme credentials (`Bearer`, `Basic` and so on), the credentials `Credentials.in(document)` finds by header,
+cookie, parameter and body-field name in the caller's document (object or list form, any value type) and a
+sensitive setting's value, always, whatever `redactSecretsInLog` says. A value from the request is printed only as a
+problem's `found`, where it is checked; past 100,000 nodes `Credentials` is incomplete and every `found` is hidden. A body
+that is not JSON gets the line, column and expected token, never the text the parser quoted. `toResponse` picks the form with
+`ErrorForm.negotiate` (RFC 9110 `Accept` precedence; the endpoint's own form when `Accept` prefers neither). A failed
+verification's `406` uses `MockServerError.verificationFailed`, whose text is the report itself; `MockServerEventLog`
+builds the report, both the verification sent and the recorded requests and responses, from copies masked by
+`LogEntry.errorBodyRedactor`, which also masks a message's own credential values in its body. Matching, and the
+closest-match diff, use the raw values; the diff's printed text then has both sides' credential values masked.
+`ErrorResponseGuardTest` counts the error responses still built by hand, per file, so that list can only shrink.
 
 The same catch-all in `HttpRequestHandler` also answers a fault on the data-plane path outside `processAction`'s own
 `catch` (`CONNECT` set-up, the data-plane authentication gate, the TLS-required check), so those are a `500` too.
@@ -347,22 +365,26 @@ without one gave an empty body) and an `Error` closed the connection with no res
 `500` as a `ClientException` whatever the call passed as `throwClientException`, as it raises a `400` as an
 `IllegalArgumentException`.
 
-Endpoints that catch their own exceptions (`HttpState`'s identity providers, import, promote recordings, baseline
-compare, Pact, CRUD, gRPC, WASM, files, clock, chaos, load scenarios, scenarios, cassettes, breakpoint matchers,
-diagnostics, contract test, traffic validation, replay and AsyncAPI routes, and the Netty `PUT /mockserver/configuration`
-route) apply the same split. A client error by `ControlPlaneFailureResponse.isClientError`, plus an invalid gRPC
-descriptor set (a protobuf `InvalidProtocolBufferException` or `DescriptorValidationException` among the causes), keeps
-the endpoint's `400` and its own message format. Anything else is answered `500` through
-`ControlPlaneFailureResponse.writeUnexpectedFailure` (text endpoints) or `HttpState.unexpectedFailure` (JSON endpoints,
-`{"error": "<the same generic message>"}`), logged once with the stack trace. An endpoint that reads no input (for
-example `PUT /mockserver/files/list`, `PUT /mockserver/grpc/services`, `GET /mockserver/wasm/modules`, and the `GET`
-status routes for the clock, proxy configuration, service, TCP and gRPC chaos, gRPC health, chaos experiments and
-their history, load scenarios, preemption, cluster, drift and audit, plus `DELETE /mockserver/chaosExperiment`)
-answers every exception `500`; drift and audit read only a `limit` whose parse errors fall back to the default. When
-the JSON body describing a caller's error cannot itself be written, the error builders (`serviceChaosError`,
-`loadScenarioError`, `sloError` and the rest) answer `500` the same way rather than `400` with a fixed message.
-`AsyncApiControlPlaneImpl.load` reports a spec or broker configuration it cannot read as an
-`IllegalArgumentException`, so only a failure after that, such as a broker connection, is a `500`.
+Endpoints that catch their own exceptions (`HttpState`'s identity providers, import, promote recordings, Pact, CRUD,
+gRPC, WASM, files, clock, chaos, load scenarios, scenarios, cassettes, breakpoint matchers, diagnostics, replay and
+AsyncAPI routes, and the Netty `PUT /mockserver/configuration` and `PUT /mockserver/bind` routes) answer in the house
+format too, keeping their own content type (`text/plain` or `application/json`) unless `Accept` asks for the other.
+`org.mockserver.error.RequestErrors` builds these errors: `read` parses a body into a type and refuses an unknown
+field (`UNKNOWN_SETTING` with a "did you mean" hint for the configuration, `INVALID_REQUEST` elsewhere), `described`
+turns MockServer's own check message (`'host' field is required`) into a located problem, `notFound`,
+`featureDisabled`, `noExpectationWithId` (`404`) and `upstreamFailed` cover the rest, and `problem` rewrites a Jackson
+or library message so no class name, parser text or body content reaches the caller. A fault is `500`
+`INTERNAL_ERROR` naming only the correlation id it is logged under (`HttpState.fault`), and an explain or
+explain-unmatched lookup that times out is `503` `TIMED_OUT`. The OpenAPI spec-loading routes (`openapi`,
+`loadScenario/generateFromOpenAPI`, `contractTest`, `trafficValidate`, `lint`, `baseline/compare`), `template/test`
+and MCP keep their earlier bodies, and are listed in the contract test's `pending-operations.txt`.
+
+**Unknown control-plane paths.** A request under `/mockserver/` that no expectation matches and that names no
+endpoint in the embedded OpenAPI spec is answered `404` `UNKNOWN_ENDPOINT`, with the closest endpoint path as a hint;
+a known path with a method it does not serve is `405` `METHOD_NOT_ALLOWED` with an `Allow` header
+(`ControlPlaneEndpoints`, called from `HttpActionHandler.returnNotFound` only on the no-match path, so a matched or
+proxied request pays nothing). `OPTIONS`, requests addressed to another host and forward loops keep the plain no-match
+`404`.
 
 Loading an OpenAPI spec may fetch a URL with blocking I/O, so no spec load runs on, or is waited for by, the
 event loop of the request that needs it. When the URL is served by the same MockServer, the fetch's connection can be
@@ -417,9 +439,12 @@ Clustered replication is the exception: `reconcileClusteredScan` builds the matc
 |---|---|---|
 | `validateSteps` | throws `IllegalArgumentException("invalid expectation steps: …")`, so REST answers `400` | skips that entry with a `WARN`, keeps any stored version with its id, and returns it among the skipped entries |
 | schema matcher check (`ExpectationSchemaCheck`) | throws `ExpectationSchemaCheck.InvalidSchemaException` (an `IllegalArgumentException`), so REST answers `400` | skips that entry with an `ERROR` naming its id and each problem, as above |
+| action compile check (`ExpectationCompileCheck`) | throws `MockServerErrorException` (`INVALID_EXPECTATION`), so REST answers `400` | skips that entry with an `ERROR`, as above |
 | request matcher build | throws | skips that entry, as above |
 | `respondBeforeBody` check, structured-output template | throws | throws for the whole batch, before anything changes |
 | `Host` header added as a certificate SAN | after the add succeeds | for each entry the batch applied, not for a skipped one |
+
+**Action compile check.** `ExpectationCompileCheck` refuses an action that can never work: an inline `template` of `httpResponseTemplate`, `httpForwardTemplate` or `httpOverrideForwardedRequest.responseTemplate` that does not parse, and an `httpOverrideForwardedRequest.requestModifier.path.regex` that does not compile. `HttpState.add` and the `PUT` path call `checkAll` first, so a batch saves nothing when one entry fails, with locations prefixed `$[i]`. Each engine parses without rendering: Velocity through a dedicated `RuntimeInstance` with the engine's own properties (custom directives included), Mustache through a compiler whose partial loader returns an empty template, and JavaScript through `PolyglotRunner`'s shared engine and `SOURCE_CACHE`, so the first render reuses the parse. Velocity and Mustache verdicts are cached per template text (at most 10,000, then cleared), and a template over 512 KiB is not checked. What might work later stays a lint warning in `ExpectationLinter` (`REGEX_INVALID`, `CALLBACK_CLASS_NOT_FOUND`, `CALLBACK_CLASS_WRONG_TYPE`, `TEMPLATE_ENGINE_UNAVAILABLE`). `NottableString` caches a regex that does not compile as a never-matching `DOES_NOT_COMPILE` pattern, so neither the lint nor matching compiles it again. The initializer and persistence loads go through `RequestMatchers.update`, which skips only such an entry and logs `skipped expectation` at `WARN` (at `ERROR` only for an unusable schema, `ExpectationSchemaCheck.InvalidSchemaException`).
 
 **Schema matcher check.** `ExpectationSchemaCheck` walks the request matcher (an `anyOf` or conditional's branches included) for a `JSON_SCHEMA` or `XML_SCHEMA` body (inside an `allOf` body too) and every `NottableSchemaString` in a header, cookie, query, path or form parameter, method, path or client IP. It refuses only a schema that cannot work, one that before the check failed to save or matched no request; everything else wrong is a `WARN`, and the expectation is saved and matches as before. It carries whether every request the expectation matches must pass the schema: not when the schema, its key, its body or its request matcher is negated, its key is optional (`?`), it is one of several values a `MATCHING_KEY` key uses (`NottableStringMultiMap.getAll` collects the values of every entry the key selects: a key for which `RegexStringMatcher.isLiteralKey` is true selects the entries equal to it ignoring case and every entry with a negated key, which `matchesByNottedStrings` matches for every key it does not name, and any other key, such as a regex, a numeric comparison or an `accept:` directive, is taken to select every entry, so no regex runs when an expectation is saved), it is in one of several `anyOf` branches or a conditional branch, it is a path schema of an expectation with path parameters (`PathParametersDecoder` then matches a path holding `{` as a template, not with the schema), it is a path parameter of an expectation whose path is blank (`HttpRequestPropertiesMatcher` matches path parameters only for a non-blank path), or it is a value schema for which `NottableSchemaString.matchesBlankValues()` is true (root `nullable`, which `validate()` uses to match a blank value without the schema). A value schema for which `usesSchema()` is false (its root is not a JSON object, so the matcher matches every value, or none when negated) is not checked. When `compileFailed()` (the constructor that compiles it, `notSchema`, `schemaString(schema, not)` or JSON, threw before) it is refused as not compiling. Negated with a leading `!` in `schemaString(schema)`, which built before and matches no value, it is refused only where it must pass and is a `WARN` elsewhere. Otherwise it matches every value and is only warned about. There only `Result.getCompileProblems()` (does not compile) refuses, and the checker's never-match and undecided problems become `WARN`s; `ExpectationSchemaCheckDifferentialTest` matches 13 kinds of mistake and one valid schema in 45 positions (one read back from JSON, which reorders `MATCHING_KEY` values) against 12 requests, asserts every refused expectation matched none, and pins which positions must pass. The one exception, which it also asserts, is a JSON Schema body: `JsonSchemaMatcher` first compares the body with the schema's text, so a refused one matched a request whose body was that text. Each JSON Schema goes to `JsonSchemaDefinitionChecker`, which compiles it as the matcher does (the registry `JsonSchemaValidator.registryVersion` picks, a loader that blocks every remote, file and jar scheme, and no fetch) and walks it iteratively, at most 100,000 schema nodes. Each part's location is a `JsonSchemaDefinitionChecker.Path`, a field or item linked to its container's path, so the walk keeps one small object per part and renders text only for a location a problem or warning names, at most its 32 innermost segments (`ExpectationSchemaCheckDepthCostTest` pins that a deep schema allocates about as much as a shallow one with as many parts). A schema that does not compile is refused, naming each `pattern` or `patternProperties` name that `JDKRegularExpression` rejects (the first 20 are kept, the rest only counted), a `$ref` of more than 1,000 parts (and no more than the schema is deep) when the compile overflows the stack, or else the compiler's root cause. The walk resolves each `$ref` against its nearest `$id` (a nested `$id` against its parent's), percent-decoding the pointer and falling back to the raw one as the library does, then reading it part by part over the tree as Jackson's `JsonPointer` does but without building an object per part, and builds the edges matching always follows: every `allOf`, `oneOf`, the first `anyOf`, `not`, `if` and a resolved `$ref` (up to draft-07 a node with a `$ref` follows only that). Before anything is compiled, `JsonSchemaDefinitionChecker.depth` counts how deeply the schema's objects and arrays nest, by one scan of its text, and `pointerDeeperThan` counts the parts of each `$ref` and `$dynamicRef` pointer without copying it, stopping at that depth or at 1,000 parts, whichever is more: a pointer with more parts than the schema has levels names nothing (a shorter one is resolved as written, so its problem can quote it), so it is treated as resolving nowhere without the library building an object per part, which exhausted a 512 MB heap for a 9 MB pointer; a `$recursiveRef` pointer like that is refused as not compiling, as the library compiles only `"#"`. When any `$ref`, `$dynamicRef`, `$recursiveRef`, `$id` or `id` in the document (a schema or not, remote or not) has more `/` after its `#` than that, a pointer or not, the schema is not compiled when it is saved, which only means fewer refusals: a WARN says so, and an invalid `pattern` is then a WARN too; `ExpectationSchemaCheckSmallHeapTest` sends a 9 MB pointer through `PUT /mockserver/expectation` in a JVM with a 512 MB heap. A `$ref` on a part every request reaches that resolves nowhere (or a `$dynamicRef` deeper than the schema, which matching never resolves either), names a document not in the schema, or names a remote one while `mockserver.jsonSchemaAllowRemoteRefs` is off, is refused (every match is undecided); a cycle of those edges is refused (every match overflows the stack); a `type` naming no JSON Schema type on a part every request must pass (`allOf` and `$ref` edges only) is refused (every match fails). The same mistakes elsewhere, a `classpath:` or `resource:` `$ref` (matched as before, not checked, and nothing it holds is echoed), a `$schema` naming a meta-schema to fetch while remote refs are on (the schema is then not checked), unknown keywords, an unsupported `$schema` (the WARN names the draft it is matched as, draft-04 for draft-03) and every meta-schema violation (validated against that same draft, format assertions off, at most 1,000 errors kept by `CappedErrorsExecutionContext`) are warnings. An unloadable `$schema` (remote refs off, or a json-schema.org URI such as draft-03) is dropped when the matcher compiles, in `JsonSchemaValidator` too, so it matches rather than failing to compile. Results are cached by the schema's SHA-256 and the remote-refs flag (250 entries, 30 minutes); an XML Schema is compiled by `XmlSchemaValidator.compileProblems`, the compile the matcher's constructor runs, so the `400` lists each error the matcher would give, worded the same, one line each. At most 20 problems and 20 warnings are listed per schema and per expectation; `Result` carries how many more there were, so the count in the `400` and the `and N more` line include every one. Text quoted from the caller's schema has the user info and query of each IRI removed by linear scans (`withoutCredentials`, `withoutQueries`; a regular expression would take quadratic time on a long `$ref`, and the check runs on the event loop) and has its control characters escaped (`escapeControlCharactersForLog`, as `SchemaProblems` and `NetworkntSchemaProblems` do), so it cannot forge a line of the `400` or a log (the expectation id too, through `ExpectationSchemaCheck.id`), and is then cut to 80 characters, or 500 for an XML Schema problem, without splitting a surrogate pair. `PUT /mockserver/expectation` and every MCP tool that adds several expectations (`raw_expectation`, `load_expectations_from_file`, the recorded-traffic, LLM conversation and failover tools) check every entry with `ExpectationSchemaCheck.checkAll` before saving any, as does `HttpState.add(Expectation...)` when given more than one (`InProcessMockServer.upsert`), so one refused schema saves nothing, and the `400` says how many were not saved. The callers that add one at a time keep their own pre-pass; the initializer and persistence loads go through `RequestMatchers.update`, which skips only the refused entry. A value schema sent as JSON is first validated by the expectation's own JSON schema, which already rejects an unknown `type` or an invalid `pattern` there with the closest-alternative `incorrect expectation json format` message, so `ExpectationSchemaCheck`'s message reaches a JSON caller for body schemas and for the value-schema mistakes that validation accepts, such as a dangling `$ref`. The check runs only when an expectation is stored, never when a request is matched. A `NottableSchemaString` whose schema does not compile no longer throws when it is built; it keeps the failure, so the check reports it and a match with it is undecided. `JsonSchemaDefinitionCheckerDifferentialTest` matches a corpus of each mistake at each position with the matcher as it was before the check and asserts every refused schema matched no request and every schema that did not compile is refused; `ExpectationSchemaCheckTest`, `JsonSchemaDefinitionCheckerTest` and `JsonSchemaDefinitionCheckerRemoteRefTest` pin the rest.
 
@@ -437,6 +462,12 @@ A scan over the expectations (`firstMatchingExpectation`, `findClosestMatchHint`
 #### 404 closest-match hint — capped and memoised per (method, path)
 
 **On an unmatched request, `findClosestMatchHint` (the `x-mockserver-closest-match-hint` header, the opt-in mismatch diagnostic and the DEBUG diff log) checks at most 1,000 expectations in serving order, and reuses work per (method, path) until the store changes, giving the same hint as a full scan of those expectations.** Before, every 404 re-evaluated every expectation.
+
+Under fail-fast every candidate that passed the method and path records one difference, so several can tie on
+closeness. `TieBreakingClosestMatchState` (used only with more than one candidate) then re-evaluates the leader and
+up to 8 tied candidates with `collectAllDifferences()` and names the one with the fewest differing fields, the first in
+serving order on a tie. The tie list is allocated only when a tie occurs, so a store with no tie pays one slightly
+larger state object per scan.
 
 ```mermaid
 flowchart TD
@@ -748,7 +779,7 @@ warnings only, one WARN per file"]
 
 | Rule | Severity | Finding |
 |---|---|---|
-| `INVALID_EXPECTATION` | ERROR | the entry fails schema validation, so `PUT /mockserver/expectation` would reject it (body and CLI only) |
+| `INVALID_EXPECTATION` | ERROR | the entry fails schema validation or `ExpectationCompileCheck`, so `PUT /mockserver/expectation` would reject it (body and CLI only) |
 | `DUPLICATE_ID` | WARNING | a later entry with the same id is the one the store keeps (body, CLI and on load): `PUT /mockserver/expectation` upserts each entry in turn, and `RequestMatchers.update`, which loads each initialisation file, keeps the last entry for an id, as does a later file's load; the message says whether a later entry in the same file or a later file replaces it |
 | `SHADOWED` | WARNING | an expectation evaluated earlier always matches first |
 | `TIMES_ZERO`, `TIME_TO_LIVE_ZERO`, `PERCENTAGE_ZERO` | WARNING | the expectation can never be served (`TIME_TO_LIVE_ZERO` is not raised when a `timeToLive.endDate` still ahead wins over the zero duration) |
@@ -756,6 +787,9 @@ warnings only, one WARN per file"]
 | `UNREACHABLE_RESPONSES` | WARNING | `SEQUENTIAL` or `SWITCH` `httpResponses` that limited `times` never reach |
 | `PATH_MISSING_LEADING_SLASH`, `PATH_INCLUDES_SCHEME_AND_HOST`, `PATH_INCLUDES_QUERY_STRING`, `PATH_GLOB_WILDCARD`, `PATH_TEMPLATE_WITHOUT_PATH_PARAMETERS` | WARNING | the path cannot match the request it describes |
 | `METHOD_TYPO`, `HEADER_NAME_TYPO` | WARNING | an unknown method or header name within edit distance 1 (optimal string alignment) of a known one, or a known header written with `_`; a header that is a known name with a prefix added or removed (`X-Authorization`, `Request-Id`) is a custom header, not a typo |
+| `REGEX_INVALID` | WARNING | a method, path, header, query, cookie or path-parameter name or value, or a regex body, that reads as a regex (holds a metacharacter) but does not compile. `RegexStringMatcher` still compares it as text first, so it is saved. At most `MAX_REGEX_VALUES_CHECKED` (200) values of one expectation are compiled, through `NottableString.regexProblem()`, which keeps the compiled `Pattern` (or a never-matching `DOES_NOT_COMPILE` marker) so matching a request does not compile it again |
+| `CALLBACK_CLASS_NOT_FOUND`, `CALLBACK_CLASS_WRONG_TYPE` | WARNING | a class callback's class cannot be loaded from `CallbackClassLoaderResolver`'s loader, or does not implement the action's callback interface. The class is loaded, not initialised. It may be added to the classpath later, so it only warns |
+| `TEMPLATE_ENGINE_UNAVAILABLE` | WARNING | a JavaScript template while GraalJS is not on the classpath; it may be added later |
 | `STRICT_JSON_BODY_WITH_ARRAYS` | INFO | `STRICT` JSON matching of a body with arrays needs the same order and no extra items |
 
 - **On PUT.** `HttpState` passes the upserted expectations to `ExpectationLinter.adviseOnUpsert`, which runs only the per-expectation rules (linear in the expectations sent) and drops `INFO`. If any remain it adds `x-mockserver-lint-warnings: <count>` to the `201` and logs one `WARN` entry listing the first 20. Shadowing is not checked here: it is pairwise.
@@ -993,6 +1027,31 @@ Every action type above ends its exchange one of four ways, which `Http1Pipelini
 See [netty-pipeline.md → Inbound Connection Bounds](netty-pipeline.md#inbound-connection-bounds) for `HttpExchangeEndedEvent`'s two instances and who fires them, and [netty-pipeline.md → HTTP/1.1 pipelining gate](netty-pipeline.md#http11-pipelining-gate) for how the gate reads the same signals, plus the fourth, to release the next pipelined request.
 
 > **Concurrent writes to a shared `HttpResponse` are not safe** — writing from multiple threads simultaneously tears `KeysToMultiValues` header arrays (NPE / AIOOBE). In practice this is not reachable: the mock path clones the stored response per request before writing (`ResponseWriter.addConnectionHeader`), control-plane responses are built per request, and the dashboard communicates via WebSocket frames rather than shared response objects. `ResponseWriterConcurrencySafetyTest` guards the per-request-clone invariant on the mock path.
+
+### Data-Plane Errors
+
+**When an expectation matched but MockServer cannot answer with what it describes, `DataPlaneError` (in
+`org.mockserver.error`, built on `MockServerError`) gives a text response: first line, `fix:`, `correlation
+id:`, `kind:`, `docs:`, with `x-mockserver-error-kind` and `x-mockserver-correlation-id` headers.** It is always text,
+whatever `Accept` says, because the caller is the system under test. No body holds an expectation value, template text,
+an engine message, a class name or a file path; the log entry under the correlation id has them.
+
+| Failure | Where | Kind |
+|---|---|---|
+| Object callback client not connected, disconnected, or sent a `WebSocketErrorDTO` | `CallbackFailure`, from the object callback handlers and `WebSocketResponseCallback.clientFailed` | `CALLBACK_FAILED` 502 |
+| Class callback not loadable or threw (response and forward) | `CallbackFailure`, from the class callback handlers | `CALLBACK_FAILED` 502 |
+| Template failed, timed out or rendered invalid output | `HttpActionHandler.templateFailureResponse`, `TemplateFailureException.getSummary` | `TEMPLATE_FAILED` 500 |
+| Literal response body file unreadable | `HttpActionHandler.fileBodyErrorResponse`, `FileBodyException.unreadable` | `INTERNAL_ERROR` 500 |
+| Forward failed | `HttpActionHandler.upstreamFailure` | `UPSTREAM_FAILED` 502 |
+
+Left as they were: a template refused access (`controlPlaneNamespaceMapping`, disallowed text) keeps its detail body,
+and a templated file path keeps the uniform `Error reading file for response body`, so the answer is not an oracle for
+which files exist. The SSRF-blocked, breakpoint-continuation and before-action `502`s are unchanged too. gRPC's
+`GrpcResponseStatusResolver` uses the first line as `grpc-message` (and appends the closest-match hint for a 404).
+
+The unmatched `404` is on the allocation-pinned path (`DataPlaneHooksAbsentCostTest`), so it keeps its empty body and
+gets the kind and correlation id headers only with `noMatchCorrelationIdEnabled`. The error responses are off that
+path and always carry them.
 
 ### Forward Actions
 
@@ -1517,16 +1576,18 @@ connection is still sent again on a new one. The message names the upstream and 
 expectation's forward (`handleExceptionDuringForwardingRequest`), an unmatched proxied request
 (`handleUnmatchedForwardFailure`) and a request sent through a proxy-pass mapping (`handleProxyPassFailure`), all
 through `returnedUpstreamFailureReason`. For the four reasons it names, the request is logged once at `ERROR`, with
-the request and the bounded cause, and the client gets a `502` whose body is the reason:
+the request and the bounded cause, and the client gets a `502` data-plane error (`UPSTREAM_FAILED`, see
+[Data-Plane Errors](#data-plane-errors)) whose first line gives only the reason's category, the text before its first
+`: `, because the detail after it can name a class, a configured file or a header:
 
-| Cause | `502` body |
+| Cause | Reason logged (the `502` gives the part before the first `: `) |
 |---|---|
 | Configuration error | `connection to the upstream could not be set up: RuntimeException: Exception creating SSL context for client` |
 | TLS (any `SSLException` in the cause chain) | `TLS with the upstream failed: SSLHandshakeException: PKIX path building failed: …`; with OpenSSL, whose message is `General OpenSslEngine problem`, the root cause follows: `…; caused by CertificateException: No subject alternative names present` |
 | HTTP/2 error (any `Http2Exception` in the cause chain) | `HTTP/2 error from the upstream: PROTOCOL_ERROR: Frame of type 0 must be associated with a stream.` |
 | HTTP/1.1 response that could not be decoded (`UndecodableResponseException`) | `response from the upstream could not be decoded: IllegalArgumentException: No colon found` |
 | A connection that could not be made, or a pooled one lost before the response | the cause and what to change: see [Connection Causes](#connection-causes) |
-| Anything else | as before: no body; a connection failure is logged at `TRACE` on the first two routes, and at `INFO` as `proxy pass forwarding failed for <target>: ...` on a proxy-pass mapping |
+| Anything else | for an expectation's forward, `expectation <id> matched, but its forward to the upstream failed`; for a forward action with no expectation id, `the forward to the upstream failed`; on the unmatched-proxy and proxy-pass routes, no body as before; a connection failure is logged at `TRACE` on the first two routes, and at `INFO` as `proxy pass forwarding failed for <target>: ...` on a proxy-pass mapping |
 
 The body holds only text from the TLS, HTTP/2, set-up or decoding code, bounded as a log entry's fault is (each
 message cut at 256 characters, a non-TLS answer shown as its byte count); for a configuration error only the
@@ -1551,7 +1612,7 @@ upstream answered. A TLS or HTTP/2 failure counts as a failure.
 #### Connection Causes
 
 When none of those reasons applies, `UpstreamConnectFailure.reason` names a connection that could not be made, or a
-pooled one that was lost, and the `502` body is its text: the cause, then what to change. It walks the cause chain
+pooled one that was lost, and the `502`'s first line gives the cause and its `fix:` line what to change. It walks the cause chain
 only after the forward has failed, so a forward that succeeds costs nothing more. Neither the text nor its `INFO`
 entry names the upstream's host or address (the request, and on a proxy-pass mapping its `INFO` entry, already say
 where it was sent). The failure is logged at `TRACE`, with the request, the target and the reason, as a connection

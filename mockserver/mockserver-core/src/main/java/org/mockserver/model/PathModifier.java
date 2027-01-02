@@ -6,6 +6,7 @@ import org.mockserver.matchers.MatchingTimeoutExecutor;
 
 import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 import static org.mockserver.model.NottableString.string;
 
@@ -92,6 +93,20 @@ public class PathModifier extends ObjectWithJsonToString {
             hashCode = Objects.hash(super.hashCode(), regex, substitution);
         }
         return hashCode;
+    }
+
+    /**
+     * Why {@link #getRegex()} does not compile, or null when it compiles or is not set. A regex that compiles is kept,
+     * so matching a request does not compile it again.
+     */
+    @JsonIgnore
+    public PatternSyntaxException regexProblem() {
+        try {
+            getPattern();
+            return null;
+        } catch (PatternSyntaxException invalid) {
+            return invalid;
+        }
     }
 
     @JsonIgnore

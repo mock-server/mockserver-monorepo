@@ -1,0 +1,21 @@
+{
+  "description" : "a verification of a request that was never received",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/verify",
+    "body" : "{\"httpRequest\": {\"method\": \"GET\", \"path\": \"/orders\"}, \"times\": {\"atLeast\": 1}}"
+  },
+  "response" : {
+    "status" : 406,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "Request not found at least once, expected:<{\n  \"method\" : \"GET\",\n  \"path\" : \"/orders\"\n}> but was:<[]>",
+    "json" : {
+      "error" : "Request not found at least once",
+      "message" : "Request not found at least once",
+      "kind" : "VERIFICATION_FAILED",
+      "fix" : "compare the closest match with the expected request, or retrieve what was received with PUT /mockserver/retrieve?type=REQUESTS",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#VERIFICATION_FAILED",
+      "text" : "Request not found at least once, expected:<{\n  \"method\" : \"GET\",\n  \"path\" : \"/orders\"\n}> but was:<[]>"
+    }
+  }
+}

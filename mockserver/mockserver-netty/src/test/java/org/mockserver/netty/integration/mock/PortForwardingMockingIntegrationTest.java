@@ -18,6 +18,7 @@ import java.util.Arrays;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.matchers.Times.exactly;
 import static org.mockserver.mock.OpenAPIExpectation.openAPIExpectation;
@@ -45,7 +46,6 @@ public class PortForwardingMockingIntegrationTest extends AbstractBasicMockingSa
 
     private static int mockServerPort;
     // the port is forwarded to a plain HTTP echo server, which closes a connection that starts with a TLS ClientHello
-    private static final String UPSTREAM_CLOSED_DURING_TLS_HANDSHAKE = "TLS with the upstream failed: SSLHandshakeException: upstream closed the connection during the TLS handshake";
 
     @BeforeClass
     public static void startServer() {
@@ -312,24 +312,18 @@ public class PortForwardingMockingIntegrationTest extends AbstractBasicMockingSa
                     .withPath(calculatePath("some_path2")),
                 getHeadersToRemove()
             ), is(localNotFoundResponse()));
-        assertThat(makeRequest(
-                request()
-                    .withSecure(true)
-                    .withPath(calculatePath("some_path1")),
-                getHeadersToRemove()
-            ), is(response()
-                .withStatusCode(HttpStatusCode.BAD_GATEWAY_502.code())
-                .withReasonPhrase(HttpStatusCode.BAD_GATEWAY_502.reasonPhrase())
-                .withBody(UPSTREAM_CLOSED_DURING_TLS_HANDSHAKE)));
-        assertThat(makeRequest(
-                request()
-                    .withSecure(true)
-                    .withPath(calculatePath("some_path2")),
-                getHeadersToRemove()
-            ), is(response()
-                .withStatusCode(HttpStatusCode.BAD_GATEWAY_502.code())
-                .withReasonPhrase(HttpStatusCode.BAD_GATEWAY_502.reasonPhrase())
-                .withBody(UPSTREAM_CLOSED_DURING_TLS_HANDSHAKE)));
+        assertUpstreamClosedDuringTheTlsHandshake(makeRequest(
+            request()
+                .withSecure(true)
+                .withPath(calculatePath("some_path1")),
+            getHeadersToRemove()
+        ));
+        assertUpstreamClosedDuringTheTlsHandshake(makeRequest(
+            request()
+                .withSecure(true)
+                .withPath(calculatePath("some_path2")),
+            getHeadersToRemove()
+        ));
     }
 
     @Test
@@ -676,4 +670,13 @@ public class PortForwardingMockingIntegrationTest extends AbstractBasicMockingSa
                 .withBody("some_body")));
     }
 
+
+    // no expectation matched, so the port-forward failed; the cause is in the log under the correlation id, not the 502
+    private static void assertUpstreamClosedDuringTheTlsHandshake(HttpResponse response) {
+        assertThat(response.getStatusCode(), is(HttpStatusCode.BAD_GATEWAY_502.code()));
+        assertThat(response.getReasonPhrase(), is(HttpStatusCode.BAD_GATEWAY_502.reasonPhrase()));
+        assertThat(response.getFirstHeader("x-mockserver-error-kind"), is("UPSTREAM_FAILED"));
+        assertThat(response.getBodyAsString(), startsWith("TLS with the upstream failed\nfix: the MockServer log has the failure under this correlation id\ncorrelation id: "
+            + response.getFirstHeader("x-mockserver-correlation-id") + "\nkind: UPSTREAM_FAILED"));
+    }
 }

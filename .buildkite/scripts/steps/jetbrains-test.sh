@@ -23,7 +23,8 @@ exec "$SCRIPT_DIR/../run-in-docker.sh" \
   -w /build \
   --cache gradle \
   -- bash -ec '
-    cp -a mockserver-jetbrains /tmp/jb
-    cd /tmp/jb
+    mkdir -p /tmp/jb
+    cp -a mockserver-jetbrains test-fixtures /tmp/jb/
+    cd /tmp/jb/mockserver-jetbrains
     ./gradlew test --no-daemon
   '

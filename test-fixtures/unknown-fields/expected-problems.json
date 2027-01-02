@@ -1,0 +1,35 @@
+{
+  "arrays.json": [
+    "/afterActions/0/httpClassCallback/callbackExtra",
+    "/beforeActions/0/actionExtra",
+    "/beforeActions/0/httpRequest/beforeRequestExtra",
+    "/beforeActions/0/timeout/timeoutExtra",
+    "/httpResponses/0/firstResponseExtra",
+    "/httpResponses/1/secondResponseExtra"
+  ],
+  "field_order.json": [
+    "/alpha",
+    "/httpRequest/bravo",
+    "/httpRequest/xray",
+    "/httpRequest/yankee",
+    "/mike",
+    "/zulu"
+  ],
+  "nested_objects.json": [
+    "/alphaTopLevel",
+    "/httpRequest/paht",
+    "/httpRequest/requestExtra",
+    "/httpResponse/connectionOptions/connectionExtra",
+    "/httpResponse/delay/delayExtra",
+    "/httpResponse/responseExtra",
+    "/timeToLive/timeToLiveExtra",
+    "/times/timesExtra",
+    "/zuluTopLevel"
+  ],
+  "numbers.json": [
+    "/httpRequest/numbers"
+  ],
+  "top_level_typo.json": [
+    "/httpRequst"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "description" : "generating expectations from text that is not a GraphQL schema",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/graphql",
+    "body" : "type Query {"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "the GraphQL schema could not be read: the GraphQL schema is not valid: a syntax error at line 1, column 13\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "the GraphQL schema could not be read: the GraphQL schema is not valid: a syntax error at line 1, column 13",
+      "message" : "the GraphQL schema could not be read: the GraphQL schema is not valid: a syntax error at line 1, column 13",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "the GraphQL schema is not valid: a syntax error at line 1, column 13"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "the GraphQL schema could not be read: the GraphQL schema is not valid: a syntax error at line 1, column 13\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

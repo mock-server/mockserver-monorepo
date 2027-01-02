@@ -238,7 +238,7 @@ public class PostmanCollectionImporterTest {
             IllegalArgumentException.class,
             () -> importer.importExpectations("{broken")
         );
-        assertThat(ex.getMessage(), containsString("failed to parse Postman collection JSON"));
+        assertThat(ex.getMessage(), containsString("the Postman collection document is not valid JSON"));
     }
 
     @Test

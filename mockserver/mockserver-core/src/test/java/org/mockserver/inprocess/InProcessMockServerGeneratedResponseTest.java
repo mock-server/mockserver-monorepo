@@ -91,7 +91,7 @@ public class InProcessMockServerGeneratedResponseTest {
     @Test
     public void shouldMarkAFailedTemplateAnsweredWithAServerError() {
         start(true);
-        mockServer.upsert(when(request("/generated/template")).thenRespond(template(HttpTemplate.TemplateType.VELOCITY, "#foreach(")));
+        mockServer.upsert(when(request("/generated/template")).thenRespond(template(HttpTemplate.TemplateType.VELOCITY, "#set($tail = $request.path.substring(999))")));
 
         assertGenerated(mockServer.handle(request("/generated/template")), 500);
     }
@@ -99,7 +99,7 @@ public class InProcessMockServerGeneratedResponseTest {
     @Test
     public void shouldMarkAFailedTemplateAnsweredWithNotFound() {
         start(false);
-        mockServer.upsert(when(request("/generated/template")).thenRespond(template(HttpTemplate.TemplateType.VELOCITY, "#foreach(")));
+        mockServer.upsert(when(request("/generated/template")).thenRespond(template(HttpTemplate.TemplateType.VELOCITY, "#set($tail = $request.path.substring(999))")));
 
         assertGenerated(mockServer.handle(request("/generated/template")), 404);
     }

@@ -190,6 +190,8 @@ public class XmlSchemaEveryErrorEntryPointTest {
     }
 
     private static final String INVALID_SCHEMA = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"a\" type=\"xs:nope\"/></xs:schema>";
+    private static final String HOUSE_TAIL = "fix: correct it and send the request again" + NEW_LINE
+        + "kind: INVALID_REQUEST" + NEW_LINE + "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST";
     private static final String INVALID_SCHEMA_ANSWER = "the XML schema is invalid, 1 error:" + NEW_LINE
         + " - line 1, column 93: cannot find \"xs:nope\", the XML Schema namespace has nothing of that name (src-resolve.4.2)";
 
@@ -224,8 +226,8 @@ public class XmlSchemaEveryErrorEntryPointTest {
         // refused by the check made when an expectation is saved, which lists the same errors the matcher gives
         assertThat(response.getStatusCode(), is(400));
         assertThat(response.getBodyAsString(), startsWith("invalid schema in expectation "));
-        assertThat(response.getBodyAsString(), endsWith(", so it was not saved: 1 error:" + NEW_LINE
-            + " - httpRequest.body XML schema is invalid: " + INVALID_SCHEMA_ANSWER.substring(INVALID_SCHEMA_ANSWER.indexOf(" - ") + 3)));
+        assertThat(response.getBodyAsString(), containsString(", so it was not saved: $.httpRequest.body: XML schema is invalid: " + INVALID_SCHEMA_ANSWER.substring(INVALID_SCHEMA_ANSWER.indexOf(" - ") + 3) + NEW_LINE + "fix: correct each schema listed"));
+        assertThat(response.getBodyAsString(), endsWith(NEW_LINE + "kind: INVALID_EXPECTATION" + NEW_LINE + "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"));
     }
 
     @Test
@@ -239,7 +241,8 @@ public class XmlSchemaEveryErrorEntryPointTest {
             HttpResponse response = answer(clear);
 
             assertThat(type, response.getStatusCode(), is(400));
-            assertThat(type, response.getBodyAsString(), is(INVALID_SCHEMA_ANSWER));
+            assertThat(type, response.getBodyAsString(), is("invalid request matcher, so nothing was cleared: $.body: XML schema is invalid: "
+                + INVALID_SCHEMA_ANSWER.substring(INVALID_SCHEMA_ANSWER.indexOf(" - ") + 3) + NEW_LINE + HOUSE_TAIL));
         }
     }
 
@@ -249,8 +252,28 @@ public class XmlSchemaEveryErrorEntryPointTest {
         HttpResponse response = answer(request("/mockserver/retrieve").withMethod("PUT").withQueryStringParameter("type", "active_expectations").withBody(requestMatching(schema)));
 
         assertThat(response.getStatusCode(), is(400));
-        assertThat(response.getBodyAsString(), is("the XML schema is invalid, 1 error:" + NEW_LINE
-                + " - line 1, column 99: cannot find \"xs:DateFormat\", the XML Schema namespace has nothing of that name (src-resolve.4.2)"));
+        assertThat(response.getBodyAsString(), is("invalid request matcher, so nothing was retrieved: $.body: XML schema is invalid: "
+                + "line 1, column 99: cannot find \"xs:DateFormat\", the XML Schema namespace has nothing of that name (src-resolve.4.2)" + NEW_LINE
+                + HOUSE_TAIL));
+    }
+
+    @Test
+    public void clearingAndRetrievingByAnInvalidXmlSchemaShouldKeepEachOfItsProblems() throws Exception {
+        String schema = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"a\" type=\"xs:nope\"/><xs:elemnt name=\"b\"/></xs:schema>";
+        for (HttpRequest request : new HttpRequest[]{
+            request("/mockserver/retrieve").withMethod("PUT").withQueryStringParameter("type", "active_expectations").withBody(requestMatching(schema)),
+            request("/mockserver/clear").withMethod("PUT").withBody(requestMatching(schema))
+        }) {
+            HttpResponse response = answer(request);
+
+            String path = request.getPath().getValue();
+            assertThat(path, response.getStatusCode(), is(400));
+            String outcome = path.endsWith("clear") ? "nothing was cleared" : "nothing was retrieved";
+            assertThat(path, response.getBodyAsString(), is("invalid request matcher, so " + outcome + ": 2 errors" + NEW_LINE
+                + " - $.body: XML schema is invalid: line 1, column 93: cannot find \"xs:nope\", the XML Schema namespace has nothing of that name (src-resolve.4.2)" + NEW_LINE
+                + " - $.body: XML schema is invalid: line 1, column 114: <xs:elemnt> is not allowed in <xs:schema>: it is unknown, misplaced or repeated (s4s-elt-invalid-content.1)" + NEW_LINE
+                + "fix: correct each problem listed and send the request again" + NEW_LINE + HOUSE_TAIL.substring(HOUSE_TAIL.indexOf("kind: "))));
+        }
     }
 
     @Test
@@ -269,7 +292,6 @@ public class XmlSchemaEveryErrorEntryPointTest {
         thread.join();
 
         assertThat(response.get().getStatusCode(), is(400));
-        assertThat(response.get().getBodyAsString(), endsWith(", so it was not saved: 1 error:" + NEW_LINE
-            + " - httpRequest.body XML schema is invalid: it is nested too deeply to check: flatten it, for example by declaring the nested types as named top-level types"));
+        assertThat(response.get().getBodyAsString(), containsString(", so it was not saved: $.httpRequest.body: XML schema is invalid: it is nested too deeply to check: flatten it, for example by declaring the nested types as named top-level types" + NEW_LINE + "fix: correct each schema listed"));
     }
 }

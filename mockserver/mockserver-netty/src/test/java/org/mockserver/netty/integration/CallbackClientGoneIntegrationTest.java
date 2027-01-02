@@ -37,7 +37,7 @@ import static org.mockserver.stop.Stop.stopQuietly;
 
 /**
  * A request waiting on an object callback is answered as soon as the callback client it waits on is gone, however
- * its callback WebSocket closed: 404 for a response callback, 502 for a forward callback or its response override.
+ * its callback WebSocket closed: 502 CALLBACK_FAILED for a response callback, a forward callback or its response override.
  */
 public class CallbackClientGoneIntegrationTest {
 
@@ -68,7 +68,7 @@ public class CallbackClientGoneIntegrationTest {
     }
 
     @Test
-    public void shouldAnswerAWaitingResponseCallbackWith404WhenItsClientClosesTheCallbackWebSocket() throws Exception {
+    public void shouldAnswerAWaitingResponseCallbackWith502WhenItsClientClosesTheCallbackWebSocket() throws Exception {
         String clientId = UUID.randomUUID().toString();
         RawWebSocket callbackClient = registered(clientId);
         mockServerClient.upsert(new Expectation(request().withPath("/response-" + clientId)).thenRespond(new HttpObjectCallback().withClientId(clientId)));
@@ -77,11 +77,11 @@ public class CallbackClientGoneIntegrationTest {
         assertThat(callbackClient.read().opcode(), is(TEXT));
         callbackClient.sendClose(1000, "done");
 
-        assertThat(status.get(30, TimeUnit.SECONDS), is(404));
+        assertThat(status.get(30, TimeUnit.SECONDS), is(502));
     }
 
     @Test
-    public void shouldAnswerAWaitingResponseCallbackWith404WhenItsCallbackWebSocketIsClosedWith1009() throws Exception {
+    public void shouldAnswerAWaitingResponseCallbackWith502WhenItsCallbackWebSocketIsClosedWith1009() throws Exception {
         String clientId = UUID.randomUUID().toString();
         RawWebSocket callbackClient = registered(clientId);
         mockServerClient.upsert(new Expectation(request().withPath("/over-" + clientId)).thenRespond(new HttpObjectCallback().withClientId(clientId)));
@@ -95,7 +95,7 @@ public class CallbackClientGoneIntegrationTest {
         }
         assertThat(close != null && close.opcode() == CLOSE, is(true));
 
-        assertThat(status.get(30, TimeUnit.SECONDS), is(404));
+        assertThat(status.get(30, TimeUnit.SECONDS), is(502));
     }
 
     @Test

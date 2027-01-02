@@ -33,7 +33,9 @@ import java.util.Collections;
 import java.util.Date;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.endsWith;
+import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
 import static org.hamcrest.core.IsNull.nullValue;
@@ -98,6 +100,12 @@ public class ProxyServletTest {
         MockHttpServletRequest expectationRetrieveRequestsRequest = new MockHttpServletRequest(method, requestURI);
         expectationRetrieveRequestsRequest.setContent(body.getBytes());
         return expectationRetrieveRequestsRequest;
+    }
+
+    private void assertNotSupported(MockHttpServletResponse response, String message) {
+        assertThat(response.getStatus(), is(501));
+        assertThat(new String(response.getContentAsByteArray(), UTF_8), startsWith(message + "\n"));
+        assertThat(new String(response.getContentAsByteArray(), UTF_8), containsString("kind: NOT_SUPPORTED"));
     }
 
     private void assertResponse(MockHttpServletResponse response, int responseStatusCode, String responseBody) {
@@ -213,7 +221,7 @@ public class ProxyServletTest {
         proxyServlet.service(statusRequest, response);
 
         // then
-        assertResponse(response, 501, "");
+        assertNotSupported(response, "binding more ports is not supported when MockServer is deployed as a WAR");
     }
 
     @Test
@@ -229,7 +237,7 @@ public class ProxyServletTest {
         proxyServlet.service(statusRequest, response);
 
         // then
-        assertResponse(response, 501, "");
+        assertNotSupported(response, "stopping MockServer is not supported when MockServer is deployed as a WAR");
     }
 
     @Test

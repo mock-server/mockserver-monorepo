@@ -1,0 +1,28 @@
+{
+  "description" : "starting a preemption with a misspelt field",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/preemption",
+    "body" : "{\"drainMilis\" : 100}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid preemption request: $.drainMilis: field is not allowed\n  hint: did you mean \"drainMillis\"?\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid preemption request: $.drainMilis: field is not allowed",
+      "message" : "invalid preemption request: $.drainMilis: field is not allowed",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "NOT_ALLOWED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.drainMilis",
+        "pointer" : "/drainMilis",
+        "message" : "field is not allowed",
+        "hint" : "did you mean \"drainMillis\"?"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid preemption request: $.drainMilis: field is not allowed\n  hint: did you mean \"drainMillis\"?\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

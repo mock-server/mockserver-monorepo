@@ -1092,15 +1092,18 @@ public class LogEntryRedactionSurfacesTest {
     }
 
     @Test
-    public void shouldLeaveAFailedResponseVerificationUnchangedWhenRedactionIsOff() throws Exception {
+    public void shouldMaskAFailedResponseVerificationsCredentialsEvenWhenRedactionIsOff() throws Exception {
         HttpState httpState = newHttpState(configuration().logLevel("INFO").redactSecretsInLog(false).detailedVerificationFailures(true));
         httpState.log(forwardedEntry());
 
         String failure = httpState.verify(new Verification().withRequest(request(PATH)).withResponse(response().withStatusCode(500)).withTimes(VerificationTimes.once())).get();
         String sequenceFailure = httpState.verify(new VerificationSequence().withResponses(response().withStatusCode(500))).get();
 
-        assertThat(failure, containsString("SETCOOKIE-SECRET-7"));
-        assertThat(sequenceFailure, containsString("SETCOOKIE-SECRET-7"));
+        // an error body always masks credentials, whatever redactSecretsInLog says
+        assertThat(failure, not(containsString("SETCOOKIE-SECRET-7")));
+        assertThat(failure, containsString("***REDACTED***"));
+        assertThat(sequenceFailure, not(containsString("SETCOOKIE-SECRET-7")));
+        assertThat(sequenceFailure, containsString("***REDACTED***"));
     }
 
     private static void assertNoVerifySecrets(String surface, String output) {

@@ -102,7 +102,8 @@ public class PactImporter {
         try {
             root = OBJECT_MAPPER.readTree(pactJson);
         } catch (Exception e) {
-            throw new IllegalArgumentException("failed to parse Pact JSON: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the Pact contract document is " + (e instanceof com.fasterxml.jackson.core.JsonProcessingException
+                ? org.mockserver.validator.SchemaProblems.notJson((com.fasterxml.jackson.core.JsonProcessingException) e, org.mockserver.validator.SchemaProblems.SHOW_VALUES).getMessage() : "not valid JSON"), e);
         }
 
         final JsonNode interactions = root.path("interactions");

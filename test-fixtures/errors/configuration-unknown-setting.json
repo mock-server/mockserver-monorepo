@@ -1,0 +1,28 @@
+{
+  "description" : "setting a misspelt configuration property",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/configuration",
+    "body" : "{\"logLevle\" : \"DEBUG\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid configuration: $.logLevle: field is not allowed\n  hint: did you mean \"logLevel\"?\nkind: UNKNOWN_SETTING\ndocs: https://www.mock-server.com/mock_server/errors.html#UNKNOWN_SETTING",
+    "json" : {
+      "error" : "invalid configuration: $.logLevle: field is not allowed",
+      "message" : "invalid configuration: $.logLevle: field is not allowed",
+      "kind" : "UNKNOWN_SETTING",
+      "problems" : [ {
+        "kind" : "NOT_ALLOWED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.logLevle",
+        "pointer" : "/logLevle",
+        "message" : "field is not allowed",
+        "hint" : "did you mean \"logLevel\"?"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#UNKNOWN_SETTING",
+      "text" : "invalid configuration: $.logLevle: field is not allowed\n  hint: did you mean \"logLevel\"?\nkind: UNKNOWN_SETTING\ndocs: https://www.mock-server.com/mock_server/errors.html#UNKNOWN_SETTING"
+    }
+  }
+}

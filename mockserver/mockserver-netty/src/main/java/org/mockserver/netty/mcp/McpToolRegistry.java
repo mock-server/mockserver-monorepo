@@ -11,6 +11,13 @@ import org.mockserver.client.LlmFailoverBuilder;
 import org.mockserver.client.TurnBuilder;
 import org.mockserver.lifecycle.LifeCycle;
 import org.mockserver.configuration.ConfigurationProperties;
+import org.mockserver.error.ArgumentProblems;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.RequestErrors;
+import org.mockserver.responsewriter.ControlPlaneFailureResponse;
+import org.mockserver.uuid.UUIDService;
 import org.mockserver.httpclient.NettyHttpClient;
 import org.mockserver.llm.IsolationSource;
 import org.mockserver.llm.ProviderCodecRegistry;
@@ -74,7 +81,6 @@ import java.util.*;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
@@ -363,8 +369,31 @@ public class McpToolRegistry {
         if (tool == null) {
             return null;
         }
-        return tool.handler.apply(params != null ? params : objectMapper.createObjectNode());
+        JsonNode result = tool.handler.apply(params != null ? params : objectMapper.createObjectNode());
+        if (result instanceof ObjectNode && result.has(UNCHANGED_ERROR_FIELD)) {
+            ((ObjectNode) result).remove(UNCHANGED_ERROR_FIELD);
+            return result;
+        }
+        if (ERRORS_NOT_YET_IN_THE_ERROR_FORMAT.contains(name)) {
+            return result;
+        }
+        Set<String> arguments = new LinkedHashSet<>();
+        tool.getInputSchema().path("properties").fieldNames().forEachRemaining(arguments::add);
+        return McpToolErrors.finish(objectMapper, name, arguments, result);
     }
+
+    /**
+     * Tools that read a file or a URL, whose errors keep their earlier shape until the spec-loading and file-access
+     * errors are reworked.
+     */
+    static final Set<String> ERRORS_NOT_YET_IN_THE_ERROR_FORMAT = Set.of(
+        "create_expectation_from_openapi", "verify_traffic_against_openapi", "run_contract_test", "run_resiliency_test",
+        "run_mcp_contract_test", "record_llm_fixtures", "load_expectations_from_file", "detect_llm_drift", "test_template",
+        "lint_expectations"
+    );
+
+    // marks an error that keeps its earlier shape, such as raw_expectation's for an entry that loads a spec
+    private static final String UNCHANGED_ERROR_FIELD = "_unchanged";
 
     // The 'example' of a fix-oriented error: arguments the tool accepts. McpToolErrorFixTest calls each one.
     static final String CREATE_EXPECTATION_EXAMPLE = "{\"method\": \"GET\", \"path\": \"/users/1\", \"statusCode\": 200, \"responseBody\": {\"id\": 1, \"name\": \"Ada\"}}";
@@ -617,7 +646,8 @@ public class McpToolRegistry {
             }
             return resultNode;
         } catch (Exception e) {
-            return errorResult("Failed to promote recordings", e);
+            // a refusal can quote a recorded expectation, which came from a third party
+            return McpToolErrors.untrusted(errorResult("Failed to promote recordings", e), "recorded-expectations");
         }
     }
 
@@ -700,7 +730,7 @@ public class McpToolRegistry {
                 ObjectNode unknownChaosParameters = unknownParametersResult("create_expectation 'chaos'", params.get("chaos"),
                     schemaProperties.path("chaos").path("properties"), null);
                 if (unknownChaosParameters != null) {
-                    return unknownChaosParameters;
+                    return at("$.chaos", unknownChaosParameters);
                 }
             }
             for (String field : new String[]{"method", "path"}) {
@@ -840,7 +870,7 @@ public class McpToolRegistry {
                     try {
                         chaos.withLatency(new Delay(TimeUnit.valueOf(latencyTimeUnit.toUpperCase()), latencyValue));
                     } catch (IllegalArgumentException e) {
-                        return errorResult("chaos latency timeUnit must be one of: NANOSECONDS, MICROSECONDS, MILLISECONDS, SECONDS, MINUTES, HOURS, DAYS");
+                        return at("$.chaos.latency.timeUnit", errorResult("chaos latency timeUnit must be one of: NANOSECONDS, MICROSECONDS, MILLISECONDS, SECONDS, MINUTES, HOURS, DAYS"));
                     }
                 }
                 JsonNode seedNode = chaosNode.path("seed");
@@ -875,7 +905,7 @@ public class McpToolRegistry {
                 if (!slowChunkSizeNode.isMissingNode() && !slowChunkSizeNode.isNull()) {
                     int slowChunkSize = slowChunkSizeNode.asInt();
                     if (slowChunkSize < 1) {
-                        return errorResult("chaos slowResponseChunkSize must be >= 1");
+                        return at("$.chaos.slowResponseChunkSize", errorResult("chaos slowResponseChunkSize must be >= 1"));
                     }
                     chaos.withSlowResponseChunkSize(slowChunkSize);
                 }
@@ -884,12 +914,12 @@ public class McpToolRegistry {
                     String slowTimeUnit = slowChunkDelayNode.path("timeUnit").asText("MILLISECONDS");
                     int slowValue = slowChunkDelayNode.path("value").asInt(0);
                     if (slowValue < 1) {
-                        return errorResult("chaos slowResponseChunkDelay value must be >= 1 (a zero delay would not slow the response)");
+                        return at("$.chaos.slowResponseChunkDelay", errorResult("chaos slowResponseChunkDelay value must be >= 1 (a zero delay would not slow the response)"));
                     }
                     try {
                         chaos.withSlowResponseChunkDelay(new Delay(TimeUnit.valueOf(slowTimeUnit.toUpperCase()), slowValue));
                     } catch (IllegalArgumentException e) {
-                        return errorResult("chaos slowResponseChunkDelay timeUnit must be one of: NANOSECONDS, MICROSECONDS, MILLISECONDS, SECONDS, MINUTES, HOURS, DAYS");
+                        return at("$.chaos.slowResponseChunkDelay.timeUnit", errorResult("chaos slowResponseChunkDelay timeUnit must be one of: NANOSECONDS, MICROSECONDS, MILLISECONDS, SECONDS, MINUTES, HOURS, DAYS"));
                     }
                 }
                 JsonNode quotaNameNode = chaosNode.path("quotaName");
@@ -900,7 +930,7 @@ public class McpToolRegistry {
                 if (!quotaLimitNode.isMissingNode() && !quotaLimitNode.isNull()) {
                     int quotaLimit = quotaLimitNode.asInt();
                     if (quotaLimit < 1) {
-                        return errorResult("chaos quotaLimit must be >= 1");
+                        return at("$.chaos.quotaLimit", errorResult("chaos quotaLimit must be >= 1"));
                     }
                     chaos.withQuotaLimit(quotaLimit);
                 }
@@ -908,7 +938,7 @@ public class McpToolRegistry {
                 if (!quotaWindowMillisNode.isMissingNode() && !quotaWindowMillisNode.isNull()) {
                     long quotaWindowMillis = quotaWindowMillisNode.asLong();
                     if (quotaWindowMillis < 1) {
-                        return errorResult("chaos quotaWindowMillis must be >= 1");
+                        return at("$.chaos.quotaWindowMillis", errorResult("chaos quotaWindowMillis must be >= 1"));
                     }
                     chaos.withQuotaWindowMillis(quotaWindowMillis);
                 }
@@ -920,7 +950,7 @@ public class McpToolRegistry {
                 if (!degradationRampMillisNode.isMissingNode() && !degradationRampMillisNode.isNull()) {
                     long degradationRampMillis = degradationRampMillisNode.asLong();
                     if (degradationRampMillis < 1) {
-                        return errorResult("chaos degradationRampMillis must be >= 1");
+                        return at("$.chaos.degradationRampMillis", errorResult("chaos degradationRampMillis must be >= 1"));
                     }
                     chaos.withDegradationRampMillis(degradationRampMillis);
                 }
@@ -1404,7 +1434,7 @@ public class McpToolRegistry {
                             .buildObject();
                     } catch (IllegalArgumentException | com.fasterxml.jackson.core.JsonProcessingException e) {
                         // validation (IllegalArgumentException from withX) or malformed chaos JSON
-                        return errorResult("invalid chaos profile: " + e.getMessage());
+                        return errorResult("invalid chaos profile", e, "chaos");
                     }
                     long ttlMillis = 0L;
                     if (params.hasNonNull("ttlMillis")) {
@@ -1421,7 +1451,7 @@ public class McpToolRegistry {
                     return registered;
                 }
                 default:
-                    return errorResult("unknown action '" + action + "', must be one of: register, remove, clear");
+                    return at("$.action", errorResult("unknown action '" + action + "', must be one of: register, remove, clear"));
             }
         } catch (Exception e) {
             return errorResult("Failed to manage service chaos", e);
@@ -1862,9 +1892,7 @@ public class McpToolRegistry {
                 .withQueryStringParameter("correlationId", correlationIdNode.asText()));
             JsonNode body = objectMapper.readTree(response.getBodyAsString());
             if (response.getStatusCode() == null || response.getStatusCode() != 200) {
-                ObjectNode error = errorResult(body.path("error").asText("Failed to explain request"));
-                error.put("correlationId", correlationIdNode.asText());
-                return error;
+                return withCallersCorrelationId(fromResponse(body, "Failed to explain request"), correlationIdNode.asText());
             }
             return body;
         } catch (Exception e) {
@@ -1981,9 +2009,9 @@ public class McpToolRegistry {
             HttpResponse response = httpState.explainForwardFailures(correlationId, limit);
             JsonNode body = objectMapper.readTree(response.getBodyAsString());
             if (response.getStatusCode() == null || response.getStatusCode() != 200) {
-                ObjectNode error = errorResult(body.path("error").asText("Failed to explain forward failure"));
+                ObjectNode error = fromResponse(body, "Failed to explain forward failure");
                 if (correlationId != null) {
-                    error.put("correlationId", correlationId);
+                    withCallersCorrelationId(error, correlationId);
                 }
                 return error;
             }
@@ -2038,7 +2066,7 @@ public class McpToolRegistry {
             }
             return result;
         } catch (Exception e) {
-            return errorResult("Failed to test template", e);
+            return legacyErrorResult("Failed to test template", e);
         }
     }
 
@@ -2098,7 +2126,7 @@ public class McpToolRegistry {
             }
             return result;
         } catch (Exception e) {
-            return errorResult("Failed to lint expectations", e);
+            return legacyErrorResult("Failed to lint expectations", e);
         }
     }
 
@@ -2151,7 +2179,7 @@ public class McpToolRegistry {
                 .withBody(objectMapper.writeValueAsString(objectMapper.createObjectNode().put("limit", limit).put("suggestFixes", true))));
             JsonNode result = objectMapper.readTree(response.getBodyAsString());
             if (response.getStatusCode() == null || response.getStatusCode() != 200 || !result.isObject()) {
-                return errorResult(result.path("error").asText("Failed to suggest expectation fixes"));
+                return fromResponse(result, "Failed to suggest expectation fixes");
             }
             ArrayNode requests = objectMapper.createArrayNode();
             int fixCount = 0;
@@ -2287,7 +2315,7 @@ public class McpToolRegistry {
             }
             return resultNode;
         } catch (Exception e) {
-            ObjectNode error = errorResult("Failed to create expectations from OpenAPI", e);
+            ObjectNode error = legacyErrorResult("Failed to create expectations from OpenAPI", e);
             error.put("fix", "Check that 'specUrlOrPayload' is a URL MockServer can reach, a file path it can read, or a complete " +
                 "OpenAPI 3 or Swagger 2 document, and that each operationId in 'operationsAndResponses' exists in the spec. " +
                 "Call retrieve_logs for the parser's error.");
@@ -2462,7 +2490,7 @@ public class McpToolRegistry {
                     "Pass the expectation as a JSON object, not as a string of JSON. The mockserver://examples resource has ready-made ones.",
                     RAW_EXPECTATION_EXAMPLE);
             }
-            ArrayNode schemaProblems = objectMapper.createArrayNode();
+            List<SchemaProblem> schemaProblems = new ArrayList<>();
             List<String> validationErrors = expectationSchemaErrors(expectationNode, schemaProblems);
             if (!validationErrors.isEmpty()) {
                 ObjectNode result = fixableError("The expectation does not match the MockServer expectation schema: correct each entry of " +
@@ -2472,10 +2500,7 @@ public class McpToolRegistry {
                     RAW_EXPECTATION_EXAMPLE);
                 ArrayNode errors = result.putArray("validationErrors");
                 validationErrors.forEach(errors::add);
-                if (!schemaProblems.isEmpty()) {
-                    result.set(SchemaProblemJson.FIELD, schemaProblems);
-                }
-                return result;
+                return refusedDocument(result, ErrorKind.INVALID_EXPECTATION, schemaProblems, expectationNode);
             }
             String expectationJson = objectMapper.writeValueAsString(expectationNode);
 
@@ -2499,17 +2524,21 @@ public class McpToolRegistry {
             }
             return resultNode;
         } catch (Exception e) {
-            return errorResult("Failed to create raw expectation", e);
+            if (params.path("expectation").toString().contains("specUrlOrPayload")) {
+                // an entry that loads an OpenAPI spec keeps the error it has always had
+                return unchanged(legacyErrorResult("Failed to create raw expectation", e));
+            }
+            return errorResult("Failed to create raw expectation", e, "expectation");
         }
     }
 
     /**
      * The expectation schema's errors for each entry of {@code expectationNode}, one per item, prefixed with the
      * entry's position when there are several, and the problems behind them added to {@code schemaProblems}, each
-     * with an {@code expectation} position when there are several. Entries in the OpenAPI form are left to the
-     * deserializer.
+     * located in the tool's arguments ({@code $.expectation[1].httpRequest.path}). Entries in the OpenAPI form are left
+     * to the deserializer.
      */
-    private List<String> expectationSchemaErrors(JsonNode expectationNode, ArrayNode schemaProblems) throws JsonProcessingException {
+    private List<String> expectationSchemaErrors(JsonNode expectationNode, List<SchemaProblem> schemaProblems) throws JsonProcessingException {
         List<JsonNode> entries = new ArrayList<>();
         if (expectationNode.isArray()) {
             expectationNode.forEach(entries::add);
@@ -2526,31 +2555,28 @@ public class McpToolRegistry {
             String prefix = entries.size() > 1 ? "expectation " + (i + 1) + ": " : "";
             if (!entry.isObject()) {
                 errors.add(prefix + "must be an object");
+                String at = expectationNode.isArray() ? "$.expectation[" + i + "]" : "$.expectation";
+                schemaProblems.add(SchemaProblem.problem(SchemaProblem.Kind.TYPE, "must be an object").location(at).pointer(RequestErrors.pointer(at)).build());
                 continue;
             }
             if (entry.has("specUrlOrPayload")) {
                 continue;
             }
             SchemaProblemReport report = getExpectationValidator().reportWithoutThrowing(objectMapper.writeValueAsString(entry), SchemaProblems.SHOW_VALUES);
-            errors.addAll(schemaErrors(report, prefix, "expectation"));
-            ArrayNode entryProblems = SchemaProblemJson.toJson(objectMapper, report.getProblems(), UnaryOperator.identity());
-            if (entries.size() > 1) {
-                for (JsonNode problem : entryProblems) {
-                    ((ObjectNode) problem).put("expectation", i + 1);
-                }
-            }
-            schemaProblems.addAll(entryProblems);
+            errors.addAll(schemaErrors(report, maskedIn(entry, report.getProblems()), prefix, "expectation"));
+            String argument = expectationNode.isArray() ? "expectation[" + i + "]" : "expectation";
+            report.getProblems().forEach(problem -> schemaProblems.add(ArgumentProblems.under(argument, problem)));
         }
         return errors;
     }
 
     /** One entry per problem in a JSON schema validator's report, each prefixed with {@code prefix}; empty when valid. */
-    private static List<String> schemaErrors(SchemaProblemReport report, String prefix, String schemaName) {
+    private static List<String> schemaErrors(SchemaProblemReport report, List<SchemaProblem> maskedProblems, String prefix, String schemaName) {
         List<String> errors = new ArrayList<>();
         if (report.isValid()) {
             return errors;
         }
-        for (SchemaProblem problem : report.getProblems()) {
+        for (SchemaProblem problem : maskedProblems) {
             errors.add(prefix + oneLine(problem.line()));
         }
         if (report.getErrorCount() > report.getProblems().size()) {
@@ -2562,6 +2588,13 @@ public class McpToolRegistry {
             errors.add(prefix + "does not match the " + schemaName + " schema");
         }
         return errors;
+    }
+
+    /** {@code problems} with each credential in {@code document} hidden, as the error beside them hides it. */
+    private List<SchemaProblem> maskedIn(JsonNode document, List<SchemaProblem> problems) {
+        return MockServerError.error(ErrorKind.INVALID_REQUEST, "masked")
+            .credentials(org.mockserver.error.Credentials.in(document, httpState.getConfiguration()))
+            .maskedProblems(problems);
     }
 
     private static String oneLine(String text) {
@@ -2710,7 +2743,7 @@ public class McpToolRegistry {
             }
             String verificationJson = objectMapper.writeValueAsString(verificationNode);
             SchemaProblemReport verificationReport = getVerificationValidator().reportWithoutThrowing(verificationJson, SchemaProblems.SHOW_VALUES);
-            List<String> validationErrors = schemaErrors(verificationReport, "", "verification");
+            List<String> validationErrors = schemaErrors(verificationReport, maskedIn(verificationNode, verificationReport.getProblems()), "", "verification");
             if (!validationErrors.isEmpty()) {
                 ObjectNode result = fixableError("The verification does not match the MockServer verification schema: correct each " +
                         "entry of 'validationErrors' (a JSON path, then what is wrong there) and call raw_verify again",
@@ -2719,10 +2752,9 @@ public class McpToolRegistry {
                     RAW_VERIFY_EXAMPLE);
                 ArrayNode errors = result.putArray("validationErrors");
                 validationErrors.forEach(errors::add);
-                if (!verificationReport.getProblems().isEmpty()) {
-                    result.set(SchemaProblemJson.FIELD, SchemaProblemJson.toJson(objectMapper, verificationReport.getProblems(), UnaryOperator.identity()));
-                }
-                return result;
+                List<SchemaProblem> problems = new ArrayList<>();
+                verificationReport.getProblems().forEach(problem -> problems.add(ArgumentProblems.under("verification", problem)));
+                return refusedDocument(result, ErrorKind.INVALID_VERIFICATION, problems, verificationNode);
             }
 
             org.mockserver.serialization.VerificationSerializer verificationSerializer =
@@ -2743,7 +2775,7 @@ public class McpToolRegistry {
             }
             return resultNode;
         } catch (Exception e) {
-            return errorResult("Raw verification failed", e);
+            return errorResult("Raw verification failed", e, "verification");
         }
     }
 
@@ -2862,7 +2894,7 @@ public class McpToolRegistry {
             responseNode.set("results", resultsArray);
             return responseNode;
         } catch (Exception e) {
-            return errorResult("Failed to verify traffic against OpenAPI", e);
+            return legacyErrorResult("Failed to verify traffic against OpenAPI", e);
         }
     }
 
@@ -3004,7 +3036,7 @@ public class McpToolRegistry {
             responseNode.set("results", resultsArray);
             return responseNode;
         } catch (Exception e) {
-            return errorResult("Failed to run contract test", e);
+            return legacyErrorResult("Failed to run contract test", e);
         }
     }
 
@@ -3144,7 +3176,7 @@ public class McpToolRegistry {
             responseNode.set("results", resultsArray);
             return responseNode;
         } catch (Exception e) {
-            return errorResult("Failed to run resiliency test", e);
+            return legacyErrorResult("Failed to run resiliency test", e);
         }
     }
 
@@ -3290,7 +3322,7 @@ public class McpToolRegistry {
             responseNode.set("results", resultsArray);
             return responseNode;
         } catch (Exception e) {
-            return errorResult("Failed to run MCP contract test", e);
+            return legacyErrorResult("Failed to run MCP contract test", e);
         }
     }
 
@@ -3651,7 +3683,7 @@ public class McpToolRegistry {
                 + ". Secrets have been redacted. Load with load_expectations_from_file or initializationJsonPath for replay.");
             return resultNode;
         } catch (Exception e) {
-            return errorResult("Failed to record LLM fixtures", e);
+            return legacyErrorResult("Failed to record LLM fixtures", e);
         }
     }
 
@@ -3808,7 +3840,7 @@ public class McpToolRegistry {
                 + (strict ? " Strict VCR mode is on (" + strictGuards + " catch-all guard(s))." : ""));
             return resultNode;
         } catch (Exception e) {
-            return errorResult("Failed to load expectations from file", e);
+            return legacyErrorResult("Failed to load expectations from file", e);
         }
     }
 
@@ -3926,7 +3958,7 @@ public class McpToolRegistry {
                 for (JsonNode tcNode : toolCallsNode) {
                     String toolName = tcNode.path("name").asText(null);
                     if (toolName == null || toolName.trim().isEmpty()) {
-                        return errorResult("each toolCalls entry must have a non-empty 'name'");
+                        return at("$.toolCalls", errorResult("each toolCalls entry must have a non-empty 'name'"));
                     }
                     ToolUse toolUse = ToolUse.toolUse(toolName);
                     JsonNode argsNode = tcNode.path("arguments");
@@ -4168,7 +4200,7 @@ public class McpToolRegistry {
                 String source = isolateByNode.path("source").asText(null);
                 String isoName = isolateByNode.path("name").asText(null);
                 if (source == null || isoName == null || isoName.trim().isEmpty()) {
-                    return errorResult("isolateBy requires both 'source' and 'name'");
+                    return at("$.isolateBy", errorResult("isolateBy requires both 'source' and 'name'"));
                 }
                 IsolationSource isolationSource;
                 switch (source) {
@@ -4282,7 +4314,7 @@ public class McpToolRegistry {
                         for (JsonNode tcNode : respToolCallsNode) {
                             String toolName = tcNode.path("name").asText(null);
                             if (toolName == null || toolName.trim().isEmpty()) {
-                                return errorResult("turns[" + i + "].response.toolCalls entry must have a non-empty 'name'");
+                                return at("$.turns[" + i + "].response.toolCalls", errorResult("turns[" + i + "].response.toolCalls entry must have a non-empty 'name'"));
                             }
                             ToolUse toolUse = ToolUse.toolUse(toolName);
                             JsonNode argsNode = tcNode.path("arguments");
@@ -4500,7 +4532,7 @@ public class McpToolRegistry {
                 for (JsonNode tcNode : toolCallsNode) {
                     String toolName = tcNode.path("name").asText(null);
                     if (toolName == null || toolName.trim().isEmpty()) {
-                        return errorResult("each toolCalls entry must have a non-empty 'name'");
+                        return at("$.toolCalls", errorResult("each toolCalls entry must have a non-empty 'name'"));
                     }
                     ToolUse toolUse = ToolUse.toolUse(toolName);
                     JsonNode argsNode = tcNode.path("arguments");
@@ -4622,7 +4654,7 @@ public class McpToolRegistry {
         try {
             return httpState.getAgentRunChecks().verifyAgentRun(params).getJson();
         } catch (AgentRunChecks.InvalidCheckException e) {
-            return errorResult(e.getMessage());
+            return checkRefused(e);
         } catch (Exception e) {
             return errorResult("Failed to verify agent run", e);
         }
@@ -4683,7 +4715,7 @@ public class McpToolRegistry {
         } catch (AgentRunChecks.UnsupportedProviderException e) {
             return unsupportedLlmProviderResult(e.getProvider());
         } catch (AgentRunChecks.InvalidCheckException e) {
-            return errorResult(e.getMessage());
+            return checkRefused(e);
         } catch (Exception e) {
             return errorResult("Failed to verify tool call", e);
         }
@@ -4726,7 +4758,7 @@ public class McpToolRegistry {
         } catch (AgentRunChecks.UnsupportedProviderException e) {
             return unsupportedLlmProviderResult(e.getProvider());
         } catch (AgentRunChecks.InvalidCheckException e) {
-            return errorResult(e.getMessage());
+            return checkRefused(e);
         } catch (Exception e) {
             return errorResult("Failed to verify structured output", e);
         }
@@ -4771,7 +4803,7 @@ public class McpToolRegistry {
         } catch (AgentRunChecks.UnsupportedProviderException e) {
             return unsupportedLlmProviderResult(e.getProvider());
         } catch (AgentRunChecks.InvalidCheckException e) {
-            return errorResult(e.getMessage());
+            return checkRefused(e);
         } catch (Exception e) {
             return errorResult("Failed to verify cost budget", e);
         }
@@ -4848,7 +4880,7 @@ public class McpToolRegistry {
         } catch (AgentRunChecks.UnsupportedProviderException e) {
             return unsupportedLlmProviderResult(e.getProvider());
         } catch (AgentRunChecks.InvalidCheckException e) {
-            return errorResult(e.getMessage());
+            return checkRefused(e);
         } catch (Exception e) {
             return errorResult("Failed to explain agent run", e);
         }
@@ -5210,7 +5242,7 @@ public class McpToolRegistry {
             }
             return resultNode;
         } catch (Exception e) {
-            return errorResult("Failed to detect LLM drift", e);
+            return legacyErrorResult("Failed to detect LLM drift", e);
         }
     }
 
@@ -5271,8 +5303,8 @@ public class McpToolRegistry {
             Optional<org.mockserver.llm.adversarial.AdversarialResponseLibrary.Payload> payload =
                 org.mockserver.llm.adversarial.AdversarialResponseLibrary.get(payloadId);
             if (!payload.isPresent()) {
-                return errorResult("unknown adversarial payload '" + payloadId + "'; available: "
-                    + org.mockserver.llm.adversarial.AdversarialResponseLibrary.ids());
+                return at("$.payload", errorResult("unknown adversarial payload '" + payloadId + "'; available: "
+                    + org.mockserver.llm.adversarial.AdversarialResponseLibrary.ids()));
             }
 
             Completion completion = Completion.completion().withText(payload.get().getText());
@@ -5460,10 +5492,7 @@ public class McpToolRegistry {
 
 
     private ObjectNode errorResult(String message) {
-        ObjectNode resultNode = objectMapper.createObjectNode();
-        resultNode.put("error", true);
-        resultNode.put("message", message);
-        return resultNode;
+        return McpToolErrors.plain(objectMapper, message);
     }
 
     /**
@@ -5481,7 +5510,139 @@ public class McpToolRegistry {
         return resultNode;
     }
 
+    /**
+     * The error for {@code throwable}, raised while a tool ran: a caller's mistake says what to correct, located in the
+     * tool's arguments ({@code argument} is where a document the caller gave sits, or null); a timeout says so; anything
+     * else is a fault in MockServer, logged once at {@code ERROR} with its stack trace under the correlation id the
+     * caller is given. {@code message} opens the error, as it always has.
+     */
     private ObjectNode errorResult(String message, Throwable throwable) {
+        return errorResult(message, throwable, null);
+    }
+
+    private ObjectNode errorResult(String message, Throwable throwable, String argument) {
+        Throwable cause = throwable instanceof java.util.concurrent.ExecutionException && throwable.getCause() != null ? throwable.getCause() : throwable;
+        MockServerError error;
+        String shown;
+        if (cause instanceof MockServerErrorException) {
+            MockServerError refused = ((MockServerErrorException) cause).getError();
+            error = argument == null ? refused : under(argument, refused);
+            // a schema refusal keeps the wording MCP callers have always had
+            shown = message + ": " + (cause instanceof ExpectationSchemaCheck.InvalidSchemaException ? cause.getMessage() : refused.getMessage());
+        } else if (cause instanceof org.mockserver.llm.analysis.AgentRunVerifier.EventLogUnreadableException) {
+            error = AgentRunChecks.eventLogUnreadable();
+            shown = message + ": " + cause.getMessage();
+        } else if (cause instanceof java.util.concurrent.TimeoutException) {
+            error = MockServerError.error(ErrorKind.TIMED_OUT, message).fix("try again when MockServer is less busy").build();
+            shown = message + ": MockServer did not answer in time";
+        } else if (ControlPlaneFailureResponse.isClientError(cause)) {
+            MockServerError refused = RequestErrors.fromException(ErrorKind.INVALID_REQUEST, message, cause);
+            error = argument == null ? refused : under(argument, refused);
+            shown = refused.getMessage();
+        } else {
+            String correlationId = UUIDService.getNonSecureUUID();
+            error = MockServerError.error(ErrorKind.INTERNAL_ERROR, message).correlationId(correlationId).build();
+            shown = message;
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.ERROR)
+                    .setCorrelationId(correlationId)
+                    .setMessageFormat("MCP tool error:{}correlation id:{}")
+                    .setArguments(shown, correlationId)
+                    .setThrowable(cause)
+            );
+            return McpToolErrors.toolError(objectMapper, error, shown);
+        }
+        if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            // a caller's mistake: logged once, with the words the caller got and no stack trace
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("MCP tool error:{}")
+                    .setArguments(shown)
+            );
+        }
+        return McpToolErrors.toolError(objectMapper, error, shown);
+    }
+
+    // the refusal of a document the caller gave as the tool's argument, located under that argument's name
+    private static MockServerError under(String argument, MockServerError refused) {
+        List<SchemaProblem> problems = new ArrayList<>();
+        refused.getProblems().forEach(problem -> problems.add(ArgumentProblems.under(argument, problem)));
+        MockServerError.Builder moved = MockServerError.error(refused.getKind(), refused.getMessage())
+            .problems(problems)
+            .problemsNotShown(refused.getProblemsNotShown());
+        if (refused.getFix() != null) {
+            moved.fix(refused.getFix());
+        }
+        return moved.build();
+    }
+
+    // an agent-run check's refusal: too many running at once is not the caller's argument
+    private ObjectNode checkRefused(AgentRunChecks.InvalidCheckException refused) {
+        if (refused instanceof AgentRunChecks.TooManyChecksException) {
+            return McpToolErrors.toolError(objectMapper, AgentRunChecks.refused(null, refused, null), refused.getMessage());
+        }
+        return errorResult(refused.getMessage());
+    }
+
+    // an error HttpState answered a call with: its fields kept as it gave them, under the message MCP has always given
+    private ObjectNode fromResponse(JsonNode body, String fallback) {
+        ObjectNode error = errorResult(body.path("error").isTextual() ? body.path("error").asText() : body.path("message").asText(fallback));
+        if (body.has("kind")) {
+            for (String field : new String[]{"kind", "problems", "problemsNotShown", "fix", "example", "setting", "docs", "correlationId"}) {
+                if (body.has(field)) {
+                    error.set(field, body.get(field).deepCopy());
+                }
+            }
+            // a REST query parameter (?correlationId) is the tool argument of the same name ($.correlationId)
+            for (JsonNode problem : error.path("problems")) {
+                if (problem.isObject() && problem.path("location").isTextual() && problem.path("location").asText().startsWith("?")) {
+                    ((ObjectNode) problem).put("location", "$." + problem.path("location").asText().substring(1));
+                }
+            }
+        }
+        return error;
+    }
+
+    /** The caller's correlationId, under its own name when the error already names the id its fault was logged under. */
+    private static ObjectNode withCallersCorrelationId(ObjectNode error, String callersCorrelationId) {
+        if (error.hasNonNull("correlationId") && !callersCorrelationId.equals(error.path("correlationId").asText())) {
+            error.put("requestedCorrelationId", callersCorrelationId);
+        } else {
+            error.put("correlationId", callersCorrelationId);
+        }
+        return error;
+    }
+
+    /**
+     * {@code result}, a schema check's refusal of {@code document}, given its kind and {@code problems}, located in the
+     * tool's arguments; a credential in the document is not shown in them.
+     */
+    private ObjectNode refusedDocument(ObjectNode result, ErrorKind kind, List<SchemaProblem> problems, JsonNode document) {
+        MockServerError.Builder error = MockServerError.error(kind, result.path("message").asText())
+            .problems(problems)
+            .credentials(org.mockserver.error.Credentials.in(document, httpState.getConfiguration()));
+        if (result.hasNonNull("fix")) {
+            error.fix(result.path("fix").asText());
+        }
+        return McpToolErrors.withError(objectMapper, result, error.build());
+    }
+
+    /** {@code error} marked as located at {@code location}, a JSONPath into the tool's arguments such as {@code $.chaos.latency}. */
+    private static ObjectNode at(String location, ObjectNode error) {
+        error.put(McpToolErrors.LOCATION_FIELD, location);
+        return error;
+    }
+
+    /** An error that keeps the shape it had before the error format, for the tools and cases still waiting for it. */
+    private static ObjectNode unchanged(ObjectNode error) {
+        error.put(UNCHANGED_ERROR_FIELD, true);
+        return error;
+    }
+
+    /** The error an earlier release gave for {@code throwable}: the tools that read a file or URL keep it for now. */
+    private ObjectNode legacyErrorResult(String message, Throwable throwable) {
         if (throwable instanceof ExpectationSchemaCheck.InvalidSchemaException) {
             // the problems are in the caller's schema, so say what they are instead of logging a server error
             return errorResult(message + ": " + throwable.getMessage());
@@ -5499,9 +5660,7 @@ public class McpToolRegistry {
     }
 
     private ObjectNode unsupportedLlmProviderResult(String providerStr) {
-        ObjectNode resultNode = objectMapper.createObjectNode();
-        resultNode.put("error", true);
-        resultNode.put("message", "unsupported LLM provider: " + providerStr);
+        ObjectNode resultNode = errorResult("unsupported LLM provider: " + providerStr);
         ArrayNode supported = resultNode.putArray("supported");
         for (String name : ProviderCodecRegistry.getInstance().supportedProviderNames()) {
             supported.add(name);

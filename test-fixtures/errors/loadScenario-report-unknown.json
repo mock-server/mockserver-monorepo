@@ -1,0 +1,30 @@
+{
+  "description" : "asking for the report of a load scenario that was never registered",
+  "operation" : "GET /mockserver/loadScenario/{name}/report",
+  "request" : {
+    "method" : "GET",
+    "path" : "/mockserver/loadScenario/nope/report",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "this load scenario has not been run: path: \"nope\" names nothing that exists\nfix: start it with PUT /mockserver/loadScenario/start, then ask for its report\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+    "json" : {
+      "error" : "this load scenario has not been run: path: \"nope\" names nothing that exists",
+      "message" : "this load scenario has not been run: path: \"nope\" names nothing that exists",
+      "kind" : "NOT_FOUND",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "path",
+        "found" : "nope",
+        "message" : "\"nope\" names nothing that exists"
+      } ],
+      "fix" : "start it with PUT /mockserver/loadScenario/start, then ask for its report",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+      "text" : "this load scenario has not been run: path: \"nope\" names nothing that exists\nfix: start it with PUT /mockserver/loadScenario/start, then ask for its report\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND"
+    }
+  }
+}

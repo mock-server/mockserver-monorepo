@@ -359,7 +359,7 @@ public class FixtureRedactor {
             redacted.withCookies(redactCookies(redacted.getCookieList()));
         }
         redactQueryStringIfNeeded(redacted);
-        redactBodyIfNeeded(redacted.getBody(), request.getFirstHeader("Content-Type"), redacted::withBody, redacted::withBody);
+        redactBodyIfNeeded(redacted.getBody(), request.getFirstHeader("Content-Type"), redacted::withBody, redacted::withBody, body -> redacted.withBody(body));
         return redacted;
     }
 
@@ -412,7 +412,7 @@ public class FixtureRedactor {
         if (sensitiveHeaders.contains("Set-Cookie") && !redacted.getCookieList().isEmpty()) {
             redacted.withCookies(redactCookies(redacted.getCookieList()));
         }
-        redactBodyIfNeeded(redacted.getBody(), response.getFirstHeader("Content-Type"), redacted::withBody, redacted::withBody);
+        redactBodyIfNeeded(redacted.getBody(), response.getFirstHeader("Content-Type"), redacted::withBody, redacted::withBody, redacted::withBodyMatching);
         return redacted;
     }
 
@@ -448,6 +448,15 @@ public class FixtureRedactor {
      * query-string values of every request and response come before any body-field value.
      */
     public List<String> sensitiveValues(Collection<RequestDefinition> requests, Collection<HttpResponse> responses) {
+        return sensitiveValues(requests, responses, MIN_SCRUBBED_VALUE_LENGTH, MIN_SCRUBBED_COOKIE_VALUE_LENGTH);
+    }
+
+    /**
+     * As {@link #sensitiveValues(Collection, Collection)}, keeping values of at least {@code minimumLength} characters
+     * and bare cookie values of at least {@code minimumCookieLength}, for a caller that hides a shorter value where
+     * it is found rather than search free text for it.
+     */
+    public List<String> sensitiveValues(Collection<RequestDefinition> requests, Collection<HttpResponse> responses, int minimumLength, int minimumCookieLength) {
         Set<String> values = new LinkedHashSet<>();
         Set<String> cookieValues = new LinkedHashSet<>();
         Set<String> bodyValues = new LinkedHashSet<>();
@@ -483,9 +492,9 @@ public class FixtureRedactor {
                 addBodyFieldValues(bodyValues, response.getBody(), response.getFirstHeader("Content-Type"));
             }
         }
-        values.removeIf(value -> value.length() < MIN_SCRUBBED_VALUE_LENGTH);
-        cookieValues.removeIf(value -> value.length() < MIN_SCRUBBED_COOKIE_VALUE_LENGTH);
-        bodyValues.removeIf(value -> value.length() < MIN_SCRUBBED_VALUE_LENGTH);
+        values.removeIf(value -> value.length() < minimumLength);
+        cookieValues.removeIf(value -> value.length() < minimumCookieLength);
+        bodyValues.removeIf(value -> value.length() < minimumLength);
         values.addAll(cookieValues);
         values.addAll(bodyValues);
         List<String> ordered = new ArrayList<>(values.size());
@@ -573,6 +582,9 @@ public class FixtureRedactor {
         if (sensitiveBodyFields.isEmpty() || body == null) {
             return;
         }
+        if (keepsBodyMatcherType() && addMatcherBodyFieldValues(values, body)) {
+            return;
+        }
         boolean keepable = body instanceof StringBody || body instanceof JsonBody || body instanceof XmlBody || body instanceof BinaryBody;
         KeptBodyValues kept = keepable ? KEPT_BODY_VALUES.getIfPresent(body) : null;
         if (kept != null && kept.fields.equals(new ArrayList<>(sensitiveBodyFields)) && Objects.equals(kept.contentType, contentTypeHeader)) {
@@ -591,6 +603,34 @@ public class FixtureRedactor {
         addBodyFieldValues(found, bodyString);
         KEPT_BODY_VALUES.put(body, new KeptBodyValues(new ArrayList<>(sensitiveBodyFields), contentTypeHeader, found));
         values.addAll(found);
+    }
+
+    /**
+     * For a JSON schema body, the values {@link #redactSchemaNode} masks, not its subschemas; for a parameters body, the
+     * values of configured parameters. Returns false for any other body, or a schema this cannot read.
+     */
+    private boolean addMatcherBodyFieldValues(Set<String> values, Body<?> body) {
+        if (body instanceof JsonSchemaBody) {
+            String schema = ((JsonSchemaBody) body).getValue();
+            JsonNode root = schema == null ? null : completeJsonDocument(schema);
+            if (root == null || !root.isContainerNode()) {
+                return false;
+            }
+            redactSchemaNode(root, false, values);
+            return true;
+        }
+        if (body instanceof ParameterBody) {
+            Parameters parameters = ((ParameterBody) body).getValue();
+            if (parameters != null) {
+                for (Parameter parameter : parameters.getEntries()) {
+                    if (isSensitiveBodyFieldName(parameter.getName().getValue())) {
+                        addAll(values, parameter.getValues());
+                    }
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     private void addBodyFieldValues(Set<String> values, String bodyString) {
@@ -774,13 +814,22 @@ public class FixtureRedactor {
      *       rather than risk leaking a credential we could not mask structurally.</li>
      * </ol>
      * Note: a redacted text body is re-applied as a string body, so a redacted JSON
-     * body matcher then matches exactly rather than by its fields; a binary body
-     * with a content type stays binary.
+     * body matcher then matches exactly rather than by its fields, unless
+     * {@link #keepsBodyMatcherType()}; a binary body with a content type stays binary.
      */
     private void redactBodyIfNeeded(Body<?> body, String contentTypeHeader, java.util.function.Consumer<String> setter,
-                                    java.util.function.Consumer<BinaryBody> binarySetter) {
+                                    java.util.function.Consumer<BinaryBody> binarySetter, java.util.function.Consumer<Body<?>> typedSetter) {
         if (sensitiveBodyFields.isEmpty() || body == null) {
             return;
+        }
+        if (keepsBodyMatcherType()) {
+            if (body instanceof ResponseMatchingBody) {
+                redactBodyIfNeeded(((ResponseMatchingBody) body).getValue(), contentTypeHeader, setter, binarySetter, typedSetter);
+                return;
+            }
+            if (redactedKeepingMatcherType(body, typedSetter)) {
+                return;
+            }
         }
         if (body instanceof BinaryBody) {
             redactBinaryBodyIfNeeded((BinaryBody) body, contentTypeHeader, setter, binarySetter);
@@ -821,9 +870,229 @@ public class FixtureRedactor {
         // (e.g. a truncated/malformed JSON payload still containing "api_key":"…"): there
         // the field is present but our parser could not reach it to mask it, so we fail
         // closed and replace the whole body rather than leak the raw secret.
+        if (body instanceof StringBody && isForm(body.getContentType() != null ? body.getContentType() : contentTypeHeader)) {
+            String form = redactFormText(bodyString);
+            if (!form.equals(bodyString)) {
+                setter.accept(form);
+            }
+            return;
+        }
         if (mentionsSensitiveBodyField(bodyString)) {
             setter.accept(UNPARSEABLE_BODY_PLACEHOLDER);
         }
+    }
+
+    /**
+     * Whether a redacted JSON, JSON schema or parameters body stays that kind of body, masked field by field, and gives
+     * its matcher values (a schema's constants, a parameter's values) to {@link #sensitiveValues}. False here, as a
+     * fixture replays a redacted JSON body as written; the redactor of a failure report, which shows the caller's own
+     * matcher, returns true.
+     */
+    protected boolean keepsBodyMatcherType() {
+        return false;
+    }
+
+    private static final Set<String> SCHEMA_VALUE_KEYWORDS = new HashSet<>(Arrays.asList("const", "enum", "default", "examples", "example"));
+    private static final Set<String> SCHEMA_UNNAMED_PROPERTY_KEYWORDS = new HashSet<>(Arrays.asList("additionalProperties", "unevaluatedProperties"));
+
+    /**
+     * Applies through {@code typedSetter} a JSON body (keeping its match type), JSON schema body or parameters body with
+     * its configured fields masked, and returns true; returns false for any other body, or one this cannot read, which
+     * then gets the text rules of {@link #redactBodyIfNeeded}.
+     */
+    private boolean redactedKeepingMatcherType(Body<?> body, java.util.function.Consumer<Body<?>> typedSetter) {
+        if (body instanceof JsonBody) {
+            JsonBody json = (JsonBody) body;
+            String text = json.toStringWithoutCaching();
+            String redacted = text == null || text.isEmpty() ? text : redactJsonText(text, 0);
+            if (redacted == null) {
+                return false;
+            }
+            if (redacted != text) {
+                typedSetter.accept(withFlagsOf(body, new JsonBody(redacted, null, mediaTypeOf(body), json.getMatchType(), json.isMatchNumbersAsStrings())));
+            }
+            return true;
+        }
+        if (body instanceof JsonSchemaBody) {
+            JsonSchemaBody schema = (JsonSchemaBody) body;
+            JsonNode root = schema.getValue() == null ? null : completeJsonDocument(schema.getValue());
+            if (root == null || !root.isContainerNode()) {
+                return false;
+            }
+            try {
+                if (redactSchemaNode(root, false, null)) {
+                    typedSetter.accept(withFlagsOf(body, new JsonSchemaBody(OBJECT_MAPPER.writeValueAsString(root)).withParameterStyles(schema.getParameterStyles())));
+                }
+            } catch (com.fasterxml.jackson.core.JsonProcessingException cannotWrite) {
+                return false;
+            }
+            return true;
+        }
+        if (body instanceof ParameterBody) {
+            Parameters parameters = ((ParameterBody) body).getValue();
+            if (parameters == null) {
+                return true;
+            }
+            Parameters redacted = new Parameters().withKeyMatchStyle(parameters.getKeyMatchStyle());
+            boolean changed = false;
+            for (Parameter parameter : parameters.getEntries()) {
+                if (isSensitiveBodyFieldName(parameter.getName().getValue())) {
+                    redacted.withEntry(new Parameter(parameter.getName(), REDACTED_PLACEHOLDER));
+                    changed = true;
+                } else if (mentionsSensitiveBodyField(parameter.getName().getValue()) || parameter.getValues().stream().anyMatch(value -> mentionsSensitiveBodyField(value.getValue()))) {
+                    return false;
+                } else {
+                    redacted.withEntry(parameter);
+                }
+            }
+            if (changed) {
+                typedSetter.accept(withFlagsOf(body, new ParameterBody(redacted)));
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Masks, in a JSON schema, the value keywords ({@link #SCHEMA_VALUE_KEYWORDS} and {@code pattern}) of each subschema
+     * that describes a configured field, and configured fields inside any value keyword's instance values. Keywords,
+     * property names and the other constraints are kept, as they are not credentials and the match needs them. A
+     * subschema for properties not named in the schema ({@code additionalProperties}, or a {@code patternProperties}
+     * pattern that matches a configured field) counts as describing one. With {@code collected}, the values it would
+     * mask are added to it and the schema is left as it is.
+     */
+    private boolean redactSchemaNode(JsonNode node, boolean describesField, Set<String> collected) {
+        boolean redacted = false;
+        if (node.isObject()) {
+            ObjectNode object = (ObjectNode) node;
+            Map<String, JsonNode> replacements = new LinkedHashMap<>();
+            Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                String keyword = field.getKey();
+                JsonNode value = field.getValue();
+                boolean valueKeyword = SCHEMA_VALUE_KEYWORDS.contains(keyword);
+                if (describesField && (valueKeyword || "pattern".equals(keyword))) {
+                    if (collected != null) {
+                        collectSensitiveFieldValues(value, true, 0, collected);
+                        String text = value.isContainerNode() ? compactTextWithin(value, SensitiveValueMatcher.MAX_VALUE_LENGTH) : null;
+                        if (text != null) {
+                            collected.add(text);
+                        }
+                    } else {
+                        replacements.put(keyword, maskedSchemaValue(keyword, value));
+                    }
+                } else if (("properties".equals(keyword) || "patternProperties".equals(keyword)) && value.isObject()) {
+                    Iterator<Map.Entry<String, JsonNode>> properties = value.fields();
+                    while (properties.hasNext()) {
+                        Map.Entry<String, JsonNode> property = properties.next();
+                        boolean named = "properties".equals(keyword) ? isSensitiveKey(property.getKey()) : patternMatchesSensitiveField(property.getKey());
+                        redacted |= redactSchemaNode(property.getValue(), describesField || named, collected);
+                    }
+                } else if (collected != null && (valueKeyword || value.isTextual())) {
+                    collectSensitiveFieldValues(value, false, 0, collected);
+                } else if (value.isTextual()) {
+                    String embedded = redactEmbeddedJson(value.textValue(), 1);
+                    if (embedded != null && embedded != value.textValue()) {
+                        replacements.put(keyword, com.fasterxml.jackson.databind.node.TextNode.valueOf(embedded));
+                    }
+                } else if (valueKeyword) {
+                    redacted |= redactJsonNode(value, 0);
+                } else {
+                    redacted |= redactSchemaNode(value, describesField || SCHEMA_UNNAMED_PROPERTY_KEYWORDS.contains(keyword), collected);
+                }
+            }
+            replacements.forEach(object::set);
+            redacted |= !replacements.isEmpty();
+        } else if (node.isArray()) {
+            for (JsonNode child : node) {
+                redacted |= redactSchemaNode(child, describesField, collected);
+            }
+        }
+        return redacted;
+    }
+
+    private static JsonNode maskedSchemaValue(String keyword, JsonNode value) {
+        if ("pattern".equals(keyword)) {
+            return com.fasterxml.jackson.databind.node.TextNode.valueOf("^" + REDACTED_PLACEHOLDER.replace("*", "\\*") + "$");
+        }
+        if (value.isArray()) {
+            com.fasterxml.jackson.databind.node.ArrayNode masked = OBJECT_MAPPER.createArrayNode();
+            for (int index = 0; index < value.size(); index++) {
+                masked.add(REDACTED_PLACEHOLDER);
+            }
+            return masked;
+        }
+        return com.fasterxml.jackson.databind.node.TextNode.valueOf(REDACTED_PLACEHOLDER);
+    }
+
+    private boolean patternMatchesSensitiveField(String pattern) {
+        try {
+            java.util.regex.Pattern compiled = java.util.regex.Pattern.compile(pattern);
+            return sensitiveBodyFields.stream().anyMatch(field -> compiled.matcher(field).find());
+        } catch (RuntimeException unreadable) {
+            return true;
+        }
+    }
+
+    private static MediaType mediaTypeOf(Body<?> body) {
+        return body.getContentType() == null ? null : MediaType.parse(body.getContentType());
+    }
+
+    private static <B extends Body<?>> B withFlagsOf(Body<?> source, B copy) {
+        copy.setNot(source.getNot());
+        copy.withOptional(source.getOptional());
+        return copy;
+    }
+
+    private static boolean isForm(String contentType) {
+        return contentType != null && contentType.toLowerCase(Locale.ROOT).contains("application/x-www-form-urlencoded");
+    }
+
+    /**
+     * A form body with each configured field's value masked; replaced whole when a pair cannot be decoded, or when a
+     * value of another field names a configured field, as it may then carry one in a form this cannot see.
+     */
+    private String redactFormText(String text) {
+        StringBuilder redacted = new StringBuilder(text.length());
+        boolean changed = false;
+        int start = 0;
+        while (start <= text.length()) {
+            int end = text.indexOf('&', start);
+            if (end < 0) {
+                end = text.length();
+            }
+            String pair = text.substring(start, end);
+            int equals = pair.indexOf('=');
+            try {
+                String name = java.net.URLDecoder.decode(equals < 0 ? pair : pair.substring(0, equals), StandardCharsets.UTF_8);
+                String value = equals < 0 ? "" : java.net.URLDecoder.decode(pair.substring(equals + 1), StandardCharsets.UTF_8);
+                if (isSensitiveBodyFieldName(name)) {
+                    redacted.append(equals < 0 ? pair : pair.substring(0, equals)).append('=').append(REDACTED_PLACEHOLDER);
+                    changed = true;
+                } else if (mentionsSensitiveBodyField(name) || mentionsSensitiveBodyField(value)) {
+                    return UNPARSEABLE_BODY_PLACEHOLDER;
+                } else {
+                    redacted.append(pair);
+                }
+            } catch (IllegalArgumentException undecodable) {
+                return UNPARSEABLE_BODY_PLACEHOLDER;
+            }
+            if (end < text.length()) {
+                redacted.append('&');
+            }
+            start = end + 1;
+        }
+        return changed ? redacted.toString() : text;
+    }
+
+    private boolean isSensitiveBodyFieldName(String name) {
+        for (String field : sensitiveBodyFields) {
+            if (field.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -873,6 +1142,10 @@ public class FixtureRedactor {
             parsed = true;
             String sse = redactSseBody(text);
             redactedText = sse.equals(text) ? null : sse;
+        } else if (root == null && strictText != null && isForm(declaredType)) {
+            parsed = true;
+            String form = redactFormText(text);
+            redactedText = form.equals(text) ? null : form;
         }
         if (redactedText == null && !parsed) {
             redactedText = UNPARSEABLE_BODY_PLACEHOLDER;

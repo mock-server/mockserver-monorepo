@@ -6,6 +6,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import org.mockserver.error.ArgumentProblems;
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
 import org.mockserver.fixture.FixtureRedactor;
 import org.mockserver.llm.ProviderCodecRegistry;
 import org.mockserver.llm.client.LlmClient;
@@ -23,6 +27,8 @@ import org.mockserver.responsewriter.ControlPlaneFailureResponse;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.RequestDefinitionSerializer;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaValidator;
 
 import java.math.BigDecimal;
@@ -172,14 +178,18 @@ public class AgentRunChecks {
         String path = request.getPath() != null ? request.getPath().getValue() : "";
         String check = path.startsWith(ROUTE_PREFIX) ? path.substring(ROUTE_PREFIX.length()) : path;
         if (!running().tryAcquire()) {
-            return error(429, tooMany());
+            return MockServerError.error(ErrorKind.TOO_MANY_REQUESTS, tooMany())
+                .fix("wait for a check to finish, then send this one again; at most " + limit() + " checks run at once, set from actionHandlerThreadCount")
+                .build()
+                .toResponse(request, ErrorForm.JSON);
         }
+        String body = null;
         try {
-            String body = request.getBodyAsString();
+            body = request.getBodyAsString();
             Result result;
             switch (check) {
                 case "verifyAgentRun":
-                    result = verifyAgentRun(body == null || body.trim().isEmpty() ? "{}" : body);
+                    result = verifyAgentRunNow(bodyNode(body));
                     break;
                 case "verifyToolCall":
                     result = verifyToolCall(bodyObject(body), true);
@@ -194,48 +204,93 @@ public class AgentRunChecks {
                     result = explainAgentRun(bodyObject(body), true);
                     break;
                 default:
-                    return error(404, "no agent run check at " + path);
+                    return MockServerError.error(ErrorKind.UNKNOWN_ENDPOINT, "no agent run check is at this path")
+                        .fix("use one of PUT " + ROUTE_PREFIX + "verifyAgentRun, verifyToolCall, verifyCostBudget, verifyStructuredOutput or explainAgentRun")
+                        .build()
+                        .toResponse(request, ErrorForm.JSON);
             }
             return response()
                 .withStatusCode(result.getStatusCode())
                 .withBody(WRITER.writerWithDefaultPrettyPrinter().writeValueAsString(result.getJson()), MediaType.JSON_UTF_8);
-        } catch (UnsupportedProviderException e) {
-            ObjectNode error = PARSER.createObjectNode();
-            error.put("error", e.getMessage());
-            ArrayNode supported = error.putArray("supported");
-            ProviderCodecRegistry.getInstance().supportedProviderNames().forEach(supported::add);
-            return response().withStatusCode(400).withBody(error.toString(), MediaType.JSON_UTF_8);
         } catch (JsonProcessingException e) {
-            return error(400, "the request body is not valid JSON: " + e.getOriginalMessage());
-        } catch (IllegalArgumentException e) {
-            return error(400, e.getMessage());
+            return MockServerError.malformedJson(e).toResponse(request, ErrorForm.JSON);
+        } catch (InvalidCheckException e) {
+            return refused(check, e, body).toResponse(request, ErrorForm.JSON);
         } catch (AgentRunVerifier.EventLogUnreadableException e) {
-            return error(503, e.getMessage());
+            return eventLogUnreadable().toResponse(request, ErrorForm.JSON);
         } catch (Exception e) {
             if (ControlPlaneFailureResponse.isClientError(e)) {
-                return error(400, e.getMessage());
+                return refused(check, new InvalidCheckException(e.getMessage()), body).toResponse(request, ErrorForm.JSON);
             }
-            return error(500, ControlPlaneFailureResponse.logUnexpectedFailure(httpState.getMockServerLogger(), request, e));
+            return ControlPlaneFailureResponse.faultResponse(httpState.getMockServerLogger(), request, e,
+                MockServerError.error(ErrorKind.INTERNAL_ERROR, "the agent run check failed").build(), ErrorForm.JSON);
         } finally {
             running.release();
         }
     }
 
-    private static JsonNode bodyObject(String body) throws JsonProcessingException {
+    /**
+     * The error for {@code refused}, input {@code check} cannot run with, located at the field its message names.
+     */
+    public static MockServerError refused(String check, InvalidCheckException refused, String body) {
+        if (refused instanceof TooManyChecksException) {
+            return MockServerError.error(ErrorKind.TOO_MANY_REQUESTS, refused.getMessage())
+                .fix("wait for a check to finish, then send this one again")
+                .build();
+        }
+        MockServerError.Builder error = MockServerError.error(ErrorKind.INVALID_REQUEST, "invalid " + check + " request");
+        if (refused instanceof UnsupportedProviderException) {
+            List<String> names = ProviderCodecRegistry.getInstance().supportedProviderNames();
+            String supported = String.join(", ", names);
+            String provider = ((UnsupportedProviderException) refused).getProvider();
+            error.problem(SchemaProblem.problem(SchemaProblem.Kind.ENUM, "is not a provider MockServer has a codec for, found " + quoted(provider) + caseHint(provider, names))
+                    .location("$.provider").pointer("/provider").expected(supported)
+                    .found(provider).build())
+                .fix("give provider as AUTO, to detect it, or one of " + supported);
+        } else {
+            error.problem(ArgumentProblems.problem(refused.getMessage(), null));
+        }
+        if (body != null) {
+            error.credentials(org.mockserver.error.Credentials.in(body));
+        }
+        return error.build();
+    }
+
+    private static String quoted(String value) {
+        return SchemaProblems.quote(SchemaProblems.shorten(String.valueOf(value), MockServerError.MAX_VALUE_CHARACTERS));
+    }
+
+    // provider names are matched exactly, so "openai" is not OPENAI
+    private static String caseHint(String provider, List<String> names) {
+        if (provider == null || provider.equals(provider.toUpperCase(java.util.Locale.ROOT))) {
+            return "";
+        }
+        String upper = provider.trim().toUpperCase(java.util.Locale.ROOT);
+        return "; provider names are upper case" + (names.contains(upper) ? ", such as " + quoted(upper) : "");
+    }
+
+    /**
+     * The error for a log that could not be read in time: {@code 503}, naming the setting that bounds the wait.
+     */
+    public static MockServerError eventLogUnreadable() {
+        return MockServerError.error(ErrorKind.TIMED_OUT, "the event log could not be read in time")
+            .fix("check again when the server is less busy, or raise maxFutureTimeoutInMillis")
+            .build();
+    }
+
+    private static JsonNode bodyNode(String body) throws JsonProcessingException {
         if (body == null || body.trim().isEmpty()) {
             return PARSER.createObjectNode();
         }
-        JsonNode node = PARSER.readTree(body);
+        return PARSER.readTree(body);
+    }
+
+    private static JsonNode bodyObject(String body) throws JsonProcessingException {
+        JsonNode node = bodyNode(body);
         if (node == null || !node.isObject()) {
             throw new InvalidCheckException("the request body must be a JSON object");
         }
         return node;
-    }
-
-    private static HttpResponse error(int statusCode, String message) {
-        ObjectNode error = PARSER.createObjectNode();
-        error.put("error", message);
-        return response().withStatusCode(statusCode).withBody(error.toString(), MediaType.JSON_UTF_8);
     }
 
     // --- verifyAgentRun ---

@@ -16,4 +16,12 @@ public interface WebSocketResponseCallback {
         handle(HttpResponse.notFoundResponse());
     }
 
+    /**
+     * Called instead of {@link #handle} when the client replied with an error, whose text is {@code message}; by
+     * default handles {@code clientError}, the 404 with that text a client error was answered with before.
+     */
+    default void clientFailed(String message, HttpResponse clientError) {
+        handle(clientError);
+    }
+
 }

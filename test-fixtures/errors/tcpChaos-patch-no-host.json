@@ -1,0 +1,29 @@
+{
+  "description" : "patching TCP chaos without a host",
+  "request" : {
+    "method" : "PATCH",
+    "path" : "/mockserver/tcpChaos",
+    "body" : "{\"chaos\" : {\"resetAfterBytes\" : 5}}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid TCP chaos request: $.host: is required\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid TCP chaos request: $.host: is required",
+      "message" : "invalid TCP chaos request: $.host: is required",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.host",
+        "pointer" : "/host",
+        "message" : "is required"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid TCP chaos request: $.host: is required\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

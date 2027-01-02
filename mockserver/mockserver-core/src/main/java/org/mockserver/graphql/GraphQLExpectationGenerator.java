@@ -124,8 +124,36 @@ public class GraphQLExpectationGenerator {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            throw new IllegalArgumentException("Unable to parse GraphQL schema: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the GraphQL schema is not valid: " + reason(e), e);
         }
+    }
+
+    // where each error is and what sort it is; graphql-java's own words quote the schema, so they are not shown
+    private static String reason(Exception exception) {
+        if (exception instanceof graphql.schema.idl.errors.SchemaProblem) {
+            List<String> descriptions = new java.util.ArrayList<>();
+            for (graphql.GraphQLError error : ((graphql.schema.idl.errors.SchemaProblem) exception).getErrors()) {
+                if (descriptions.size() == 3) {
+                    descriptions.add("and more");
+                    break;
+                }
+                descriptions.add(described(error));
+            }
+            if (!descriptions.isEmpty()) {
+                return String.join("; ", descriptions);
+            }
+        }
+        return "it could not be parsed";
+    }
+
+    private static String described(graphql.GraphQLError error) {
+        String sort = error.getErrorType() == graphql.ErrorType.InvalidSyntax ? "a syntax error" : "a type or definition that is not valid";
+        List<graphql.language.SourceLocation> locations = error.getLocations();
+        if (locations == null || locations.isEmpty() || locations.get(0) == null) {
+            return sort;
+        }
+        graphql.language.SourceLocation location = locations.get(0);
+        return sort + " at line " + location.getLine() + ", column " + location.getColumn();
     }
 
     @SuppressWarnings("unchecked")
@@ -146,7 +174,7 @@ public class GraphQLExpectationGenerator {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            throw new IllegalArgumentException("Unable to parse introspection JSON: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the introspection JSON is not a valid GraphQL schema: " + reason(e), e);
         }
     }
 }

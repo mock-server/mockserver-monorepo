@@ -56,16 +56,14 @@ public class ExpectationSchemaCheckSmallHeapTest {
     public void shouldRefuseARefOfMillionsOfPartsWithinASmallHeap() throws Exception {
         String logged = putWithinASmallHeap("ref");
 
-        assertThat(logged, containsString(SmallHeapProbe.ANSWERED + "400 invalid schema in expectation long-ref, so it was not saved: 1 error:"));
-        assertThat(logged, containsString("httpRequest.body JSON schema $.$ref: its JSON pointer has more parts than the schema has levels (1), and so cannot resolve to anything, so matching is undecided for every request"));
+        assertThat(logged, containsString(SmallHeapProbe.ANSWERED + "400 invalid schema in expectation long-ref, so it was not saved: $.httpRequest.body: JSON schema $.$ref: its JSON pointer has more parts than the schema has levels (1), and so cannot resolve to anything, so matching is undecided for every request"));
     }
 
     @Test
     public void shouldRefuseADynamicRefOfMillionsOfPartsWithinASmallHeap() throws Exception {
         String logged = putWithinASmallHeap("dynamicRef");
 
-        assertThat(logged, containsString(SmallHeapProbe.ANSWERED + "400 invalid schema in expectation long-ref, so it was not saved: 1 error:"));
-        assertThat(logged, containsString("httpRequest.body JSON schema $.$dynamicRef: its JSON pointer has more parts than the schema has levels (1), and so cannot resolve to anything, so matching is undecided for every request"));
+        assertThat(logged, containsString(SmallHeapProbe.ANSWERED + "400 invalid schema in expectation long-ref, so it was not saved: $.httpRequest.body: JSON schema $.$dynamicRef: its JSON pointer has more parts than the schema has levels (1), and so cannot resolve to anything, so matching is undecided for every request"));
     }
 
     public static class SmallHeapProbe {

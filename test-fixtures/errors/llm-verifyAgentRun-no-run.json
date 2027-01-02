@@ -1,0 +1,28 @@
+{
+  "description" : "an agent run check with no run to check",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/llm/verifyAgentRun",
+    "body" : "{\"maxToolCalls\": 3}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid verifyAgentRun request: $.run: is required: name the run by a header, query parameter or cookie value\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid verifyAgentRun request: $.run: is required: name the run by a header, query parameter or cookie value",
+      "message" : "invalid verifyAgentRun request: $.run: is required: name the run by a header, query parameter or cookie value",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.run",
+        "pointer" : "/run",
+        "message" : "is required: name the run by a header, query parameter or cookie value"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid verifyAgentRun request: $.run: is required: name the run by a header, query parameter or cookie value\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "description" : "starting a chaos experiment with no definition",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/chaosExperiment",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid chaos experiment request: request body is required with an experiment definition\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid chaos experiment request: request body is required with an experiment definition",
+      "message" : "invalid chaos experiment request: request body is required with an experiment definition",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "request body is required with an experiment definition"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid chaos experiment request: request body is required with an experiment definition\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

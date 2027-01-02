@@ -1,0 +1,38 @@
+{
+  "description": "search was called once",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyToolCall",
+    "body": {
+      "provider": "OPENAI",
+      "toolName": "search",
+      "atMost": 1,
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  },
+  "response": {
+    "status": 202,
+    "json": {
+      "result": "PASS",
+      "passed": true,
+      "summary": "2 tool calls with the expected counts",
+      "text": "PASS: 2 tool calls with the expected counts",
+      "toolName": "search",
+      "provider": "OPENAI",
+      "count": 1,
+      "atLeast": 1,
+      "atMost": 1,
+      "satisfied": true,
+      "problems": [],
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  }
+}

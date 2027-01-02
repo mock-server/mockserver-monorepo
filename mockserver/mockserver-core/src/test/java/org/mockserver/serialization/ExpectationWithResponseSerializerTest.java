@@ -1,5 +1,7 @@
 package org.mockserver.serialization;
 
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblem;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -24,6 +26,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.core.Is.is;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.fail;
@@ -140,7 +144,7 @@ public class ExpectationWithResponseSerializerTest {
     public void shouldDeserializeObject() throws IOException {
         // given
         when(objectMapper.readValue(eq("requestBytes"), same(ExpectationDTO.class))).thenReturn(fullExpectationDTO);
-        when(expectationValidator.isValid("requestBytes")).thenReturn("");
+        when(expectationValidator.reportWithoutThrowing(eq("requestBytes"), any())).thenReturn(SchemaProblemReport.valid());
 
         // when
         Expectation expectation = expectationSerializer.deserialize("requestBytes");
@@ -153,7 +157,7 @@ public class ExpectationWithResponseSerializerTest {
     public void shouldDeserializeArray() throws IOException {
         // given
         when(jsonArraySerializer.splitJSONArrayToJSONNodes("requestBytes")).thenReturn(Arrays.asList(new TextNode("requestBytes"), new TextNode("requestBytes")));
-        when(expectationValidator.isValid("\"requestBytes\"")).thenReturn("");
+        when(expectationValidator.reportWithoutThrowing(eq("\"requestBytes\""), any())).thenReturn(SchemaProblemReport.valid());
         when(objectMapper.readValue(eq("\"requestBytes\""), same(ExpectationDTO.class))).thenReturn(fullExpectationDTO);
 
         // when
@@ -167,7 +171,7 @@ public class ExpectationWithResponseSerializerTest {
     public void shouldDeserializeObjectWithError() throws IOException {
         // given
         when(objectMapper.readValue(eq("requestBytes"), same(ExpectationDTO.class))).thenReturn(fullExpectationDTO);
-        when(expectationValidator.isValid("requestBytes")).thenReturn("an error");
+        when(expectationValidator.reportWithoutThrowing(eq("requestBytes"), any())).thenReturn(SchemaProblemReport.of(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "an error").location("$").build()));
 
         // then
         thrown.expect(IllegalArgumentException.class);
@@ -181,7 +185,7 @@ public class ExpectationWithResponseSerializerTest {
     public void shouldDeserializeArrayWithError() throws IOException {
         // given
         when(jsonArraySerializer.splitJSONArrayToJSONNodes("requestBytes")).thenReturn(Arrays.asList(new TextNode("requestBytes"), new TextNode("requestBytes")));
-        when(expectationValidator.isValid("\"requestBytes\"")).thenReturn("an error");
+        when(expectationValidator.reportWithoutThrowing(eq("\"requestBytes\""), any())).thenReturn(SchemaProblemReport.of(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "an error").location("$").build()));
         when(objectMapper.readValue(eq("\"requestBytes\""), same(ExpectationDTO.class))).thenReturn(fullExpectationDTO);
 
         // when
@@ -191,9 +195,10 @@ public class ExpectationWithResponseSerializerTest {
         } catch (IllegalArgumentException iae) {
             // then
             String message = iae.getMessage();
-            assertThat(message, containsString("incorrect expectation json format for:"));
-            assertThat(message, containsString("schema validation errors:"));
-            assertThat(message, containsString("an error"));
+            assertThat(message, startsWith("incorrect expectation json format: 2 errors"));
+            // the body is not an array, so each entry keeps the location its check gave
+            assertThat(message, containsString(" - $: an error" + NEW_LINE + " - $: an error"));
+            assertThat(message, not(containsString("requestBytes")));
         }
     }
 }

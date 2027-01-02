@@ -24,6 +24,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpForward.forward;
 import static org.mockserver.model.HttpRequest.request;
@@ -71,13 +72,14 @@ public class ExplainFailedForwardArrivalIntegrationTest {
         JsonNode failure = arrival.path("forwardFailure");
         assertThat(result.toString(), failure.path("statusCode").asInt(), is(502));
         assertThat(failure.path("reason").asText(), containsString("upstream refused the connection"));
-        assertThat(failure.path("reason").asText(), is(forwarded.body()));
+        // the logged reason is "<cause>: <what to change>"; the 502 gives them as its first line and fix
+        assertThat(forwarded.body(), startsWith("expectation stock-forward matched, but its forward failed: " + failure.path("reason").asText().replaceFirst(": ", "\nfix: ")));
         assertThat(failure.path("causeNamed").asBoolean(), is(true));
 
         JsonNode overMcp = callExplainRequestTool(mockServer, correlationId);
         assertThat(overMcp.toString(), overMcp.path("atArrival").path("outcome").asText(), is("MATCHED"));
         assertThat(overMcp.path("atArrival").path("expectationId").asText(), is("stock-forward"));
-        assertThat(overMcp.path("atArrival").path("forwardFailure").path("reason").asText(), is(forwarded.body()));
+        assertThat(overMcp.path("atArrival").path("forwardFailure").path("reason").asText(), is(failure.path("reason").asText()));
 
         RequestExplanation typed = mockServer.explain(correlationId);
         assertThat(typed.atArrival().outcome(), is(RequestExplanation.Outcome.MATCHED));
@@ -85,7 +87,7 @@ public class ExplainFailedForwardArrivalIntegrationTest {
         assertThat(typed.sameOutcomeAsAtArrival(), is(true));
         RequestExplanation.ForwardFailure typedFailure = typed.atArrival().forwardFailure();
         assertThat(typedFailure.statusCode(), is(502));
-        assertThat(typedFailure.reason(), is(forwarded.body()));
+        assertThat(typedFailure.reason(), is(failure.path("reason").asText()));
         assertThat(typedFailure.reasonTruncated(), is(false));
         assertThat(typedFailure.causeNamed(), is(true));
         assertThat(typedFailure.forwardLoopSuspected(), is(false));

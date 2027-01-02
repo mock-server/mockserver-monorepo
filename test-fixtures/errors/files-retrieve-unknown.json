@@ -1,0 +1,29 @@
+{
+  "description" : "retrieving a file that was never stored",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/files/retrieve",
+    "body" : "{\"name\" : \"nope.txt\"}"
+  },
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "no file is stored with this name: $.name: \"nope.txt\" names nothing that exists\nfix: list the stored files with PUT /mockserver/files/list\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+    "json" : {
+      "error" : "no file is stored with this name: $.name: \"nope.txt\" names nothing that exists",
+      "message" : "no file is stored with this name: $.name: \"nope.txt\" names nothing that exists",
+      "kind" : "NOT_FOUND",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.name",
+        "pointer" : "/name",
+        "found" : "nope.txt",
+        "message" : "\"nope.txt\" names nothing that exists"
+      } ],
+      "fix" : "list the stored files with PUT /mockserver/files/list",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+      "text" : "no file is stored with this name: $.name: \"nope.txt\" names nothing that exists\nfix: list the stored files with PUT /mockserver/files/list\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND"
+    }
+  }
+}

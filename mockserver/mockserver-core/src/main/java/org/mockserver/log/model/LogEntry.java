@@ -1453,9 +1453,41 @@ public class LogEntry implements EventTranslator<LogEntry> {
                 }
                 collected.addAll(texts);
                 collected.removeIf(text -> text.length() < org.mockserver.fixture.FixtureRedactor.MIN_SCRUBBED_VALUE_LENGTH);
-                values = new ArrayList<>(collected);
+                values = withEscapedForms(collected);
             }
             return values;
+        }
+
+        /**
+         * Each value, then the forms a log line can carry it in once escaped, as JSON, for control characters, or both,
+         * and as XML: a site that escaped a value before the scrub ran would otherwise show the credential.
+         */
+        private static List<String> withEscapedForms(Set<String> collected) {
+            Set<String> forms = new LinkedHashSet<>(collected);
+            for (String value : collected) {
+                if (!escapable(value)) {
+                    continue;
+                }
+                String json = new String(com.fasterxml.jackson.core.io.JsonStringEncoder.getInstance().quoteAsString(value));
+                forms.add(json);
+                forms.add(org.mockserver.formatting.StringFormatter.escapeControlCharactersForLog(value));
+                forms.add(org.mockserver.formatting.StringFormatter.escapeControlCharactersForLog(json));
+                forms.add(org.apache.commons.text.StringEscapeUtils.escapeXml10(value));
+            }
+            return new ArrayList<>(forms);
+        }
+
+        /**
+         * Whether any escape changes {@code value}: most credentials are plain printable ASCII, and have no other form.
+         */
+        private static boolean escapable(String value) {
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                if (c < 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '&' || c == '<' || c == '>' || c == '\'') {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static void collectFromArguments(Iterable<?> arguments, List<RequestDefinition> requests, List<HttpResponse> responses, Set<String> texts, int depth) {
@@ -1801,7 +1833,7 @@ public class LogEntry implements EventTranslator<LogEntry> {
      * Also masks a binary message's bytes, which have no structure to redact fields from, as the
      * {@link SensitiveLogValue} the binary handler logs them with is masked.
      */
-    private static final class EventLogRedactor extends org.mockserver.fixture.FixtureRedactor {
+    private static class EventLogRedactor extends org.mockserver.fixture.FixtureRedactor {
 
         private static final byte[] MASKED_BINARY_DATA = org.mockserver.fixture.FixtureRedactor.REDACTED_PLACEHOLDER.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
@@ -1824,6 +1856,152 @@ public class LogEntry implements EventTranslator<LogEntry> {
      */
     public static org.mockserver.fixture.FixtureRedactor eventLogRedactor(org.mockserver.configuration.Configuration configuration) {
         return logRedactor(configuration);
+    }
+
+    /**
+     * The found-value redactor for a problem about {@code request}, under {@code configuration} (the static store
+     * when {@code null}): when {@code redactSecretsInLog} is on it hides a value holding one of the request's
+     * credentials, picked by header, cookie, query and body-field name, before the value is escaped to be shown.
+     * The credentials are collected only when a value is first shown, so a request that matches costs nothing.
+     */
+    public static java.util.function.UnaryOperator<String> foundValueRedactor(org.mockserver.configuration.Configuration configuration, RequestDefinition request) {
+        if (request == null || redactionKey(configuration) == null) {
+            return org.mockserver.validator.SchemaProblems.SHOW_VALUES;
+        }
+        return new java.util.function.UnaryOperator<String>() {
+            private org.mockserver.fixture.SensitiveValueMatcher credentials;
+
+            @Override
+            public String apply(String value) {
+                if (credentials == null) {
+                    org.mockserver.fixture.FixtureRedactor redactor = logRedactor(configuration);
+                    Set<String> values = new LinkedHashSet<>(redactor.sensitiveValues(Collections.singletonList(request), Collections.emptyList()));
+                    if (request instanceof HttpRequest && ((HttpRequest) request).getMaskedCredentialValues() != null) {
+                        values.addAll(((HttpRequest) request).getMaskedCredentialValues());
+                    }
+                    values.removeIf(text -> text.length() < org.mockserver.fixture.FixtureRedactor.MIN_SCRUBBED_VALUE_LENGTH);
+                    credentials = org.mockserver.fixture.SensitiveValueMatcher.of(values);
+                }
+                return value != null && credentials.containsAny(value) ? null : value;
+            }
+        };
+    }
+
+    /**
+     * The redactor for an error body, which always masks credentials whatever {@code redactSecretsInLog} says: the
+     * credential headers and query parameters, and the {@code fixtureBodyRedactFields} of {@code configuration}.
+     */
+    public static org.mockserver.fixture.FixtureRedactor errorBodyRedactor(org.mockserver.configuration.Configuration configuration) {
+        return new ErrorBodyRedactor(org.mockserver.fixture.FixtureRedactor.parseBodyRedactFields(bodyRedactFields(configuration)));
+    }
+
+    /**
+     * Also masks, in a message's body, the values of its own credential headers, cookies and query parameters, as an
+     * echo or a copied token repeats them there; only a failure report uses it, so it costs nothing when all is well.
+     */
+    private static final class ErrorBodyRedactor extends EventLogRedactor {
+
+        private ErrorBodyRedactor(List<String> bodyFieldList) {
+            super(bodyFieldList);
+        }
+
+        // a failure report shows these copies as the caller wrote them, and reads the values to hide from them
+        @Override
+        protected boolean keepsBodyMatcherType() {
+            return true;
+        }
+
+        @Override
+        public RequestDefinition redactRequestDefinition(RequestDefinition requestDefinition) {
+            RequestDefinition redacted = super.redactRequestDefinition(requestDefinition);
+            if (redacted instanceof HttpRequest && redacted != requestDefinition) {
+                HttpRequest request = (HttpRequest) redacted;
+                Body<?> body = withoutValues(request.getBody(), sensitiveValues(new RequestDefinition[]{requestDefinition}, null));
+                if (body != request.getBody()) {
+                    request.withBody(body);
+                }
+            }
+            return redacted;
+        }
+
+        @Override
+        public HttpResponse redactResponseObject(HttpResponse response) {
+            HttpResponse redacted = super.redactResponseObject(response);
+            if (redacted != null) {
+                Body<?> current = redacted.getBody() instanceof ResponseMatchingBody ? ((ResponseMatchingBody) redacted.getBody()).getValue() : redacted.getBody();
+                Body<?> body = withoutValues(current, sensitiveValues(null, response));
+                if (body != current) {
+                    redacted.withBodyMatching(body);
+                }
+            }
+            return redacted;
+        }
+
+        private static Body<?> withoutValues(Body<?> body, List<String> values) {
+            if (body == null || values.isEmpty()) {
+                return body;
+            }
+            org.mockserver.fixture.SensitiveValueMatcher matcher = org.mockserver.fixture.SensitiveValueMatcher.of(values);
+            MediaType contentType = body.getContentType() == null ? null : MediaType.parse(body.getContentType());
+            if (body instanceof BinaryBody) {
+                byte[] bytes = ((BinaryBody) body).getRawBytes();
+                String text = bytes == null ? null : new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                String scrubbed = text == null ? null : matcher.scrub(text);
+                return scrubbed == null || scrubbed.equals(text) ? body : new BinaryBody(scrubbed.getBytes(java.nio.charset.StandardCharsets.UTF_8), contentType);
+            }
+            Object value = body.getValue();
+            if (body instanceof ParameterBody && value != null) {
+                return withoutValues((ParameterBody) body, matcher);
+            }
+            if (!(value instanceof String)) {
+                String text = body.toString();
+                String scrubbed = matcher.scrub(text);
+                return scrubbed.equals(text) ? body : new StringBody(scrubbed, contentType);
+            }
+            String text = (String) value;
+            String scrubbed = matcher.scrub(text);
+            if (scrubbed.equals(text)) {
+                return body;
+            }
+            if (body instanceof JsonBody) {
+                return withFlagsOf(body, new JsonBody(scrubbed, null, contentType, ((JsonBody) body).getMatchType(), ((JsonBody) body).isMatchNumbersAsStrings()));
+            }
+            if (body instanceof JsonSchemaBody) {
+                return withFlagsOf(body, new JsonSchemaBody(scrubbed).withParameterStyles(((JsonSchemaBody) body).getParameterStyles()));
+            }
+            if (body instanceof XmlBody) {
+                return new XmlBody(scrubbed, null, contentType);
+            }
+            return new StringBody(scrubbed, contentType);
+        }
+
+        private static Body<?> withoutValues(ParameterBody body, org.mockserver.fixture.SensitiveValueMatcher matcher) {
+            Parameters scrubbed = new Parameters().withKeyMatchStyle(body.getValue().getKeyMatchStyle());
+            boolean changed = false;
+            for (Parameter parameter : body.getValue().getEntries()) {
+                List<NottableString> values = new ArrayList<>(parameter.getValues().size());
+                for (NottableString value : parameter.getValues()) {
+                    String text = value.getValue();
+                    String scrubbedText = text == null ? null : matcher.scrub(text);
+                    changed |= scrubbedText != null && !scrubbedText.equals(text);
+                    values.add(scrubbedText == null || scrubbedText.equals(text) ? value : NottableString.string(scrubbedText, value.isNot()));
+                }
+                NottableString name = parameter.getName();
+                String scrubbedName = name.getValue() == null ? null : matcher.scrub(name.getValue());
+                if (scrubbedName != null && !scrubbedName.equals(name.getValue())) {
+                    name = NottableString.string(scrubbedName, name.isNot());
+                    changed = true;
+                }
+                scrubbed.withEntry(new Parameter(name, values));
+            }
+            return changed ? withFlagsOf(body, new ParameterBody(scrubbed)) : body;
+        }
+
+        private static <B extends Body<?>> B withFlagsOf(Body<?> source, B copy) {
+            copy.setNot(source.getNot());
+            copy.withOptional(source.getOptional());
+            return copy;
+        }
     }
 
     /**

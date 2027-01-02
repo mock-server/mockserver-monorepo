@@ -196,6 +196,23 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
     }
 
     /**
+     * Where {@code template} fails to parse as a JavaScript template, or null when it parses, GraalJS is not available,
+     * or it could not be checked. It is only parsed, never run, and the parse is kept for the first render to reuse.
+     *
+     * @param includeResponse whether the template is given the response too, as a forwarded response's template is
+     */
+    public static org.mockserver.templates.engine.TemplateSyntaxProblem syntaxProblem(String template, boolean includeResponse) {
+        if (!POLYGLOT_AVAILABLE || template == null || template.length() > org.mockserver.templates.engine.TemplateSyntaxProblem.MAX_CHECKED_CHARACTERS) {
+            return null;
+        }
+        try {
+            return PolyglotRunner.syntaxProblem(template, includeResponse ? wrapTemplateWithResponse(template) : wrapTemplate(template), includeResponse);
+        } catch (RuntimeException | LinkageError | StackOverflowError notChecked) {
+            return null;
+        }
+    }
+
+    /**
      * Decide whether a JavaScript template may resolve {@code className} via {@code Java.type(...)}.
      *
      * <p>Evaluated in this order:
@@ -362,8 +379,8 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
      */
     private void assertPolyglotAvailable(HttpRequest request) {
         if (!polyglotAvailable) {
-            String message = "JavaScript response templates require the GraalJS engine, which is not on the classpath. " +
-                "Add the org.graalvm.polyglot:js (or js-community) dependency, or use the Velocity or Mustache template engine.";
+            JavaScriptEngineUnavailableException unavailable = new JavaScriptEngineUnavailableException();
+            String message = unavailable.getMessage();
             if (mockServerLogger != null) {
                 mockServerLogger.logEvent(
                     new LogEntry()
@@ -372,7 +389,7 @@ public class JavaScriptTemplateEngine implements TemplateEngine {
                         .setMessageFormat(message)
                 );
             }
-            throw new RuntimeException(message);
+            throw unavailable;
         }
     }
 

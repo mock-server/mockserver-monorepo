@@ -140,6 +140,13 @@ public class BoundedValidationErrors extends ArrayList<String> {
         }
     }
 
+    /**
+     * How many entries were {@linkplain #notChecked(int) not checked} and how to check more, or {@code null} when none were left.
+     */
+    public String notCheckedText() {
+        return notChecked == 0 ? null : notChecked + (notChecked > 1 ? " more entries not checked" : " more entry not checked") + ", " + raiseLimitToShowMore(budget.maxCharacters());
+    }
+
     private void updateOmission() {
         StringBuilder omission = new StringBuilder();
         if (notShown > 0) {

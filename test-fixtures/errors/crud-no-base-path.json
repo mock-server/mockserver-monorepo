@@ -1,0 +1,28 @@
+{
+  "description" : "registering a CRUD resource without its base path",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/crud",
+    "body" : "{\"idField\" : \"id\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid CRUD resource definition: $.basePath: is required\n  hint: give the path the resource is served under, such as \"/users\"\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid CRUD resource definition: $.basePath: is required",
+      "message" : "invalid CRUD resource definition: $.basePath: is required",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.basePath",
+        "pointer" : "/basePath",
+        "message" : "is required",
+        "hint" : "give the path the resource is served under, such as \"/users\""
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid CRUD resource definition: $.basePath: is required\n  hint: give the path the resource is served under, such as \"/users\"\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

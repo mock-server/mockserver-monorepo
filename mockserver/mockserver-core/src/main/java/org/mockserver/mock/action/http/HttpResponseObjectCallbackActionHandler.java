@@ -15,7 +15,6 @@ import org.mockserver.uuid.UUIDService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.WEB_SOCKET_CORRELATION_ID_HEADER_NAME;
-import static org.mockserver.model.HttpResponse.notFoundResponse;
 import static org.slf4j.event.Level.TRACE;
 import static org.slf4j.event.Level.WARN;
 
@@ -69,13 +68,13 @@ public class HttpResponseObjectCallbackActionHandler {
                         new LogEntry()
                             .setLogLevel(WARN)
                             .setHttpRequest(request)
-                            .setMessageFormat("returning{}because client " + clientId + " response callback throw an exception")
-                            .setArguments(notFoundResponse())
+                            .setCorrelationId(request.getLogCorrelationId())
+                            .setMessageFormat("returning 502 because client " + clientId + " response callback threw an exception")
                             .setThrowable(throwable)
                     );
                 }
                 actionHandler.markGenerated(responseWriter);
-                actionHandler.writeResponseActionResponse(notFoundResponse(), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
+                actionHandler.writeResponseActionResponse(CallbackFailure.callbackThrew(httpObjectCallback, request), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
             }
         }, synchronous);
     }
@@ -105,6 +104,26 @@ public class HttpResponseObjectCallbackActionHandler {
             }
 
             @Override
+            public void clientFailed(String message, HttpResponse clientError) {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
+                webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
+                if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+                    mockServerLogger.logEvent(
+                        new LogEntry()
+                            .setLogLevel(WARN)
+                            .setCorrelationId(request.getLogCorrelationId())
+                            .setHttpRequest(request)
+                            .setMessageFormat("returning 502 because client " + clientId + " response callback failed with:{}")
+                            .setArguments(message)
+                    );
+                }
+                actionHandler.markGenerated(responseWriter);
+                actionHandler.writeResponseActionResponse(CallbackFailure.clientFailed(httpObjectCallback, request), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
+            }
+
+            @Override
             public void clientGone() {
                 if (!answered.compareAndSet(false, true)) {
                     return;
@@ -114,12 +133,12 @@ public class HttpResponseObjectCallbackActionHandler {
                         new LogEntry()
                             .setLogLevel(WARN)
                             .setHttpRequest(request)
-                            .setMessageFormat("returning{}because client " + clientId + " closed its web socket connection before replying")
-                            .setArguments(notFoundResponse())
+                            .setCorrelationId(request.getLogCorrelationId())
+                            .setMessageFormat("returning 502 because client " + clientId + " closed its web socket connection before replying")
                     );
                 }
                 actionHandler.markGenerated(responseWriter);
-                actionHandler.writeResponseActionResponse(notFoundResponse(), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
+                actionHandler.writeResponseActionResponse(CallbackFailure.clientDisconnected(httpObjectCallback, request), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
             }
         });
         if (!webSocketClientRegistry.sendClientMessage(clientId, request.clone().withHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME, webSocketCorrelationId), null)) {
@@ -128,15 +147,15 @@ public class HttpResponseObjectCallbackActionHandler {
                     new LogEntry()
                         .setLogLevel(WARN)
                         .setHttpRequest(request)
-                        .setMessageFormat("returning{}because client " + clientId + " has closed web socket connection")
-                        .setArguments(notFoundResponse())
+                        .setCorrelationId(request.getLogCorrelationId())
+                        .setMessageFormat("returning 502 because client " + clientId + " is not connected")
                 );
             }
             // The client disconnected before it could supply a response: the response callback registered
             // above will never fire, so unregister it to avoid a registry leak before responding.
             webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
             actionHandler.markGenerated(responseWriter);
-            actionHandler.writeResponseActionResponse(notFoundResponse(), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
+            actionHandler.writeResponseActionResponse(CallbackFailure.clientNotConnected(httpObjectCallback, request), responseWriter, request, httpObjectCallback, synchronous, null, expectationPostProcessor);
         } else if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
             mockServerLogger.logEvent(
                 new LogEntry()

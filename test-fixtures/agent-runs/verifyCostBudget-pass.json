@@ -1,0 +1,68 @@
+{
+  "description": "the run's model calls cost less than the budget",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyCostBudget",
+    "body": {
+      "provider": "OPENAI",
+      "maxCostUsd": 0.05,
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  },
+  "response": {
+    "status": 202,
+    "json": {
+      "result": "PASS",
+      "passed": true,
+      "summary": "cost 0.00975 of 0.05 USD",
+      "text": "PASS: cost 0.00975 of 0.05 USD",
+      "provider": "OPENAI",
+      "checked": 3,
+      "skippedNoUsage": 0,
+      "unpriceable": 0,
+      "totalInputTokens": 3300,
+      "totalOutputTokens": 150,
+      "totalCostUsd": 0.00975,
+      "totalCostLowUsd": 0.00975,
+      "maxCostUsd": 0.05,
+      "withinBudget": true,
+      "budgetCheckAuthoritative": true,
+      "results": [
+        {
+          "path": "/v1/chat/completions",
+          "model": "gpt-4o",
+          "inputTokens": 1000,
+          "outputTokens": 50,
+          "priceable": true,
+          "costUsd": 0.003
+        },
+        {
+          "path": "/v1/chat/completions",
+          "model": "gpt-4o",
+          "inputTokens": 1100,
+          "outputTokens": 50,
+          "priceable": true,
+          "costUsd": 0.00325
+        },
+        {
+          "path": "/v1/chat/completions",
+          "model": "gpt-4o",
+          "inputTokens": 1200,
+          "outputTokens": 50,
+          "priceable": true,
+          "costUsd": 0.0035
+        }
+      ],
+      "problems": [],
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  }
+}

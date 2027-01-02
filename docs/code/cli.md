@@ -244,8 +244,23 @@ If validation fails, the errors are printed and `showUsage()` is called. The `sh
 
 Two picocli exception handlers are registered in `main()`:
 
-- `setExecutionExceptionHandler` — catches exceptions thrown by `Runnable.run()`, logs them via `MockServerLogger`, calls `showUsage()`, and returns exit code `1`.
-- `setParameterExceptionHandler` — catches picocli parse errors (unknown option, missing required arg), prints the error to stderr and the offending subcommand's picocli concise usage to stdout, and returns exit code `2`.
+- `setExecutionExceptionHandler` — catches exceptions thrown by `Runnable.run()`, reports them with `logStartupFailure`, and returns exit code `1`.
+- `setParameterExceptionHandler` — catches picocli parse errors (unknown option, missing required arg), prints the error to stderr, with the value of any credential `name=value` argument it quotes masked (`withoutCredentials`), and the offending subcommand's picocli concise usage to stdout, and returns exit code `2`.
+
+| Exit code | Constant | When |
+|---|---|---|
+| `0` | — | the server started (the process keeps running), or `--help`, `version`, `--print-config` finished |
+| `1` | `Main.STARTUP_FAILED` | the server could not start; also a failed `import`, or `lint` finding an invalid entry |
+| `2` | `Main.USAGE_ERROR` | an unknown option, an invalid option value (`validateArguments`, `--proxy-to`, a port outside 0-65535 from any source), or no port from any source |
+
+A failed start is reported once by `logStartupFailure` (`MockServer` logs the bind failure it rethrows only at DEBUG; an embedded server throws it to its caller). The HTTP/3, DNS and mTLS refusals whose messages carry their own fix print just that message. Anything else becomes one `MockServerError` from `org.mockserver.error.StartupErrors.describe`, logged at ERROR and printed to stderr under `disableSystemOut`:
+
+- a refused bind in the chain (`org.mockserver.socket.BindFailure`: NIO's `BindException`, or the `bind(..) failed` `NativeIoException` of epoll, kqueue and io_uring, read by error number) is `PORT_IN_USE` for EADDRINUSE, naming the port and the `lsof` command that finds the holder, or `INVALID_SETTING` for EACCES and EADDRNOTAVAIL;
+- an `ExpectationInitializerException` is `INVALID_EXPECTATION`, naming the file, unless `keepsItsOwnReport`;
+- a `CertificateConfigurationException`, `SSLException` or `GeneralSecurityException` is `INVALID_SETTING`;
+- an `IllegalArgumentException` is `INVALID_SETTING`, anything else `INTERNAL_ERROR`. The message is that of the deepest MockServer exception in the chain, whose wording explains the failure, else the root cause.
+
+The error's text masks every configured credential setting's value (system property, `MOCKSERVER_*` environment variable or property-file entry named as a credential by `ConfigurationProperties.isSensitivePropertyName`). The throwable is attached to the log entry only when `DEBUG` is enabled, so there is no stack trace otherwise.
 
 ## No-port behaviour
 

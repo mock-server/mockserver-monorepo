@@ -46,6 +46,9 @@ final class ExpectationSchemaHints {
     private static final Set<String> UNKNOWN_FIELD_KEYWORDS = Set.of("additionalProperties", "unevaluatedProperties");
     private static final int MAX_SUGGESTED_NAME_CHARACTERS = 100;
     private static final int MAX_LABEL_CHARACTERS = 300;
+    // the body schemas run to kilobytes, so a problem names their alternatives rather than quoting them
+    private static final String BODY_TYPES = bodyTypes("org/mockserver/model/schema/body.json");
+    private static final String BODY_WITH_CONTENT_TYPE_TYPES = bodyTypes("org/mockserver/model/schema/bodyWithContentType.json");
 
     private ExpectationSchemaHints() {
     }
@@ -74,6 +77,31 @@ final class ExpectationSchemaHints {
     }
 
     /**
+     * The alternatives of the body schema at {@code path}: the plain JSON types it takes, then the values of {@code "type"}.
+     */
+    static String bodyTypes(String path) {
+        try {
+            com.fasterxml.jackson.databind.JsonNode schema = org.mockserver.serialization.ObjectMapperFactory.createObjectMapper().readTree(FileReader.readFileFromClassPathOrPath(path));
+            Set<String> plain = new LinkedHashSet<>();
+            List<String> typed = new ArrayList<>();
+            for (com.fasterxml.jackson.databind.JsonNode alternative : schema.path("anyOf")) {
+                com.fasterxml.jackson.databind.JsonNode values = alternative.path("properties").path("type").path("enum");
+                if (values.isArray() && !values.isEmpty()) {
+                    values.forEach(value -> typed.add(value.asText()));
+                } else if (alternative.path("type").isTextual()) {
+                    plain.add(alternative.path("type").asText());
+                }
+            }
+            List<String> plainTypes = new ArrayList<>(plain);
+            String plainText = plainTypes.isEmpty() ? "" : "a JSON " + (plainTypes.size() == 1 ? plainTypes.get(0)
+                : String.join(", ", plainTypes.subList(0, plainTypes.size() - 1)) + " or " + plainTypes.get(plainTypes.size() - 1)) + ", or ";
+            return plainText + "an object whose \"type\" is one of " + String.join(", ", typed);
+        } catch (Exception e) {
+            return "see the body types in the REST API specification";
+        }
+    }
+
+    /**
      * {@code problem} reworded for MockServer's schema; {@link #report} has already
      * removed the alternatives the document is furthest from.
      */
@@ -83,9 +111,7 @@ final class ExpectationSchemaHints {
         // which alternative of MockServer's own oneOfs a problem is in means nothing to its reader
         problem = problem.toBuilder().branch(null, -1).build();
         if (((location.startsWith("$.httpRequest") && location.endsWith(".body")) || location.endsWith("$.body")) && kind != Kind.NOT_ALLOWED) {
-            return reworded(problem, "should match one of its valid types: " + FileReader.readFileFromClassPathOrPath("org/mockserver/model/schema/body.json")
-                .replaceAll("#/definitions/draft-07", "http://json-schema.org/draft-07/schema")
-                .replaceAll(NEW_LINE, NEW_LINE + "   "));
+            return reworded(problem, "should match one of its valid types: " + BODY_TYPES);
         }
         if (location.equals("$.specKey") && kind == Kind.PATTERN) {
             return reworded(problem, "invalid specKey, " + OpenApiSyncPlanner.CALLER_SPEC_KEY_RULE);
@@ -94,8 +120,7 @@ final class ExpectationSchemaHints {
             return reworded(problem, "is missing, but is required, if specifying OpenAPI request matcher");
         }
         if (location.equals("$.httpResponse.body")) {
-            return reworded(problem, "should match one of its valid types: " + FileReader.readFileFromClassPathOrPath("org/mockserver/model/schema/bodyWithContentType.json")
-                .replaceAll(NEW_LINE, NEW_LINE + "   "));
+            return reworded(problem, "should match one of its valid types: " + BODY_WITH_CONTENT_TYPE_TYPES);
         }
         if (kind == Kind.TYPE && "array".equals(problem.getExpected()) && "an object".equals(problem.getFound())) {
             if (location.endsWith("cookies")) {

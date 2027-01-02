@@ -1,5 +1,8 @@
 package org.mockserver.closurecallback.websocketclient;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Suppliers;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.Channel;
@@ -24,6 +27,7 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpRequestAndHttpResponse;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.proxyconfiguration.ProxyConfiguration;
+import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.WebSocketMessageSerializer;
 import org.mockserver.serialization.model.WebSocketClientIdDTO;
 import org.mockserver.serialization.model.WebSocketErrorDTO;
@@ -49,6 +53,7 @@ import static org.slf4j.event.Level.WARN;
 public class WebSocketClient<T extends HttpMessage> {
 
     static final AttributeKey<CompletableFuture<String>> REGISTRATION_FUTURE = AttributeKey.valueOf("REGISTRATION_FUTURE");
+    private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
     private final MockServerLogger mockServerLogger;
     private Channel channel;
     private final WebSocketMessageSerializer webSocketMessageSerializer;
@@ -161,7 +166,15 @@ public class WebSocketClient<T extends HttpMessage> {
 
     void receivedTextWebSocketFrame(TextWebSocketFrame textWebSocketFrame) {
         try {
-            Object deserializedMessage = webSocketMessageSerializer.deserialize(textWebSocketFrame.text());
+            Object deserializedMessage;
+            try {
+                deserializedMessage = webSocketMessageSerializer.deserialize(textWebSocketFrame.text());
+            } catch (Exception e) {
+                if (answeredUnreadable(textWebSocketFrame.text(), e)) {
+                    return;
+                }
+                throw e;
+            }
             if (deserializedMessage instanceof HttpRequest) {
                 HttpRequest request = (HttpRequest) deserializedMessage;
                 String webSocketCorrelationId = request.getFirstHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME);
@@ -268,6 +281,54 @@ public class WebSocketClient<T extends HttpMessage> {
             }
         } catch (Exception e) {
             throw new WebSocketException("Exception while receiving web socket message", e);
+        }
+    }
+
+    /**
+     * Answers a callback request this client cannot read, such as one from a newer MockServer with a field this client
+     * does not know, with an error at once, so MockServer answers the waiting request now rather than when it times
+     * out, and the connection stays open.
+     *
+     * @return false when the frame's correlation id cannot be read, so there is no request to answer
+     */
+    private boolean answeredUnreadable(String frameText, Exception e) throws JsonProcessingException {
+        String webSocketCorrelationId = correlationIdIn(frameText);
+        if (webSocketCorrelationId == null) {
+            return false;
+        }
+        mockServerLogger.logEvent(
+            new LogEntry()
+                .setLogLevel(Level.ERROR)
+                .setMessageFormat("could not read the callback request for correlationId {} - {}")
+                .setArguments(webSocketCorrelationId, e.getMessage())
+                .setThrowable(e)
+        );
+        channel.writeAndFlush(new TextWebSocketFrame(webSocketMessageSerializer.serialize(
+            new WebSocketErrorDTO()
+                .setMessage("the callback client could not read the request MockServer sent it: " + e.getMessage())
+                .setWebSocketCorrelationId(webSocketCorrelationId)
+        )));
+        return true;
+    }
+
+    // the correlation id header of the request in a callback frame, or null when the frame has none that can be read
+    private static String correlationIdIn(String frameText) {
+        try {
+            JsonNode envelope = OBJECT_MAPPER.readTree(frameText);
+            String type = envelope.path("type").asText();
+            JsonNode request;
+            if (HttpRequest.class.getName().equals(type)) {
+                request = OBJECT_MAPPER.readTree(envelope.path("value").asText());
+            } else if (HttpRequestAndHttpResponse.class.getName().equals(type)) {
+                request = OBJECT_MAPPER.readTree(envelope.path("value").asText()).path("httpRequest");
+            } else {
+                return null;
+            }
+            JsonNode header = request.path("headers").path(WEB_SOCKET_CORRELATION_ID_HEADER_NAME);
+            JsonNode value = header.isArray() ? header.path(0) : header;
+            return value.isTextual() && !value.asText().isEmpty() ? value.asText() : null;
+        } catch (JsonProcessingException | RuntimeException notReadable) {
+            return null;
         }
     }
 

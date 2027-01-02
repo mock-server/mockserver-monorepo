@@ -7,6 +7,7 @@ import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.MatcherBuilder;
 import org.mockserver.mock.Expectation;
+import org.mockserver.mock.ExpectationCompileCheck;
 import org.mockserver.mock.ExpectationSchemaCheck;
 import org.mockserver.mock.RequestMatchers;
 import org.mockserver.mock.listeners.MockServerMatcherListener;
@@ -258,6 +259,7 @@ public class ExpectationFileSystemPersistence implements MockServerMatcherListen
         for (Expectation expectation : expectations != null ? expectations : new Expectation[0]) {
             try {
                 ExpectationSchemaCheck.check(null, expectation);
+                ExpectationCompileCheck.check(expectation);
                 matcherBuilder.transformsToMatcher(expectation);
             } catch (RuntimeException unbuildable) {
                 return true;

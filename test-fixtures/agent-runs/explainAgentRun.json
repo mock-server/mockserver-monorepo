@@ -1,0 +1,118 @@
+{
+  "description": "a summary of the run",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/explainAgentRun",
+    "body": {
+      "provider": "OPENAI",
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "json": {
+      "provider": "OPENAI",
+      "messageCount": 5,
+      "assistantTurnCount": 2,
+      "toolCallSequence": [
+        "search",
+        "book"
+      ],
+      "toolResultsFor": [
+        "call_1",
+        "call_2"
+      ],
+      "latestMessageRole": "TOOL",
+      "callGraph": {
+        "nodes": [
+          {
+            "id": "m0",
+            "kind": "USER",
+            "label": "Book a hotel in Paris"
+          },
+          {
+            "id": "m1",
+            "kind": "ASSISTANT",
+            "label": "ASSISTANT"
+          },
+          {
+            "id": "m1_tc0",
+            "kind": "TOOL_CALL",
+            "label": "search"
+          },
+          {
+            "id": "m2",
+            "kind": "TOOL",
+            "label": "Ritz, 300 EUR"
+          },
+          {
+            "id": "m3",
+            "kind": "ASSISTANT",
+            "label": "ASSISTANT"
+          },
+          {
+            "id": "m3_tc0",
+            "kind": "TOOL_CALL",
+            "label": "book"
+          },
+          {
+            "id": "m4",
+            "kind": "TOOL",
+            "label": "booked"
+          }
+        ],
+        "edges": [
+          {
+            "from": "m0",
+            "to": "m1",
+            "kind": "NEXT"
+          },
+          {
+            "from": "m1",
+            "to": "m1_tc0",
+            "kind": "INVOKES"
+          },
+          {
+            "from": "m1",
+            "to": "m2",
+            "kind": "NEXT"
+          },
+          {
+            "from": "m1_tc0",
+            "to": "m2",
+            "kind": "RESULT"
+          },
+          {
+            "from": "m2",
+            "to": "m3",
+            "kind": "NEXT"
+          },
+          {
+            "from": "m3",
+            "to": "m3_tc0",
+            "kind": "INVOKES"
+          },
+          {
+            "from": "m3",
+            "to": "m4",
+            "kind": "NEXT"
+          },
+          {
+            "from": "m3_tc0",
+            "to": "m4",
+            "kind": "RESULT"
+          }
+        ]
+      },
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  }
+}

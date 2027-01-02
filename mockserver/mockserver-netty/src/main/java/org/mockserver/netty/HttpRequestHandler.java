@@ -26,6 +26,12 @@ import org.mockserver.netty.proxy.ProxiedDestination;
 import org.mockserver.netty.proxy.connect.HttpConnectHandler;
 import org.mockserver.netty.responsewriter.DataPlaneWriters;
 import org.mockserver.netty.responsewriter.NettyResponseWriter;
+import org.mockserver.error.Credentials;
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.responsewriter.ControlPlaneFailureResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.responsewriter.TransformingWriter;
@@ -37,14 +43,18 @@ import org.mockserver.serialization.ConfigurationSerializer;
 import org.mockserver.serialization.ObjectMapperFactory;
 import org.mockserver.serialization.PortBindingSerializer;
 import org.mockserver.serialization.model.ConfigurationDTO;
+import org.mockserver.socket.BindFailure;
 import org.mockserver.socket.tls.DataPlaneMutualTlsTrust;
 import org.mockserver.socket.tls.HostSubjectAlternativeNames;
+import org.mockserver.validator.SchemaProblem;
 import org.slf4j.event.Level;
 
 import java.net.BindException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.*;
 import static io.netty.handler.codec.http.HttpResponseStatus.*;
@@ -336,18 +346,31 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                         return;
                     }
                     PortBinding requestedPortBindings = portBindingSerializer.deserialize(request.getBodyAsText());
-                    if (requestedPortBindings != null) {
+                    MockServerError notPortNumbers = requestedPortBindings == null ? null : notPortNumbers(requestedPortBindings.getPorts());
+                    if (notPortNumbers != null) {
+                        writeError(request, responseWriter, notPortNumbers);
+                    } else if (requestedPortBindings != null) {
                         try {
                             List<Integer> actualPortBindings = server.bindServerPorts(requestedPortBindings.getPorts());
                             responseWriter.writeResponse(request, OK, portBindingSerializer.serialize(portBinding(actualPortBindings)), "application/json");
                         } catch (RuntimeException e) {
                             // a port that cannot be bound is the caller's to correct, whatever wraps the cause
                             Throwable bindFailure = bindExceptionIn(e);
-                            String detail = bindFailure != null && bindFailure.getMessage() != null ? " port already in use: " + bindFailure.getMessage() : "";
-                            responseWriter.writeResponse(request, BAD_REQUEST, e.getMessage() + detail, MediaType.create("text", "plain").toString());
+                            Integer port = portNamedIn(e);
+                            int index = port == null ? -1 : requestedPortBindings.getPorts().indexOf(port);
+                            String location = index < 0 ? "$.ports" : "$.ports[" + index + "]";
+                            String reason = bindFailureReason(bindFailure);
+                            writeError(request, responseWriter, MockServerError.error(ErrorKind.INVALID_REQUEST, "the ports could not be bound")
+                                .problem(SchemaProblem.problem(SchemaProblem.Kind.OTHER,
+                                        index < 0 || reason.contains("port " + port) ? reason : reason + ", found " + port)
+                                    .location(location).pointer(RequestErrors.pointer(location))
+                                    .found(index < 0 ? null : String.valueOf(port))
+                                    .hint("choose free ports, or 0 for any free port")
+                                    .build())
+                                .build());
                         }
                     } else {
-                        responseWriter.writeResponse(request, BAD_REQUEST, "invalid or missing port binding", MediaType.create("text", "plain").toString());
+                        writeError(request, responseWriter, RequestErrors.required("invalid port binding", "$.ports", "send the ports to bind, as {\"ports\": [1081, 1082]}"));
                     }
 
                 } else if (controlPlaneCandidate && request.matches("PUT", PATH_PREFIX + "/stop", "/stop")) {
@@ -388,7 +411,8 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                         responseWriter.writeResponse(request, OK, configurationSerializer.serialize(configuration), "application/json");
                     } else {
                         try {
-                            ConfigurationDTO configurationDTO = ObjectMapperFactory.createObjectMapper().readValue(request.getBodyAsText(), ConfigurationDTO.class);
+                            ConfigurationDTO configurationDTO = RequestErrors.read(ObjectMapperFactory.createObjectMapper(), request.getBodyAsText(), ConfigurationDTO.class,
+                                ErrorKind.INVALID_SETTING, ErrorKind.UNKNOWN_SETTING, "invalid configuration", RequestErrors::configurationFieldHint);
                             synchronized (configuration) {
                                 // refused whole, before any of it is applied
                                 ControlPlaneAuthenticationHandlerFactory.requireUsableControlPlaneMutualTls(configurationDTO, configuration);
@@ -416,11 +440,9 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                                 );
                             }
                             responseWriter.writeResponse(request, OK, configurationSerializer.serialize(configuration), "application/json");
-                        } catch (IllegalArgumentException e) {
-                            responseWriter.writeResponse(request, BAD_REQUEST, e.getMessage(), MediaType.create("text", "plain").toString());
                         } catch (Exception e) {
                             if (ControlPlaneFailureResponse.isClientError(e)) {
-                                responseWriter.writeResponse(request, BAD_REQUEST, "Invalid configuration JSON", MediaType.create("text", "plain").toString());
+                                writeError(request, responseWriter, RequestErrors.fromException(ErrorKind.INVALID_SETTING, "invalid configuration", e));
                             } else {
                                 ControlPlaneFailureResponse.writeUnexpectedFailure(mockServerLogger, responseWriter, request, e);
                             }
@@ -655,7 +677,7 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                     org.mockserver.llm.analysis.LlmDatasetExporter.DatasetFormat.fromWire(format);
                 if (!datasetFormat.isPresent()
                     && !"json".equalsIgnoreCase(format) && !"markdown".equalsIgnoreCase(format) && !"csv".equalsIgnoreCase(format)) {
-                    responseWriter.writeResponse(request, BAD_REQUEST, "format must be one of: json, markdown, csv, openai-evals, fine-tune, promptfoo", MediaType.create("text", "plain").toString());
+                    writeError(request, responseWriter, RequestErrors.invalid("invalid optimisation report request", "?format", "is not a report format", "give one of json, markdown, csv, openai-evals, fine-tune or promptfoo"));
                     return;
                 }
 
@@ -718,14 +740,14 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                 com.fasterxml.jackson.databind.ObjectMapper mapper = ObjectMapperFactory.createObjectMapper();
                 String bodyText = request.getBodyAsText();
                 com.fasterxml.jackson.databind.JsonNode body = bodyText == null || bodyText.trim().isEmpty()
-                    ? mapper.createObjectNode() : mapper.readTree(bodyText);
+                    ? mapper.createObjectNode() : RequestErrors.readJson(bodyText);
 
                 org.mockserver.llm.analysis.LlmOptimisationReportService.Filter beforeFilter = filterFromNode(body.path("before"));
                 org.mockserver.llm.analysis.LlmOptimisationReportService.Filter afterFilter = filterFromNode(body.path("after"));
 
                 org.mockserver.model.NormalizationOptions options = null;
                 if (body.has("normalization") && body.get("normalization").isObject()) {
-                    options = mapper.treeToValue(body.get("normalization"), org.mockserver.model.NormalizationOptions.class);
+                    options = normalizationOptions(mapper, body);
                 }
 
                 org.mockserver.llm.analysis.LlmOptimisationReportService service =
@@ -751,6 +773,19 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
                 ControlPlaneFailureResponse.write(mockServerLogger, responseWriter, request, throwable);
             }
         });
+    }
+
+    private static org.mockserver.model.NormalizationOptions normalizationOptions(com.fasterxml.jackson.databind.ObjectMapper mapper, com.fasterxml.jackson.databind.JsonNode body) {
+        try {
+            return mapper.treeToValue(body.get("normalization"), org.mockserver.model.NormalizationOptions.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException invalid) {
+            SchemaProblem problem = RequestErrors.problem(invalid);
+            String location = "$.normalization" + (problem.getLocation() == null ? "" : problem.getLocation().substring(1));
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_REQUEST, "invalid run diff request")
+                .problem(problem.toBuilder().location(location).pointer(RequestErrors.pointer(location)).build())
+                .credentials(Credentials.in(body))
+                .build());
+        }
     }
 
     private static org.mockserver.llm.analysis.LlmOptimisationReportService.Filter filterFromNode(com.fasterxml.jackson.databind.JsonNode node) {
@@ -905,12 +940,65 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest>
         closeOnFlush(ctx.channel());
     }
 
-    private static Throwable bindExceptionIn(Throwable throwable) {
+    private static void writeError(HttpRequest request, ResponseWriter responseWriter, MockServerError error) {
+        responseWriter.writeResponse(request, error.toResponse(request, ErrorForm.TEXT), true);
+    }
+
+    // each requested value that is not a port number, refused before any port is bound; null when every one is
+    private static MockServerError notPortNumbers(List<Integer> ports) {
+        MockServerError.Builder error = null;
+        for (int index = 0; ports != null && index < ports.size(); index++) {
+            Integer port = ports.get(index);
+            if (port == null || port < 0 || port > 65535) {
+                String location = "$.ports[" + index + "]";
+                if (error == null) {
+                    error = MockServerError.error(ErrorKind.INVALID_REQUEST, "the ports could not be bound");
+                }
+                error.problem(SchemaProblem.problem(SchemaProblem.Kind.RANGE, "is not a port number, found " + port)
+                    .location(location).pointer(RequestErrors.pointer(location))
+                    .expected("0 to 65535").found(String.valueOf(port))
+                    .hint("give port numbers from 1 to 65535, or 0 for any free port")
+                    .build());
+            }
+        }
+        return error == null ? null : error.build();
+    }
+
+    // the port LifeCycle names when it cannot bind one, so the caller is told which of theirs it was
+    private static Integer portNamedIn(Throwable throwable) {
         for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
-            if (cause instanceof BindException) {
-                return cause;
+            Matcher port = BIND_FAILURE_PORT.matcher(String.valueOf(cause.getMessage()));
+            if (port.find()) {
+                return Integer.valueOf(port.group(1));
             }
         }
         return null;
+    }
+
+    private static final Pattern BIND_FAILURE_PORT = Pattern.compile("binding MockServer to port (\\d{1,5})\\b");
+
+    // NIO's BindException, or the native transports' own exception, which is not one
+    private static Throwable bindExceptionIn(Throwable throwable) {
+        return BindFailure.find(throwable);
+    }
+
+    // a BindException's message is MockServer's or the JDK's own words; a native one is the raw system call, so its reason is worded
+    private static String bindFailureReason(Throwable bindFailure) {
+        if (bindFailure == null) {
+            return "could not all be bound";
+        }
+        if (bindFailure instanceof BindException && bindFailure.getMessage() != null && !bindFailure.getMessage().isBlank()) {
+            return bindFailure.getMessage();
+        }
+        switch (BindFailure.reason(bindFailure)) {
+            case IN_USE:
+                return "includes a port that is already in use";
+            case PERMISSION_DENIED:
+                return "includes a port that MockServer may not listen on, such as one below 1024 without the privilege to bind it";
+            case ADDRESS_NOT_AVAILABLE:
+                return "could not be bound on the address MockServer listens on";
+            default:
+                return "includes a port that is already in use, or that MockServer may not listen on";
+        }
     }
 }

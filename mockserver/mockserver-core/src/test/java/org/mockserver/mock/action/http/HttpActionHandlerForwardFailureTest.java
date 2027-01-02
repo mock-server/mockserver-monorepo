@@ -115,7 +115,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         String reason = "connection to the upstream could not be set up: RuntimeException: Exception creating SSL context for client";
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), is(reason));
+        assertThat(answer().getBodyAsString(), is(categoryOnly(reason)));
         assertThat("only the top-level reason: a deeper cause may quote the configured files", answer().getBodyAsString(), not(containsString("deep cause")));
         assertLoggedOnceAsAnError(reason);
     }
@@ -128,7 +128,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         String reason = "TLS with the upstream failed: SSLHandshakeException: PKIX path building failed";
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), is(reason));
+        assertThat(answer().getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
     }
 
@@ -141,7 +141,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleExceptionDuringForwardingRequest(ACTION, request, responseWriter, failure);
 
         String reason = "TLS with the upstream failed: SSLHandshakeException: General OpenSslEngine problem; caused by CertificateException: No subject alternative names matching IP address 127.0.0.1 found";
-        assertThat(answer().getBodyAsString(), is(reason));
+        assertThat(answer().getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
     }
 
@@ -153,7 +153,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleExceptionDuringForwardingRequest(ACTION, request, responseWriter, failure);
 
         String reason = "TLS with the upstream failed: NotSslRecordException: not an SSL/TLS record: 5000 bytes";
-        assertThat(answer().getBodyAsString(), is(reason));
+        assertThat(answer().getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
         LogEntry error = errors().get(0);
         assertThat(String.valueOf(error.getThrowable().getCause()), not(containsString("485454502f")));
@@ -167,7 +167,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleExceptionDuringForwardingRequest(ACTION, request, responseWriter, failure);
 
         String reason = "HTTP/2 error from the upstream: PROTOCOL_ERROR: Frame of type 0 must be associated with a stream.";
-        assertThat(answer().getBodyAsString(), is(reason));
+        assertThat(answer().getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
     }
 
@@ -179,7 +179,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         String reason = "response from the upstream could not be decoded: IllegalArgumentException: No colon found";
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), is(reason));
+        assertThat(answer().getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
     }
 
@@ -192,8 +192,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         String prefix = "response from the upstream could not be decoded: IllegalArgumentException: invalid version format: AAA";
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), startsWith(prefix));
-        assertThat(answer().getBodyAsString().length(), is("response from the upstream could not be decoded: IllegalArgumentException: ".length() + 256));
+        assertThat(answer().getBodyAsString(), is(categoryOnly(prefix)));
     }
 
     @Test
@@ -202,7 +201,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         String reason = "upstream refused the connection: check the upstream is running and listening on the port forwarded to";
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), is(reason));
+        assertThat(answer().getBodyAsString(), is(withFix(reason)));
         assertThat(errors(), empty());
         assertThat("the 502's entry names the cause", info().getMessage(configuration()), containsString(reason));
     }
@@ -213,7 +212,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleUnmatchedForwardFailure(new io.netty.channel.ConnectTimeoutException("connection timed out after 1000 ms: upstream.example/192.0.2.1:8443"), request, responseWriter, UPSTREAM, true);
 
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), is("connection to the upstream timed out: check the upstream is reachable from where MockServer runs (firewall, routing, VPN or an upstream proxy it must go through)"));
+        assertThat(answer().getBodyAsString(), is(withFix("connection to the upstream timed out: check the upstream is reachable from where MockServer runs (firewall, routing, VPN or an upstream proxy it must go through)")));
         assertThat(errors(), empty());
     }
 
@@ -222,7 +221,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleUnmatchedForwardFailure(new java.util.concurrent.ExecutionException(new java.net.UnknownHostException("upstream.example")), request, responseWriter, UPSTREAM, false);
 
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), is("upstream host name could not be resolved: check it is spelled correctly and resolves where MockServer runs (its DNS, hosts file or container network)"));
+        assertThat(answer().getBodyAsString(), is(withFix("upstream host name could not be resolved: check it is spelled correctly and resolves where MockServer runs (its DNS, hosts file or container network)")));
         assertThat(errors(), empty());
     }
 
@@ -236,7 +235,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleExceptionDuringForwardingRequest(forward().withHost("localhost").withPort(1080), received, writer, new CompletionException(new java.net.SocketException("Can't assign requested address")));
 
         assertThat(written(writer, received).getStatusCode(), is(502));
-        assertThat(written(writer, received).getBodyAsString(), is("MockServer ran out of local ports or open files to connect to the upstream: a forward whose target is MockServer itself repeats until this happens, so check the forward's host and port; otherwise lower the number of concurrent forwards or raise the open-file limit; " + LOOP_HINT));
+        assertThat(written(writer, received).getBodyAsString(), is(withFix("MockServer ran out of local ports or open files to connect to the upstream: a forward whose target is MockServer itself repeats until this happens, so check the forward's host and port; otherwise lower the number of concurrent forwards or raise the open-file limit; " + LOOP_HINT)));
         assertThat(errors(), empty());
     }
 
@@ -249,7 +248,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleExceptionDuringForwardingRequest(forward().withHost("127.0.0.1").withPort(1080), received, writer, new RuntimeException(timedOut));
 
         assertThat(written(writer, received).getStatusCode(), is(502));
-        assertThat(written(writer, received).getBodyAsString(), is(LOOP_HINT));
+        assertThat(written(writer, received).getBodyAsString(), is(withFix(LOOP_HINT)));
         assertThat("the failure's own entry, as before", errors(), hasSize(1));
         assertThat(errors().get(0).getMessage(configuration()), containsString(timedOut));
         assertThat(info().getMessage(configuration()), containsString(timedOut + "; " + LOOP_HINT));
@@ -263,7 +262,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         actionHandler.handleExceptionDuringForwardingRequest(forward().withHost("127.0.0.1").withPort(1080), received, writer, new ConnectException("Connection refused"));
 
-        assertThat(written(writer, received).getBodyAsString(), is("upstream refused the connection: check the upstream is running and listening on the port forwarded to"));
+        assertThat(written(writer, received).getBodyAsString(), is(withFix("upstream refused the connection: check the upstream is running and listening on the port forwarded to")));
     }
 
     @Test
@@ -273,8 +272,26 @@ public class HttpActionHandlerForwardFailureTest {
 
         actionHandler.handleExceptionDuringForwardingRequest(forward().withHost("127.0.0.1").withPort(1081), received, writer, new RuntimeException("something else"));
 
-        assertThat(written(writer, received).getBodyAsString(), is(nullValue()));
+        assertThat(written(writer, received).getBodyAsString(), is(upstreamFailed("the forward to the upstream failed", null)));
         assertThat(errors(), hasSize(1));
+    }
+
+    private static final String SEE_THE_LOG = "the MockServer log has the failure under this correlation id";
+
+    /** The 502 for a forward that failed: {@code firstLine}, the fix, if any, then where the rest is logged. */
+    private static String upstreamFailed(String firstLine, String fix) {
+        return firstLine + "\nfix: " + (fix != null ? fix + "; " : "") + SEE_THE_LOG + "\nkind: UPSTREAM_FAILED\ndocs: https://www.mock-server.com/mock_server/errors.html#UPSTREAM_FAILED";
+    }
+
+    /** A logged reason whose detail after its category can name a class, a file or a header: the 502 gives the category. */
+    private static String categoryOnly(String reason) {
+        return upstreamFailed(reason.substring(0, reason.indexOf(": ")), null);
+    }
+
+    /** A connection cause and what to change: the 502 gives the cause, then the change as its fix. */
+    private static String withFix(String reason) {
+        int fixStart = reason.indexOf(": ");
+        return upstreamFailed(reason.substring(0, fixStart), reason.substring(fixStart + 2));
     }
 
     private static HttpResponse written(ResponseWriter writer, HttpRequest request) {
@@ -290,7 +307,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         actionHandler.handleExceptionDuringForwardingRequest(forward().withHost("127.0.0.1").withPort(1081), received, writer, new java.net.SocketException("Can't assign requested address"));
 
-        assertThat(written(writer, received).getBodyAsString(), is("MockServer ran out of local ports or open files to connect to the upstream: a forward whose target is MockServer itself repeats until this happens, so check the forward's host and port; otherwise lower the number of concurrent forwards or raise the open-file limit"));
+        assertThat(written(writer, received).getBodyAsString(), is(withFix("MockServer ran out of local ports or open files to connect to the upstream: a forward whose target is MockServer itself repeats until this happens, so check the forward's host and port; otherwise lower the number of concurrent forwards or raise the open-file limit")));
     }
 
     @Test
@@ -298,7 +315,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleExceptionDuringForwardingRequest(ACTION, request, responseWriter, new ConnectException("something unexpected"));
 
         assertThat(answer().getStatusCode(), is(502));
-        assertThat(answer().getBodyAsString(), is(nullValue()));
+        assertThat(answer().getBodyAsString(), is(upstreamFailed("the forward to the upstream failed", null)));
         assertThat(errors(), empty());
     }
 
@@ -330,7 +347,7 @@ public class HttpActionHandlerForwardFailureTest {
         actionHandler.handleUnmatchedForwardFailure(failure, request, responseWriter, UPSTREAM, true);
 
         String reason = "TLS with the upstream failed: SSLHandshakeException: PKIX path building failed";
-        assertThat("not taken for an exploratory proxy's failed connect", answer().getBodyAsString(), is(reason));
+        assertThat("not taken for an exploratory proxy's failed connect", answer().getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
     }
 
@@ -342,7 +359,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         String reason = "response from the upstream could not be decoded: IllegalArgumentException: No colon found";
         assertThat(answer.getStatusCode(), is(502));
-        assertThat(answer.getBodyAsString(), is(reason));
+        assertThat(answer.getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
         assertThat(errors().get(0).getMessage(configuration()), containsString("http://upstream.example:8080/api"));
     }
@@ -354,7 +371,7 @@ public class HttpActionHandlerForwardFailureTest {
         HttpResponse answer = proxyPass(CompletableFuture.failedFuture(failure));
 
         String reason = "TLS with the upstream failed: SSLHandshakeException: PKIX path building failed";
-        assertThat(answer.getBodyAsString(), is(reason));
+        assertThat(answer.getBodyAsString(), is(categoryOnly(reason)));
         assertLoggedOnceAsAnError(reason);
     }
 
@@ -364,7 +381,7 @@ public class HttpActionHandlerForwardFailureTest {
 
         String reason = "upstream refused the connection: check the upstream is running and listening on the port forwarded to";
         assertThat(answer.getStatusCode(), is(502));
-        assertThat(answer.getBodyAsString(), is(reason));
+        assertThat(answer.getBodyAsString(), is(withFix(reason)));
         assertThat(errors(), empty());
         assertThat(info().getMessage(configuration()), containsString("proxy pass forwarding failed for http://upstream.example:8080/api: " + reason));
     }
@@ -478,7 +495,8 @@ public class HttpActionHandlerForwardFailureTest {
 
         assertThat(answer().getStatusCode(), is(500));
         assertThat(answer().getFirstHeader("x-mockserver-template-error"), is("true"));
-        assertThat(answer().getBodyAsString(), is("VELOCITY forward response template failed: TEST_EXCEPTION"));
+        assertThat(answer().getBodyAsString(), startsWith("the matched expectation matched, but its VELOCITY forward response template failed\n"));
+        assertThat("the engine's message stays in the log", answer().getBodyAsString(), not(containsString("TEST_EXCEPTION")));
         List<LogEntry> errors = errors();
         assertThat(errors, hasSize(1));
         assertThat("the engine's own failure is logged", errors.get(0).getThrowable(), is(engineFailure));

@@ -509,7 +509,10 @@ public class BreakpointMatcherEndpointTest {
         httpState.handle(removeRequest, responseWriter, false);
 
         assertThat(responseWriter.response.getStatusCode(), is(404));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("not found"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("no breakpoint matcher is registered with this id"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("NOT_FOUND"));
+        // the id field 9.4.1 sent is kept
+        assertThat(responseWriter.response.getBodyAsString(), containsString("\"id\" : \"non-existent-id\""));
     }
 
     @Test

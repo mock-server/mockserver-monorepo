@@ -1,0 +1,30 @@
+{
+  "description" : "reading a chaos profile that was never saved",
+  "operation" : "GET /mockserver/chaosExperiment/profiles/{name}",
+  "request" : {
+    "method" : "GET",
+    "path" : "/mockserver/chaosExperiment/profiles/nope",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "no chaos profile is saved with this name: path: \"nope\" names nothing that exists\nfix: list the saved profiles with GET /mockserver/chaosExperiment/profiles\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+    "json" : {
+      "error" : "no chaos profile is saved with this name: path: \"nope\" names nothing that exists",
+      "message" : "no chaos profile is saved with this name: path: \"nope\" names nothing that exists",
+      "kind" : "NOT_FOUND",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "path",
+        "found" : "nope",
+        "message" : "\"nope\" names nothing that exists"
+      } ],
+      "fix" : "list the saved profiles with GET /mockserver/chaosExperiment/profiles",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+      "text" : "no chaos profile is saved with this name: path: \"nope\" names nothing that exists\nfix: list the saved profiles with GET /mockserver/chaosExperiment/profiles\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND"
+    }
+  }
+}

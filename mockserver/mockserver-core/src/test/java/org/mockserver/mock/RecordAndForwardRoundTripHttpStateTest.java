@@ -207,7 +207,11 @@ public class RecordAndForwardRoundTripHttpStateTest {
 
         // then - blocked with 403 and no state mutated (fail-closed before connect)
         assertThat(response.getStatusCode(), is(403));
-        assertThat(response.getBodyAsString(), containsString("SSRF"));
+        // the forward policy's own reason and the setting that allows the host, not the name of the attack it guards against
+        assertThat(response.getBodyAsString(), containsString("record-and-forward was not started"));
+        assertThat(response.getBodyAsString(), containsString("Forward to loopback address blocked"));
+        assertThat(response.getBodyAsString(), containsString("forwardProxyBlockPrivateNetworks=false"));
+        assertThat(response.getBodyAsString(), containsString("FORBIDDEN"));
         assertThat(configuration.proxyRemoteHost(), is(""));
         assertThat(configuration.proxyRemotePort(), nullValue());
     }

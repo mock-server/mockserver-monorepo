@@ -1,0 +1,32 @@
+{
+  "description" : "replaying a request of the wrong shape",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/replay",
+    "body" : "{\"path\": 5, \"headers\": {\"Authorization\": [\"Bearer SECRETMARKER-REPLAY-1\"]}}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "incorrect request json format: $.path: expected a string, found 5\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "incorrect request json format: $.path: expected a string, found 5",
+      "message" : "incorrect request json format: $.path: expected a string, found 5",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "TYPE",
+        "schemaType" : "JSON_SCHEMA",
+        "keyword" : "type",
+        "location" : "$.path",
+        "pointer" : "/path",
+        "expected" : "string",
+        "found" : "5",
+        "message" : "expected a string, found 5"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "incorrect request json format: $.path: expected a string, found 5\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

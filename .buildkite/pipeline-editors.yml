@@ -6,7 +6,6 @@ steps:
   - label: ":intellij: JetBrains plugin tests"
     command: ".buildkite/scripts/steps/jetbrains-test.sh"
     timeout_in_minutes: 20
-    soft_fail: true
 
   # Plugin Verifier — blocking gate. Fails the build on internal / deprecated /
   # incompatible IntelliJ Platform API usages (failureLevel configured in

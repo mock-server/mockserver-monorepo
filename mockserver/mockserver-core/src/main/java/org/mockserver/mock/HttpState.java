@@ -41,6 +41,11 @@ import org.mockserver.persistence.RecordedBodyFileExtractor;
 import org.mockserver.persistence.RecordedExpectationPostProcessor;
 import org.mockserver.proxyconfiguration.InetAddressValidator;
 import org.mockserver.persistence.ExpectationFileWatcher;
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.responsewriter.ControlPlaneFailureResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 import org.mockserver.scheduler.Scheduler;
@@ -58,9 +63,11 @@ import org.mockserver.state.StateBackend;
 import org.mockserver.state.StateBackendFactory;
 import org.mockserver.time.TimeService;
 import org.mockserver.uuid.UUIDService;
+import org.mockserver.validator.SchemaProblem;
 import org.mockserver.validator.SchemaProblemJson;
 import org.mockserver.verify.Verification;
 import org.mockserver.verify.VerificationSequence;
+import org.mockserver.verify.VerificationTimes;
 import org.slf4j.event.Level;
 
 import java.io.IOException;
@@ -85,6 +92,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_TYPE;
@@ -963,6 +972,14 @@ public class HttpState {
      *                       request's matcher, id and filters select are cleared, and never the log; null otherwise
      */
     private void clear(HttpRequest request, String boundNamespace) {
+        try {
+            clearMatching(request, boundNamespace);
+        } catch (org.mockserver.matchers.UnusableMatcherException unusable) {
+            throw unusableRequestMatcher(request, unusable, "nothing was cleared");
+        }
+    }
+
+    private void clearMatching(HttpRequest request, String boundNamespace) {
         final String logCorrelationId = UUIDService.getNonSecureUUID();
         // Namespace-scoped clear: ?namespace=T (or the configured namespace header)
         // removes only that tenant's expectations, leaving other namespaces and
@@ -980,7 +997,7 @@ public class HttpState {
                 requireInBoundNamespace(expectationId, boundNamespace);
             }
             requestDefinition = expectationId != null
-                ? resolveExpectationId(expectationId)
+                ? resolveExpectationIdAnswering400(expectationId)
                 : getRequestDefinitionSerializer().deserialize(body);
         }
         if (requestDefinition != null) {
@@ -1010,6 +1027,7 @@ public class HttpState {
             ClearType type = parameter(request, "type", ClearType.class, "ALL");
             switch (type) {
                 case LOG:
+                    mockServerLogger.logRepeatedFailureCountsAndForget();
                     mockServerLog.clear(requestDefinition);
                     break;
                 case EXPECTATIONS:
@@ -1028,6 +1046,7 @@ public class HttpState {
                         // left intact to avoid clearing other tenants' request logs.
                         requestMatchers.clearByNamespace(namespaceFilter, logCorrelationId);
                     } else {
+                        mockServerLogger.logRepeatedFailureCountsAndForget();
                         mockServerLog.clear(requestDefinition);
                         if (expectationId != null) {
                             requestMatchers.clear(expectationId, logCorrelationId);
@@ -1053,7 +1072,8 @@ public class HttpState {
         try {
             return Enum.valueOf(type, defaultIfEmpty(value.toUpperCase(), defaultValue));
         } catch (IllegalArgumentException iae) {
-            throw new IllegalArgumentException("\"" + value + "\" is not a valid value for \"" + name + "\" parameter, only the following values are supported " + Arrays.stream(type.getEnumConstants()).map(input -> input.name().toLowerCase()).collect(Collectors.toList()));
+            throw new MockServerErrorException(RequestErrors.notOneOf("invalid \"" + name + "\" parameter", "?" + name, value,
+                Arrays.stream(type.getEnumConstants()).map(input -> input.name().toLowerCase(java.util.Locale.ROOT)).collect(Collectors.joining(", "))));
         }
     }
 
@@ -1112,6 +1132,15 @@ public class HttpState {
             .orElse(null);
     }
 
+    // clear and retrieve keep 400 for an unknown id; only verification answers 404
+    private RequestDefinition resolveExpectationIdAnswering400(ExpectationId expectationId) {
+        try {
+            return resolveExpectationId(expectationId);
+        } catch (MockServerErrorException unknown) {
+            throw unknown.getError().getKind() == ErrorKind.NOT_FOUND ? RequestErrors.unknownExpectationId(expectationId.getId()) : unknown;
+        }
+    }
+
     private List<RequestDefinition> resolveExpectationIds(List<ExpectationId> expectationIds) {
         return requestMatchers
             .retrieveRequestDefinitions(expectationIds)
@@ -1122,6 +1151,8 @@ public class HttpState {
         requestMatchers.reset();
         requestMatchers.getScenarioManager().cancelAllPendingTransitions();
         CrossProtocolEventBus.getInstance().reset();
+        // before the log is reset, so a left-out count is not the first entry of the next test's log
+        mockServerLogger.logRepeatedFailureCountsAndForget();
         mockServerLog.reset();
         webSocketClientRegistry.reset();
         crudDispatcher.reset();
@@ -1303,6 +1334,7 @@ public class HttpState {
         if (expectations.length > 1) {
             // refuses them all before any is saved; a caller that adds one at a time checks its whole batch itself
             ExpectationSchemaCheck.checkAll(expectations);
+            ExpectationCompileCheck.checkAll(expectations);
         }
         RequestMatchers.NamespaceQuotaReservation reservation = addingUnderReservation.get();
         List<Expectation> upsertedExpectations = new ArrayList<>();
@@ -1414,7 +1446,9 @@ public class HttpState {
                     .setArguments(origin)
             );
         }
-        responseWriter.writeResponse(request, FORBIDDEN, CONTROL_PLANE_ORIGIN_REFUSED_MESSAGE, MediaType.create("text", "plain").toString());
+        writeError(request, responseWriter, MockServerError.error(ErrorKind.FORBIDDEN, CONTROL_PLANE_ORIGIN_REFUSED_MESSAGE)
+            .fix("set controlPlaneCorsAllowOrigin to allow this page's origin, or call the control plane from outside a browser")
+            .build());
     }
 
     public static final String CONTROL_PLANE_ORIGIN_REFUSED_MESSAGE = "Forbidden for control plane - this browser origin is not allowed (see controlPlaneCorsAllowOrigin)";
@@ -1484,14 +1518,7 @@ public class HttpState {
                 ? getRequestDefinitionSerializer().deserialize(request.getBodyAsJsonOrXmlString())
                 : request();
             if (!(requestDefinition instanceof HttpRequest)) {
-                com.fasterxml.jackson.databind.ObjectMapper errorMapper = ObjectMapperFactory.createObjectMapper();
-                com.fasterxml.jackson.databind.node.ObjectNode errorNode = errorMapper.createObjectNode();
-                errorNode.put("error", "debugMismatch only supports HttpRequest definitions");
-                errorNode.put("correlationId", correlationId);
-                errorNode.put("timestamp", timestamp);
-                return response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody(errorMapper.writerWithDefaultPrettyPrinter().writeValueAsString(errorNode), MediaType.JSON_UTF_8);
+                return jsonError(request, withLogFields(RequestErrors.invalid("the request matcher cannot be debugged", null, "is not an HTTP request matcher; only HTTP request matchers can be debugged"), correlationId, timestamp));
             }
             HttpRequest debugRequest = (HttpRequest) requestDefinition;
 
@@ -1611,19 +1638,14 @@ public class HttpState {
                     .setArguments(request, e.getMessage())
                     .setThrowable(e)
             );
-            try {
-                com.fasterxml.jackson.databind.ObjectMapper errorMapper = ObjectMapperFactory.createObjectMapper();
-                com.fasterxml.jackson.databind.node.ObjectNode errorNode = errorMapper.createObjectNode();
-                errorNode.put("error", "failed to debug request mismatch: " + e.getMessage());
-                errorNode.put("correlationId", correlationId);
-                errorNode.put("timestamp", timestamp);
-                return response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody(errorMapper.writerWithDefaultPrettyPrinter().writeValueAsString(errorNode), MediaType.JSON_UTF_8);
-            } catch (Exception jsonError) {
-                return unexpectedFailure(request, jsonError);
-            }
+            return jsonError(request, withLogFields(RequestErrors.fromException(ErrorKind.INVALID_REQUEST, "incorrect request matcher json format", e), correlationId, timestamp));
         }
+    }
+
+    // the correlationId and timestamp the debugMismatch and explain errors carried before the house format, kept so callers reading them still find them
+    private static MockServerError withLogFields(MockServerError error, String correlationId, String timestamp) {
+        MockServerError withTimestamp = error.withField("timestamp", timestamp);
+        return correlationId == null ? withTimestamp : withTimestamp.withField("correlationId", correlationId);
     }
 
     private static final int EXPLAIN_UNMATCHED_MAX_EXPECTATIONS = 50;
@@ -1766,7 +1788,7 @@ public class HttpState {
             }
             return explanation;
         } catch (Exception e) {
-            return unexpectedFailure(request, e);
+            return explainFailure(request, e);
         }
     }
 
@@ -1883,7 +1905,7 @@ public class HttpState {
                 }
             }
             if (isBlank(correlationId)) {
-                return explainError(objectMapper, BAD_REQUEST.code(), "explain requires a correlationId, as ?correlationId=<id> or a body {\"correlationId\":\"<id>\"}", null, timestamp);
+                return jsonError(request, withLogFields(RequestErrors.required("the request to explain is not named", "?correlationId", "give its correlation id as ?correlationId=<id> or a body {\"correlationId\":\"<id>\"}"), null, timestamp));
             }
 
             // read before the entries: a stream leaves the open set only after its response entry is published
@@ -1926,10 +1948,11 @@ public class HttpState {
                 arrivalExpectationId = openStreamExpectationId;
             }
             if (requestEntry == null) {
-                return explainError(objectMapper, NOT_FOUND.code(), "no request is recorded with this correlationId; it may never have been received, or it has been cleared or evicted from the event log (see maxLogEntries)", correlationId, timestamp);
+                return jsonError(request, withLogFields(RequestErrors.notFound("no request is recorded with this correlationId", "?correlationId", correlationId,
+                    "it may never have been received, or been cleared or evicted from the event log; raise maxLogEntries to keep more"), correlationId, timestamp));
             }
             if (!(requestEntry.getHttpRequest() instanceof HttpRequest)) {
-                return explainError(objectMapper, BAD_REQUEST.code(), "only HTTP requests can be explained", correlationId, timestamp);
+                return jsonError(request, withLogFields(RequestErrors.invalid("the request cannot be explained", "?correlationId", "names a request that is not HTTP; only HTTP requests can be explained"), correlationId, timestamp));
             }
             HttpRequest recordedRequest = (HttpRequest) requestEntry.getHttpRequest();
             boolean bodyTruncated = recordedRequest.containsHeader(org.mockserver.log.MockServerEventLog.TRUNCATED_BODY_HEADER);
@@ -1995,7 +2018,7 @@ public class HttpState {
                 .withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(resultNode), MediaType.JSON_UTF_8);
         } catch (Exception e) {
-            return unexpectedFailure(request, e);
+            return explainFailure(request, e);
         }
     }
 
@@ -2048,8 +2071,9 @@ public class HttpState {
         mockServerLog.retrieveForwardFailures(isBlank(correlationId) ? null : correlationId, Math.max(1, Math.min(limit, EXPLAIN_FORWARD_FAILURES_MAX)), failuresFuture::complete);
         List<LogEntry> failures = failuresFuture.get(configuration.maxFutureTimeoutInMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
         if (isNotBlank(correlationId) && failures.isEmpty()) {
-            return explainError(objectMapper, NOT_FOUND.code(), "no failed forward is recorded with this correlationId: the request may not have been forwarded, its forward may have succeeded, "
-                + "or the entry was cleared or evicted from the event log (see maxLogEntries); failed forwards are recorded only at logLevel INFO or more detailed", correlationId, timestamp);
+            return withLogFields(RequestErrors.notFound("no failed forward is recorded with this correlationId", "?correlationId", correlationId,
+                "the request may not have been forwarded, its forward may have succeeded, or it was cleared or evicted from the event log; failed forwards are recorded only at logLevel INFO or more detailed"), correlationId, timestamp)
+                .toResponse(null, ErrorForm.JSON);
         }
         com.fasterxml.jackson.databind.node.ObjectNode result = ForwardFailureExplainer.explain(objectMapper, failures, configuration);
         result.put("timestamp", timestamp);
@@ -2067,6 +2091,38 @@ public class HttpState {
      */
     public CompletableFuture<HttpResponse> testTemplate(HttpRequest request) {
         return getTemplateDryRun().test(request);
+    }
+
+    private static MockServerError clusterUnreachable(org.mockserver.cluster.ClusterFanInException exception) {
+        return MockServerError.error(ErrorKind.UPSTREAM_FAILED, "not every cluster node answered, so the result would be incomplete")
+            .problem(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "could not be reached")
+                .location("cluster").found(String.join(", ", exception.getUnreachablePeers())).build())
+            .fix("check every cluster node is running and reachable from this one, then try again")
+            .build();
+    }
+
+    // MockServer's forward-target policy refused the host; its own message names the host and the setting
+    private static MockServerError forwardTargetRefused(String summary, IllegalArgumentException blocked) {
+        return MockServerError.error(ErrorKind.FORBIDDEN, summary)
+            .problem(SchemaProblem.problem(SchemaProblem.Kind.NOT_ALLOWED, String.valueOf(blocked.getMessage())).location("host").build())
+            .fix("send to a host the forward policy allows, or change forwardProxyAllowedHosts and forwardProxyDeniedHosts")
+            .build();
+    }
+
+    private static MockServerError asyncApiUnavailable() {
+        return MockServerError.error(ErrorKind.NOT_SUPPORTED, "AsyncAPI message-broker mocking is not installed")
+            .fix("add org.mock-server:mockserver-async to the classpath at the same version as mockserver-core (the mockserver-bom manages that version); the standalone jar and the Docker images bundle it, and where a build does not, mounting the jar into /libs puts it on the classpath")
+            .build();
+    }
+
+    // the event log did not answer in time: 503 naming the timeout, not a fault
+    private HttpResponse explainFailure(HttpRequest request, Throwable throwable) {
+        if (throwable instanceof java.util.concurrent.TimeoutException) {
+            return jsonError(request, MockServerError.error(ErrorKind.TIMED_OUT, "the event log did not answer in time")
+                .fix("try again, or raise maxFutureTimeoutInMillis, now " + configuration.maxFutureTimeoutInMillis() + "ms")
+                .build());
+        }
+        return unexpectedFailure(request, throwable);
     }
 
     private static HttpResponse explainError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, int statusCode, String error, String correlationId, String timestamp) throws com.fasterxml.jackson.core.JsonProcessingException {
@@ -2099,7 +2155,63 @@ public class HttpState {
         // a retrieve that returns the log entries themselves formats them after the query returns them
         try (MockServerEventLog.LogRead ignored = mockServerLog.openRead()) {
             return retrieveReadingLog(request, boundNamespace);
+        } catch (org.mockserver.matchers.UnusableMatcherException unusable) {
+            throw unusableRequestMatcher(request, unusable, "nothing was retrieved");
         }
+    }
+
+    private static MockServerErrorException unusableRequestMatcher(HttpRequest request, org.mockserver.matchers.UnusableMatcherException unusable, String outcome) {
+        return unusableRequestMatcher(request, unusable, outcome, "$", "");
+    }
+
+    /**
+     * A clear, retrieve or verification whose request matcher cannot be built, such as one holding a schema that does
+     * not compile, answered 400 the same way whether it filters expectations or the log. Built only on that failure.
+     *
+     * @param location the location of the request matcher in the request body, such as {@code $.httpRequest}
+     * @param pointer  the same place as a JSON pointer, such as {@code /httpRequest}
+     */
+    private static MockServerErrorException unusableRequestMatcher(HttpRequest request, org.mockserver.matchers.UnusableMatcherException unusable, String outcome, String location, String pointer) {
+        String bodyLocation = location + ".body";
+        String bodyPointer = pointer + "/body";
+        List<SchemaProblem> problems = new ArrayList<>();
+        long notShown = 0;
+        RequestDefinition requestDefinition = unusable.getRequestDefinition();
+        Body<?> body = requestDefinition instanceof HttpRequest ? ((HttpRequest) requestDefinition).getBody() : null;
+        if (body instanceof XmlSchemaBody && ((XmlSchemaBody) body).getValue() != null) {
+            org.mockserver.validator.SchemaProblemReport report = org.mockserver.validator.xmlschema.XmlSchemaValidator.compileProblems(((XmlSchemaBody) body).getValue(), ((XmlSchemaBody) body).getSourceUri());
+            for (SchemaProblem problem : report.getProblems()) {
+                problems.add(SchemaProblem.problem(SchemaProblem.Kind.SCHEMA_INVALID, "XML schema is invalid: " + org.mockserver.validator.jsonschema.JsonSchemaDefinitionChecker.withoutCredentials(problem.line()))
+                    .schemaType(SchemaProblem.SchemaType.XML_SCHEMA).location(bodyLocation).pointer(bodyPointer).build());
+            }
+            notShown = Math.max(0, report.getErrorCount() - report.getProblems().size());
+        } else if (body instanceof JsonSchemaBody && ((JsonSchemaBody) body).getValue() != null && ((JsonSchemaBody) body).getValue().trim().endsWith("}")) {
+            org.mockserver.validator.jsonschema.JsonSchemaDefinitionChecker.Result result = org.mockserver.validator.jsonschema.JsonSchemaDefinitionChecker.check(((JsonSchemaBody) body).getValue(), false);
+            for (String problem : result.getCompileProblems()) {
+                problems.add(SchemaProblem.problem(SchemaProblem.Kind.SCHEMA_INVALID, "JSON schema " + problem)
+                    .schemaType(SchemaProblem.SchemaType.JSON_SCHEMA).location(bodyLocation).pointer(bodyPointer).build());
+            }
+            notShown = result.getOmittedCompileProblems();
+        }
+        if (problems.isEmpty()) {
+            // MockServer's own words for why the matcher cannot be built, one problem per line it lists
+            String[] lines = String.valueOf(unusable.getMessage()).split("\\R");
+            String heading = lines[0].replaceFirst(",? ?\\d+ errors?:$", "");
+            for (int i = 1; i < lines.length; i++) {
+                if (lines[i].startsWith(" - ")) {
+                    problems.add(SchemaProblem.problem(SchemaProblem.Kind.OTHER, heading + ": " + lines[i].substring(3)).build());
+                }
+            }
+            if (problems.isEmpty()) {
+                SchemaProblem.Builder problem = SchemaProblem.problem(SchemaProblem.Kind.OTHER, String.join(" ", lines));
+                problems.add((body instanceof JsonSchemaBody || body instanceof XmlSchemaBody ? problem.location(bodyLocation).pointer(bodyPointer) : problem).build());
+            }
+        }
+        return new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_REQUEST, "invalid request matcher, so " + outcome)
+            .problems(problems)
+            .problemsNotShown(notShown)
+            .credentials(org.mockserver.error.Credentials.in(request.getBodyAsJsonOrXmlString()))
+            .build());
     }
 
     private HttpResponse retrieveReadingLog(HttpRequest request, String boundNamespace) {
@@ -2121,10 +2233,10 @@ public class HttpState {
                     if (boundNamespace != null) {
                         requireInBoundNamespace(expectationId, boundNamespace);
                     }
-                    requestDefinition = resolveExpectationId(expectationId);
+                    requestDefinition = resolveExpectationIdAnswering400(expectationId);
                     if (requestDefinition == null) {
                         // fail closed - a filter that resolved to nothing must not degrade into "match everything"
-                        throw new IllegalArgumentException("No expectation found with id " + expectationId.getId());
+                        throw RequestErrors.unknownExpectationId(expectationId.getId());
                     }
                 } else {
                     requestDefinition = body != null ? getRequestDefinitionSerializer().deserialize(body) : request();
@@ -2797,9 +2909,7 @@ public class HttpState {
                         .setMessageFormat("cluster retrieve fan-in failed:{}")
                         .setArguments(cfe.getMessage())
                 );
-                return response()
-                    .withStatusCode(BAD_GATEWAY.code())
-                    .withBody(errorJson(cfe.getMessage()), MediaType.JSON_UTF_8);
+                return jsonError(request, clusterUnreachable(cfe));
             } catch (IllegalArgumentException iae) {
                 logRequestFailure(request, iae, logCorrelationId);
                 throw iae;
@@ -2815,13 +2925,10 @@ public class HttpState {
                         .setArguments(request, oome.getMessage())
                         .setThrowable(oome)
                 );
-                return response()
-                    .withStatusCode(INTERNAL_SERVER_ERROR.code())
-                    .withBody(
-                        "the retrieve response is too large to build in memory (" + oome + "); to retrieve less send a request matcher that matches fewer requests, " +
-                            "clear the log, or keep less in it (maxLogEntries, maxEventLogSizeInBytes, maxLoggedBodyBytes); or give MockServer more memory",
-                        MediaType.PLAIN_TEXT_UTF_8
-                    );
+                return MockServerError.error(ErrorKind.INTERNAL_ERROR, "the retrieve response is too large to build in memory")
+                    .fix("send a request matcher that matches fewer requests, clear the log, or keep less in it (maxLogEntries, maxEventLogSizeInBytes, maxLoggedBodyBytes); or give MockServer more memory")
+                    .correlationId(logCorrelationId)
+                    .build().toResponse(request, ErrorForm.TEXT);
             }
         } else {
             return response().withStatusCode(200);
@@ -3043,6 +3150,29 @@ public class HttpState {
         mockServerLog.verify(verificationSequence, resultConsumer);
     }
 
+    /**
+     * A verification whose request matcher cannot be built, such as one holding a schema that does not compile, or
+     * that saving it in an expectation would refuse as never matching, is refused as a 400 naming the problem, not
+     * failed as a 406 (or, for a count of zero, passed) as if the requests had been counted.
+     */
+    private void requireUsableVerificationMatchers(HttpRequest request, List<? extends RequestDefinition> requestDefinitions, boolean sequence) {
+        if (requestDefinitions == null) {
+            return;
+        }
+        for (int i = 0; i < requestDefinitions.size(); i++) {
+            String field = sequence ? "httpRequests[" + i + "]" : "httpRequest";
+            try {
+                mockServerLog.requireUsableMatcher(requestDefinitions.get(i));
+            } catch (org.mockserver.matchers.UnusableMatcherException unusable) {
+                throw unusableRequestMatcher(request, unusable, "nothing was verified", "$." + field, RequestErrors.pointer("$." + field));
+            }
+            MockServerError.Builder neverMatches = ExpectationSchemaCheck.verificationRefusal(requestDefinitions.get(i), field, "invalid request matcher, so nothing was verified");
+            if (neverMatches != null) {
+                throw new MockServerErrorException(neverMatches.credentials(org.mockserver.error.Credentials.in(request.getBodyAsJsonOrXmlString())).build());
+            }
+        }
+    }
+
     private static final String WITH_A_RESPONSE = "with a response, because they have no HTTP response";
     private static final String BY_DISPOSITION = "by disposition, which counts only mocked or forwarded HTTP requests";
 
@@ -3063,6 +3193,71 @@ public class HttpState {
     }
 
     public boolean handle(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {
+        try {
+            return handleRequest(request, responseWriter, warDeployment);
+        } catch (MockServerErrorException clientMistake) {
+            throw clientMistake;
+        } catch (IllegalArgumentException clientMistake) {
+            throw inHouseFormat(request, clientMistake);
+        }
+    }
+
+    // a check's plain IllegalArgumentException still reaches the caller with a kind, a location where its message names one, and a fix
+    private static IllegalArgumentException inHouseFormat(HttpRequest request, IllegalArgumentException clientMistake) {
+        String path = request.getPath() == null ? "" : request.getPath().getValue();
+        String operation = path.startsWith(PATH_PREFIX + "/") ? path.substring(PATH_PREFIX.length()) : path;
+        if (LEGACY_ERROR_PATHS.contains(operation) || operation.startsWith("/mcp")
+            || (request.getBodyAsString() != null && request.getBodyAsString().contains("specUrlOrPayload"))) {
+            return clientMistake;
+        }
+        MockServerError listed = listedProblems(clientMistake.getMessage(), request.getBodyAsString());
+        if (listed != null) {
+            return new MockServerErrorException(listed);
+        }
+        return new MockServerErrorException(RequestErrors.fromException(ErrorKind.INVALID_REQUEST, "the request was refused",
+            new IllegalArgumentException(withoutEchoedBody(clientMistake.getMessage(), request.getBodyAsString()))));
+    }
+
+    // a check that lists its problems, such as an invalid XML schema ("..., 2 errors:" then a " - " line each), keeps every one
+    private static MockServerError listedProblems(String message, String body) {
+        String[] lines = message == null ? new String[0] : message.split("\\R");
+        Matcher header = lines.length < 2 ? null : LISTED_PROBLEMS_HEADER.matcher(lines[0].trim());
+        if (header == null || !header.matches()) {
+            return null;
+        }
+        MockServerError.Builder error = MockServerError.error(ErrorKind.INVALID_REQUEST, header.group(1).isBlank() ? "the request was refused" : header.group(1));
+        int kept = 0;
+        for (int i = 1; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (!line.startsWith("- ")) {
+                return null;
+            }
+            String problem = withoutEchoedBody(line.substring(2), body);
+            if (problem != null) {
+                error.problem(RequestErrors.described(problem));
+                kept++;
+            }
+        }
+        return kept == 0 ? null : error.build();
+    }
+
+    // the first line of a check's message, unless it quotes the request body back
+    private static String withoutEchoedBody(String message, String body) {
+        if (message == null) {
+            return null;
+        }
+        String firstLine = message.split("\\R", 2)[0].trim();
+        String excerpt = body == null ? "" : body.trim();
+        excerpt = excerpt.length() > 20 ? excerpt.substring(0, 20) : excerpt;
+        return firstLine.isEmpty() || (excerpt.length() > 1 && firstLine.contains(excerpt)) ? null : firstLine;
+    }
+
+    private static final Pattern LISTED_PROBLEMS_HEADER = Pattern.compile("(.*?),? ?\\d+ errors?:");
+    private static final Set<String> LEGACY_ERROR_PATHS = Set.of(
+        "/openapi", "/loadScenario/generateFromOpenAPI", "/contractTest", "/trafficValidate", "/lint", "/baseline/compare", "/template/test"
+    );
+
+    private boolean handleRequest(HttpRequest request, ResponseWriter responseWriter, boolean warDeployment) {
 
         request.withLogCorrelationId(UUIDService.getNonSecureUUID());
         if (request.getReceivedTimestamp() == null) {
@@ -3166,6 +3361,8 @@ public class HttpState {
                     Set<String> skippedIds = new HashSet<>();
                     // refuse the whole request before any entry is saved, as for an entry that is not valid JSON
                     ExpectationSchemaCheck.checkAll(deserialized.expectations());
+                    ExpectationActionCheck.checkAll(deserialized.expectations());
+                    ExpectationCompileCheck.checkAll(deserialized.expectations());
                     // held before any is added, so a batch that would fill a namespace adds none of its expectations;
                     // for a bound caller each add also re-checks, under the monitor, that its id is not another namespace's
                     boolean idTaken = false;
@@ -3193,7 +3390,7 @@ public class HttpState {
                     } catch (RequestMatchers.ExpectationIdTakenException taken) {
                         // another namespace stored the id after keepToBoundNamespaces checked it
                         idTaken = true;
-                        writeNamespaceBoundRefusal(request, responseWriter, "an expectation in a namespace this caller may not use");
+                        writeNamespaceBoundRefusal(request, responseWriter, "an expectation in a namespace this caller may not use", OTHER_NAMESPACE_FIX);
                     }
                     if (!idTaken) {
                         // pruned only after the adds, so an add() that throws leaves the key's previous version answering
@@ -3240,12 +3437,7 @@ public class HttpState {
                                 .setArguments(request, iae.getMessage())
                                 .setThrowable(iae)
                         );
-                        responseWriter.writeResponse(
-                            request,
-                            BAD_REQUEST,
-                            iae.getMessage(),
-                            MediaType.create("text", "plain").toString()
-                        );
+                        writeError(request, responseWriter, RequestErrors.fromException(ErrorKind.INVALID_REQUEST, "the WSDL document could not be read", iae));
                     }
                 }
                 canHandle.complete(true);
@@ -3273,12 +3465,7 @@ public class HttpState {
                                 .setArguments(request, iae.getMessage())
                                 .setThrowable(iae)
                         );
-                        responseWriter.writeResponse(
-                            request,
-                            BAD_REQUEST,
-                            iae.getMessage(),
-                            MediaType.create("text", "plain").toString()
-                        );
+                        writeError(request, responseWriter, RequestErrors.fromException(ErrorKind.INVALID_REQUEST, "the GraphQL schema could not be read", iae));
                     }
                 }
                 canHandle.complete(true);
@@ -3292,8 +3479,8 @@ public class HttpState {
                         if (requestBody == null || requestBody.trim().isEmpty()) {
                             oidcConfig = new org.mockserver.oidc.OidcProviderConfiguration();
                         } else {
-                            oidcConfig = ObjectMapperFactory.createObjectMapper()
-                                .readValue(requestBody, org.mockserver.oidc.OidcProviderConfiguration.class);
+                            oidcConfig = RequestErrors.read(ObjectMapperFactory.createObjectMapper(), requestBody,
+                                org.mockserver.oidc.OidcProviderConfiguration.class, ErrorKind.INVALID_REQUEST, ErrorKind.INVALID_REQUEST, "invalid OIDC provider configuration");
                         }
                         List<Expectation> upsertedExpectations = add(
                             new org.mockserver.oidc.OidcProviderGenerator()
@@ -3304,7 +3491,7 @@ public class HttpState {
                             .withStatusCode(CREATED.code())
                             .withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for oidc provider:{}error:{}"), "");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for oidc provider:{}error:{}"), "invalid OIDC provider configuration");
                     }
                 }
                 canHandle.complete(true);
@@ -3318,8 +3505,8 @@ public class HttpState {
                         if (requestBody == null || requestBody.trim().isEmpty()) {
                             samlConfig = new org.mockserver.saml.SamlProviderConfiguration();
                         } else {
-                            samlConfig = ObjectMapperFactory.createObjectMapper()
-                                .readValue(requestBody, org.mockserver.saml.SamlProviderConfiguration.class);
+                            samlConfig = RequestErrors.read(ObjectMapperFactory.createObjectMapper(), requestBody,
+                                org.mockserver.saml.SamlProviderConfiguration.class, ErrorKind.INVALID_REQUEST, ErrorKind.INVALID_REQUEST, "invalid SAML provider configuration");
                         }
                         List<Expectation> upsertedExpectations = add(
                             new org.mockserver.saml.SamlProviderGenerator()
@@ -3330,7 +3517,7 @@ public class HttpState {
                             .withStatusCode(CREATED.code())
                             .withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for saml provider:{}error:{}"), "");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for saml provider:{}error:{}"), "invalid SAML provider configuration");
                     }
                 }
                 canHandle.complete(true);
@@ -3344,8 +3531,8 @@ public class HttpState {
                         if (requestBody == null || requestBody.trim().isEmpty()) {
                             scimConfig = new org.mockserver.scim.ScimProviderConfiguration();
                         } else {
-                            scimConfig = ObjectMapperFactory.createObjectMapper()
-                                .readValue(requestBody, org.mockserver.scim.ScimProviderConfiguration.class);
+                            scimConfig = RequestErrors.read(ObjectMapperFactory.createObjectMapper(), requestBody,
+                                org.mockserver.scim.ScimProviderConfiguration.class, ErrorKind.INVALID_REQUEST, ErrorKind.INVALID_REQUEST, "invalid SCIM provider configuration");
                         }
                         List<Expectation> upsertedExpectations = add(
                             new org.mockserver.scim.ScimProviderGenerator()
@@ -3356,7 +3543,7 @@ public class HttpState {
                             .withStatusCode(CREATED.code())
                             .withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for scim provider:{}error:{}"), "");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for scim provider:{}error:{}"), "invalid SCIM provider configuration");
                     }
                 }
                 canHandle.complete(true);
@@ -3386,7 +3573,8 @@ public class HttpState {
                                 }
                                 java.nio.file.Path archivePath = java.nio.file.Paths.get(configuration.persistedRecordedRequestsPath());
                                 if (!java.nio.file.Files.exists(archivePath)) {
-                                    throw new IllegalArgumentException("no persisted recorded requests archive found at " + archivePath.toAbsolutePath() + " (set mockserver.persistedRecordedRequestsPath or supply the archive in the request body)");
+                                    throw new MockServerErrorException(RequestErrors.invalid("the import could not be read", null, "no recorded-requests archive has been persisted to read",
+                                        "set persistedRecordedRequestsPath to where the archive is, or send the archive in the request body"));
                                 }
                                 ndjson = new String(java.nio.file.Files.readAllBytes(archivePath), java.nio.charset.StandardCharsets.UTF_8);
                             }
@@ -3434,7 +3622,7 @@ public class HttpState {
                                 importedExpectations = result.getExpectations();
                                 importWarnings = result.getWarnings();
                             } else if (formatParam != null && !formatParam.isEmpty()) {
-                                throw new IllegalArgumentException("unsupported import format: " + formatParam + " (supported formats: har, postman, pact, wiremock, mountebank, mockoon, recording)");
+                                throw new MockServerErrorException(RequestErrors.notOneOf("the import could not be read", "?format", formatParam, "har, postman, pact, wiremock, mountebank, mockoon, recording"));
                             } else {
                                 // Auto-detect format from JSON structure
                                 com.fasterxml.jackson.databind.JsonNode rootNode = ObjectMapperFactory.createObjectMapper().readTree(requestBody);
@@ -3496,7 +3684,7 @@ public class HttpState {
                             }
                         }
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for import:{}error:{}"), "");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for import:{}error:{}"), "the import could not be read");
                     }
                 }
                 canHandle.complete(true);
@@ -3532,7 +3720,7 @@ public class HttpState {
                             .withStatusCode(CREATED.code())
                             .withBody(getExpectationSerializer().serialize(activated), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request to promote recordings:{}error:{}"), "");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request to promote recordings:{}error:{}"), "incorrect request matcher json format");
                     }
                 }
                 canHandle.complete(true);
@@ -3572,7 +3760,7 @@ public class HttpState {
                             .withStatusCode(OK.code())
                             .withBody(ObjectMapperFactory.createObjectMapper().writeValueAsString(report), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for baseline compare:{}error:{}"), "");
+                        writeEndpointFailureAsText(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for baseline compare:{}error:{}"), "");
                     }
                 }
                 canHandle.complete(true);
@@ -3611,7 +3799,7 @@ public class HttpState {
                             .withStatusCode(CREATED.code())
                             .withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for pact import:{}error:{}"), "");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), new LogEntry().setMessageFormat("exception handling request for pact import:{}error:{}"), "the Pact contract could not be read");
                     }
                 }
                 canHandle.complete(true);
@@ -3635,7 +3823,7 @@ public class HttpState {
                             .withStatusCode(OK.code())
                             .withBody(pact, MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, false, null, "");
+                        writeEndpointFailure(request, responseWriter, e, false, null, "the Pact contract could not be exported");
                     }
                 }
                 canHandle.complete(true);
@@ -3649,7 +3837,7 @@ public class HttpState {
                             .withStatusCode(OK.code())
                             .withBody("{\"mode\":\"" + mode + "\",\"proxyUnmatchedRequests\":" + mode.proxyUnmatchedRequests() + "}", MediaType.JSON_UTF_8), true);
                     } catch (IllegalArgumentException iae) {
-                        responseWriter.writeResponse(request, BAD_REQUEST, iae.getMessage(), MediaType.create("text", "plain").toString());
+                        writeError(request, responseWriter, RequestErrors.notOneOf("invalid mode", "?mode", request.getFirstQueryStringParameter("mode"), "SIMULATE, SPY, CAPTURE"));
                     }
                 }
                 canHandle.complete(true);
@@ -3883,11 +4071,13 @@ public class HttpState {
             } else if (request.matches("PUT", PATH_PREFIX + "/verify", "/verify")) {
 
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
-                    verify(getVerificationSerializer().deserialize(request.getBodyAsJsonOrXmlString()), result -> {
+                    Verification verification = withPossibleTimes(getVerificationSerializer().deserialize(request.getBodyAsJsonOrXmlString()));
+                    requireUsableVerificationMatchers(request, Collections.singletonList(verification.getHttpRequest()), false);
+                    verify(verification, result -> {
                         if (isEmpty(result)) {
                             responseWriter.writeResponse(request, ACCEPTED);
                         } else {
-                            responseWriter.writeResponse(request, NOT_ACCEPTABLE, result, MediaType.create("text", "plain").toString());
+                            responseWriter.writeResponse(request, MockServerError.verificationFailed(result).toResponse(request, ErrorForm.TEXT), true);
                         }
                         canHandle.complete(true);
                     });
@@ -3898,11 +4088,13 @@ public class HttpState {
             } else if (request.matches("PUT", PATH_PREFIX + "/verifySequence", "/verifySequence")) {
 
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
-                    verify(getVerificationSequenceSerializer().deserialize(request.getBodyAsJsonOrXmlString()), result -> {
+                    VerificationSequence verificationSequence = getVerificationSequenceSerializer().deserialize(request.getBodyAsJsonOrXmlString());
+                    requireUsableVerificationMatchers(request, verificationSequence.getHttpRequests(), true);
+                    verify(verificationSequence, result -> {
                         if (isEmpty(result)) {
                             responseWriter.writeResponse(request, ACCEPTED);
                         } else {
-                            responseWriter.writeResponse(request, NOT_ACCEPTABLE, result, MediaType.create("text", "plain").toString());
+                            responseWriter.writeResponse(request, MockServerError.verificationFailed(result).toResponse(request, ErrorForm.TEXT), true);
                         }
                         canHandle.complete(true);
                     });
@@ -3931,9 +4123,9 @@ public class HttpState {
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     try {
                         com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
-                        CrudExpectationsDefinition definition = objectMapper.readValue(request.getBodyAsJsonOrXmlString(), CrudExpectationsDefinition.class);
+                        CrudExpectationsDefinition definition = RequestErrors.read(objectMapper, request.getBodyAsJsonOrXmlString(), CrudExpectationsDefinition.class, ErrorKind.INVALID_REQUEST, ErrorKind.INVALID_REQUEST, "invalid CRUD resource definition");
                         if (definition.getBasePath() == null || definition.getBasePath().isEmpty()) {
-                            responseWriter.writeResponse(request, BAD_REQUEST, "basePath is required", MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.required("invalid CRUD resource definition", "$.basePath", "give the path the resource is served under, such as \"/users\""));
                         } else {
                             CrudDataStore store = new CrudDataStore(
                                 definition.getIdField() != null ? definition.getIdField() : "id",
@@ -3960,7 +4152,7 @@ public class HttpState {
                                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(responseNode), MediaType.JSON_UTF_8), true);
                         }
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "failed to register CRUD resource: ");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "invalid CRUD resource definition");
                     }
                 }
                 canHandle.complete(true);
@@ -3976,10 +4168,14 @@ public class HttpState {
                                 .withStatusCode(CREATED.code())
                                 .withBody("{\"status\":\"loaded\"}", MediaType.JSON_UTF_8), true);
                         } else {
-                            responseWriter.writeResponse(request, BAD_REQUEST, "descriptor set body is empty", MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.invalid("invalid gRPC descriptor set", null, "the body is empty", GRPC_DESCRIPTOR_HINT));
                         }
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e) || isInvalidDescriptorSet(e), null, "failed to load gRPC descriptor: ");
+                        if (isInvalidDescriptorSet(e)) {
+                            writeError(request, responseWriter, RequestErrors.invalid("invalid gRPC descriptor set", null, descriptorProblem(e), GRPC_DESCRIPTOR_HINT));
+                        } else {
+                            writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "invalid gRPC descriptor set");
+                        }
                     }
                 }
                 canHandle.complete(true);
@@ -4009,7 +4205,7 @@ public class HttpState {
                             .withStatusCode(OK.code())
                             .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(servicesArray), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, false, null, "failed to list gRPC services: ");
+                        writeEndpointFailure(request, responseWriter, e, false, null, "the gRPC services could not be listed");
                     }
                 }
                 canHandle.complete(true);
@@ -4033,17 +4229,16 @@ public class HttpState {
 
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     if (!configuration.wasmEnabled()) {
-                        responseWriter.writeResponse(request, FORBIDDEN, "WASM support is disabled; set wasmEnabled=true to enable", MediaType.create("text", "plain").toString());
+                        writeError(request, responseWriter, RequestErrors.featureDisabled("WASM support is disabled", "wasmEnabled", "false"));
                     } else {
                         try {
                             String moduleName = request.getFirstQueryStringParameter("name");
                             if (isBlank(moduleName)) {
-                                responseWriter.writeResponse(request, BAD_REQUEST, "query parameter 'name' is required", MediaType.create("text", "plain").toString());
+                                writeError(request, responseWriter, RequestErrors.described("invalid WASM module upload", "query parameter 'name' is required"));
                             } else {
                                 byte[] bodyBytes = request.getBodyAsRawBytes();
                                 if (bodyBytes != null && bodyBytes.length > 0) {
-                                    io.netty.handler.codec.http.HttpResponseStatus rejection = null;
-                                    String rejectionReason = null;
+                                    MockServerError rejection = null;
                                     org.mockserver.wasm.WasmStore store = org.mockserver.wasm.WasmStore.getInstance();
                                     try {
                                         store.checkCanStore(moduleName, bodyBytes.length);
@@ -4059,14 +4254,12 @@ public class HttpState {
                                             upload.release();
                                         }
                                     } catch (org.mockserver.wasm.WasmStore.WasmModuleLimitException overLimit) {
-                                        rejection = REQUEST_ENTITY_TOO_LARGE;
-                                        rejectionReason = overLimit.getMessage();
+                                        rejection = wasmRejection("the WASM module was not loaded", REQUEST_ENTITY_TOO_LARGE, overLimit.getMessage());
                                     } catch (org.mockserver.wasm.WasmRuntime.WasmValidationException refused) {
-                                        rejection = wasmValidationStatus(refused);
-                                        rejectionReason = refused.getMessage();
+                                        rejection = wasmRejection("the WASM module was not loaded", wasmValidationStatus(refused), refused.getMessage());
                                     }
                                     if (rejection != null) {
-                                        responseWriter.writeResponse(request, rejection, rejectionReason, MediaType.create("text", "plain").toString());
+                                        writeError(request, responseWriter, rejection);
                                     } else {
                                         responseWriter.writeResponse(request, withDashboardCORS(request, response()
                                             .withStatusCode(CREATED.code())
@@ -4076,11 +4269,11 @@ public class HttpState {
                                                 .toString(), MediaType.JSON_UTF_8)), true);
                                     }
                                 } else {
-                                    responseWriter.writeResponse(request, BAD_REQUEST, "WASM module body is empty", MediaType.create("text", "plain").toString());
+                                    writeError(request, responseWriter, RequestErrors.invalid("invalid WASM module upload", null, "the body is empty", "send the compiled .wasm bytes as the body"));
                                 }
                             }
                         } catch (Exception e) {
-                            writeEndpointFailure(request, responseWriter, e, false, null, "failed to load WASM module: ");
+                            writeEndpointFailure(request, responseWriter, e, false, null, "the WASM module could not be loaded");
                         }
                     }
                 }
@@ -4092,8 +4285,7 @@ public class HttpState {
                     try {
                         String bodyString = request.getBodyAsJsonOrXmlString();
                         if (isNotBlank(bodyString)) {
-                            com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
-                            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(bodyString);
+                            com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(bodyString);
                             if (node.has("name") && node.has("content")) {
                                 String fileName = node.get("name").asText();
                                 String content = node.get("content").asText();
@@ -4108,13 +4300,13 @@ public class HttpState {
                                     .withStatusCode(CREATED.code())
                                     .withBody("{\"name\":\"" + fileName + "\",\"size\":" + fileContent.length + "}", MediaType.JSON_UTF_8), true);
                             } else {
-                                responseWriter.writeResponse(request, BAD_REQUEST, "request body must contain 'name' and 'content' fields", MediaType.create("text", "plain").toString());
+                                writeError(request, responseWriter, RequestErrors.required("invalid file store request", node.has("name") ? "$.content" : "$.name", "give the file's name and its content, with \"base64\": true for binary content"));
                             }
                         } else {
-                            responseWriter.writeResponse(request, BAD_REQUEST, "request body is empty", MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.required("invalid file store request", "$.name", "send a JSON body with the file's name and content"));
                         }
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "failed to store file: ");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "invalid file store request");
                     }
                 }
                 canHandle.complete(true);
@@ -4123,12 +4315,10 @@ public class HttpState {
 
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     try {
-                        String bodyString = request.getBodyAsJsonOrXmlString();
-                        com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
-                        com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(bodyString);
+                        com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(request.getBodyAsJsonOrXmlString());
                         String fileName = node.has("name") ? node.get("name").asText() : null;
                         if (isBlank(fileName)) {
-                            responseWriter.writeResponse(request, BAD_REQUEST, "request body must contain 'name' field", MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.required("invalid file request", "$.name", "give the name of a stored file"));
                         } else {
                             byte[] content = fileStore.retrieve(fileName);
                             if (content != null) {
@@ -4136,11 +4326,11 @@ public class HttpState {
                                     .withStatusCode(OK.code())
                                     .withBody(content), true);
                             } else {
-                                responseWriter.writeResponse(request, NOT_FOUND, "file not found: " + fileName, MediaType.create("text", "plain").toString());
+                                writeError(request, responseWriter, RequestErrors.notFound("no file is stored with this name", "$.name", fileName, "list the stored files with PUT /mockserver/files/list"));
                             }
                         }
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "failed to retrieve file: ");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "invalid file retrieve request");
                     }
                 }
                 canHandle.complete(true);
@@ -4154,7 +4344,7 @@ public class HttpState {
                             .withStatusCode(OK.code())
                             .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(fileStore.listFiles()), MediaType.JSON_UTF_8), true);
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, false, null, "failed to list files: ");
+                        writeEndpointFailure(request, responseWriter, e, false, null, "the files could not be listed");
                     }
                 }
                 canHandle.complete(true);
@@ -4163,19 +4353,17 @@ public class HttpState {
 
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     try {
-                        String bodyString = request.getBodyAsJsonOrXmlString();
-                        com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
-                        com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(bodyString);
+                        com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(request.getBodyAsJsonOrXmlString());
                         String fileName = node.has("name") ? node.get("name").asText() : null;
                         if (isBlank(fileName)) {
-                            responseWriter.writeResponse(request, BAD_REQUEST, "request body must contain 'name' field", MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.required("invalid file request", "$.name", "give the name of a stored file"));
                         } else if (fileStore.delete(fileName)) {
                             responseWriter.writeResponse(request, OK);
                         } else {
-                            responseWriter.writeResponse(request, NOT_FOUND, "file not found: " + fileName, MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.notFound("no file is stored with this name", "$.name", fileName, "list the stored files with PUT /mockserver/files/list"));
                         }
                     } catch (Exception e) {
-                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "failed to delete file: ");
+                        writeEndpointFailure(request, responseWriter, e, isClientError(e), null, "invalid file delete request");
                     }
                 }
                 canHandle.complete(true);
@@ -4362,7 +4550,7 @@ public class HttpState {
             if (request.matches("GET", PATH_PREFIX + "/wasm/modules", "/wasm/modules")) {
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     if (!configuration.wasmEnabled()) {
-                        responseWriter.writeResponse(request, FORBIDDEN, "WASM support is disabled; set wasmEnabled=true to enable", MediaType.create("text", "plain").toString());
+                        writeError(request, responseWriter, RequestErrors.featureDisabled("WASM support is disabled", "wasmEnabled", "false"));
                     } else {
                         try {
                             com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
@@ -4374,7 +4562,7 @@ public class HttpState {
                                 .withStatusCode(OK.code())
                                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(modulesArray), MediaType.JSON_UTF_8)), true);
                         } catch (Exception e) {
-                            writeEndpointFailure(request, responseWriter, e, false, null, "failed to list WASM modules: ");
+                            writeEndpointFailure(request, responseWriter, e, false, null, "the WASM modules could not be listed");
                         }
                     }
                 }
@@ -4456,16 +4644,16 @@ public class HttpState {
             if (request.matches("DELETE", PATH_PREFIX + "/wasm/modules", "/wasm/modules")) {
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     if (!configuration.wasmEnabled()) {
-                        responseWriter.writeResponse(request, FORBIDDEN, "WASM support is disabled; set wasmEnabled=true to enable", MediaType.create("text", "plain").toString());
+                        writeError(request, responseWriter, RequestErrors.featureDisabled("WASM support is disabled", "wasmEnabled", "false"));
                     } else {
                         String moduleName = request.getFirstQueryStringParameter("name");
                         if (isBlank(moduleName)) {
-                            responseWriter.writeResponse(request, BAD_REQUEST, "query parameter 'name' is required", MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.described("invalid WASM module removal", "query parameter 'name' is required"));
                         } else if (org.mockserver.wasm.WasmStore.getInstance().contains(moduleName)) {
                             org.mockserver.wasm.WasmStore.getInstance().remove(moduleName);
                             responseWriter.writeResponse(request, withDashboardCORS(request, response().withStatusCode(OK.code())), true);
                         } else {
-                            responseWriter.writeResponse(request, NOT_FOUND, "WASM module '" + moduleName + "' not found", MediaType.create("text", "plain").toString());
+                            writeError(request, responseWriter, RequestErrors.notFound("no WASM module is loaded with this name", "?name", moduleName, "list the loaded modules with GET /mockserver/wasm/modules"));
                         }
                     }
                 }
@@ -4520,7 +4708,7 @@ public class HttpState {
             if (request.matches("POST", PATH_PREFIX + "/wasm/test", "/wasm/test")) {
                 if (controlPlaneRequestAuthenticated(request, responseWriter)) {
                     if (!configuration.wasmEnabled()) {
-                        responseWriter.writeResponse(request, FORBIDDEN, "WASM support is disabled; set wasmEnabled=true to enable", MediaType.create("text", "plain").toString());
+                        writeError(request, responseWriter, RequestErrors.featureDisabled("WASM support is disabled", "wasmEnabled", "false"));
                     } else {
                         responseWriter.writeResponse(request, withDashboardCORS(request, handleWasmTest(request)), true);
                     }
@@ -4535,6 +4723,11 @@ public class HttpState {
 
         }
 
+    }
+
+    private static MockServerError wasmRejection(String summary, io.netty.handler.codec.http.HttpResponseStatus status, String reason) {
+        ErrorKind kind = status.code() == REQUEST_ENTITY_TOO_LARGE.code() ? ErrorKind.TOO_LARGE : status.code() == SERVICE_UNAVAILABLE.code() ? ErrorKind.UNAVAILABLE : ErrorKind.INVALID_REQUEST;
+        return MockServerError.error(kind, summary).problem(RequestErrors.described(reason)).build();
     }
 
     private static io.netty.handler.codec.http.HttpResponseStatus wasmValidationStatus(org.mockserver.wasm.WasmRuntime.WasmValidationException refused) {
@@ -4562,29 +4755,23 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody(objectMapper.createObjectNode().put("error", "request body is required with a 'module' field").toString(), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid WASM test request", "$.module", "give the module as base64-encoded WASM bytes, or name a loaded module in moduleName"));
             }
-            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
+            com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(body);
             String moduleField = node.has("module") && !node.get("module").isNull() ? node.get("module").asText() : null;
             byte[] wasmBytes;
             if (isNotBlank(moduleField)) {
                 try {
                     wasmBytes = java.util.Base64.getDecoder().decode(moduleField);
                 } catch (IllegalArgumentException e) {
-                    return response()
-                        .withStatusCode(BAD_REQUEST.code())
-                        .withBody(objectMapper.createObjectNode().put("error", "'module' must be base64-encoded WASM bytes").toString(), MediaType.JSON_UTF_8);
+                    return invalidJson(request, "invalid WASM test request", "'module' is not base64: give the compiled .wasm bytes, base64-encoded");
                 }
                 try {
                     org.mockserver.wasm.WasmStore.checkModuleSize(wasmBytes.length);
                     inlineRuntime = org.mockserver.wasm.WasmRuntime.unshared(wasmBytes, configuration);
                     inlineRuntime.validateWithinBudget();
                 } catch (org.mockserver.wasm.WasmStore.WasmModuleLimitException tooLarge) {
-                    return response()
-                        .withStatusCode(REQUEST_ENTITY_TOO_LARGE.code())
-                        .withBody(objectMapper.createObjectNode().put("error", tooLarge.getMessage()).toString(), MediaType.JSON_UTF_8);
+                    return jsonError(request, wasmRejection("invalid WASM test request", REQUEST_ENTITY_TOO_LARGE, tooLarge.getMessage()));
                 } catch (org.mockserver.wasm.WasmRuntime.WasmValidationException refused) {
                     // an invalid inline module reports matched=false, as live matching fails closed
                     if (refused.getReason() == org.mockserver.wasm.WasmRuntime.WasmValidationException.Reason.INVALID) {
@@ -4592,22 +4779,16 @@ public class HttpState {
                             .withStatusCode(OK.code())
                             .withBody(objectMapper.createObjectNode().put("matched", false).toString(), MediaType.JSON_UTF_8);
                     }
-                    return response()
-                        .withStatusCode(wasmValidationStatus(refused).code())
-                        .withBody(objectMapper.createObjectNode().put("error", refused.getMessage()).toString(), MediaType.JSON_UTF_8);
+                    return jsonError(request, wasmRejection("invalid WASM test request", wasmValidationStatus(refused), refused.getMessage()));
                 }
             } else if (node.has("moduleName") && !node.get("moduleName").isNull()) {
                 String moduleName = node.get("moduleName").asText();
                 wasmBytes = org.mockserver.wasm.WasmStore.getInstance().get(moduleName);
                 if (wasmBytes == null) {
-                    return response()
-                        .withStatusCode(NOT_FOUND.code())
-                        .withBody(objectMapper.createObjectNode().put("error", "WASM module '" + moduleName + "' not found").toString(), MediaType.JSON_UTF_8);
+                    return jsonError(request, RequestErrors.notFound("no WASM module is loaded with this name", "$.moduleName", moduleName, "list the loaded modules with GET /mockserver/wasm/modules"));
                 }
             } else {
-                return response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody(objectMapper.createObjectNode().put("error", "either 'module' (base64) or 'moduleName' (loaded module) is required").toString(), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid WASM test request", "$.module", "give the module as base64-encoded WASM bytes, or name a loaded module in moduleName"));
             }
 
             com.fasterxml.jackson.databind.JsonNode requestNode = node.get("request");
@@ -4650,12 +4831,7 @@ public class HttpState {
                 .withStatusCode(OK.code())
                 .withBody(result.toString(), MediaType.JSON_UTF_8);
         } catch (Exception e) {
-            if (!isClientError(e)) {
-                return unexpectedFailure(request, e);
-            }
-            return response()
-                .withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.createObjectNode().put("error", "failed to test WASM module: " + e.getMessage()).toString(), MediaType.JSON_UTF_8);
+            return failedJson(request, "invalid WASM test request", e);
         } finally {
             // the response holds only JSON, so the inline parsed form is not needed once it is built
             if (inlineRuntime != null) {
@@ -4760,18 +4936,12 @@ public class HttpState {
             com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        objectMapper.createObjectNode().put("error", "request body is required with 'action' field")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid clock request", "$.action", "give one of freeze, advance or reset"));
             }
-            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
+            com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(body);
             String action = node.has("action") ? node.get("action").asText() : null;
             if (isBlank(action)) {
-                return response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        objectMapper.createObjectNode().put("error", "'action' field is required, must be one of: freeze, advance, reset")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid clock request", "$.action", "give one of freeze, advance or reset"));
             }
             switch (action.toLowerCase()) {
                 case "freeze": {
@@ -4780,17 +4950,11 @@ public class HttpState {
                         try {
                             instant = java.time.Instant.parse(node.get("instant").asText());
                         } catch (Exception e) {
-                            return response()
-                                .withStatusCode(BAD_REQUEST.code())
-                                .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                                    objectMapper.createObjectNode().put("error", "invalid 'instant' value, must be ISO-8601 format (e.g. 2024-01-01T00:00:00Z)")), MediaType.JSON_UTF_8);
+                            return jsonError(request, RequestErrors.invalid("invalid clock request", "$.instant", "is not an ISO-8601 instant", "give a time such as 2024-01-01T00:00:00Z"));
                         }
                     }
                     if (instant != null && !representableInEpochMillis(instant)) {
-                        return response()
-                            .withStatusCode(BAD_REQUEST.code())
-                            .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                                objectMapper.createObjectNode().put("error", "'instant' is outside the range MockServer's clock can represent")), MediaType.JSON_UTF_8);
+                        return invalidJson(request, "invalid clock request", "'instant' is outside the range MockServer's clock can represent");
                     }
                     TimeService.freeze(instant);
                     break;
@@ -4801,18 +4965,12 @@ public class HttpState {
                         durationMillis = node.get("durationMillis").asLong(0);
                     }
                     if (durationMillis <= 0) {
-                        return response()
-                            .withStatusCode(BAD_REQUEST.code())
-                            .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                                objectMapper.createObjectNode().put("error", "'durationMillis' must be a positive number")), MediaType.JSON_UTF_8);
+                        return jsonError(request, RequestErrors.invalid("invalid clock request", "$.durationMillis", "must be a positive number", "give how many milliseconds to move the clock forward"));
                     }
                     // the clock is reported in epoch milliseconds, so it must not move past Long.MAX_VALUE of them
                     long currentEpochMillis = TimeService.now().toEpochMilli();
                     if (durationMillis > Long.MAX_VALUE - currentEpochMillis) {
-                        return response()
-                            .withStatusCode(BAD_REQUEST.code())
-                            .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                                objectMapper.createObjectNode().put("error", "'durationMillis' must be at most " + (Long.MAX_VALUE - currentEpochMillis) + ", or the clock would pass the latest time it can represent")), MediaType.JSON_UTF_8);
+                        return invalidJson(request, "invalid clock request", "'durationMillis' must be at most " + (Long.MAX_VALUE - currentEpochMillis) + ", or the clock would pass the latest time it can represent");
                     }
                     TimeService.advance(java.time.Duration.ofMillis(durationMillis));
                     break;
@@ -4822,10 +4980,7 @@ public class HttpState {
                     break;
                 }
                 default: {
-                    return response()
-                        .withStatusCode(BAD_REQUEST.code())
-                        .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                            objectMapper.createObjectNode().put("error", "unknown action '" + action + "', must be one of: freeze, advance, reset")), MediaType.JSON_UTF_8);
+                    return jsonError(request, RequestErrors.invalid("invalid clock request", "$.action", "is not an action", "give one of freeze, advance or reset"));
                 }
             }
             // success response
@@ -4848,18 +5003,7 @@ public class HttpState {
                 .withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(resultNode), MediaType.JSON_UTF_8);
         } catch (Exception e) {
-            if (!isClientError(e)) {
-                return unexpectedFailure(request, e);
-            }
-            try {
-                com.fasterxml.jackson.databind.ObjectMapper errorMapper = ObjectMapperFactory.createObjectMapper();
-                return response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody(errorMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        errorMapper.createObjectNode().put("error", "failed to process clock request: " + e.getMessage())), MediaType.JSON_UTF_8);
-            } catch (Exception jsonError) {
-                return unexpectedFailure(request, jsonError);
-            }
+            return failedJson(request, "invalid clock request", e);
         }
     }
 
@@ -4948,7 +5092,7 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return serviceChaosError(objectMapper, "request body is required with a 'host' field (and a 'chaos' object), or 'clear':true to clear all");
+                return serviceChaosError(request, "request body is required with a 'host' field (and a 'chaos' object), or 'clear':true to clear all");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             boolean clearAll = node.path("clear").asBoolean(false);
@@ -4956,7 +5100,7 @@ public class HttpState {
             org.mockserver.mock.action.http.ServiceChaosRegistry registry = org.mockserver.mock.action.http.ServiceChaosRegistry.getInstance();
             // 'clear' (clear all) and 'host' (single-host operation) are mutually exclusive
             if (clearAll && !isBlank(host)) {
-                return serviceChaosError(objectMapper, "cannot specify both 'clear' and 'host'");
+                return serviceChaosError(request, "cannot specify both 'clear' and 'host'");
             }
             // clear all service-scoped chaos
             if (clearAll) {
@@ -4968,7 +5112,7 @@ public class HttpState {
                     .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
             }
             if (isBlank(host)) {
-                return serviceChaosError(objectMapper, "'host' field is required");
+                return serviceChaosError(request, "'host' field is required");
             }
             // remove the host's chaos when requested or when no chaos object is supplied
             if (node.path("remove").asBoolean(false) || !node.hasNonNull("chaos")) {
@@ -4985,7 +5129,7 @@ public class HttpState {
             if (node.hasNonNull("ttlMillis")) {
                 ttlMillis = node.path("ttlMillis").asLong(0L);
                 if (ttlMillis < 1) {
-                    return serviceChaosError(objectMapper, "'ttlMillis' must be >= 1 when supplied");
+                    return serviceChaosError(request, "'ttlMillis' must be >= 1 when supplied");
                 }
             }
             // register/replace — deserialize through the DTO so range validation runs
@@ -5006,12 +5150,12 @@ public class HttpState {
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
             // thrown by HttpChaosProfile validation (e.g. errorStatus out of range)
-            return serviceChaosError(objectMapper, "invalid chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return serviceChaosError(objectMapper, "failed to process service chaos request: " + e.getMessage());
+            return failedJson(request, "invalid service chaos request", e);
         }
     }
 
@@ -5020,15 +5164,15 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return serviceChaosError(objectMapper, "request body is required with 'host' and 'chaos' fields");
+                return serviceChaosError(request, "request body is required with 'host' and 'chaos' fields");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             String host = node.path("host").asText(null);
             if (isBlank(host)) {
-                return serviceChaosError(objectMapper, "'host' field is required");
+                return serviceChaosError(request, "'host' field is required");
             }
             if (!node.hasNonNull("chaos")) {
-                return serviceChaosError(objectMapper, "'chaos' field is required with at least one field to patch");
+                return serviceChaosError(request, "'chaos' field is required with at least one field to patch");
             }
             org.mockserver.serialization.model.HttpChaosProfileDTO dto =
                 objectMapper.treeToValue(node.get("chaos"), org.mockserver.serialization.model.HttpChaosProfileDTO.class);
@@ -5045,12 +5189,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return serviceChaosError(objectMapper, "invalid chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return serviceChaosError(objectMapper, "failed to process service chaos patch: " + e.getMessage());
+            return failedJson(request, "invalid service chaos request", e);
         }
     }
 
@@ -5101,14 +5245,8 @@ public class HttpState {
         }
     }
 
-    private HttpResponse serviceChaosError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        try {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse serviceChaosError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid service chaos request", message);
     }
 
     // --- Chaos Experiment endpoint helpers ---
@@ -5118,7 +5256,7 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return chaosExperimentError(objectMapper, "request body is required with an experiment definition");
+                return chaosExperimentError(request, "request body is required with an experiment definition");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             org.mockserver.mock.action.http.ChaosExperimentOrchestrator.ExperimentDefinition definition =
@@ -5127,7 +5265,7 @@ public class HttpState {
                 org.mockserver.mock.action.http.ChaosExperimentOrchestrator.getInstance();
             String error = orchestrator.start(definition);
             if (error != null) {
-                return chaosExperimentError(objectMapper, error);
+                return chaosExperimentError(request, error);
             }
             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                 mockServerLogger.logEvent(
@@ -5147,12 +5285,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return chaosExperimentError(objectMapper, "invalid experiment definition: " + e.getMessage());
+            return failedJson(request, "invalid experiment definition", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return chaosExperimentError(objectMapper, "failed to process chaos experiment request: " + e.getMessage());
+            return failedJson(request, "invalid chaos experiment request", e);
         }
     }
 
@@ -5177,7 +5315,7 @@ public class HttpState {
         com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
         try {
             if (!configuration.sloTrackingEnabled()) {
-                return sloError(objectMapper, FORBIDDEN.code(), "SLO tracking not enabled (set sloTrackingEnabled=true)");
+                return jsonError(request, RequestErrors.featureDisabled("SLO tracking is not enabled", "sloTrackingEnabled", "false"));
             }
             org.mockserver.slo.SloCriteria criteria = getSloCriteriaSerializer().deserialize(request.getBodyAsJsonOrXmlString());
             org.mockserver.slo.SloVerdict verdict = new org.mockserver.slo.SloEvaluator().evaluate(criteria);
@@ -5187,28 +5325,17 @@ public class HttpState {
             return response().withStatusCode(statusCode)
                 .withBody(getSloCriteriaSerializer().serialize(verdict), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return sloError(objectMapper, "invalid SLO criteria: " + e.getMessage());
+            return failedJson(request, "invalid SLO criteria", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return sloError(objectMapper, "failed to process SLO verify request: " + e.getMessage());
+            return failedJson(request, "invalid SLO verification request", e);
         }
     }
 
-    private HttpResponse sloError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        return sloError(objectMapper, BAD_REQUEST.code(), message);
-    }
-
-    private HttpResponse sloError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, int statusCode, String message) {
-        com.fasterxml.jackson.databind.node.ObjectNode errorNode = objectMapper.createObjectNode();
-        errorNode.put("error", message);
-        try {
-            return response().withStatusCode(statusCode)
-                .withBody(objectMapper.writeValueAsString(errorNode), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse sloError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid SLO verification request", message);
     }
 
     private HttpResponse handleChaosExperimentGet(HttpRequest request) {
@@ -5273,14 +5400,8 @@ public class HttpState {
         }
     }
 
-    private HttpResponse chaosExperimentError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        try {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse chaosExperimentError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid chaos experiment request", message);
     }
 
     // --- Load Scenario endpoint helpers ---
@@ -5299,7 +5420,7 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return loadScenarioError(objectMapper, "request body is required with a load scenario definition");
+                return loadScenarioError(request, "request body is required with a load scenario definition");
             }
             org.mockserver.load.LoadScenario scenario = getLoadScenarioSerializer().deserialize(body);
             org.mockserver.mock.action.http.LoadScenarioOrchestrator orchestrator =
@@ -5309,7 +5430,7 @@ public class HttpState {
             // fails at load time, not at trigger time.
             String error = orchestrator.validate(scenario);
             if (error != null) {
-                return loadScenarioError(objectMapper, error);
+                return loadScenarioError(request, error);
             }
             // Store the normalised definition (re-serialised so the registry round-trips the exact
             // author shape, including startDelayMillis) keyed by name; loading the same name replaces.
@@ -5333,12 +5454,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return loadScenarioError(objectMapper, "invalid load scenario definition: " + e.getMessage());
+            return failedJson(request, "invalid load scenario definition", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to process load scenario request: " + e.getMessage());
+            return failedJson(request, "invalid load scenario request", e);
         }
     }
 
@@ -5361,16 +5482,16 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return loadScenarioError(objectMapper, "request body is required with a name and OpenAPI specUrlOrPayload");
+                return openApiLoadScenarioError(objectMapper, "request body is required with a name and OpenAPI specUrlOrPayload");
             }
             com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
             String name = root.path("name").isMissingNode() ? null : root.path("name").asText(null);
             if (isBlank(name)) {
-                return loadScenarioError(objectMapper, "'name' is required");
+                return openApiLoadScenarioError(objectMapper, "'name' is required");
             }
             String specUrlOrPayload = readOpenApiSpec(root);
             if (isBlank(specUrlOrPayload)) {
-                return loadScenarioError(objectMapper, "'specUrlOrPayload' is required (inline OpenAPI spec, URL or file)");
+                return openApiLoadScenarioError(objectMapper, "'specUrlOrPayload' is required (inline OpenAPI spec, URL or file)");
             }
             org.mockserver.load.LoadScenarioFromOpenAPI.Target target = readGenerateTarget(root);
             org.mockserver.load.LoadProfile profile = null;
@@ -5385,7 +5506,7 @@ public class HttpState {
             try {
                 scenario = org.mockserver.load.LoadScenarioFromOpenAPI.generate(name, specUrlOrPayload, target, profile, mockServerLogger, configuration);
             } catch (IllegalArgumentException e) {
-                return loadScenarioError(objectMapper, "failed to generate load scenario from OpenAPI: " + e.getMessage());
+                return openApiLoadScenarioError(objectMapper, "failed to generate load scenario from OpenAPI: " + e.getMessage());
             }
 
             org.mockserver.mock.action.http.LoadScenarioOrchestrator orchestrator =
@@ -5393,7 +5514,7 @@ public class HttpState {
             orchestrator.setConfiguration(configuration);
             String error = orchestrator.validate(scenario);
             if (error != null) {
-                return loadScenarioError(objectMapper, error);
+                return openApiLoadScenarioError(objectMapper, error);
             }
             // Round-trip through the serializer so the registry stores the exact author shape, matching
             // PUT /loadScenario.
@@ -5418,12 +5539,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return loadScenarioError(objectMapper, "invalid generate-from-OpenAPI request: " + e.getMessage());
+            return openApiLoadScenarioError(objectMapper, "invalid generate-from-OpenAPI request: " + e.getMessage());
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to process generate-from-OpenAPI request: " + e.getMessage());
+            return openApiLoadScenarioError(objectMapper, "failed to process generate-from-OpenAPI request: " + e.getMessage());
         }
     }
 
@@ -5477,12 +5598,12 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return loadScenarioError(objectMapper, "request body is required with a name");
+                return loadScenarioError(request, "request body is required with a name");
             }
             com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
             String name = root.path("name").isMissingNode() ? null : root.path("name").asText(null);
             if (isBlank(name)) {
-                return loadScenarioError(objectMapper, "'name' is required");
+                return loadScenarioError(request, "'name' is required");
             }
 
             org.mockserver.load.LoadScenarioFromRecording.Mode mode = org.mockserver.load.LoadScenarioFromRecording.Mode.VERBATIM;
@@ -5491,7 +5612,7 @@ public class HttpState {
                 try {
                     mode = org.mockserver.load.LoadScenarioFromRecording.Mode.valueOf(modeText.trim().toUpperCase());
                 } catch (IllegalArgumentException e) {
-                    return loadScenarioError(objectMapper, "invalid 'mode' (expected VERBATIM or TEMPLATIZED): " + modeText);
+                    return loadScenarioError(request, "invalid 'mode' (expected VERBATIM or TEMPLATIZED): " + modeText);
                 }
             }
             Integer maxSteps = root.hasNonNull("maxSteps") ? root.get("maxSteps").asInt() : null;
@@ -5525,10 +5646,9 @@ public class HttpState {
                 // 409, not 400: the body is well-formed and parsed - there is simply nothing recorded
                 // yet. 400 told the caller its request was malformed and gave it no way to tell that
                 // apart from "record some traffic first".
-                return loadScenarioError(objectMapper, CONFLICT.code(),
-                    "failed to generate load scenario from recording: " + e.getMessage());
+                return jsonError(request, RequestErrors.fromException(ErrorKind.CONFLICT, "the load scenario could not be generated from the recording", e));
             } catch (IllegalArgumentException e) {
-                return loadScenarioError(objectMapper, "failed to generate load scenario from recording: " + e.getMessage());
+                return failedJson(request, "invalid load scenario request", e);
             }
 
             org.mockserver.mock.action.http.LoadScenarioOrchestrator orchestrator =
@@ -5536,7 +5656,7 @@ public class HttpState {
             orchestrator.setConfiguration(configuration);
             String error = orchestrator.validate(scenario);
             if (error != null) {
-                return loadScenarioError(objectMapper, error);
+                return loadScenarioError(request, error);
             }
             String serializedScenario = getLoadScenarioSerializer().serialize(scenario);
             com.fasterxml.jackson.databind.JsonNode definition = objectMapper.readTree(serializedScenario);
@@ -5559,12 +5679,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return loadScenarioError(objectMapper, "invalid generate-from-recording request: " + e.getMessage());
+            return failedJson(request, "invalid generate-from-recording request", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to process generate-from-recording request: " + e.getMessage());
+            return failedJson(request, "invalid load scenario request", e);
         }
     }
 
@@ -5605,9 +5725,7 @@ public class HttpState {
         com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
         try {
             if (!loadScenarioRegistry.contains(name)) {
-                return response().withStatusCode(NOT_FOUND.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        objectMapper.createObjectNode().put("error", "no load scenario named '" + name + "'")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.notFound("no load scenario is registered with this name", "path", name, "list the registered scenarios with GET /mockserver/loadScenario"));
             }
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
@@ -5616,7 +5734,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to get load scenario: " + e.getMessage());
+            return failedJson(request, "invalid load scenario request", e);
         }
     }
 
@@ -5632,9 +5750,7 @@ public class HttpState {
             org.mockserver.mock.action.http.LoadScenarioOrchestrator.LoadScenarioStatus status =
                 org.mockserver.mock.action.http.LoadScenarioOrchestrator.getInstance().statusFor(name);
             if (status == null) {
-                return response().withStatusCode(NOT_FOUND.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        objectMapper.createObjectNode().put("error", "no load scenario run for '" + name + "'")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.notFound("this load scenario has not been run", "path", name, "start it with PUT /mockserver/loadScenario/start, then ask for its report"));
             }
             if (format != null && format.equalsIgnoreCase("junit")) {
                 return response().withStatusCode(OK.code())
@@ -5646,7 +5762,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to build load scenario report: " + e.getMessage());
+            return failedJson(request, "invalid load scenario request", e);
         }
     }
 
@@ -5668,7 +5784,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to delete load scenario: " + e.getMessage());
+            return failedJson(request, "invalid load scenario request", e);
         }
     }
 
@@ -5702,21 +5818,17 @@ public class HttpState {
         com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
         try {
             if (!configuration.loadGenerationEnabled()) {
-                return response().withStatusCode(FORBIDDEN.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        objectMapper.createObjectNode().put("error", "load generation not enabled (set loadGenerationEnabled=true)")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.featureDisabled("load generation is not enabled", "loadGenerationEnabled", "false"));
             }
             java.util.List<String> names = parseLoadScenarioNames(objectMapper, request.getBodyAsJsonOrXmlString(), false);
             if (names.isEmpty()) {
-                return loadScenarioError(objectMapper, "request body must specify 'name' or 'names' of registered scenario(s) to start");
+                return loadScenarioError(request, "request body must specify 'name' or 'names' of registered scenario(s) to start");
             }
             // Validate all names are registered before starting any (all-or-nothing on the unknown-name
             // check, so a typo does not partially start a batch).
             for (String name : names) {
                 if (!loadScenarioRegistry.contains(name)) {
-                    return response().withStatusCode(NOT_FOUND.code())
-                        .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                            objectMapper.createObjectNode().put("error", "no load scenario named '" + name + "'")), MediaType.JSON_UTF_8);
+                    return jsonError(request, RequestErrors.notFound("no load scenario is registered with this name", "$.name", name, "list the registered scenarios with GET /mockserver/loadScenario"));
                 }
             }
             org.mockserver.mock.action.http.LoadScenarioOrchestrator orchestrator =
@@ -5729,7 +5841,7 @@ public class HttpState {
                     getLoadScenarioSerializer().deserialize(loadScenarioRegistry.get(name).get().toString());
                 String error = orchestrator.start(scenario, null);
                 if (error != null) {
-                    return loadScenarioError(objectMapper, error);
+                    return loadScenarioError(request, error);
                 }
                 com.fasterxml.jackson.databind.node.ObjectNode entry = started.addObject();
                 entry.put("name", name);
@@ -5749,12 +5861,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return loadScenarioError(objectMapper, "invalid load scenario start request: " + e.getMessage());
+            return failedJson(request, "invalid load scenario start request", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to start load scenario(s): " + e.getMessage());
+            return failedJson(request, "invalid load scenario request", e);
         }
     }
 
@@ -5794,12 +5906,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return loadScenarioError(objectMapper, "invalid load scenario stop request: " + e.getMessage());
+            return failedJson(request, "invalid load scenario stop request", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return loadScenarioError(objectMapper, "failed to stop load scenario(s): " + e.getMessage());
+            return failedJson(request, "invalid load scenario request", e);
         }
     }
 
@@ -6073,13 +6185,13 @@ public class HttpState {
         }
     }
 
-    private HttpResponse loadScenarioError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        return loadScenarioError(objectMapper, BAD_REQUEST.code(), message);
+    private HttpResponse loadScenarioError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid load scenario request", message);
     }
 
-    private HttpResponse loadScenarioError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, int statusCode, String message) {
+    private HttpResponse openApiLoadScenarioError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
         try {
-            return response().withStatusCode(statusCode)
+            return response().withStatusCode(BAD_REQUEST.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
                     objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
         } catch (Exception jsonError) {
@@ -6122,7 +6234,7 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return chaosExperimentError(objectMapper, "request body is required with a chaos profile (experiment) definition");
+                return chaosExperimentError(request, "request body is required with a chaos profile (experiment) definition");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             // Validate it parses as an experiment definition before saving so a malformed
@@ -6145,12 +6257,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return chaosExperimentError(objectMapper, "invalid chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return chaosExperimentError(objectMapper, "failed to save chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid chaos experiment request", e);
         }
     }
 
@@ -6174,9 +6286,7 @@ public class HttpState {
         try {
             java.util.Optional<com.fasterxml.jackson.databind.node.ObjectNode> profile = chaosProfileLibrary.get(name);
             if (profile.isEmpty()) {
-                return response().withStatusCode(NOT_FOUND.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        objectMapper.createObjectNode().put("error", "no chaos profile named '" + name + "'")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.notFound("no chaos profile is saved with this name", "path", name, "list the saved profiles with GET /mockserver/chaosExperiment/profiles"));
             }
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(profile.get()), MediaType.JSON_UTF_8);
@@ -6184,7 +6294,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return chaosExperimentError(objectMapper, "failed to get chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid chaos experiment request", e);
         }
     }
 
@@ -6201,7 +6311,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return chaosExperimentError(objectMapper, "failed to delete chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid chaos experiment request", e);
         }
     }
 
@@ -6210,9 +6320,7 @@ public class HttpState {
         try {
             java.util.Optional<com.fasterxml.jackson.databind.node.ObjectNode> profile = chaosProfileLibrary.get(name);
             if (profile.isEmpty()) {
-                return response().withStatusCode(NOT_FOUND.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                        objectMapper.createObjectNode().put("error", "no chaos profile named '" + name + "'")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.notFound("no chaos profile is saved with this name", "path", name, "list the saved profiles with GET /mockserver/chaosExperiment/profiles"));
             }
             org.mockserver.mock.action.http.ChaosExperimentOrchestrator.ExperimentDefinition definition =
                 org.mockserver.mock.action.http.ChaosExperimentOrchestrator.ExperimentDefinition.fromJson(profile.get());
@@ -6220,7 +6328,7 @@ public class HttpState {
                 org.mockserver.mock.action.http.ChaosExperimentOrchestrator.getInstance();
             String error = orchestrator.start(definition);
             if (error != null) {
-                return chaosExperimentError(objectMapper, error);
+                return chaosExperimentError(request, error);
             }
             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
                 mockServerLogger.logEvent(
@@ -6240,12 +6348,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return chaosExperimentError(objectMapper, "invalid saved chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid saved chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return chaosExperimentError(objectMapper, "failed to apply chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid chaos experiment request", e);
         }
     }
 
@@ -6256,14 +6364,14 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return tcpChaosError(objectMapper, "request body is required with a 'host' field (and a 'chaos' object), or 'clear':true to clear all");
+                return tcpChaosError(request, "request body is required with a 'host' field (and a 'chaos' object), or 'clear':true to clear all");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             boolean clearAll = node.path("clear").asBoolean(false);
             String host = node.path("host").asText(null);
             org.mockserver.mock.action.http.TcpChaosRegistry registry = org.mockserver.mock.action.http.TcpChaosRegistry.getInstance();
             if (clearAll && !isBlank(host)) {
-                return tcpChaosError(objectMapper, "cannot specify both 'clear' and 'host'");
+                return tcpChaosError(request, "cannot specify both 'clear' and 'host'");
             }
             if (clearAll) {
                 registry.reset();
@@ -6274,7 +6382,7 @@ public class HttpState {
                     .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
             }
             if (isBlank(host)) {
-                return tcpChaosError(objectMapper, "'host' field is required");
+                return tcpChaosError(request, "'host' field is required");
             }
             if (node.path("remove").asBoolean(false) || !node.hasNonNull("chaos")) {
                 registry.remove(host);
@@ -6289,7 +6397,7 @@ public class HttpState {
             if (node.hasNonNull("ttlMillis")) {
                 ttlMillis = node.path("ttlMillis").asLong(0L);
                 if (ttlMillis < 1) {
-                    return tcpChaosError(objectMapper, "'ttlMillis' must be >= 1 when supplied");
+                    return tcpChaosError(request, "'ttlMillis' must be >= 1 when supplied");
                 }
             }
             org.mockserver.serialization.model.TcpChaosProfileDTO dto =
@@ -6308,12 +6416,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return tcpChaosError(objectMapper, "invalid TCP chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid TCP chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return tcpChaosError(objectMapper, "failed to process TCP chaos request: " + e.getMessage());
+            return failedJson(request, "invalid TCP chaos request", e);
         }
     }
 
@@ -6322,15 +6430,15 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return tcpChaosError(objectMapper, "request body is required with 'host' and 'chaos' fields");
+                return tcpChaosError(request, "request body is required with 'host' and 'chaos' fields");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             String host = node.path("host").asText(null);
             if (isBlank(host)) {
-                return tcpChaosError(objectMapper, "'host' field is required");
+                return tcpChaosError(request, "'host' field is required");
             }
             if (!node.hasNonNull("chaos")) {
-                return tcpChaosError(objectMapper, "'chaos' field is required with at least one field to patch");
+                return tcpChaosError(request, "'chaos' field is required with at least one field to patch");
             }
             org.mockserver.serialization.model.TcpChaosProfileDTO dto =
                 objectMapper.treeToValue(node.get("chaos"), org.mockserver.serialization.model.TcpChaosProfileDTO.class);
@@ -6347,12 +6455,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return tcpChaosError(objectMapper, "invalid TCP chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid TCP chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return tcpChaosError(objectMapper, "failed to process TCP chaos patch: " + e.getMessage());
+            return failedJson(request, "invalid TCP chaos request", e);
         }
     }
 
@@ -6390,14 +6498,8 @@ public class HttpState {
         }
     }
 
-    private HttpResponse tcpChaosError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        try {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse tcpChaosError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid TCP chaos request", message);
     }
 
     // --- Preemption / SIGTERM simulation endpoint helpers ---
@@ -6411,7 +6513,7 @@ public class HttpState {
                 // an empty body starts a preemption with all defaults (drain = stopDrainMillis, mode = both)
                 preemptionRequest = org.mockserver.model.PreemptionRequest.preemptionRequest();
             } else {
-                preemptionRequest = objectMapper.readValue(body, org.mockserver.model.PreemptionRequest.class);
+                preemptionRequest = RequestErrors.read(objectMapper, body, org.mockserver.model.PreemptionRequest.class, ErrorKind.INVALID_REQUEST, ErrorKind.INVALID_REQUEST, "invalid preemption request");
                 if (preemptionRequest == null) {
                     preemptionRequest = org.mockserver.model.PreemptionRequest.preemptionRequest();
                 }
@@ -6436,8 +6538,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson("invalid preemption request: " + (e.getMessage() != null ? e.getMessage() : "unparseable JSON")), MediaType.JSON_UTF_8);
+            return failedJson(request, "invalid preemption request", e);
         }
     }
 
@@ -6478,14 +6579,14 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return grpcChaosError(objectMapper, "request body is required with a 'service' field (and a 'chaos' object), or 'clear':true to clear all");
+                return grpcChaosError(request, "request body is required with a 'service' field (and a 'chaos' object), or 'clear':true to clear all");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             boolean clearAll = node.path("clear").asBoolean(false);
             String service = node.has("service") ? node.path("service").asText("") : null;
             org.mockserver.mock.action.http.GrpcChaosRegistry registry = org.mockserver.mock.action.http.GrpcChaosRegistry.getInstance();
             if (clearAll && service != null) {
-                return grpcChaosError(objectMapper, "cannot specify both 'clear' and 'service'");
+                return grpcChaosError(request, "cannot specify both 'clear' and 'service'");
             }
             if (clearAll) {
                 registry.reset();
@@ -6496,7 +6597,7 @@ public class HttpState {
                     .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
             }
             if (service == null) {
-                return grpcChaosError(objectMapper, "'service' field is required");
+                return grpcChaosError(request, "'service' field is required");
             }
             if (node.path("remove").asBoolean(false) || !node.hasNonNull("chaos")) {
                 registry.remove(service);
@@ -6511,7 +6612,7 @@ public class HttpState {
             if (node.hasNonNull("ttlMillis")) {
                 ttlMillis = node.path("ttlMillis").asLong(0L);
                 if (ttlMillis < 1) {
-                    return grpcChaosError(objectMapper, "'ttlMillis' must be >= 1 when supplied");
+                    return grpcChaosError(request, "'ttlMillis' must be >= 1 when supplied");
                 }
             }
             org.mockserver.serialization.model.GrpcChaosProfileDTO dto =
@@ -6530,12 +6631,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return grpcChaosError(objectMapper, "invalid gRPC chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid gRPC chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return grpcChaosError(objectMapper, "failed to process gRPC chaos request: " + e.getMessage());
+            return failedJson(request, "invalid gRPC chaos request", e);
         }
     }
 
@@ -6544,15 +6645,15 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return grpcChaosError(objectMapper, "request body is required with 'service' and 'chaos' fields");
+                return grpcChaosError(request, "request body is required with 'service' and 'chaos' fields");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             String service = node.has("service") ? node.path("service").asText("") : null;
             if (service == null) {
-                return grpcChaosError(objectMapper, "'service' field is required");
+                return grpcChaosError(request, "'service' field is required");
             }
             if (!node.hasNonNull("chaos")) {
-                return grpcChaosError(objectMapper, "'chaos' field is required with at least one field to patch");
+                return grpcChaosError(request, "'chaos' field is required with at least one field to patch");
             }
             org.mockserver.serialization.model.GrpcChaosProfileDTO dto =
                 objectMapper.treeToValue(node.get("chaos"), org.mockserver.serialization.model.GrpcChaosProfileDTO.class);
@@ -6569,12 +6670,12 @@ public class HttpState {
             return response().withStatusCode(OK.code())
                 .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result), MediaType.JSON_UTF_8);
         } catch (IllegalArgumentException e) {
-            return grpcChaosError(objectMapper, "invalid gRPC chaos profile: " + e.getMessage());
+            return failedJson(request, "invalid gRPC chaos profile", e);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return grpcChaosError(objectMapper, "failed to process gRPC chaos patch: " + e.getMessage());
+            return failedJson(request, "invalid gRPC chaos request", e);
         }
     }
 
@@ -6612,14 +6713,8 @@ public class HttpState {
         }
     }
 
-    private HttpResponse grpcChaosError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        try {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse grpcChaosError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid gRPC chaos request", message);
     }
 
     // --- Scenario endpoint helpers ---
@@ -6656,14 +6751,14 @@ public class HttpState {
         try {
             String scenarioPath = extractScenarioPath(request);
             if (isBlank(scenarioPath)) {
-                return scenarioError(objectMapper, "scenario name is required in the path");
+                return scenarioError(request, "scenario name is required in the path");
             }
 
             boolean isTrigger = scenarioPath.endsWith("/trigger");
             String scenarioName = isTrigger ? scenarioPath.substring(0, scenarioPath.length() - "/trigger".length()) : scenarioPath;
 
             if (isBlank(scenarioName)) {
-                return scenarioError(objectMapper, "scenario name is required in the path");
+                return scenarioError(request, "scenario name is required in the path");
             }
 
             ScenarioManager scenarioManager = requestMatchers.getScenarioManager();
@@ -6672,12 +6767,12 @@ public class HttpState {
             if (isTrigger) {
                 // PUT /mockserver/scenario/{name}/trigger — external trigger to set state
                 if (isBlank(body)) {
-                    return scenarioError(objectMapper, "request body is required with 'newState' field");
+                    return scenarioError(request, "request body is required with 'newState' field");
                 }
                 com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
                 String newState = node.path("newState").asText(null);
                 if (isBlank(newState)) {
-                    return scenarioError(objectMapper, "'newState' field is required");
+                    return scenarioError(request, "'newState' field is required");
                 }
                 scenarioManager.setState(scenarioName, newState);
                 logScenario(request, "triggered scenario state transition for scenario:{} to state:{}", scenarioName, newState);
@@ -6690,12 +6785,12 @@ public class HttpState {
             } else {
                 // PUT /mockserver/scenario/{name} — set state, optionally schedule transition
                 if (isBlank(body)) {
-                    return scenarioError(objectMapper, "request body is required with 'state' field");
+                    return scenarioError(request, "request body is required with 'state' field");
                 }
                 com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
                 String state = node.path("state").asText(null);
                 if (isBlank(state)) {
-                    return scenarioError(objectMapper, "'state' field is required");
+                    return scenarioError(request, "'state' field is required");
                 }
                 scenarioManager.setState(scenarioName, state);
                 logScenario(request, "set scenario state for scenario:{} to state:{}", scenarioName, state);
@@ -6729,7 +6824,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return scenarioError(objectMapper, "failed to process scenario request: " + e.getMessage());
+            return failedJson(request, "invalid scenario request", e);
         }
     }
 
@@ -6758,7 +6853,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return scenarioError(objectMapper, "failed to get scenario state: " + e.getMessage());
+            return failedJson(request, "invalid scenario request", e);
         }
     }
 
@@ -6824,12 +6919,12 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return cassetteError(objectMapper, "request body is required with a 'path' field");
+                return cassetteError(request, "request body is required with a 'path' field");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             String path = node.path("path").asText(null);
             if (isBlank(path)) {
-                return cassetteError(objectMapper, "'path' field is required");
+                return cassetteError(request, "'path' field is required");
             }
             String filename = node.path("filename").asText(null);
             int expectationCount = node.path("expectationCount").asInt(-1);
@@ -6847,7 +6942,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return cassetteError(objectMapper, "failed to register cassette: " + e.getMessage());
+            return failedJson(request, "invalid cassette request", e);
         }
     }
 
@@ -6866,7 +6961,7 @@ public class HttpState {
                 }
             }
             if (isBlank(path)) {
-                return cassetteError(objectMapper, "'path' is required (query parameter or body field)");
+                return cassetteError(request, "'path' is required (query parameter or body field)");
             }
             boolean removed = CassetteRegistry.getInstance().remove(path);
             com.fasterxml.jackson.databind.node.ObjectNode result = objectMapper.createObjectNode();
@@ -6877,17 +6972,12 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return cassetteError(objectMapper, "failed to remove cassette: " + e.getMessage());
+            return failedJson(request, "invalid cassette request", e);
         }
     }
 
-    private HttpResponse cassetteError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        try {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writeValueAsString(objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse cassetteError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid cassette request", message);
     }
 
     private void logScenario(HttpRequest request, String messageFormat, String... args) {
@@ -6903,14 +6993,8 @@ public class HttpState {
         }
     }
 
-    private HttpResponse scenarioError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        try {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse scenarioError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid scenario request", message);
     }
 
     private HttpResponse handleGenerateExpectation(HttpRequest request) {
@@ -6918,11 +7002,11 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return generateExpectationError(objectMapper, "request body is required with 'request' field");
+                return generateExpectationError(request, "request body is required with 'request' field");
             }
             com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
             if (!node.hasNonNull("request")) {
-                return generateExpectationError(objectMapper, "'request' field is required (the unmatched HttpRequest)");
+                return generateExpectationError(request, "'request' field is required (the unmatched HttpRequest)");
             }
             boolean preview = node.path("preview").asBoolean(true);
             int limit = node.path("limit").asInt(1);
@@ -6944,7 +7028,7 @@ public class HttpState {
                     unmatchedRequest = request().withPath("/");
                 }
             } catch (Exception deserializeEx) {
-                return generateExpectationError(objectMapper, "failed to parse 'request' field: " + deserializeEx.getMessage());
+                return failedJson(request, "invalid generate-expectation request", deserializeEx);
             }
 
             // Retrieve context: up to 10 active expectations
@@ -7033,7 +7117,7 @@ public class HttpState {
                         .setThrowable(e)
                 );
             }
-            return generateExpectationError(objectMapper, "failed to generate expectation: " + e.getMessage());
+            return failedJson(request, "invalid generate-expectation request", e);
         }
     }
 
@@ -7088,14 +7172,8 @@ public class HttpState {
         return stripped;
     }
 
-    private HttpResponse generateExpectationError(com.fasterxml.jackson.databind.ObjectMapper objectMapper, String message) {
-        try {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    objectMapper.createObjectNode().put("error", message)), MediaType.JSON_UTF_8);
-        } catch (Exception jsonError) {
-            return unexpectedFailure(null, jsonError);
-        }
+    private HttpResponse generateExpectationError(HttpRequest request, String message) {
+        return invalidJson(request, "invalid generate-expectation request", message);
     }
 
     private HttpResponse handleGrpcHealthPut(HttpRequest request) {
@@ -7103,10 +7181,9 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"request body is required with 'service' and 'status' fields\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid gRPC health request", "$.status", "give the service and its status, one of UNKNOWN, SERVING, NOT_SERVING or SERVICE_UNKNOWN"));
             }
-            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
+            com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(body);
             String service = node.path("service").asText("");
             // The GET response exposes the default (empty-name) override under the "_default"
             // sentinel; map it back so removing/resetting the default row works.
@@ -7125,15 +7202,13 @@ public class HttpState {
             }
             String statusStr = node.path("status").asText(null);
             if (isBlank(statusStr)) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"'status' field is required (UNKNOWN, SERVING, NOT_SERVING, SERVICE_UNKNOWN)\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid gRPC health request", "$.status", "give one of UNKNOWN, SERVING, NOT_SERVING or SERVICE_UNKNOWN"));
             }
             org.mockserver.grpc.ServingStatus status;
             try {
                 status = org.mockserver.grpc.ServingStatus.valueOf(statusStr.toUpperCase());
             } catch (IllegalArgumentException e) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"invalid status value, must be one of: UNKNOWN, SERVING, NOT_SERVING, SERVICE_UNKNOWN\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.invalid("invalid gRPC health request", "$.status", "is not a serving status", "give one of UNKNOWN, SERVING, NOT_SERVING or SERVICE_UNKNOWN"));
             }
             org.mockserver.grpc.GrpcHealthRegistry.getInstance().setStatus(service, status);
             com.fasterxml.jackson.databind.node.ObjectNode result = objectMapper.createObjectNode();
@@ -7146,8 +7221,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson("failed to set gRPC health status: " + e.getMessage()), MediaType.JSON_UTF_8);
+            return failedJson(request, "invalid gRPC health request", e);
         }
     }
 
@@ -7225,13 +7299,11 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"request body required with 'expected' and 'actual' fields\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid request diff", "$.expected", "give the two requests to compare as expected and actual"));
             }
-            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
+            com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(body);
             if (!node.hasNonNull("expected") || !node.hasNonNull("actual")) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"both 'expected' and 'actual' HttpRequest fields are required\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.required("invalid request diff", node.hasNonNull("expected") ? "$.actual" : "$.expected", "give the two requests to compare as expected and actual"));
             }
             RequestDefinition expectedDef = getRequestDefinitionSerializer().deserialize(
                 objectMapper.writeValueAsString(node.get("expected")));
@@ -7239,8 +7311,7 @@ public class HttpState {
                 objectMapper.writeValueAsString(node.get("actual")));
 
             if (!(expectedDef instanceof HttpRequest) || !(actualDef instanceof HttpRequest)) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"both 'expected' and 'actual' must be HttpRequest objects\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.invalid("invalid request diff", expectedDef instanceof HttpRequest ? "$.actual" : "$.expected", "is not an HTTP request", "give an HTTP request, with fields such as method, path and headers"));
             }
 
             org.mockserver.mock.diff.TrafficDiffEngine diffEngine = new org.mockserver.mock.diff.TrafficDiffEngine();
@@ -7260,8 +7331,7 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson("failed to diff requests: " + e.getMessage()), MediaType.JSON_UTF_8);
+            return failedJson(request, "invalid request diff", e);
         }
     }
 
@@ -7291,25 +7361,20 @@ public class HttpState {
                 // satisfies the operation's required role: deny with a generic 403. The
                 // detail (granted vs required role) is logged server-side only so the
                 // authorization policy is not disclosed to the client.
-                responseWriter.writeResponse(request, FORBIDDEN, decision.clientSafeMessage() != null
+                writeError(request, responseWriter, MockServerError.error(ErrorKind.FORBIDDEN, decision.clientSafeMessage() != null
                     ? "Forbidden for control plane - " + decision.clientSafeMessage()
-                    : "Forbidden for control plane", MediaType.create("text", "plain").toString());
+                    : "Forbidden for control plane").build());
                 return false;
             case UNAUTHENTICATED:
             default:
                 String message = decision.clientSafeMessage() != null
                     ? "Unauthorized for control plane - " + decision.clientSafeMessage()
                     : "Unauthorized for control plane";
+                HttpResponse unauthorized = MockServerError.error(ErrorKind.UNAUTHORIZED, message).build().toResponse(request, ErrorForm.TEXT);
                 if (decision.basicChallenge()) {
-                    responseWriter.writeResponse(request, response()
-                        .withStatusCode(UNAUTHORIZED.code())
-                        .withReasonPhrase(UNAUTHORIZED.reasonPhrase())
-                        .withHeader(WWW_AUTHENTICATE.toString(), BASIC_CHALLENGE)
-                        .withHeader(CONTENT_TYPE.toString(), MediaType.create("text", "plain").toString() + "; charset=utf-8")
-                        .withBody(message), true);
-                } else {
-                    responseWriter.writeResponse(request, UNAUTHORIZED, message, MediaType.create("text", "plain").toString());
+                    unauthorized.withHeader(WWW_AUTHENTICATE.toString(), BASIC_CHALLENGE);
                 }
+                responseWriter.writeResponse(request, unauthorized, true);
                 return false;
         }
     }
@@ -7601,7 +7666,13 @@ public class HttpState {
         return true;
     }
 
+    private static final String OTHER_NAMESPACE_FIX = "use one of the namespaces these credentials are mapped to, or ask an administrator";
+
     private void writeNamespaceBoundRefusal(HttpRequest request, ResponseWriter responseWriter, String what) {
+        writeNamespaceBoundRefusal(request, responseWriter, what, "make this request with credentials controlPlaneNamespaceMapping does not bind to namespaces");
+    }
+
+    private void writeNamespaceBoundRefusal(HttpRequest request, ResponseWriter responseWriter, String what, String fix) {
         String message = "Forbidden for control plane - " + what + " is not available to a caller that controlPlaneNamespaceMapping binds to namespaces";
         PendingNamespaceAudit pending = PENDING_NAMESPACE_AUDIT.get();
         PENDING_NAMESPACE_AUDIT.remove();
@@ -7609,7 +7680,9 @@ public class HttpState {
             recordAudit(pending.request(), pending.authenticationResult(), "FORBIDDEN", pending.readOverride());
             logNamespaceRefusal(pending.request(), pending.authenticationResult(), what + " is not available to a caller that controlPlaneNamespaceMapping binds to namespaces");
         }
-        responseWriter.writeResponse(request, FORBIDDEN, message, MediaType.create("text", "plain").toString());
+        writeError(request, responseWriter, MockServerError.error(ErrorKind.FORBIDDEN, message)
+            .fix(fix)
+            .build());
     }
 
     /**
@@ -7652,7 +7725,7 @@ public class HttpState {
             }
             Expectation stored = requestMatchers.storedExpectation(expectation.getId());
             if (!binding.allows(namespace) || (stored != null && !binding.allows(stored.getNamespace()))) {
-                writeNamespaceBoundRefusal(request, responseWriter, "an expectation in a namespace this caller may not use");
+                writeNamespaceBoundRefusal(request, responseWriter, "an expectation in a namespace this caller may not use", OTHER_NAMESPACE_FIX);
                 return false;
             }
             String serialized;
@@ -7690,7 +7763,7 @@ public class HttpState {
     private void requireInBoundNamespace(ExpectationId expectationId, String boundNamespace) {
         Expectation stored = isBlank(expectationId.getId()) ? null : requestMatchers.storedExpectation(expectationId.getId());
         if (stored == null || !boundNamespace.equals(stored.getNamespace())) {
-            throw new IllegalArgumentException("No expectation found with id " + expectationId.getId());
+            throw RequestErrors.unknownExpectationId(expectationId.getId());
         }
     }
 
@@ -8108,8 +8181,9 @@ public class HttpState {
         String id = request.getFirstQueryStringParameter("id");
         String part = request.getFirstQueryStringParameter("part");
         if (isBlank(id) || !("request".equals(part) || "response".equals(part))) {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody("{\"error\":\"id and part (request or response) are required\"}", MediaType.JSON_UTF_8);
+            return isBlank(id)
+                ? jsonError(request, RequestErrors.required("the log entry body cannot be returned", "?id", "give the log entry's id"))
+                : jsonError(request, RequestErrors.invalid("the log entry body cannot be returned", "?part", isBlank(part) ? "is required" : "is not request or response", "give part=request or part=response"));
         }
         CompletableFuture<LogEntry> found = new CompletableFuture<>();
         mockServerLog.retrieveLogEntryById(id, found::complete);
@@ -8124,9 +8198,7 @@ public class HttpState {
             }
             com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
             if (message == null) {
-                return response().withStatusCode(NOT_FOUND.code())
-                    .withBody(objectMapper.writeValueAsString(Collections.singletonMap("error",
-                        "no " + part + " for this log entry; it may have been cleared or evicted")), MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.notFound("no " + part + " is recorded for this log entry", "?id", null, "it may have been cleared or evicted from the event log; raise maxLogEntries to keep more"));
             }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("request".equals(part) ? "httpRequest" : "httpResponse", message);
@@ -8134,8 +8206,9 @@ public class HttpState {
                 .withBody(objectMapper.writeValueAsString(body), MediaType.JSON_UTF_8);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
-            return response().withStatusCode(INTERNAL_SERVER_ERROR.code())
-                .withBody("{\"error\":\"interrupted retrieving log entry\"}", MediaType.JSON_UTF_8);
+            return jsonError(request, MockServerError.error(ErrorKind.INTERNAL_ERROR, "MockServer was interrupted while retrieving the log entry").build());
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            return explainFailure(request, timeout);
         } catch (Exception | OutOfMemoryError e) {
             if (mockServerLogger.isEnabledForInstance(Level.WARN)) {
                 mockServerLogger.logEvent(
@@ -8145,8 +8218,7 @@ public class HttpState {
                         .setThrowable(org.mockserver.exception.ExceptionHandling.boundedFault(e))
                 );
             }
-            return response().withStatusCode(INTERNAL_SERVER_ERROR.code())
-                .withBody("{\"error\":\"failed to retrieve log entry body\"}", MediaType.JSON_UTF_8);
+            return jsonError(request, MockServerError.error(ErrorKind.INTERNAL_ERROR, "the log entry body could not be returned").build());
         }
     }
 
@@ -9229,8 +9301,10 @@ public class HttpState {
                 }
             });
         } catch (RejectedExecutionException stopping) {
-            response.complete(response().withStatusCode(SERVICE_UNAVAILABLE.code())
-                .withBody(errorJson("unable to schedule agent run check: " + stopping.getMessage()), MediaType.JSON_UTF_8));
+            response.complete(MockServerError.error(ErrorKind.UNAVAILABLE, "the agent run check was not started, as MockServer is stopping")
+                .fix("start MockServer again, then send the check again")
+                .build()
+                .toResponse(request, ErrorForm.JSON));
         }
         return response;
     }
@@ -9257,7 +9331,7 @@ public class HttpState {
                         .setThrowable(submitFailure)
                 );
             }
-            responseWriter.writeResponse(request, SERVICE_UNAVAILABLE, "unable to schedule request", MediaType.create("text", "plain").toString());
+            writeError(request, responseWriter, MockServerError.error(ErrorKind.UNAVAILABLE, "MockServer is too busy or is stopping, so the request was not run").build());
         }
     }
 
@@ -9661,18 +9735,14 @@ public class HttpState {
     private void handleReplay(HttpRequest controlPlaneRequest, ResponseWriter responseWriter, CompletableFuture<Boolean> canHandle) {
         try {
             if (replayHandler == null) {
-                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, response()
-                    .withStatusCode(NOT_IMPLEMENTED.code())
-                    .withBody("{\"error\":\"replay is not available — no HTTP client has been wired\"}", MediaType.JSON_UTF_8)), true);
+                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, jsonError(controlPlaneRequest, MockServerError.error(ErrorKind.NOT_SUPPORTED, "replay is not available in this deployment").fix("replay requests from a MockServer started as a server or container, which can make outbound requests").build())), true);
                 canHandle.complete(true);
                 return;
             }
 
             String body = controlPlaneRequest.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"request body must contain an HttpRequest JSON definition\"}", MediaType.JSON_UTF_8)), true);
+                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, jsonError(controlPlaneRequest, RequestErrors.invalid("invalid replay request", null, "the body is empty", "send the request to replay as JSON, with fields such as method, path and headers"))), true);
                 canHandle.complete(true);
                 return;
             }
@@ -9682,9 +9752,7 @@ public class HttpState {
             // Safety: enforce body-size cap on outbound request
             byte[] requestBody = requestToReplay.getBodyAsRawBytes();
             if (requestBody != null && requestBody.length > REPLAY_MAX_BODY_SIZE) {
-                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, response()
-                    .withStatusCode(REQUEST_ENTITY_TOO_LARGE.code())
-                    .withBody("{\"error\":\"request body exceeds maximum replay size of " + REPLAY_MAX_BODY_SIZE + " bytes\"}", MediaType.JSON_UTF_8)), true);
+                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, jsonError(controlPlaneRequest, MockServerError.error(ErrorKind.TOO_LARGE, "the request to replay is too large").fix("replay a request whose body is at most " + REPLAY_MAX_BODY_SIZE + " bytes").build())), true);
                 canHandle.complete(true);
                 return;
             }
@@ -9707,9 +9775,7 @@ public class HttpState {
                                 .setArguments(blocked.getMessage())
                         );
                     }
-                    responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, response()
-                        .withStatusCode(FORBIDDEN.code())
-                        .withBody("{\"error\":" + jsonEncodeString("replay blocked by SSRF policy: " + blocked.getMessage()) + "}", MediaType.JSON_UTF_8)), true);
+                    responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, jsonError(controlPlaneRequest, forwardTargetRefused("the request was not replayed", blocked))), true);
                     canHandle.complete(true);
                     return;
                 }
@@ -9731,9 +9797,11 @@ public class HttpState {
                                         .setThrowable(throwable)
                                 );
                             }
-                            responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, response()
-                                .withStatusCode(BAD_GATEWAY.code())
-                                .withBody("{\"error\":" + jsonEncodeString("replay failed: " + errorMessage) + "}", MediaType.JSON_UTF_8)), true);
+                            MockServerError failed = throwable instanceof java.util.concurrent.TimeoutException
+                                ? MockServerError.error(ErrorKind.UPSTREAM_FAILED, "the replayed request got no response in time")
+                                    .fix("check the upstream is running and reachable, or raise maxSocketTimeoutInMillis, now " + configuration.maxSocketTimeoutInMillis() + "ms").build()
+                                : RequestErrors.upstreamFailed("the replayed request got no response", throwable, "check the upstream is running and reachable from MockServer");
+                            responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, jsonError(controlPlaneRequest, failed)), true);
                         } else {
                             // Return the upstream response wrapped in a JSON envelope
                             // so the dashboard can display it alongside the original request.
@@ -9743,9 +9811,7 @@ public class HttpState {
                             // OOM from materializing + JSON-serializing an unbounded body.
                             byte[] responseBody = replayResponse.getBodyAsRawBytes();
                             if (responseBody != null && responseBody.length > REPLAY_MAX_BODY_SIZE) {
-                                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, response()
-                                    .withStatusCode(BAD_GATEWAY.code())
-                                    .withBody("{\"error\":\"upstream response body exceeds maximum replay size of " + REPLAY_MAX_BODY_SIZE + " bytes — response too large to return via control plane\"}", MediaType.JSON_UTF_8)), true);
+                                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, jsonError(controlPlaneRequest, MockServerError.error(ErrorKind.UPSTREAM_FAILED, "the replayed request's response is too large to return").fix("replay a request whose response body is at most " + REPLAY_MAX_BODY_SIZE + " bytes").build())), true);
                                 return;
                             }
 
@@ -9770,9 +9836,7 @@ public class HttpState {
                         .setArguments(controlPlaneRequest, e.getMessage())
                         .setThrowable(e)
                 );
-                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, response()
-                    .withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":" + jsonEncodeString(e.getMessage() != null ? e.getMessage() : "unknown error") + "}", MediaType.JSON_UTF_8)), true);
+                responseWriter.writeResponse(controlPlaneRequest, withDashboardCORS(controlPlaneRequest, jsonError(controlPlaneRequest, RequestErrors.fromException(ErrorKind.INVALID_REQUEST, "invalid replay request", e))), true);
             }
             canHandle.complete(true);
         }
@@ -9826,14 +9890,12 @@ public class HttpState {
                 port = hostPort.length > 1 && isNotBlank(hostPort[1]) ? Integer.parseInt(hostPort[1]) : 80;
             }
         } catch (Exception parseError) {
-            return response()
-                .withStatusCode(BAD_REQUEST.code())
-                .withBody("{\"error\":" + jsonEncodeString("invalid forwardUnmatchedTo value: " + parseError.getMessage()) + "}", MediaType.JSON_UTF_8);
+            return RequestErrors.invalid("invalid forwardUnmatchedTo", "?forwardUnmatchedTo", "is not a host, host:port or URL", "give a value such as localhost:8080 or http://localhost:8080")
+                .toResponse(null, ErrorForm.JSON);
         }
         if (isBlank(host)) {
-            return response()
-                .withStatusCode(BAD_REQUEST.code())
-                .withBody("{\"error\":\"forwardUnmatchedTo must include a host e.g. localhost:8080 or http://localhost:8080\"}", MediaType.JSON_UTF_8);
+            return RequestErrors.invalid("invalid forwardUnmatchedTo", "?forwardUnmatchedTo", "has no host", "give a value such as localhost:8080 or http://localhost:8080")
+                .toResponse(null, ErrorForm.JSON);
         }
 
         // SSRF protection: validate the upstream host against the same policy enforced by the
@@ -9850,9 +9912,7 @@ public class HttpState {
                         .setArguments(blocked.getMessage())
                 );
             }
-            return response()
-                .withStatusCode(FORBIDDEN.code())
-                .withBody("{\"error\":" + jsonEncodeString("record-and-forward blocked by SSRF policy: " + blocked.getMessage()) + "}", MediaType.JSON_UTF_8);
+            return forwardTargetRefused("record-and-forward was not started", blocked).toResponse(null, ErrorForm.JSON);
         }
 
         configuration.proxyRemoteHost(host);
@@ -10241,13 +10301,11 @@ public class HttpState {
         try {
             org.mockserver.async.AsyncApiControlPlaneRegistry registry = org.mockserver.async.AsyncApiControlPlaneRegistry.getInstance();
             if (!registry.isAvailable()) {
-                return response().withStatusCode(NOT_IMPLEMENTED.code())
-                    .withBody(errorJson(org.mockserver.async.AsyncApiControlPlaneRegistry.NOT_AVAILABLE), MediaType.JSON_UTF_8);
+                return jsonError(request, asyncApiUnavailable());
             }
             String body = request.getBodyAsText();
             if (body == null || body.isBlank()) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"request body must contain an AsyncAPI spec (JSON/YAML) or {spec, brokerConfig}\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.invalid("invalid AsyncAPI load request", null, "the body is empty", "send an AsyncAPI document as JSON or YAML, or {\"spec\": ..., \"brokerConfig\": ...}"));
             }
             com.fasterxml.jackson.databind.JsonNode result = registry.load(body);
             com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
@@ -10257,37 +10315,66 @@ public class HttpState {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            String message = String.valueOf(e.getMessage());
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson("failed to load AsyncAPI spec: " + message), MediaType.JSON_UTF_8);
+            return jsonError(request, asyncApiRefusal("the AsyncAPI document could not be loaded", e, request.getBodyAsText()));
         }
+    }
+
+    // the control plane wraps what it refused once: its own refusal keeps its form, and a document it could not parse
+    // says where, why and, as the caller sent it inline, which line
+    private MockServerError asyncApiRefusal(String summary, Exception e, String body) {
+        Throwable refusal = e instanceof IllegalArgumentException && e.getCause() != null ? e.getCause() : e;
+        if (refusal instanceof MockServerErrorException) {
+            return ((MockServerErrorException) refusal).getError();
+        }
+        if (refusal instanceof com.fasterxml.jackson.core.JsonProcessingException) {
+            return RequestErrors.unparseableDocument(summary, (com.fasterxml.jackson.core.JsonProcessingException) refusal, asyncApiSpecText(body), configuration);
+        }
+        return RequestErrors.fromException(ErrorKind.INVALID_REQUEST, summary, refusal instanceof IllegalArgumentException ? refusal : e);
+    }
+
+    /**
+     * The AsyncAPI document in {@code body} as the control plane parses it (trimmed, so parse positions match): the
+     * body itself, or the text of its {@code spec} field when it is a JSON wrapper; null for a wrapper whose
+     * {@code spec} is a JSON object, which the control plane re-serialises, so its positions are not the caller's.
+     */
+    static String asyncApiSpecText(String body) {
+        if (body == null) {
+            return null;
+        }
+        String trimmed = body.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode wrapper = ObjectMapperFactory.createObjectMapper().readTree(trimmed);
+                if (wrapper != null && wrapper.has("spec")) {
+                    com.fasterxml.jackson.databind.JsonNode spec = wrapper.get("spec");
+                    return spec.isTextual() ? spec.asText().trim() : null;
+                }
+            } catch (Exception notAWrapper) {
+                // the control plane reads the whole body as the document
+            }
+        }
+        return trimmed;
     }
 
     private HttpResponse handleAsyncApiHttpImport(HttpRequest request) {
         try {
             org.mockserver.async.AsyncApiControlPlaneRegistry registry = org.mockserver.async.AsyncApiControlPlaneRegistry.getInstance();
             if (!registry.isAvailable()) {
-                return response().withStatusCode(NOT_IMPLEMENTED.code())
-                    .withBody(errorJson(org.mockserver.async.AsyncApiControlPlaneRegistry.NOT_AVAILABLE), MediaType.JSON_UTF_8);
+                return jsonError(request, asyncApiUnavailable());
             }
             String body = request.getBodyAsText();
             if (body == null || body.isBlank()) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"request body must contain an AsyncAPI spec (JSON/YAML) or {spec, channelPathPrefix}\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.invalid("invalid AsyncAPI import request", null, "the body is empty", "send an AsyncAPI document as JSON or YAML, or {\"spec\": ..., \"channelPathPrefix\": ...}"));
             }
             String expectationsJson = registry.generateHttpExpectations(body);
             List<Expectation> upsertedExpectations = add(getExpectationSerializer().deserializeArray(expectationsJson, false));
             return response().withStatusCode(CREATED.code())
                 .withBody(getExpectationSerializer().serialize(upsertedExpectations), MediaType.JSON_UTF_8);
-        } catch (IllegalArgumentException e) {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson(String.valueOf(e.getMessage())), MediaType.JSON_UTF_8);
         } catch (Exception e) {
             if (!isClientError(e)) {
                 return unexpectedFailure(request, e);
             }
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson("failed to import AsyncAPI spec as HTTP expectations: " + e.getMessage()), MediaType.JSON_UTF_8);
+            return jsonError(request, asyncApiRefusal("the AsyncAPI document could not be imported as HTTP expectations", e, request.getBodyAsText()));
         }
     }
 
@@ -10297,7 +10384,23 @@ public class HttpState {
      * else is a fault in MockServer, answered {@code 500} with a generic message naming a correlation id and logged
      * with the stack trace.
      */
-    private void writeEndpointFailure(HttpRequest request, ResponseWriter responseWriter, Exception exception, boolean clientError, LogEntry clientErrorLog, String clientErrorPrefix) {
+    private void writeEndpointFailure(HttpRequest request, ResponseWriter responseWriter, Exception exception, boolean clientError, LogEntry clientErrorLog, String summary) {
+        if (!clientError) {
+            writeError(request, responseWriter, fault(request, exception));
+            return;
+        }
+        if (clientErrorLog != null) {
+            mockServerLogger.logEvent(
+                clientErrorLog
+                    .setLogLevel(Level.ERROR)
+                    .setArguments(request, exception.getMessage())
+                    .setThrowable(exception)
+            );
+        }
+        writeError(request, responseWriter, RequestErrors.fromException(ErrorKind.INVALID_REQUEST, summary, exception));
+    }
+
+    private void writeEndpointFailureAsText(HttpRequest request, ResponseWriter responseWriter, Exception exception, boolean clientError, LogEntry clientErrorLog, String clientErrorPrefix) {
         if (!clientError) {
             ControlPlaneFailureResponse.writeUnexpectedFailure(mockServerLogger, responseWriter, request, exception);
             return;
@@ -10314,19 +10417,67 @@ public class HttpState {
     }
 
     /**
-     * A fault in MockServer caught by a JSON endpoint: {@code 500} with a generic {@code error} naming a correlation id,
-     * logged with the stack trace, so the exception's text never reaches the caller.
+     * A fault in MockServer caught by a JSON endpoint: {@code 500} with a generic message and a correlation id, logged
+     * with the stack trace, so the exception's text never reaches the caller.
      */
     private HttpResponse unexpectedFailure(HttpRequest request, Throwable throwable) {
-        return response()
-            .withStatusCode(INTERNAL_SERVER_ERROR.code())
-            .withBody(errorJson(ControlPlaneFailureResponse.logUnexpectedFailure(mockServerLogger, request, throwable)), MediaType.JSON_UTF_8);
+        return jsonError(request, fault(request, throwable));
+    }
+
+    // a count range no number of requests can be in would fail every verification, so it is the caller's mistake
+    private static Verification withPossibleTimes(Verification verification) {
+        VerificationTimes times = verification.getTimes();
+        if (times.getAtLeast() != -1 && times.getAtMost() != -1 && times.getAtLeast() > times.getAtMost()) {
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_VERIFICATION, "incorrect verification json format")
+                .problem(SchemaProblem.problem(SchemaProblem.Kind.RANGE, "atLeast is " + times.getAtLeast() + " but atMost is " + times.getAtMost())
+                    .location("$.times").pointer("/times").hint("make atLeast no greater than atMost").build())
+                .build());
+        }
+        return verification;
+    }
+
+    // logs a fault once with its stack trace; the error names only the correlation id it is logged under
+    private MockServerError fault(HttpRequest request, Throwable throwable) {
+        String logged = ControlPlaneFailureResponse.logUnexpectedFailure(mockServerLogger, request, throwable);
+        return MockServerError.error(ErrorKind.INTERNAL_ERROR, "unexpected error processing request")
+            .correlationId(logged.substring(ControlPlaneFailureResponse.UNEXPECTED_FAILURE_MESSAGE.length()))
+            .build();
+    }
+
+    private static HttpResponse jsonError(HttpRequest request, MockServerError error) {
+        return error.toResponse(request, ErrorForm.JSON);
+    }
+
+    // a JSON endpoint's client mistake in MockServer's own words, such as "'host' field is required"
+    private static HttpResponse invalidJson(HttpRequest request, String summary, String message) {
+        return jsonError(request, RequestErrors.described(summary, message));
+    }
+
+    // a JSON endpoint's failure: a client mistake is described, anything else is a fault
+    private HttpResponse failedJson(HttpRequest request, String summary, Throwable throwable) {
+        return isClientError(throwable) ? jsonError(request, RequestErrors.fromException(ErrorKind.INVALID_REQUEST, summary, throwable)) : unexpectedFailure(request, throwable);
+    }
+
+    private static void writeError(HttpRequest request, ResponseWriter responseWriter, MockServerError error) {
+        responseWriter.writeResponse(request, error.toResponse(request, ErrorForm.TEXT), true);
     }
 
     /**
      * A descriptor set the caller sent that is not a valid {@code FileDescriptorSet}, does not resolve, or fails the
      * store's load-time validation; the store wraps the first two in a {@code GrpcException}.
      */
+    private static final String GRPC_DESCRIPTOR_HINT = "send the binary FileDescriptorSet protoc writes with --descriptor_set_out and --include_imports";
+
+    // MockServer's own descriptor check says which message or field is wrong; protobuf's parser text is not shown
+    private static String descriptorProblem(Throwable throwable) {
+        for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof org.mockserver.grpc.GrpcDescriptorValidationException && cause.getMessage() != null) {
+                return cause.getMessage();
+            }
+        }
+        return "the body is not a valid descriptor set, or a file it imports is not in it";
+    }
+
     private static boolean isInvalidDescriptorSet(Throwable throwable) {
         for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof com.google.protobuf.InvalidProtocolBufferException
@@ -10338,26 +10489,11 @@ public class HttpState {
         return false;
     }
 
-    /**
-     * Build a {@code {"error": "..."}} JSON body, escaping the message via Jackson so that
-     * arbitrary exception text (quotes, backslashes, control characters) cannot corrupt the
-     * JSON structure.
-     */
-    private static String errorJson(String message) {
-        try {
-            return ObjectMapperFactory.createObjectMapper()
-                .writeValueAsString(java.util.Collections.singletonMap("error", message));
-        } catch (Exception e) {
-            return "{\"error\":\"error serializing error message\"}";
-        }
-    }
-
     private HttpResponse handleAsyncApiGet(HttpRequest request) {
         try {
             org.mockserver.async.AsyncApiControlPlaneRegistry registry = org.mockserver.async.AsyncApiControlPlaneRegistry.getInstance();
             if (!registry.isAvailable()) {
-                return response().withStatusCode(NOT_IMPLEMENTED.code())
-                    .withBody(errorJson(org.mockserver.async.AsyncApiControlPlaneRegistry.NOT_AVAILABLE), MediaType.JSON_UTF_8);
+                return jsonError(request, asyncApiUnavailable());
             }
             com.fasterxml.jackson.databind.JsonNode result = registry.status();
             com.fasterxml.jackson.databind.ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
@@ -10409,8 +10545,7 @@ public class HttpState {
         try {
             String body = request.getBodyAsText();
             if (body == null || body.isBlank()) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"Pact contract JSON must not be empty\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.invalid("invalid Pact verification request", null, "the body is empty", "send the Pact contract, as JSON, to verify"));
             }
             org.mockserver.mock.pact.PactVerifier verifier = new org.mockserver.mock.pact.PactVerifier();
             org.mockserver.mock.pact.PactVerifier.PactVerificationResult result = verifier.verify(body, requestMatchers);
@@ -10421,16 +10556,8 @@ public class HttpState {
                 return response().withStatusCode(NOT_ACCEPTABLE.code())
                     .withBody(result.toJson(), MediaType.JSON_UTF_8);
             }
-        } catch (IllegalArgumentException e) {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson(String.valueOf(e.getMessage())), MediaType.JSON_UTF_8);
         } catch (Exception e) {
-            if (!isClientError(e)) {
-                return unexpectedFailure(request, e);
-            }
-            String message = String.valueOf(e.getMessage());
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson("failed to verify Pact contract: " + message), MediaType.JSON_UTF_8);
+            return failedJson(request, "the Pact contract could not be verified", e);
         }
     }
 
@@ -10438,13 +10565,11 @@ public class HttpState {
         try {
             org.mockserver.async.AsyncApiControlPlaneRegistry registry = org.mockserver.async.AsyncApiControlPlaneRegistry.getInstance();
             if (!registry.isAvailable()) {
-                return response().withStatusCode(NOT_IMPLEMENTED.code())
-                    .withBody(errorJson(org.mockserver.async.AsyncApiControlPlaneRegistry.NOT_AVAILABLE), MediaType.JSON_UTF_8);
+                return jsonError(request, asyncApiUnavailable());
             }
             String body = request.getBodyAsText();
             if (body == null || body.isBlank()) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"verification request body must not be empty\"}", MediaType.JSON_UTF_8);
+                return jsonError(request, RequestErrors.invalid("invalid AsyncAPI verification request", null, "the body is empty", "send the messages to verify, as the REST API specification describes"));
             }
             String result = registry.verify(body);
             if (isEmpty(result)) {
@@ -10453,16 +10578,8 @@ public class HttpState {
                 return response().withStatusCode(NOT_ACCEPTABLE.code())
                     .withBody(result, MediaType.create("text", "plain"));
             }
-        } catch (IllegalArgumentException e) {
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson(String.valueOf(e.getMessage())), MediaType.JSON_UTF_8);
         } catch (Exception e) {
-            if (!isClientError(e)) {
-                return unexpectedFailure(request, e);
-            }
-            String message = String.valueOf(e.getMessage());
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(errorJson("failed to verify async messages: " + message), MediaType.JSON_UTF_8);
+            return failedJson(request, "the async messages could not be verified", e);
         }
     }
 
@@ -10473,39 +10590,34 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"request body is required with 'httpRequest' and 'phases' fields\"}", MediaType.JSON_UTF_8);
+                return invalidJson(request, "invalid breakpoint matcher", "request body is required with 'httpRequest' and 'phases' fields");
             }
-            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
+            com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(body);
 
             // validate httpRequest
             com.fasterxml.jackson.databind.JsonNode httpRequestNode = node.get("httpRequest");
             if (httpRequestNode == null || httpRequestNode.isNull() || httpRequestNode.isMissingNode()
                 || (httpRequestNode.isObject() && httpRequestNode.isEmpty())) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"'httpRequest' field is required and must not be empty\"}", MediaType.JSON_UTF_8);
+                return invalidJson(request, "invalid breakpoint matcher", "'httpRequest' field is required and must not be empty");
             }
 
             // validate phases
             com.fasterxml.jackson.databind.JsonNode phasesNode = node.get("phases");
             if (phasesNode == null || phasesNode.isNull() || phasesNode.isMissingNode() || !phasesNode.isArray() || phasesNode.isEmpty()) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"'phases' field is required and must be a non-empty array\"}", MediaType.JSON_UTF_8);
+                return invalidJson(request, "invalid breakpoint matcher", "'phases' field is required and must be a non-empty array");
             }
 
             java.util.Set<org.mockserver.mock.breakpoint.BreakpointPhase> phases = java.util.EnumSet.noneOf(org.mockserver.mock.breakpoint.BreakpointPhase.class);
             for (com.fasterxml.jackson.databind.JsonNode phaseElement : phasesNode) {
                 String phaseName = phaseElement.asText(null);
                 if (isBlank(phaseName)) {
-                    return response().withStatusCode(BAD_REQUEST.code())
-                        .withBody("{\"error\":\"each element in 'phases' must be a non-empty string\"}", MediaType.JSON_UTF_8);
+                    return invalidJson(request, "invalid breakpoint matcher", "each element in 'phases' must be a non-empty string");
                 }
                 try {
                     phases.add(org.mockserver.mock.breakpoint.BreakpointPhase.valueOf(phaseName));
                 } catch (IllegalArgumentException e) {
-                    return response().withStatusCode(BAD_REQUEST.code())
-                        .withBody(errorJson("unknown phase '" + phaseName + "'; valid phases are: "
-                            + java.util.Arrays.toString(org.mockserver.mock.breakpoint.BreakpointPhase.values())), MediaType.JSON_UTF_8);
+                    return jsonError(request, RequestErrors.invalid("invalid breakpoint matcher", "$.phases", "names a phase that does not exist, \"" + phaseName + "\"",
+                        "give phases from " + java.util.Arrays.toString(org.mockserver.mock.breakpoint.BreakpointPhase.values())));
                 }
             }
 
@@ -10517,8 +10629,7 @@ public class HttpState {
             String clientId = (clientIdNode != null && !clientIdNode.isNull() && clientIdNode.isTextual())
                 ? clientIdNode.asText(null) : null;
             if (clientId == null || clientId.isBlank()) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"'clientId' field is required (must be the callback WebSocket client id)\"}", MediaType.JSON_UTF_8);
+                return invalidJson(request, "invalid breakpoint matcher", "'clientId' field is required (must be the callback WebSocket client id)");
             }
 
             // optional skipCount — conditional (Nth-hit) breakpoint: do not pause
@@ -10527,8 +10638,7 @@ public class HttpState {
             Integer skipCount = null;
             if (skipCountNode != null && !skipCountNode.isNull() && !skipCountNode.isMissingNode()) {
                 if (!skipCountNode.isIntegralNumber() || !skipCountNode.canConvertToInt() || skipCountNode.asInt() < 0) {
-                    return response().withStatusCode(BAD_REQUEST.code())
-                        .withBody("{\"error\":\"'skipCount' must be a non-negative integer\"}", MediaType.JSON_UTF_8);
+                    return invalidJson(request, "invalid breakpoint matcher", "'skipCount' must be a non-negative integer");
                 }
                 int sc = skipCountNode.asInt();
                 skipCount = sc > 0 ? sc : null;
@@ -10541,8 +10651,7 @@ public class HttpState {
             Integer maxHits = null;
             if (maxHitsNode != null && !maxHitsNode.isNull() && !maxHitsNode.isMissingNode()) {
                 if (!maxHitsNode.isIntegralNumber() || !maxHitsNode.canConvertToInt() || maxHitsNode.asInt() < 1) {
-                    return response().withStatusCode(BAD_REQUEST.code())
-                        .withBody("{\"error\":\"'maxHits' must be a positive integer\"}", MediaType.JSON_UTF_8);
+                    return invalidJson(request, "invalid breakpoint matcher", "'maxHits' must be a positive integer");
                 }
                 maxHits = maxHitsNode.asInt();
             }
@@ -10555,8 +10664,7 @@ public class HttpState {
             com.fasterxml.jackson.databind.JsonNode minNode = node.get("responseStatusCodeMin");
             if (minNode != null && !minNode.isNull() && !minNode.isMissingNode()) {
                 if (!minNode.isIntegralNumber() || !minNode.canConvertToInt()) {
-                    return response().withStatusCode(BAD_REQUEST.code())
-                        .withBody("{\"error\":\"'responseStatusCodeMin' must be an integer\"}", MediaType.JSON_UTF_8);
+                    return invalidJson(request, "invalid breakpoint matcher", "'responseStatusCodeMin' must be an integer");
                 }
                 responseStatusCodeMin = minNode.asInt();
             }
@@ -10564,29 +10672,25 @@ public class HttpState {
             com.fasterxml.jackson.databind.JsonNode maxNode = node.get("responseStatusCodeMax");
             if (maxNode != null && !maxNode.isNull() && !maxNode.isMissingNode()) {
                 if (!maxNode.isIntegralNumber() || !maxNode.canConvertToInt()) {
-                    return response().withStatusCode(BAD_REQUEST.code())
-                        .withBody("{\"error\":\"'responseStatusCodeMax' must be an integer\"}", MediaType.JSON_UTF_8);
+                    return invalidJson(request, "invalid breakpoint matcher", "'responseStatusCodeMax' must be an integer");
                 }
                 responseStatusCodeMax = maxNode.asInt();
             }
             if (responseStatusCodeMin != null && responseStatusCodeMax != null && responseStatusCodeMin > responseStatusCodeMax) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"'responseStatusCodeMin' must not be greater than 'responseStatusCodeMax'\"}", MediaType.JSON_UTF_8);
+                return invalidJson(request, "invalid breakpoint matcher", "'responseStatusCodeMin' must not be greater than 'responseStatusCodeMax'");
             }
             String responseBodyContains = null;
             com.fasterxml.jackson.databind.JsonNode bodyContainsNode = node.get("responseBodyContains");
             if (bodyContainsNode != null && !bodyContainsNode.isNull() && !bodyContainsNode.isMissingNode()) {
                 if (!bodyContainsNode.isTextual()) {
-                    return response().withStatusCode(BAD_REQUEST.code())
-                        .withBody("{\"error\":\"'responseBodyContains' must be a string\"}", MediaType.JSON_UTF_8);
+                    return invalidJson(request, "invalid breakpoint matcher", "'responseBodyContains' must be a string");
                 }
                 String bc = bodyContainsNode.asText();
                 if (!bc.isEmpty()) {
                     try {
                         java.util.regex.Pattern.compile(bc);
                     } catch (java.util.regex.PatternSyntaxException e) {
-                        return response().withStatusCode(BAD_REQUEST.code())
-                            .withBody("{\"error\":\"'responseBodyContains' is not a valid regular expression\"}", MediaType.JSON_UTF_8);
+                        return invalidJson(request, "invalid breakpoint matcher", "'responseBodyContains' is not a valid regular expression");
                     }
                     responseBodyContains = bc;
                 }
@@ -10682,23 +10786,18 @@ public class HttpState {
         try {
             String body = request.getBodyAsJsonOrXmlString();
             if (isBlank(body)) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"request body is required with an 'id' field\"}", MediaType.JSON_UTF_8);
+                return invalidJson(request, "invalid breakpoint matcher removal", "request body is required with an 'id' field");
             }
-            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(body);
+            com.fasterxml.jackson.databind.JsonNode node = RequestErrors.readJson(body);
             String id = node.path("id").asText(null);
             if (isBlank(id)) {
-                return response().withStatusCode(BAD_REQUEST.code())
-                    .withBody("{\"error\":\"'id' field is required\"}", MediaType.JSON_UTF_8);
+                return invalidJson(request, "invalid breakpoint matcher removal", "'id' field is required");
             }
 
             boolean removed = org.mockserver.mock.breakpoint.BreakpointMatcherRegistry.getInstance().remove(id);
             if (!removed) {
-                com.fasterxml.jackson.databind.node.ObjectNode errNode = objectMapper.createObjectNode();
-                errNode.put("error", "breakpoint matcher not found");
-                errNode.put("id", id);
-                return response().withStatusCode(NOT_FOUND.code())
-                    .withBody(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(errNode), MediaType.JSON_UTF_8);
+                // 9.4.1 named the id it could not find in an id field
+                return jsonError(request, RequestErrors.notFound("no breakpoint matcher is registered with this id", "$.id", id, "list the registered matchers with GET /mockserver/breakpoint/matchers").withField("id", id));
             }
 
             com.fasterxml.jackson.databind.node.ObjectNode result = objectMapper.createObjectNode();
@@ -10733,16 +10832,6 @@ public class HttpState {
      * avoiding string-concatenation JSON injection.
      */
     private HttpResponse breakpointErrorResponse(HttpRequest request, com.fasterxml.jackson.databind.ObjectMapper objectMapper, Exception e) {
-        if (!isClientError(e)) {
-            return unexpectedFailure(request, e);
-        }
-        try {
-            com.fasterxml.jackson.databind.node.ObjectNode errNode = objectMapper.createObjectNode();
-            errNode.put("error", String.valueOf(e.getMessage()));
-            return response().withStatusCode(BAD_REQUEST.code())
-                .withBody(objectMapper.writeValueAsString(errNode), MediaType.JSON_UTF_8);
-        } catch (Exception jsonEx) {
-            return unexpectedFailure(request, jsonEx);
-        }
+        return failedJson(request, "invalid breakpoint matcher", e);
     }
 }

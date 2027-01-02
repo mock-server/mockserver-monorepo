@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
+import org.mockserver.error.MockServerError;
 import org.mockserver.llm.ProviderCodecRegistry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.Body;
@@ -165,7 +166,7 @@ public final class AgentRunVerification {
         for (Iterator<String> names = node.fieldNames(); names.hasNext(); ) {
             String field = names.next();
             if (!fields.contains(field)) {
-                String closest = closestField(field, fields);
+                String closest = org.mockserver.error.RequestErrors.closest(field, new java.util.TreeSet<>(fields));
                 throw new IllegalArgumentException((location.equals("$") ? "" : location + " has ") + "unknown field '" + field + "'"
                     + (closest != null ? ": did you mean '" + closest + "'?" : ".") + " The fields are " + String.join(", ", new java.util.TreeSet<>(fields)));
             }
@@ -221,7 +222,7 @@ public final class AgentRunVerification {
         try {
             return fromJson(OBJECT_MAPPER.readTree(json));
         } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("the request body is not valid JSON: " + e.getOriginalMessage());
+            throw new IllegalArgumentException("the request body is not valid JSON: " + MockServerError.malformedJson(e).getMessage());
         }
     }
 
@@ -382,7 +383,7 @@ public final class AgentRunVerification {
             compile(body);
             return body;
         } catch (JsonProcessingException | RuntimeException e) {
-            String reason = e instanceof JsonProcessingException ? ((JsonProcessingException) e).getOriginalMessage() : e.getMessage();
+            String reason = e instanceof JsonProcessingException ? MockServerError.malformedJson((JsonProcessingException) e).getMessage() : e.getMessage();
             throw new IllegalArgumentException(location + " is not a valid " + type + " body matcher: " + reason);
         }
     }

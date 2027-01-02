@@ -1,0 +1,28 @@
+{
+  "description" : "saving a chaos profile with no definition",
+  "operation" : "PUT /mockserver/chaosExperiment/profiles/{name}",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/chaosExperiment/profiles/mine",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid chaos experiment request: request body is required with a chaos profile (experiment) definition\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid chaos experiment request: request body is required with a chaos profile (experiment) definition",
+      "message" : "invalid chaos experiment request: request body is required with a chaos profile (experiment) definition",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "request body is required with a chaos profile (experiment) definition"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid chaos experiment request: request body is required with a chaos profile (experiment) definition\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

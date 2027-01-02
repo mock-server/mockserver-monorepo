@@ -122,7 +122,7 @@ public class JsonRpcMatcher extends BodyMatcher<String> {
             }
             SchemaProblemReport validation;
             try {
-                validation = paramsValidator.report(paramsNode.toString(), SchemaProblems.SHOW_VALUES);
+                validation = paramsValidator.report(paramsNode.toString(), MatchDifference.foundValues(mockServerLogger, context));
             } catch (Throwable throwable) {
                 // a validation that fails decides nothing, so it is a non-match even when negated
                 MatchIndeterminacy.record();

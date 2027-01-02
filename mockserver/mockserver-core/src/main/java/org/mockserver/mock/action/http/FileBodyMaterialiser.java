@@ -154,7 +154,7 @@ public class FileBodyMaterialiser {
         try {
             return FileReader.readFileFromClassPathOrPath(filePath);
         } catch (RuntimeException throwable) {
-            throw new FileBodyException(filePath, throwable);
+            throw FileBodyException.unreadable(filePath, throwable);
         }
     }
 
@@ -162,7 +162,7 @@ public class FileBodyMaterialiser {
         try {
             return FileReader.readBytesFromClassPathOrPath(filePath);
         } catch (RuntimeException throwable) {
-            throw new FileBodyException(filePath, throwable);
+            throw FileBodyException.unreadable(filePath, throwable);
         }
     }
 

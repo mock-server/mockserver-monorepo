@@ -152,7 +152,7 @@ public abstract class AbstractExtendedDeployableWARMockingIntegrationTest extend
     public void shouldReturnErrorResponseForRespondByObjectCallback() {
         // given
         exception.expect(ClientException.class);
-        exception.expectMessage(containsString("ExpectationResponseCallback, ExpectationForwardCallback or ExpectationForwardAndResponseCallback is not supported by MockServer deployed as a WAR"));
+        exception.expectMessage(containsString("object callbacks, which a client registers over a WebSocket, are not supported when MockServer is deployed as a WAR"));
 
         // when
         mockServerClient
@@ -176,7 +176,7 @@ public abstract class AbstractExtendedDeployableWARMockingIntegrationTest extend
     public void shouldReturnErrorResponseForForwardByObjectCallback() {
         // given
         exception.expect(ClientException.class);
-        exception.expectMessage(containsString("ExpectationResponseCallback, ExpectationForwardCallback or ExpectationForwardAndResponseCallback is not supported by MockServer deployed as a WAR"));
+        exception.expectMessage(containsString("object callbacks, which a client registers over a WebSocket, are not supported when MockServer is deployed as a WAR"));
 
         // when
         mockServerClient
@@ -195,7 +195,7 @@ public abstract class AbstractExtendedDeployableWARMockingIntegrationTest extend
     public void shouldReturnErrorResponseForForwardAndResponseByObjectCallback() {
         // given
         exception.expect(ClientException.class);
-        exception.expectMessage(containsString("ExpectationResponseCallback, ExpectationForwardCallback or ExpectationForwardAndResponseCallback is not supported by MockServer deployed as a WAR"));
+        exception.expectMessage(containsString("object callbacks, which a client registers over a WebSocket, are not supported when MockServer is deployed as a WAR"));
 
         // when
         mockServerClient

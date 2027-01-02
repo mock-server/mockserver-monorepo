@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.handler.codec.http.HttpHeaderNames;
+import org.mockserver.error.MockServerErrorException;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.GuardedCharSequence;
@@ -22,7 +23,16 @@ import org.mockserver.model.KeyToMultiValue;
 import org.mockserver.model.KeysAndValues;
 import org.mockserver.model.KeysToMultiValues;
 import org.mockserver.model.NottableMatcherString;
+import org.mockserver.model.NottableSchemaString;
 import org.mockserver.model.NottableString;
+import org.mockserver.model.HttpClassCallback;
+import org.mockserver.model.HttpTemplate;
+import org.mockserver.model.RegexBody;
+import org.mockserver.mock.action.ExpectationForwardCallback;
+import org.mockserver.mock.action.ExpectationResponseCallback;
+import org.mockserver.mock.action.http.CallbackClassLoaderResolver;
+import org.mockserver.templates.engine.javascript.JavaScriptEngineUnavailableException;
+import org.mockserver.templates.engine.javascript.JavaScriptTemplateEngine;
 import org.mockserver.serialization.ExpectationSerializer;
 import org.mockserver.time.TimeService;
 import org.slf4j.event.Level;
@@ -44,7 +54,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Collectors;
 
+import static org.mockserver.formatting.StringFormatter.escapeControlCharactersForLog;
 import static org.mockserver.formatting.StringFormatter.prefixWithoutSplittingSurrogatePair;
 
 /**
@@ -63,6 +75,7 @@ public final class ExpectationLinter {
     static final int MAX_LOGGED_ISSUES = 20;
     private static final int MAX_REGEX_STEPS_PER_MATCH = 100_000;
     private static final int MAX_PATTERN_LENGTH = 8_192;
+    static final int MAX_REGEX_VALUES_CHECKED = 200;
     private static final int MAX_MESSAGE_LENGTH = 4_096;
     private static final String NOTE = "advisory only: lint never rejects or changes an expectation";
 
@@ -102,6 +115,10 @@ public final class ExpectationLinter {
         PATH_TEMPLATE_WITHOUT_PATH_PARAMETERS(Severity.WARNING),
         METHOD_TYPO(Severity.WARNING),
         HEADER_NAME_TYPO(Severity.WARNING),
+        REGEX_INVALID(Severity.WARNING),
+        CALLBACK_CLASS_NOT_FOUND(Severity.WARNING),
+        CALLBACK_CLASS_WRONG_TYPE(Severity.WARNING),
+        TEMPLATE_ENGINE_UNAVAILABLE(Severity.WARNING),
         STRICT_JSON_BODY_WITH_ARRAYS(Severity.INFO);
 
         private final Severity severity;
@@ -218,6 +235,7 @@ public final class ExpectationLinter {
                     throw new IllegalArgumentException("each entry must be an expectation object");
                 }
                 Expectation expectation = expectationSerializer.deserialize(entry.toString());
+                ExpectationCompileCheck.check(expectation);
                 subjects.add(new Subject(expectation, index, explicitId, summary(expectation)));
             } catch (IllegalArgumentException invalid) {
                 String method = entry.path("httpRequest").path("method").asText("");
@@ -227,6 +245,10 @@ public final class ExpectationLinter {
                 int errors = reason.indexOf("schema validation errors:");
                 if (errors >= 0) {
                     reason = reason.substring(errors + "schema validation errors:".length()).trim();
+                } else if (invalid instanceof MockServerErrorException refused && !refused.getError().getProblems().isEmpty()) {
+                    reason = refused.getError().getProblems().stream()
+                        .map(problem -> problem.getLocation() + ": " + problem.getMessage())
+                        .collect(Collectors.joining("; "));
                 }
                 addIssue(report, new Issue(Rule.INVALID_EXPECTATION, null, "not a valid expectation, so PUT /mockserver/expectation would reject it: " + reason, subject, null));
             }
@@ -432,6 +454,104 @@ public final class ExpectationLinter {
             if (includeInfo) {
                 checkStrictJsonArrays(report, subject, request.getBody());
             }
+        }
+        if (expectation.getHttpRequest() instanceof HttpRequest) {
+            checkRegexes(report, subject, (HttpRequest) expectation.getHttpRequest());
+        }
+        checkCallbackClass(report, subject, "httpResponseClassCallback", expectation.getHttpResponseClassCallback(), ExpectationResponseCallback.class);
+        checkCallbackClass(report, subject, "httpForwardClassCallback", expectation.getHttpForwardClassCallback(), ExpectationForwardCallback.class);
+        checkTemplateEngine(report, subject, "httpResponseTemplate", expectation.getHttpResponseTemplate());
+        checkTemplateEngine(report, subject, "httpForwardTemplate", expectation.getHttpForwardTemplate());
+        if (expectation.getHttpOverrideForwardedRequest() != null) {
+            checkTemplateEngine(report, subject, "httpOverrideForwardedRequest.responseTemplate", expectation.getHttpOverrideForwardedRequest().getResponseTemplate());
+        }
+    }
+
+    /**
+     * A value that reads as a regex but does not compile is still compared as plain text, so it is saved, with a
+     * warning. At most {@value #MAX_REGEX_VALUES_CHECKED} values of one expectation are compiled, each kept for matching.
+     */
+    private static void checkRegexes(Report report, Subject subject, HttpRequest request) {
+        int[] budget = {MAX_REGEX_VALUES_CHECKED};
+        checkRegex(report, subject, "method", request.getMethod(), budget);
+        checkRegex(report, subject, "path", request.getPath(), budget);
+        checkRegexes(report, subject, "headers", request.getHeaders(), budget);
+        checkRegexes(report, subject, "queryStringParameters", request.getQueryStringParameters(), budget);
+        checkRegexes(report, subject, "pathParameters", request.getPathParameters(), budget);
+        if (request.getCookies() != null) {
+            for (KeyAndValue cookie : request.getCookies().getEntries()) {
+                checkRegex(report, subject, "cookies", cookie.getName(), budget);
+                checkRegex(report, subject, "cookies", cookie.getValue(), budget);
+            }
+        }
+        if (request.getBody() instanceof RegexBody && budget[0] > 0) {
+            String regex = ((RegexBody) request.getBody()).getValue();
+            if (regex != null && regex.length() <= MAX_PATTERN_LENGTH && looksLikeRegex(regex)) {
+                budget[0]--;
+                try {
+                    Pattern.compile(regex, Pattern.DOTALL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+                } catch (PatternSyntaxException invalid) {
+                    addIssue(report, new Issue(Rule.REGEX_INVALID, "body", invalidRegex("the regex body", regex, invalid), subject, null));
+                }
+            }
+        }
+    }
+
+    private static void checkRegexes(Report report, Subject subject, String field, KeysToMultiValues<? extends KeyToMultiValue, ?> multiValues, int[] budget) {
+        if (multiValues == null) {
+            return;
+        }
+        for (KeyToMultiValue entry : multiValues.getEntries()) {
+            checkRegex(report, subject, field, entry.getName(), budget);
+            for (NottableString value : entry.getValues()) {
+                checkRegex(report, subject, field, value, budget);
+            }
+        }
+    }
+
+    private static void checkRegex(Report report, Subject subject, String field, NottableString value, int[] budget) {
+        if (budget[0] <= 0 || value == null || value.getValue() == null || value instanceof NottableMatcherString || value instanceof NottableSchemaString
+            || value.getValue().length() > MAX_PATTERN_LENGTH || !looksLikeRegex(value.getValue())) {
+            return;
+        }
+        budget[0]--;
+        PatternSyntaxException invalid = value.regexProblem();
+        if (invalid != null) {
+            addIssue(report, new Issue(Rule.REGEX_INVALID, field, invalidRegex(field + " value", value.getValue(), invalid), subject, null));
+        }
+    }
+
+    private static String invalidRegex(String what, String value, PatternSyntaxException invalid) {
+        return what + " \"" + escapeControlCharactersForLog(value.length() > 80 ? prefixWithoutSplittingSurrogatePair(value, 80) + "..." : value) + "\" is not a valid regular expression ("
+            + invalid.getDescription() + (invalid.getIndex() >= 0 ? " near index " + invalid.getIndex() : "")
+            + "), so it only matches that text exactly as written; escape a literal (, [, {, *, +, ?, | or \\ with a backslash, or correct the regex";
+    }
+
+    // a callback class is loaded, not initialised, from the loader a request would use; it may be added later, so this only warns
+    private static void checkCallbackClass(Report report, Subject subject, String field, HttpClassCallback callback, Class<?> required) {
+        if (callback == null || callback.getCallbackClass() == null || callback.getCallbackClass().isBlank()) {
+            return;
+        }
+        String className = callback.getCallbackClass();
+        String shown = escapeControlCharactersForLog(className.length() > 200 ? prefixWithoutSplittingSurrogatePair(className, 200) + "..." : className);
+        Class<?> loaded;
+        try {
+            loaded = CallbackClassLoaderResolver.resolveClassLoader().loadClass(className);
+        } catch (ClassNotFoundException | LinkageError | RuntimeException notLoaded) {
+            addIssue(report, new Issue(Rule.CALLBACK_CLASS_NOT_FOUND, field + ".callbackClass", "class \"" + shown
+                + "\" is not on MockServer's classpath, so each matching request fails until it is added; check the name, and add the jar that holds it to MockServer's classpath", subject, null));
+            return;
+        }
+        if (!required.isAssignableFrom(loaded)) {
+            addIssue(report, new Issue(Rule.CALLBACK_CLASS_WRONG_TYPE, field + ".callbackClass", "class \"" + shown + "\" does not implement "
+                + required.getName() + ", so each matching request fails; implement that interface, with a public constructor that takes no arguments", subject, null));
+        }
+    }
+
+    // a JavaScript template needs GraalJS, which may be added to the classpath later, so this only warns
+    private static void checkTemplateEngine(Report report, Subject subject, String field, HttpTemplate template) {
+        if (template != null && template.getTemplateType() == HttpTemplate.TemplateType.JAVASCRIPT && !JavaScriptTemplateEngine.isPolyglotAvailable()) {
+            addIssue(report, new Issue(Rule.TEMPLATE_ENGINE_UNAVAILABLE, field, "the JavaScript template cannot run, because GraalJS is not on MockServer's classpath, so each matching request fails until it is added; " + JavaScriptEngineUnavailableException.FIX, subject, null));
         }
     }
 

@@ -1,5 +1,6 @@
 package org.mockserver.grpc;
 
+import org.mockserver.error.DataPlaneError;
 import org.mockserver.model.Header;
 import org.mockserver.model.Headers;
 import org.mockserver.model.HttpResponse;
@@ -43,6 +44,8 @@ public class GrpcResponseStatusResolver {
      * is an alias of this constant, and {@code GrpcToHttpResponseHandlerTest} pins them equal.
      */
     public static final String GRPC_DEADLINE_RESPONSE_MARKER = "x-mockserver-grpc-deadline-response";
+
+    private static final String CLOSEST_MATCH_HINT_HEADER = "x-mockserver-closest-match-hint";
 
     /**
      * The resolved status, plus whether it came from an HTTP-level failure (in which case the
@@ -100,9 +103,7 @@ public class GrpcResponseStatusResolver {
         }
         Integer httpStatusCode = response.getStatusCode();
         if (httpStatusCode != null && (httpStatusCode < 200 || httpStatusCode > 299)) {
-            String reasonPhrase = response.getReasonPhrase();
-            String detail = "MockServer returned HTTP " + httpStatusCode
-                + (isEmpty(reasonPhrase) ? "" : " " + reasonPhrase);
+            String detail = transportFailureMessage(response, httpStatusCode);
             return new ResolvedStatus(
                 String.valueOf(GrpcStatusMapper.fromHttpTransportStatus(httpStatusCode).getCode()),
                 detail,
@@ -110,6 +111,21 @@ public class GrpcResponseStatusResolver {
             );
         }
         return new ResolvedStatus(String.valueOf(GrpcStatusMapper.GrpcStatusCode.OK.getCode()), message, false);
+    }
+
+    /**
+     * The {@code grpc-message} for a non-2xx HTTP response: a MockServer data-plane error's first line, which says what
+     * failed without a value, or else the HTTP status, with the closest-match hint of an unmatched request.
+     */
+    private static String transportFailureMessage(HttpResponse response, int httpStatusCode) {
+        String errorLine = DataPlaneError.firstLine(response);
+        if (errorLine != null) {
+            return errorLine;
+        }
+        String reasonPhrase = response.getReasonPhrase();
+        String detail = "MockServer returned HTTP " + httpStatusCode + (isEmpty(reasonPhrase) ? "" : " " + reasonPhrase);
+        String closestMatch = response.getFirstHeader(CLOSEST_MATCH_HINT_HEADER);
+        return isEmpty(closestMatch) ? detail : detail + "; closest match: " + closestMatch;
     }
 
     /**

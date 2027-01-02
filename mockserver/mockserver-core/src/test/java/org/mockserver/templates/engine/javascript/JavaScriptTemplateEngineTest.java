@@ -556,6 +556,21 @@ public class JavaScriptTemplateEngineTest {
     }
 
     @Test
+    public void shouldStillRenderTemplatesOnTheSharedEngineAfterASaveTimeSyntaxCheck() {
+        // given
+        graalJsAvailable();
+        String template = "return { 'statusCode': 200, 'body': 'rendered after check' };";
+
+        // when: the check that runs when an expectation is saved parses on the shared engine
+        assertThat(JavaScriptTemplateEngine.syntaxProblem(template, false), is(nullValue()));
+        HttpResponse actualHttpResponse = new JavaScriptTemplateEngine(mockServerLogger, configuration).executeTemplate(template, request().withPath("/somePath"), HttpResponseDTO.class);
+
+        // then: rendering still works, and so does a later check
+        assertThat(actualHttpResponse, is(response().withStatusCode(200).withBody("rendered after check")));
+        assertThat(JavaScriptTemplateEngine.syntaxProblem("return {\n  'statusCode': 200\n;", false), is(notNullValue()));
+    }
+
+    @Test
     public void shouldHandleHttpRequestsWithJavaScriptTemplateFirstExample() {
         // given
         graalJsAvailable();

@@ -1,0 +1,31 @@
+{
+  "description" : "explaining a request that was never received",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/explain?correlationId=nope",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "correlationId", "error", "timestamp" ],
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "no request is recorded with this correlationId: ?correlationId: \"nope\" names nothing that exists\nfix: it may never have been received, or been cleared or evicted from the event log; raise maxLogEntries to keep more\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+    "json" : {
+      "error" : "no request is recorded with this correlationId: ?correlationId: \"nope\" names nothing that exists",
+      "message" : "no request is recorded with this correlationId: ?correlationId: \"nope\" names nothing that exists",
+      "kind" : "NOT_FOUND",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "?correlationId",
+        "found" : "nope",
+        "message" : "\"nope\" names nothing that exists"
+      } ],
+      "fix" : "it may never have been received, or been cleared or evicted from the event log; raise maxLogEntries to keep more",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+      "timestamp" : "<timestamp>",
+      "correlationId" : "nope",
+      "text" : "no request is recorded with this correlationId: ?correlationId: \"nope\" names nothing that exists\nfix: it may never have been received, or been cleared or evicted from the event log; raise maxLogEntries to keep more\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND"
+    }
+  }
+}

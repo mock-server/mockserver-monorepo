@@ -74,6 +74,25 @@ public class InProcessMockServerTest {
     }
 
     @Test
+    public void shouldExplainThatBindStopAndObjectCallbacksAreNotSupported() {
+        for (HttpRequest unsupported : new HttpRequest[]{
+            request().withMethod("PUT").withPath("/mockserver/bind").withBody("{\"ports\": [0]}"),
+            request().withMethod("PUT").withPath("/mockserver/stop"),
+            request().withPath("/_mockserver_callback_websocket")
+        }) {
+            HttpResponse response = server.handle(unsupported);
+
+            assertThat(unsupported.getPath().getValue(), response.getStatusCode(), is(501));
+            assertThat(response.getBodyAsString(), containsString("in-process MockServer"));
+            assertThat(response.getBodyAsString(), containsString("\nfix: "));
+            assertThat(response.getBodyAsString(), containsString("\nkind: NOT_SUPPORTED"));
+        }
+        HttpResponse asJson = server.handle(request().withMethod("PUT").withPath("/mockserver/stop").withHeader("Accept", "application/json"));
+        assertThat(asJson.getFirstHeader("content-type"), startsWith("application/json"));
+        assertThat(asJson.getBodyAsString().replace(" ", ""), containsString("\"kind\":\"NOT_SUPPORTED\""));
+    }
+
+    @Test
     public void shouldReturnNotFoundForUnmatchedRequestWithoutProxyingToItsHost() {
         EchoServer liveHost = new EchoServer(false);
         try {

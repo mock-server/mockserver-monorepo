@@ -217,6 +217,44 @@ public class JsonSchemaValidatorErrorLimitTest {
     }
 
     @Test
+    public void shouldCountOnlyTheDistinctProblemsASmallLimitLeftOut() {
+        // the errors of one wrong value merge into fewer problems, so a small limit must count what merging leaves
+        String[] expectations = {
+            "{\"httpRequest\":{\"path\":\"/a\",\"body\":1},\"httpResponse\":{\"statusCode\":200}}",
+            "{\"httpRequest\":{\"path\":5,\"method\":7},\"httpResponse\":{\"statusCode\":\"x\"}}",
+            "{\"httpRequest\":{\"headers\":3,\"body\":{\"type\":\"JSON\"}},\"times\":{\"remainingTimes\":\"x\"}}"
+        };
+        for (String expectation : expectations) {
+            String unlimited = JsonSchemaExpectationValidator.jsonSchemaExpectationValidator(mockServerLogger).isValid(expectation, false);
+            ConfigurationProperties.maxJsonSchemaErrorCharacters(1);
+            String limited = JsonSchemaExpectationValidator.jsonSchemaExpectationValidator(mockServerLogger).isValid(expectation, false);
+            ConfigurationProperties.maxJsonSchemaErrorCharacters(DEFAULT_MAX_ERROR_CHARACTERS);
+
+            assertThat(expectation, limited.split(NEW_LINE)[0], is(unlimited.split(NEW_LINE)[0]));
+            long listed = unlimited.split(NEW_LINE + " - ", -1).length - 1;
+            boolean more = limited.contains(" not shown, ");
+            long shown = limited.split(NEW_LINE + " - ", -1).length - 1 - (more ? 1 : 0);
+            if (listed == shown) {
+                assertThat(expectation, more, is(false));
+            } else {
+                assertThat(expectation, limited, containsString(NEW_LINE + " - " + (listed - shown) + " more error" + (listed - shown == 1 ? "" : "s") + " not shown, "));
+            }
+        }
+    }
+
+    @Test
+    public void shouldNotCountARepeatedProblemASmallLimitLeftOut() {
+        ConfigurationProperties.maxJsonSchemaErrorCharacters(1);
+        String schema = "{\"type\":\"object\",\"properties\":{\"a\":{\"allOf\":[{\"type\":\"string\"},{\"type\":\"string\"},{\"type\":\"string\"}]},\"b\":{\"type\":\"string\"}}}";
+
+        String result = new JsonSchemaValidator(mockServerLogger, schema).isValid("{\"a\":1,\"b\":2}", false);
+
+        assertThat(result, is("2 errors:" + NEW_LINE +
+            " - $.a: expected a string, found 1" + NEW_LINE +
+            " - 1 more error not shown, " + RAISE + "1" + TO_SHOW_MORE));
+    }
+
+    @Test
     public void shouldReadAnInvalidLimitAsTheDefault() throws Exception {
         assertThat(ConfigurationProperties.maxJsonSchemaErrorCharacters(), is(DEFAULT_MAX_ERROR_CHARACTERS));
 

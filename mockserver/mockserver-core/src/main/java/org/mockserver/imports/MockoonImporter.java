@@ -62,7 +62,8 @@ public class MockoonImporter {
         try {
             root = OBJECT_MAPPER.readTree(environmentJson);
         } catch (Exception e) {
-            throw new IllegalArgumentException("failed to parse Mockoon environment JSON: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the Mockoon environment document is " + (e instanceof com.fasterxml.jackson.core.JsonProcessingException
+                ? org.mockserver.validator.SchemaProblems.notJson((com.fasterxml.jackson.core.JsonProcessingException) e, org.mockserver.validator.SchemaProblems.SHOW_VALUES).getMessage() : "not valid JSON"), e);
         }
 
         JsonNode routes = root.path("routes");

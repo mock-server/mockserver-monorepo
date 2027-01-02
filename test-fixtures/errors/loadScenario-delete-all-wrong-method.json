@@ -1,0 +1,30 @@
+{
+  "description" : "clearing load scenarios with a method the endpoint does not allow",
+  "operation" : "DELETE /mockserver/loadScenario",
+  "request" : {
+    "method" : "PATCH",
+    "path" : "/mockserver/loadScenario",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 405,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "PATCH is not allowed for /mockserver/loadScenario: method: this path accepts DELETE, GET, PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+    "json" : {
+      "error" : "PATCH is not allowed for /mockserver/loadScenario: method: this path accepts DELETE, GET, PUT",
+      "message" : "PATCH is not allowed for /mockserver/loadScenario: method: this path accepts DELETE, GET, PUT",
+      "kind" : "METHOD_NOT_ALLOWED",
+      "problems" : [ {
+        "kind" : "ENUM",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "method",
+        "expected" : "DELETE, GET, PUT",
+        "found" : "PATCH",
+        "message" : "this path accepts DELETE, GET, PUT"
+      } ],
+      "fix" : "use one of the methods the endpoint allows",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+      "text" : "PATCH is not allowed for /mockserver/loadScenario: method: this path accepts DELETE, GET, PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED"
+    }
+  }
+}

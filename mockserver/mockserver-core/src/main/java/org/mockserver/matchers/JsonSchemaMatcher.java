@@ -46,7 +46,7 @@ public class JsonSchemaMatcher extends BodyMatcher<String> {
         } else if (!StringUtils.isBlank(matched)) {
             try {
                 if (context != null && context.recordsValidationText(mockServerLogger)) {
-                    SchemaProblemReport validation = jsonSchemaValidator.report(matched, SchemaProblems.SHOW_VALUES);
+                    SchemaProblemReport validation = jsonSchemaValidator.report(matched, MatchDifference.foundValues(mockServerLogger, context));
                     result = validation.isValid();
                     if (!result) {
                         context.addSchemaFailure(mockServerLogger, "json schema match failed because:{}schema:{}", validation, SchemaProblems.abbreviateSchema(this.matcher));

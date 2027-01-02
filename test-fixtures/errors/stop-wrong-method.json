@@ -1,0 +1,30 @@
+{
+  "description" : "stopping with a method the endpoint does not allow",
+  "operation" : "PUT /mockserver/stop",
+  "request" : {
+    "method" : "DELETE",
+    "path" : "/mockserver/stop",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 405,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "DELETE is not allowed for /mockserver/stop: method: this path accepts PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+    "json" : {
+      "error" : "DELETE is not allowed for /mockserver/stop: method: this path accepts PUT",
+      "message" : "DELETE is not allowed for /mockserver/stop: method: this path accepts PUT",
+      "kind" : "METHOD_NOT_ALLOWED",
+      "problems" : [ {
+        "kind" : "ENUM",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "method",
+        "expected" : "PUT",
+        "found" : "DELETE",
+        "message" : "this path accepts PUT"
+      } ],
+      "fix" : "use one of the methods the endpoint allows",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+      "text" : "DELETE is not allowed for /mockserver/stop: method: this path accepts PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED"
+    }
+  }
+}

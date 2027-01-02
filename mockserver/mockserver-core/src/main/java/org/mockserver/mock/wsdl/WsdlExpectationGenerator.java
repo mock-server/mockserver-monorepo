@@ -207,7 +207,9 @@ public class WsdlExpectationGenerator {
                 // parse errors surface as a thrown SAXException below; nothing to record here
             }, true);
         } catch (Exception e) {
-            throw new IllegalArgumentException("failed to parse WSDL: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the WSDL is not valid XML" + (e instanceof org.xml.sax.SAXParseException
+                ? " at line " + ((org.xml.sax.SAXParseException) e).getLineNumber() + ", column " + ((org.xml.sax.SAXParseException) e).getColumnNumber() : "")
+                + (e instanceof org.xml.sax.SAXException && e.getMessage() != null ? ": " + e.getMessage() : ""), e);
         }
     }
 

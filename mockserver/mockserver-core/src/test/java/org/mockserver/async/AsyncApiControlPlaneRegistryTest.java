@@ -318,7 +318,8 @@ public class AsyncApiControlPlaneRegistryTest {
 
     // each unexpected failure is logged under its own correlation id
     private static String withoutCorrelationId(String body) {
-        return body.replaceAll("correlation id: [0-9a-f-]{36}", "correlation id: <id>");
+        return body.replaceAll("correlation id: [0-9a-f-]{36}", "correlation id: <id>")
+            .replaceAll("(\"correlationId\"\\s*:\\s*\")[0-9a-f-]{36}\"", "$1<id>\"");
     }
 
     // the alias's only extra header is the notice that names the main path

@@ -1,0 +1,30 @@
+{
+  "description" : "removing a WASM module without naming it",
+  "configuration" : {
+    "wasmEnabled" : true
+  },
+  "request" : {
+    "method" : "DELETE",
+    "path" : "/mockserver/wasm/modules",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid WASM module removal: ?name: is required\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid WASM module removal: ?name: is required",
+      "message" : "invalid WASM module removal: ?name: is required",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "?name",
+        "message" : "is required"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid WASM module removal: ?name: is required\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

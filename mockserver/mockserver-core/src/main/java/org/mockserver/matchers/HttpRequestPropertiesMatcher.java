@@ -20,6 +20,7 @@ import org.slf4j.event.Level;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
@@ -201,6 +202,36 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
 
     public HttpRequest getHttpRequest() {
         return compiled.httpRequest;
+    }
+
+    /**
+     * The fields of {@code differences} less the headers, cookies and query parameters that match {@code actual} on
+     * their own: a failed match records its attempts on other names under a field even when that field then matched.
+     * For failure reports only; matching never calls it.
+     */
+    public Map<MatchDifference.Field, List<String>> withoutFieldsThatMatch(Map<MatchDifference.Field, List<String>> differences, HttpRequest actual) {
+        HttpRequest expected = compiled.httpRequest;
+        if (expected == null || actual == null || differences.isEmpty()) {
+            return differences;
+        }
+        Map<MatchDifference.Field, List<String>> remaining = new java.util.EnumMap<>(MatchDifference.Field.class);
+        remaining.putAll(differences);
+        HttpRequest[] probes = {
+            expected.getHeaders() == null ? null : HttpRequest.request().withHeaders(expected.getHeaders()),
+            expected.getCookies() == null ? null : HttpRequest.request().withCookies(expected.getCookies()),
+            expected.getQueryStringParameters() == null ? null : HttpRequest.request().withQueryStringParameters(expected.getQueryStringParameters())
+        };
+        MatchDifference.Field[] fields = {MatchDifference.Field.HEADERS, MatchDifference.Field.COOKIES, MatchDifference.Field.QUERY_PARAMETERS};
+        for (int i = 0; i < fields.length; i++) {
+            if (probes[i] != null && remaining.containsKey(fields[i])) {
+                HttpRequestPropertiesMatcher probe = new HttpRequestPropertiesMatcher(configuration, mockServerLogger);
+                probe.update(probes[i]);
+                if (probe.matches(actual)) {
+                    remaining.remove(fields[i]);
+                }
+            }
+        }
+        return remaining;
     }
 
     public boolean hasBodyMatcher() {

@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
@@ -218,7 +219,8 @@ public class ControlPlaneCrudIntegrationTest {
         // then
         assertThat(response.getStatusCode(), is(400));
         assertThat(response.getFirstHeader("content-type"), containsString("text/plain"));
-        assertThat(response.getBodyAsString(), is("basePath is required"));
+        assertThat(response.getBodyAsString(), startsWith("invalid CRUD resource definition: $.basePath: is required\n  hint: give the path the resource is served under"));
+        assertThat(response.getBodyAsString(), containsString("\nkind: INVALID_REQUEST"));
     }
 
     @Test
@@ -229,7 +231,8 @@ public class ControlPlaneCrudIntegrationTest {
         // then
         assertThat(response.getStatusCode(), is(400));
         assertThat(response.getFirstHeader("content-type"), containsString("text/plain"));
-        assertThat(response.getBodyAsString(), is("basePath is required"));
+        assertThat(response.getBodyAsString(), startsWith("invalid CRUD resource definition: $.basePath: is required\n  hint: give the path the resource is served under"));
+        assertThat(response.getBodyAsString(), containsString("\nkind: INVALID_REQUEST"));
     }
 
     @Test
@@ -240,8 +243,7 @@ public class ControlPlaneCrudIntegrationTest {
         // then
         assertThat(response.getStatusCode(), is(400));
         assertThat(response.getFirstHeader("content-type"), containsString("text/plain"));
-        assertThat(response.getBodyAsString(), containsString("failed to register CRUD resource: "));
-        assertThat(response.getBodyAsString(), containsString("must not overlap with the /mockserver control plane"));
+        assertThat(response.getBodyAsString(), startsWith("invalid CRUD resource definition: basePath must not overlap with the /mockserver control plane"));
 
         // then - nothing was registered, so the path is not served
         assertThat(send("GET", "/mockserver/hijack", null).getStatusCode(), is(404));
@@ -254,8 +256,7 @@ public class ControlPlaneCrudIntegrationTest {
 
         // then
         assertThat(response.getStatusCode(), is(400));
-        assertThat(response.getBodyAsString(), containsString("failed to register CRUD resource: "));
-        assertThat(response.getBodyAsString(), containsString("path traversal"));
+        assertThat(response.getBodyAsString(), startsWith("invalid CRUD resource definition: basePath must not contain path traversal"));
     }
 
     @Test
@@ -266,7 +267,8 @@ public class ControlPlaneCrudIntegrationTest {
         // then
         assertThat(response.getStatusCode(), is(400));
         assertThat(response.getFirstHeader("content-type"), containsString("text/plain"));
-        assertThat(response.getBodyAsString(), containsString("failed to register CRUD resource: "));
+        assertThat(response.getBodyAsString(), startsWith("not valid JSON at line 1, column "));
+        assertThat(response.getBodyAsString(), containsString("\nkind: MALFORMED_JSON"));
     }
 
     // ------------------------------------------------------------------

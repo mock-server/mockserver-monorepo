@@ -102,7 +102,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = send(mockServer, "GET", "/refused");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("upstream refused the connection: check the upstream is running and listening on the port forwarded to"));
+        assertThat(response.body, containsString("upstream refused the connection\nfix: check the upstream is running and listening on the port forwarded to; the MockServer log has the failure under this correlation id\n"));
         assertThat(response.body, not(containsString("127.0.0.1")));
     }
 
@@ -111,7 +111,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = send(mockServer, "GET", "/unresolvable");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("upstream host name could not be resolved: check it is spelled correctly and resolves where MockServer runs (its DNS, hosts file or container network)"));
+        assertThat(response.body, containsString("upstream host name could not be resolved\nfix: check it is spelled correctly and resolves where MockServer runs (its DNS, hosts file or container network); the MockServer log has the failure under this correlation id\n"));
         assertThat(response.body, not(containsString("no-such-upstream")));
     }
 
@@ -122,7 +122,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = send(mockServer, "GET", "/unanswered");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("connection to the upstream timed out: check the upstream is reachable from where MockServer runs (firewall, routing, VPN or an upstream proxy it must go through), or raise socketConnectionTimeoutInMillis if it is slow to accept connections"));
+        assertThat(response.body, containsString("connection to the upstream timed out\nfix: check the upstream is reachable from where MockServer runs (firewall, routing, VPN or an upstream proxy it must go through), or raise socketConnectionTimeoutInMillis if it is slow to accept connections; the MockServer log has the failure under this correlation id\n"));
         assertThat(response.body, not(containsString(UNANSWERED_ADDRESS)));
         assertThat("the connect gave up after socketConnectionTimeoutInMillis", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), lessThan(10_000L));
     }
@@ -132,7 +132,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = sendAbsolute(mockServer, "http://127.0.0.1:" + CLOSED_PORT + "/unmatched", "127.0.0.1:" + CLOSED_PORT);
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("upstream refused the connection: check the upstream is running and listening on the port forwarded to"));
+        assertThat(response.body, containsString("upstream refused the connection\nfix: check the upstream is running and listening on the port forwarded to; the MockServer log has the failure under this correlation id\n"));
     }
 
     @Test
@@ -140,7 +140,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = send(mockServer, "GET", "/proxy-pass/somewhere");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("upstream refused the connection: check the upstream is running and listening on the port forwarded to"));
+        assertThat(response.body, containsString("upstream refused the connection\nfix: check the upstream is running and listening on the port forwarded to; the MockServer log has the failure under this correlation id\n"));
     }
 
     @Test
@@ -148,7 +148,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = send(throughUnreachableProxy, "GET", "/through-proxy");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("upstream proxy set by forwardHttpProxy could not be reached (it refused the connection): check the proxy is running and its host and port are correct"));
+        assertThat(response.body, containsString("upstream proxy set by forwardHttpProxy could not be reached (it refused the connection)\nfix: check the proxy is running and its host and port are correct; the MockServer log has the failure under this correlation id\n"));
     }
 
     @Test
@@ -158,7 +158,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = send(mockServer, "POST", "/pooled/second");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("upstream closed the pooled keep-alive connection the request was sent on without answering, and a POST is not sent again in case the upstream acted on it: if the upstream closes idle connections, set forwardConnectionPoolIdleTimeoutMillis below its keep-alive timeout or set forwardConnectionPoolEnabled to false; otherwise the upstream may have closed the connection to reject the request"));
+        assertThat(response.body, containsString("upstream closed the pooled keep-alive connection the request was sent on without answering, and a POST is not sent again in case the upstream acted on it\nfix: if the upstream closes idle connections, set forwardConnectionPoolIdleTimeoutMillis below its keep-alive timeout or set forwardConnectionPoolEnabled to false; otherwise the upstream may have closed the connection to reject the request; the MockServer log has the failure under this correlation id\n"));
         assertThat("one connection, reused", poolClosingUpstream.connections.get(), is(1));
     }
 
@@ -172,7 +172,7 @@ public class ForwardConnectFailureCauseIntegrationTest {
         Response response = send(impatient, "GET", "/loop");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("the forward's target is the address MockServer received the request on, so the request may have been forwarded back to MockServer itself, where it can match the same expectation again and loop: check the forward's host and port"));
+        assertThat(response.body, containsString("the forward's target is the address MockServer received the request on, so the request may have been forwarded back to MockServer itself, where it can match the same expectation again and loop\nfix: check the forward's host and port; the MockServer log has the failure under this correlation id\n"));
         assertThat(response.body, not(containsString(String.valueOf(impatient.getLocalPort()))));
     }
 

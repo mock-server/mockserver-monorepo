@@ -171,7 +171,8 @@ public class WireMockImporter {
         try {
             root = OBJECT_MAPPER.readTree(wireMockJson);
         } catch (Exception e) {
-            throw new IllegalArgumentException("failed to parse WireMock stub JSON: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the WireMock stub document is " + (e instanceof com.fasterxml.jackson.core.JsonProcessingException
+                ? org.mockserver.validator.SchemaProblems.notJson((com.fasterxml.jackson.core.JsonProcessingException) e, org.mockserver.validator.SchemaProblems.SHOW_VALUES).getMessage() : "not valid JSON"), e);
         }
 
         List<JsonNode> stubs = new ArrayList<>();

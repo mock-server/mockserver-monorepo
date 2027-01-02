@@ -89,6 +89,7 @@ public class McpDiagnosisToolsTest {
         assertThat(result.path("error").asBoolean(false), is(true));
         assertThat(result.path("message").asText(), containsString("no request is recorded with this correlationId"));
         assertThat(result.path("correlationId").asText(), is("never-received"));
+        assertThat("a REST query parameter is located as the tool argument", result.path("problems").path(0).path("location").asText(), is("$.correlationId"));
     }
 
     @Test

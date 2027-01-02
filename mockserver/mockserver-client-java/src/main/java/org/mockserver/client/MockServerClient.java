@@ -8,9 +8,11 @@ import io.netty.handler.ssl.SslContextBuilder;
 import org.mockserver.authentication.AuthenticationException;
 import org.mockserver.client.MockServerEventBus.EventType;
 import org.mockserver.closurecallback.websocketregistry.LocalCallbackRegistry;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mockserver.configuration.ClientConfiguration;
 import org.mockserver.configuration.Configuration;
@@ -65,7 +67,6 @@ import java.util.function.Supplier;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.*;
 import static io.netty.handler.codec.http.HttpResponseStatus.BAD_REQUEST;
-import static io.netty.handler.codec.http.HttpResponseStatus.FORBIDDEN;
 import static io.netty.handler.codec.http.HttpResponseStatus.INTERNAL_SERVER_ERROR;
 import static io.netty.handler.codec.http.HttpResponseStatus.NOT_ACCEPTABLE;
 import static io.netty.handler.codec.http.HttpResponseStatus.OK;
@@ -740,6 +741,10 @@ public class MockServerClient implements Stoppable {
                     && isNotBlank(request.getBody().getContentType())) {
                     request.withHeader(CONTENT_TYPE.toString(), request.getBody().getContentType());
                 }
+                if (!request.containsHeader(ACCEPT.toString())) {
+                    // asks for MockServer's error JSON; an older server ignores it and answers in text
+                    request.withHeader(ACCEPT.toString(), MediaType.APPLICATION_JSON.toString());
+                }
                 if (secure != null) {
                     request.withSecure(secure);
                 }
@@ -767,12 +772,12 @@ public class MockServerClient implements Stoppable {
                 if (response != null) {
                     if (response.getStatusCode() != null) {
                         if (response.getStatusCode() == BAD_REQUEST.code()) {
-                            throw new IllegalArgumentException(response.getBodyAsString());
+                            throw ServerErrorException.from(response);
                         } else if (response.getStatusCode() == UNAUTHORIZED.code()) {
-                            throw new AuthenticationException(response.getBodyAsString());
+                            throw new AuthenticationException(ServerErrorException.serverText(response));
                         } else if (response.getStatusCode() == INTERNAL_SERVER_ERROR.code()) {
                             // a failure inside MockServer, never a result: raised whatever the caller passed as throwClientException
-                            throw new ClientException(formatLogMessage("error:{}while sending request:{}", response, org.mockserver.authentication.CredentialRedaction.withoutCredentials(request)));
+                            throw ServerErrorException.from(response);
                         }
                     }
                     String serverVersion = response.getFirstHeader("version");
@@ -783,7 +788,7 @@ public class MockServerClient implements Stoppable {
                 }
 
                 if (throwClientException && response != null && response.getStatusCode() != null && response.getStatusCode() >= 400) {
-                    throw new ClientException(formatLogMessage("error:{}while sending request:{}", response, org.mockserver.authentication.CredentialRedaction.withoutCredentials(request)));
+                    throw ServerErrorException.from(response);
                 }
 
                 return response;
@@ -1497,26 +1502,20 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verify(RequestDefinition...) requires a non-null non-empty array of RequestDefinition objects");
         }
 
-        try {
-            VerificationSequence verificationSequence = new VerificationSequence()
-                .withRequests(requestDefinitions)
-                .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verifySequence"))
-                    .withBody(verificationSequenceSerializer.serialize(verificationSequence), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        VerificationSequence verificationSequence = new VerificationSequence()
+            .withRequests(requestDefinitions)
+            .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verifySequence"))
+                .withBody(verificationSequenceSerializer.serialize(verificationSequence), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -1586,26 +1585,20 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verify(ExpectationId...) requires a non-null non-empty array of ExpectationId objects");
         }
 
-        try {
-            VerificationSequence verificationSequence = new VerificationSequence()
-                .withExpectationIds(expectationIds)
-                .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verifySequence"))
-                    .withBody(verificationSequenceSerializer.serialize(verificationSequence), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        VerificationSequence verificationSequence = new VerificationSequence()
+            .withExpectationIds(expectationIds)
+            .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verifySequence"))
+                .withBody(verificationSequenceSerializer.serialize(verificationSequence), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -1667,27 +1660,21 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verify(RequestDefinition, VerificationTimes) requires a non null VerificationTimes object");
         }
 
-        try {
-            Verification verification = verification()
-                .withRequest(requestDefinition)
-                .withTimes(times)
-                .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verify"))
-                    .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        Verification verification = verification()
+            .withRequest(requestDefinition)
+            .withTimes(times)
+            .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verify"))
+                .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -1775,27 +1762,21 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verify(ExpectationId, VerificationTimes) requires a non null VerificationTimes object");
         }
 
-        try {
-            Verification verification = verification()
-                .withExpectationId(expectationId)
-                .withTimes(times)
-                .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verify"))
-                    .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        Verification verification = verification()
+            .withExpectationId(expectationId)
+            .withTimes(times)
+            .withMaximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verify"))
+                .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -1828,22 +1809,16 @@ public class MockServerClient implements Stoppable {
             if (verification == null) {
                 throw new IllegalArgumentException("verifyAll(Verification...) requires non-null Verification objects");
             }
-            try {
-                String result = sendRequest(
-                    request()
-                        .withMethod("PUT")
-                        .withContentType(APPLICATION_JSON_UTF_8)
-                        .withPath(calculatePath("verify"))
-                        .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
-                    false
-                ).getBodyAsString();
-                if (result != null && !result.isEmpty()) {
-                    failures.add(result);
-                }
-            } catch (AuthenticationException authenticationException) {
-                throw authenticationException;
-            } catch (Throwable throwable) {
-                failures.add(throwable.getMessage());
+            String result = verificationFailure(sendRequest(
+                request()
+                    .withMethod("PUT")
+                    .withContentType(APPLICATION_JSON_UTF_8)
+                    .withPath(calculatePath("verify"))
+                    .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
+                false
+            ));
+            if (result != null) {
+                failures.add(result);
             }
         }
 
@@ -1860,24 +1835,18 @@ public class MockServerClient implements Stoppable {
      */
     @SuppressWarnings({"DuplicatedCode", "UnusedReturnValue"})
     public MockServerClient verifyZeroInteractions() throws AssertionError {
-        try {
-            Verification verification = verification().withRequest(request()).withTimes(exactly(0));
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verify"))
-                    .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        Verification verification = verification().withRequest(request()).withTimes(exactly(0));
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verify"))
+                .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -1953,7 +1922,7 @@ public class MockServerClient implements Stoppable {
         long deadlineNanos = System.nanoTime() + timeout.toNanos();
         String lastFailure;
         while (true) {
-            lastFailure = attemptVerification(verification, false);
+            lastFailure = attemptVerification(verification);
             if (lastFailure == null) {
                 return clientClass.cast(this);
             }
@@ -1997,7 +1966,7 @@ public class MockServerClient implements Stoppable {
         verifyNever(verification().withRequest(requestDefinition).withTimes(VerificationTimes.atLeast(1)), window);
         // an evicted request reads as "not matched" to atLeast(1); the server fails never() instead.
         // Remove once Verification has a server-side hold (holdFor).
-        String neverFailure = attemptVerification(verification().withRequest(requestDefinition).withTimes(VerificationTimes.never()), true);
+        String neverFailure = attemptVerification(verification().withRequest(requestDefinition).withTimes(VerificationTimes.never()));
         if (neverFailure != null) {
             throw new AssertionError(neverFailure);
         }
@@ -2026,7 +1995,7 @@ public class MockServerClient implements Stoppable {
 
         long deadlineNanos = System.nanoTime() + window.toNanos();
         while (true) {
-            if (attemptVerification(verification, true) == null) {
+            if (attemptVerification(verification) == null) {
                 throw new AssertionError("Found request matching verification within the " + window + " window that was expected to find no match" + NEW_LINE + verificationSerializer.serialize(verification));
             }
             if (System.nanoTime() - deadlineNanos >= 0) {
@@ -2038,34 +2007,39 @@ public class MockServerClient implements Stoppable {
 
     /**
      * Run a single verification attempt against the server, returning the failure message
-     * (the verify endpoint's non-empty response body) or {@code null} when the verification passes.
-     * Authentication failures are rethrown rather than treated as a verification failure so that
-     * the poll loop does not silently retry an unauthorized client. With {@code failOnError} any
-     * other error, such as a verification the server rejects (400), is rethrown too: verifyNever
-     * reads a failure message as "not matched", so a swallowed error would let it pass.
+     * (the server's report for a 406) or {@code null} when the verification passes. An error, such as
+     * a verification the server rejects (400), a server fault or a connection failure, is thrown as
+     * itself: it is not a verification result, so it is neither retried nor read as "not matched".
      */
-    private String attemptVerification(Verification verification, boolean failOnError) throws AssertionError {
-        try {
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verify"))
-                    .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
-            return result == null || result.isEmpty() ? null : result;
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            if (failOnError) {
-                throw new AssertionError(throwable.getMessage(), throwable);
-            }
-            // never return null here: a null would be read as "verification passed" by the poll loop,
-            // turning an exception into a silent false-positive
-            String message = throwable.getMessage();
-            return message != null ? message : throwable.getClass().getName();
+    private String attemptVerification(Verification verification) throws AssertionError {
+        return verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verify"))
+                .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
+            false
+        ));
+    }
+
+    /**
+     * The server's report when {@code response} is a failed verification (406), or null when it passed. Any other
+     * error response is thrown as a {@link ServerErrorException}: it is not a verification result.
+     */
+    private static String verificationFailure(HttpResponse response) {
+        if (response == null) {
+            // fail closed: no answer never reads as a pass
+            return "MockServer sent no response to the verification";
         }
+        Integer status = response.getStatusCode();
+        if (status != null && status >= 400 && status != NOT_ACCEPTABLE.code()) {
+            throw ServerErrorException.from(response);
+        }
+        if (status != null && status == NOT_ACCEPTABLE.code()) {
+            return ServerErrorException.serverText(response);
+        }
+        String body = response.getBodyAsString();
+        return body == null || body.isEmpty() ? null : ServerErrorException.serverText(response);
     }
 
     /**
@@ -2117,27 +2091,21 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verify(RequestDefinition, HttpResponse, VerificationTimes) requires a non null VerificationTimes object");
         }
 
-        try {
-            Verification verificationObj = verification()
-                .withRequest(requestDefinition)
-                .withResponse(httpResponse)
-                .withTimes(times);
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verify"))
-                    .withBody(verificationSerializer.serialize(verificationObj), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        Verification verificationObj = verification()
+            .withRequest(requestDefinition)
+            .withResponse(httpResponse)
+            .withTimes(times);
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verify"))
+                .withBody(verificationSerializer.serialize(verificationObj), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -2204,23 +2172,17 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verify(Verification) requires a non null Verification object");
         }
 
-        try {
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verify"))
-                    .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verify"))
+                .withBody(verificationSerializer.serialize(verification), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -2246,25 +2208,225 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verify(VerificationSequence) requires a non null VerificationSequence object");
         }
 
-        try {
-            String result = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("verifySequence"))
-                    .withBody(verificationSequenceSerializer.serialize(verificationSequence), StandardCharsets.UTF_8),
-                false
-            ).getBodyAsString();
+        String result = verificationFailure(sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("verifySequence"))
+                .withBody(verificationSequenceSerializer.serialize(verificationSequence), StandardCharsets.UTF_8),
+            false
+        ));
 
-            if (result != null && !result.isEmpty()) {
-                throw new AssertionError(result);
-            }
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
+    }
+
+    /**
+     * Verify one agent run via {@code PUT /mockserver/llm/verifyAgentRun}: which tools the model asked for, with which
+     * arguments, in what order and how often, how many tool calls the run made, and what its model calls cost, for
+     * example:
+     * <pre>
+     * mockServerClient.verifyAgentRun(
+     *     agentRunCheck()
+     *         .withRun(AgentRun.header("x-eval-run", "paris-3"))
+     *         .withExpectedTools(expectedTool("search"), expectedTool("book").withMaxCalls(1))
+     *         .withMaxCostUsd(new BigDecimal("0.05"))
+     * );
+     * </pre>
+     * Use {@link #checkAgentRun(AgentRunCheck)} to get the verdict without an exception, for example to count passed runs.
+     * Needs MockServer 10.0.0 or later.
+     *
+     * @param check the run and the checks to make
+     * @return the verdict, when the run passed
+     * @throws AgentRunAssertionError if the run failed a check, or MockServer could not see enough of it to decide
+     *                              ({@code INCONCLUSIVE}); an {@link AssertionError} whose message is MockServer's
+     *                              {@code text} and whose body is the verdict as sent
+     * @throws ServerErrorException if MockServer refuses the check, for example with {@code 400} for an invalid run
+     */
+    public AgentRunVerdict verifyAgentRun(AgentRunCheck check) throws AssertionError {
+        return verifyAgentRun(requireCheck(check, "verifyAgentRun").toJson());
+    }
+
+    /**
+     * {@link #verifyAgentRun(AgentRunCheck)} with the check as JSON, sent as it is.
+     */
+    public AgentRunVerdict verifyAgentRun(String checkJson) throws AssertionError {
+        HttpResponse response = agentRunCheckResponse("verifyAgentRun", checkJson, true);
+        return AgentRunVerdict.fromJson(response.getStatusCode(), agentRunAnswerJson(response));
+    }
+
+    /**
+     * Check one agent run as {@link #verifyAgentRun(AgentRunCheck)} does, returning the verdict whether or not it passed.
+     *
+     * @param check the run and the checks to make
+     * @return the verdict; {@link AgentRunVerdict#passed()} is true only for a pass
+     * @throws ServerErrorException if MockServer refuses the check, for example with {@code 400} for an invalid run
+     */
+    public AgentRunVerdict checkAgentRun(AgentRunCheck check) {
+        return checkAgentRun(requireCheck(check, "checkAgentRun").toJson());
+    }
+
+    /**
+     * {@link #checkAgentRun(AgentRunCheck)} with the check as JSON, sent as it is.
+     */
+    public AgentRunVerdict checkAgentRun(String checkJson) {
+        HttpResponse response = agentRunCheckResponse("verifyAgentRun", checkJson, false);
+        return AgentRunVerdict.fromJson(response.getStatusCode(), agentRunAnswerJson(response));
+    }
+
+    /**
+     * Verify how often the recorded requests called one tool via {@code PUT /mockserver/llm/verifyToolCall}. It reads the
+     * tool calls in the recorded requests' histories. Needs MockServer 10.0.0 or later.
+     *
+     * @throws AgentRunAssertionError if the tool was not called as expected (FAIL), or could not decide
+     *                              (INCONCLUSIVE); the message is MockServer's {@code text}
+     * @throws ServerErrorException if MockServer refuses the check
+     */
+    public AgentCheckResult verifyToolCall(ToolCallCheck check) throws AssertionError {
+        return verifyToolCall(requireCheck(check, "verifyToolCall").toJson());
+    }
+
+    public AgentCheckResult verifyToolCall(String checkJson) throws AssertionError {
+        return agentCheckResult(agentRunCheckResponse("verifyToolCall", checkJson, true));
+    }
+
+    public AgentCheckResult checkToolCall(ToolCallCheck check) {
+        return checkToolCall(requireCheck(check, "checkToolCall").toJson());
+    }
+
+    public AgentCheckResult checkToolCall(String checkJson) {
+        return agentCheckResult(agentRunCheckResponse("verifyToolCall", checkJson, false));
+    }
+
+    /**
+     * Verify that the recorded model calls cost at most a budget, at list prices, via
+     * {@code PUT /mockserver/llm/verifyCostBudget}. A check where nothing could be priced does not pass. Needs
+     * MockServer 10.0.0 or later.
+     *
+     * @throws AgentRunAssertionError if the calls cost more (FAIL), or could not all be priced
+     *                              (INCONCLUSIVE); the message is MockServer's {@code text}
+     * @throws ServerErrorException if MockServer refuses the check
+     */
+    public AgentCheckResult verifyCostBudget(CostBudgetCheck check) throws AssertionError {
+        return verifyCostBudget(requireCheck(check, "verifyCostBudget").toJson());
+    }
+
+    public AgentCheckResult verifyCostBudget(String checkJson) throws AssertionError {
+        return agentCheckResult(agentRunCheckResponse("verifyCostBudget", checkJson, true));
+    }
+
+    public AgentCheckResult checkCostBudget(CostBudgetCheck check) {
+        return checkCostBudget(requireCheck(check, "checkCostBudget").toJson());
+    }
+
+    public AgentCheckResult checkCostBudget(String checkJson) {
+        return agentCheckResult(agentRunCheckResponse("verifyCostBudget", checkJson, false));
+    }
+
+    /**
+     * Verify that the recorded model output conforms to a JSON Schema via
+     * {@code PUT /mockserver/llm/verifyStructuredOutput}. It passes only when at least one response had output and all
+     * of it conforms. Needs MockServer 10.0.0 or later.
+     *
+     * @throws AgentRunAssertionError if an output does not conform (FAIL), or no response had output
+     *                              (INCONCLUSIVE); the message is MockServer's {@code text}
+     * @throws ServerErrorException if MockServer refuses the check
+     */
+    public AgentCheckResult verifyStructuredOutput(StructuredOutputCheck check) throws AssertionError {
+        return verifyStructuredOutput(requireCheck(check, "verifyStructuredOutput").toJson());
+    }
+
+    public AgentCheckResult verifyStructuredOutput(String checkJson) throws AssertionError {
+        return agentCheckResult(agentRunCheckResponse("verifyStructuredOutput", checkJson, true));
+    }
+
+    public AgentCheckResult checkStructuredOutput(StructuredOutputCheck check) {
+        return checkStructuredOutput(requireCheck(check, "checkStructuredOutput").toJson());
+    }
+
+    public AgentCheckResult checkStructuredOutput(String checkJson) {
+        return agentCheckResult(agentRunCheckResponse("verifyStructuredOutput", checkJson, false));
+    }
+
+    /**
+     * Summarise one recorded agent run via {@code PUT /mockserver/llm/explainAgentRun}: message and assistant-turn counts,
+     * the ordered tool calls, the tool results and a call graph. Needs MockServer 10.0.0 or later.
+     *
+     * @return the summary as MockServer sent it
+     * @throws ServerErrorException if MockServer refuses the request
+     */
+    public JsonNode explainAgentRun(AgentRunExplainRequest request) {
+        return explainAgentRun(requireCheck(request, "explainAgentRun").toJson());
+    }
+
+    public JsonNode explainAgentRun(String requestJson) {
+        HttpResponse response = sendAgentRunCheck("explainAgentRun", requestJson);
+        if (response.getStatusCode() == null || response.getStatusCode() != OK.code()) {
+            throw ServerErrorException.from(response);
+        }
+        return agentRunAnswerJson(response);
+    }
+
+    private static <T> T requireCheck(T check, String method) {
+        if (check == null) {
+            throw new IllegalArgumentException(method + " requires a non-null argument");
+        }
+        return check;
+    }
+
+    private HttpResponse sendAgentRunCheck(String check, String json) {
+        HttpResponse response = sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("llm/" + check))
+                .withBody(json, StandardCharsets.UTF_8),
+            false
+        );
+        if (response == null) {
+            throw new ClientException("MockServer sent no response to " + check);
+        }
+        return response;
+    }
+
+    /**
+     * MockServer's answer to a check: 202 passed and 406 did not; any other status is an error, not a verdict.
+     */
+    private HttpResponse agentRunCheckResponse(String check, String json, boolean raiseWhenNotPassed) {
+        HttpResponse response = sendAgentRunCheck(check, json);
+        Integer status = response.getStatusCode();
+        if (status == null || status != ACCEPTED_STATUS_CODE && status != NOT_ACCEPTABLE.code()) {
+            throw ServerErrorException.from(response);
+        }
+        if (raiseWhenNotPassed && status == NOT_ACCEPTABLE.code()) {
+            String body = ServerErrorException.from(response).getBody();
+            JsonNode text = null;
+            try {
+                text = AGENT_RUN_OBJECT_MAPPER.readTree(response.getBodyAsString()).get("text");
+            } catch (Exception notJson) {
+                // the whole body is the message
+            }
+            throw new AgentRunAssertionError(text != null && text.isTextual() ? text.asText() : body, status, body);
+        }
+        return response;
+    }
+
+    private static AgentCheckResult agentCheckResult(HttpResponse response) {
+        return AgentCheckResult.fromJson(response.getStatusCode(), agentRunAnswerJson(response));
+    }
+
+    private static JsonNode agentRunAnswerJson(HttpResponse response) {
+        try {
+            JsonNode json = AGENT_RUN_OBJECT_MAPPER.readTree(response.getBodyAsString());
+            if (json != null && json.isObject()) {
+                return json;
+            }
+        } catch (Exception notJson) {
+            // reported below with the body as sent
+        }
+        throw ServerErrorException.from(response);
     }
 
     /**
@@ -2713,7 +2875,7 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && httpResponse.getStatusCode() != 201) {
-            throw new ClientException(formatLogMessage("error:{}while submitting OIDC provider configuration:{}", httpResponse, configuration));
+            throw ServerErrorException.from(httpResponse);
         }
         if (httpResponse != null && isNotBlank(httpResponse.getBodyAsString())) {
             return expectationSerializer.deserializeArray(httpResponse.getBodyAsString(), true);
@@ -2741,7 +2903,7 @@ public class MockServerClient implements Stoppable {
                         false
                     );
                 if (httpResponse != null && httpResponse.getStatusCode() != 201) {
-                    throw new ClientException(formatLogMessage("error:{}while submitted OpenAPI expectation:{}", httpResponse, openAPIExpectations[0]));
+                    throw ServerErrorException.from(httpResponse);
                 }
             } else if (openAPIExpectations.length > 1) {
                 httpResponse =
@@ -2754,7 +2916,7 @@ public class MockServerClient implements Stoppable {
                         true
                     );
                 if (httpResponse != null && httpResponse.getStatusCode() != 201) {
-                    throw new ClientException(formatLogMessage("error:{}while submitted OpenAPI expectations:{}", httpResponse, openAPIExpectations));
+                    throw ServerErrorException.from(httpResponse);
                 }
             }
             if (httpResponse != null && isNotBlank(httpResponse.getBodyAsString())) {
@@ -2814,7 +2976,7 @@ public class MockServerClient implements Stoppable {
                 false
             );
         if (httpResponse != null && httpResponse.getStatusCode() != 201) {
-            throw new ClientException(formatLogMessage("error:{}while submitting SAML provider configuration:{}", httpResponse, samlProviderConfiguration));
+            throw ServerErrorException.from(httpResponse);
         }
         if (httpResponse != null && isNotBlank(httpResponse.getBodyAsString())) {
             return expectationSerializer.deserializeArray(httpResponse.getBodyAsString(), true);
@@ -2865,7 +3027,7 @@ public class MockServerClient implements Stoppable {
                         false
                     );
                 if (httpResponse != null && httpResponse.getStatusCode() != 201) {
-                    throw new ClientException(formatLogMessage("error:{}while submitted expectation:{}", httpResponse, expectations[0]));
+                    throw ServerErrorException.from(httpResponse);
                 }
             } else if (expectations.length > 1) {
                 httpResponse =
@@ -2878,7 +3040,7 @@ public class MockServerClient implements Stoppable {
                         false
                     );
                 if (httpResponse != null && httpResponse.getStatusCode() != 201) {
-                    throw new ClientException(formatLogMessage("error:{}while submitted expectations:{}", httpResponse, expectations));
+                    throw ServerErrorException.from(httpResponse);
                 }
             }
             if (httpResponse != null && isNotBlank(httpResponse.getBodyAsString())) {
@@ -2998,7 +3160,7 @@ public class MockServerClient implements Stoppable {
                 false
             );
         if (httpResponse != null && httpResponse.getStatusCode() != 201) {
-            throw new ClientException(formatLogMessage("error:{}while submitting SCIM provider configuration:{}", httpResponse, scimConfiguration));
+            throw ServerErrorException.from(httpResponse);
         }
         if (httpResponse != null && isNotBlank(httpResponse.getBodyAsString())) {
             return expectationSerializer.deserializeArray(httpResponse.getBodyAsString(), true);
@@ -3392,15 +3554,14 @@ public class MockServerClient implements Stoppable {
             false
         );
         String body = httpResponse != null ? httpResponse.getBodyAsString() : null;
+        if (httpResponse != null && httpResponse.getStatusCode() != null && httpResponse.getStatusCode() >= 400) {
+            throw ServerErrorException.from(httpResponse);
+        }
+        if (httpResponse == null || httpResponse.getStatusCode() == null || httpResponse.getStatusCode() != OK.code()) {
+            throw new ClientException("explain failed for correlationId \"" + correlationId + "\": " + body);
+        }
         try {
-            JsonNode root = CONTRACT_OBJECT_MAPPER.readTree(isBlank(body) ? "{}" : body);
-            if (httpResponse == null || httpResponse.getStatusCode() == null || httpResponse.getStatusCode() != OK.code()) {
-                throw new ClientException("explain failed for correlationId \"" + correlationId + "\": "
-                    + (root.hasNonNull("error") ? root.path("error").asText() : body));
-            }
-            return RequestExplanation.fromJson(root);
-        } catch (ClientException e) {
-            throw e;
+            return RequestExplanation.fromJson(CONTRACT_OBJECT_MAPPER.readTree(isBlank(body) ? "{}" : body));
         } catch (Exception e) {
             throw new ClientException("Unable to parse explain response: " + body, e);
         }
@@ -3643,7 +3804,7 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && Integer.valueOf(404).equals(httpResponse.getStatusCode())) {
-            throw new ClientException("file not found: " + name);
+            throw ServerErrorException.from(httpResponse);
         }
         return httpResponse != null ? httpResponse.getBodyAsRawBytes() : null;
     }
@@ -3695,7 +3856,7 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && Integer.valueOf(404).equals(httpResponse.getStatusCode())) {
-            throw new ClientException("file not found: " + name);
+            throw ServerErrorException.from(httpResponse);
         }
         return clientClass.cast(this);
     }
@@ -4095,7 +4256,7 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && httpResponse.getStatusCode() != null && httpResponse.getStatusCode() >= 400) {
-            throw new ClientException(formatLogMessage("error:{}while registering load scenario", httpResponse.getBodyAsString()));
+            throw ServerErrorException.from(httpResponse);
         }
         return httpResponse != null ? httpResponse.getBodyAsString() : "";
     }
@@ -4195,10 +4356,8 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && httpResponse.getStatusCode() != null) {
-            if (httpResponse.getStatusCode() == FORBIDDEN.code()) {
-                throw new ClientException("load generation is disabled on this MockServer; set loadGenerationEnabled=true to enable load scenarios - server responded: " + httpResponse.getBodyAsString());
-            } else if (httpResponse.getStatusCode() >= 400) {
-                throw new ClientException(formatLogMessage("error:{}while starting load scenarios", httpResponse.getBodyAsString()));
+            if (httpResponse.getStatusCode() >= 400) {
+                throw ServerErrorException.from(httpResponse);
             }
         }
         return httpResponse != null ? httpResponse.getBodyAsString() : "";
@@ -4305,7 +4464,7 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && httpResponse.getStatusCode() != null && httpResponse.getStatusCode() >= 400) {
-            throw new ClientException(formatLogMessage("error:{}while generating load scenario from OpenAPI", httpResponse.getBodyAsString()));
+            throw ServerErrorException.from(httpResponse);
         }
         return httpResponse != null ? httpResponse.getBodyAsString() : "";
     }
@@ -4337,7 +4496,7 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && httpResponse.getStatusCode() != null && httpResponse.getStatusCode() >= 400) {
-            throw new ClientException(formatLogMessage("error:{}while generating load scenario from recording", httpResponse.getBodyAsString()));
+            throw ServerErrorException.from(httpResponse);
         }
         return httpResponse != null ? httpResponse.getBodyAsString() : "";
     }
@@ -4374,8 +4533,8 @@ public class MockServerClient implements Stoppable {
      * @param criteria the SLO criteria to evaluate (see {@link org.mockserver.slo.SloCriteria})
      * @return the parsed {@link SloVerdict} for a {@code PASS} or {@code INCONCLUSIVE} result
      * @throws AssertionError         if the verdict is {@code FAIL} (server responds {@code 406})
-     * @throws IllegalStateException  if SLO tracking is disabled (server responds {@code 403})
-     * @throws IllegalArgumentException if the criteria are invalid (server responds {@code 400})
+     * @throws ServerErrorException  if MockServer refuses the request, for example with {@code 403} when SLO
+     *                               tracking is disabled or {@code 400} when the criteria are invalid
      */
     public SloVerdict verifySLO(SloCriteria criteria) throws AssertionError {
         if (criteria == null) {
@@ -4400,12 +4559,8 @@ public class MockServerClient implements Stoppable {
                     // body was not a parseable verdict — the message still carries it
                 }
                 throw assertionError;
-            } else if (statusCode == FORBIDDEN.code()) {
-                throw new IllegalStateException("SLO tracking is disabled - start MockServer with sloTrackingEnabled=true: " + body);
             } else if (statusCode >= 400) {
-                // 400 (malformed criteria) is already mapped to IllegalArgumentException by
-                // sendRequest; this covers any other unexpected error status.
-                throw new ClientException(formatLogMessage("error:{}while verifying SLO", body));
+                throw ServerErrorException.from(httpResponse);
             }
         }
         return sloCriteriaSerializer.deserializeVerdict(body);
@@ -4470,10 +4625,8 @@ public class MockServerClient implements Stoppable {
             false
         );
         if (httpResponse != null && httpResponse.getStatusCode() != null) {
-            if (httpResponse.getStatusCode() == FORBIDDEN.code()) {
-                throw new ClientException("forbidden while starting chaos experiment (control-plane authorization denied) - server responded: " + httpResponse.getBodyAsString());
-            } else if (httpResponse.getStatusCode() >= 400) {
-                throw new ClientException(formatLogMessage("error:{}while starting chaos experiment", httpResponse.getBodyAsString()));
+            if (httpResponse.getStatusCode() >= 400) {
+                throw ServerErrorException.from(httpResponse);
             }
         }
         return httpResponse != null ? httpResponse.getBodyAsString() : "";
@@ -4542,27 +4695,18 @@ public class MockServerClient implements Stoppable {
             throw new IllegalArgumentException("verifyAsyncMessage requires a non-null non-empty verification JSON string");
         }
 
-        try {
-            HttpResponse httpResponse = sendRequest(
-                request()
-                    .withMethod("PUT")
-                    .withContentType(APPLICATION_JSON_UTF_8)
-                    .withPath(calculatePath("asyncapi/verify"))
-                    .withBody(verificationJson, StandardCharsets.UTF_8),
-                false
-            );
+        HttpResponse httpResponse = sendRequest(
+            request()
+                .withMethod("PUT")
+                .withContentType(APPLICATION_JSON_UTF_8)
+                .withPath(calculatePath("asyncapi/verify"))
+                .withBody(verificationJson, StandardCharsets.UTF_8),
+            false
+        );
 
-            if (httpResponse != null && httpResponse.getStatusCode() != null) {
-                if (httpResponse.getStatusCode() == 406) {
-                    throw new AssertionError(httpResponse.getBodyAsString());
-                }
-            }
-        } catch (AssertionError ae) {
-            throw ae;
-        } catch (AuthenticationException authenticationException) {
-            throw authenticationException;
-        } catch (Throwable throwable) {
-            throw new AssertionError(throwable.getMessage());
+        String result = verificationFailure(httpResponse);
+        if (result != null) {
+            throw new AssertionError(result);
         }
         return clientClass.cast(this);
     }
@@ -4700,9 +4844,8 @@ public class MockServerClient implements Stoppable {
                 throw new ClientException("Server did not return a breakpoint id");
             }
         } catch (IllegalArgumentException iae) {
+            // a ClientException, including a ServerErrorException, is one
             throw iae;
-        } catch (ClientException ce) {
-            throw ce;
         } catch (Exception exception) {
             throw new RuntimeException("Exception registering breakpoint matcher", exception);
         }
@@ -4911,6 +5054,10 @@ public class MockServerClient implements Stoppable {
     // -------------------------------------------------------------------
 
     private static final ObjectMapper CONTRACT_OBJECT_MAPPER = new ObjectMapper();
+    // keeps a cost such as 0.00975 as sent
+    private static final ObjectMapper AGENT_RUN_OBJECT_MAPPER = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+        .setNodeFactory(JsonNodeFactory.withExactBigDecimals(true));
+    private static final int ACCEPTED_STATUS_CODE = 202;
 
     /**
      * Result of validating a single operation/request against an OpenAPI specification.
@@ -5087,6 +5234,9 @@ public class MockServerClient implements Stoppable {
                 .withBody(body, StandardCharsets.UTF_8),
             false
         );
+        if (httpResponse != null && httpResponse.getStatusCode() != null && httpResponse.getStatusCode() >= 400) {
+            throw ServerErrorException.from(httpResponse);
+        }
         return httpResponse != null ? httpResponse.getBodyAsString() : null;
     }
 

@@ -1,0 +1,28 @@
+{
+  "description" : "an expectation with two actions and neither marked primary",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/expectation",
+    "body" : "{\"httpRequest\": {\"path\": \"/two\"}, \"httpResponse\": {\"statusCode\": 200}, \"httpForward\": {\"host\": \"localhost\", \"port\": 1}}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "incorrect expectation json format: $: the expectation has 2 actions, httpResponse and httpForward, and none is marked \"primary\": true\n  hint: keep one action, or mark exactly one with \"primary\": true\nkind: INVALID_EXPECTATION\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+    "json" : {
+      "error" : "incorrect expectation json format: $: the expectation has 2 actions, httpResponse and httpForward, and none is marked \"primary\": true",
+      "message" : "incorrect expectation json format: $: the expectation has 2 actions, httpResponse and httpForward, and none is marked \"primary\": true",
+      "kind" : "INVALID_EXPECTATION",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$",
+        "pointer" : "",
+        "message" : "the expectation has 2 actions, httpResponse and httpForward, and none is marked \"primary\": true",
+        "hint" : "keep one action, or mark exactly one with \"primary\": true"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+      "text" : "incorrect expectation json format: $: the expectation has 2 actions, httpResponse and httpForward, and none is marked \"primary\": true\n  hint: keep one action, or mark exactly one with \"primary\": true\nkind: INVALID_EXPECTATION\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"
+    }
+  }
+}

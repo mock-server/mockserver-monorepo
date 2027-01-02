@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.validator.jsonschema.JsonSchemaValidator.raiseLimitToShowMore;
@@ -173,6 +174,24 @@ public final class SchemaProblemReport {
      */
     public long getErrorCount() {
         return problems.size() + notShownOverDisplayLimit + notShownOverCharacterLimit;
+    }
+
+    /**
+     * This report with each problem replaced by what {@code reword} gives for it, or left out where that is
+     * {@code null}; the problems not shown are still counted, and a failed check never becomes a valid one.
+     */
+    public SchemaProblemReport map(Function<SchemaProblem, SchemaProblem> reword) {
+        List<SchemaProblem> mapped = new ArrayList<>(problems.size());
+        for (SchemaProblem problem : problems) {
+            SchemaProblem reworded = reword.apply(problem);
+            if (reworded != null) {
+                mapped.add(reworded);
+            }
+        }
+        if (mapped.isEmpty() || mapped.equals(problems)) {
+            return this;
+        }
+        return new SchemaProblemReport(Collections.unmodifiableList(mapped), notShownOverDisplayLimit, notShownOverCharacterLimit, maxCharacters, notReported, stoppedEarly);
     }
 
     public boolean has(SchemaProblem.Kind kind) {

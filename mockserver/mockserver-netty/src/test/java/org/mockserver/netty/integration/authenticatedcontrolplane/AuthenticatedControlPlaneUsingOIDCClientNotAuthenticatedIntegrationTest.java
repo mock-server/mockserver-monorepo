@@ -69,6 +69,10 @@ import static org.mockserver.verify.VerificationTimes.exactly;
  */
 public class AuthenticatedControlPlaneUsingOIDCClientNotAuthenticatedIntegrationTest extends AbstractMockingIntegrationTestBase {
 
+    // the refusal's own line, then the house format's fix, kind and docs
+    private static final String UNAUTHORIZED_TAIL = "\nfix: send the credentials the control plane is configured to require"
+        + "\nkind: UNAUTHORIZED\ndocs: https://www.mock-server.com/mock_server/errors.html#UNAUTHORIZED";
+
     private static final String ISSUER = "https://oidc.mock-server.com";
     private static final String AUDIENCE = "https://mock-server.com";
     private static final String REQUIRED_SCOPE = "control-plane";
@@ -493,7 +497,7 @@ public class AuthenticatedControlPlaneUsingOIDCClientNotAuthenticatedIntegration
         AuthenticationException authenticationException = assertThrows(AuthenticationException.class, throwingRunnable);
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane" + UNAUTHORIZED_TAIL));
     }
 
     private void httpAPIOperationIsRejected(HttpRequest httpRequest) {
@@ -502,7 +506,7 @@ public class AuthenticatedControlPlaneUsingOIDCClientNotAuthenticatedIntegration
 
         // then
         assertThat(httpResponse.getStatusCode(), equalTo(401));
-        assertThat(httpResponse.getBodyAsString(), equalTo("Unauthorized for control plane"));
+        assertThat(httpResponse.getBodyAsString(), equalTo("Unauthorized for control plane" + UNAUTHORIZED_TAIL));
     }
 
 }

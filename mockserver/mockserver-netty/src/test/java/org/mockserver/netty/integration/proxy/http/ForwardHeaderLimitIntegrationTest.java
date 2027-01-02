@@ -68,6 +68,8 @@ import java.util.stream.Collectors;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
@@ -458,7 +460,9 @@ public class ForwardHeaderLimitIntegrationTest {
                 Response onANewConnection = exchange(mockServer, method, "/small/headers/1000", farOver);
 
                 assertThat(method + " " + onANewConnection, onANewConnection.status, is(502));
-                assertThat(onANewConnection.body, is(""));
+                assertThat(onANewConnection.body, startsWith("expectation "));
+                assertThat(onANewConnection.body, containsString(" matched, but its forward to the upstream failed\n"));
+                assertThat(onANewConnection.body, containsString("\nkind: UPSTREAM_FAILED"));
                 assertThat(method + " sent once", blocksRefusedByTheUpstream(), is(1L));
                 assertThat(HTTP2_CONNECTIONS.get() - before, is(1));
 
@@ -471,7 +475,9 @@ public class ForwardHeaderLimitIntegrationTest {
                 boolean idempotent = method.equals("GET");
                 assertThat(method + " " + onAPooledConnection, onAPooledConnection.status, is(502));
                 // a POST on a pooled connection the upstream closed is not sent again, and the 502 says so
-                assertThat(onAPooledConnection.body, idempotent ? is("") : startsWith("upstream closed the pooled keep-alive connection the request was sent on without answering, and a POST is not sent again"));
+                assertThat(onAPooledConnection.body, idempotent
+                    ? containsString(" matched, but its forward to the upstream failed\n")
+                    : containsString(" matched, but its forward failed: upstream closed the pooled keep-alive connection the request was sent on without answering, and a POST is not sent again"));
                 assertThat(method + " sent again only if idempotent", blocksRefusedByTheUpstream(), is(idempotent ? 2L : 1L));
                 assertThat(method + " on a new connection only for the second attempt", HTTP2_CONNECTIONS.get() - before, is(idempotent ? 1 : 0));
                 assertThat("the upstream is still served", get(mockServer, "/small/headers/1000").status, is(200));
@@ -488,7 +494,10 @@ public class ForwardHeaderLimitIntegrationTest {
 
     private static void assertFailedWithOneWarning(MockServerClient client, Response response, String reason) {
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is(reason));
+        // the reason is the 502's first line, after the expectation that matched when one did, then the setting to raise
+        assertThat(response.body.split("\n", 2)[0], anyOf(is(reason), endsWith("its forward failed: " + reason)));
+        assertThat(response.body, containsString("\nfix: raise maxHeaderSize if the upstream's response headers are expected to be this large"));
+        assertThat(response.body, containsString("\nkind: UPSTREAM_FAILED"));
         List<String> entries = Arrays.stream(client.retrieveLogMessagesArray(null))
             .filter(entry -> entry.contains("failing forward") || entry.toLowerCase(Locale.ROOT).contains("exception"))
             .collect(Collectors.toList());

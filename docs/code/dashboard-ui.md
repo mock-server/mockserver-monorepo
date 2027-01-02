@@ -143,7 +143,7 @@ The dashboard exposes all captured traffic (request/response bodies included), s
 - **Default (no control-plane authentication configured):** the gate returns `ALLOWED`, so the dashboard stays open exactly as before — this is non-breaking.
 - **Control-plane auth enabled (mTLS / JWT / OIDC):** an unauthenticated caller gets `401`; an authenticated caller whose scopes map to no role gets `403`. The dashboard is a **read** (`GET`), so a read-only control-plane role (`controlPlaneScopeMapping`) can view it.
 - **Health/lifecycle unaffected:** `/status` and `/ready` remain reachable without credentials (and `/bind` / `/stop` keep their own gate).
-- **Browser limitation:** a browser cannot attach a bearer token to a WebSocket, so a token/OIDC-authenticated dashboard must be served through an authenticating reverse proxy (or use mutual TLS). The SPA's `useWebSocket` hook probes `GET /mockserver/dashboard` on a failed upgrade and, on `401`/`403`, shows an actionable "dashboard requires authentication" message instead of the generic "server unreachable" banner.
+- **Browser limitation:** a browser cannot attach a bearer token to a WebSocket, so a token/OIDC-authenticated dashboard must be served through an authenticating reverse proxy (or use mutual TLS). The SPA's `useWebSocket` hook probes `GET /mockserver/dashboard` on a failed upgrade and, on `401`/`403`, shows an actionable "dashboard requires authentication" message as the one connection banner (titled **Authentication Required**) instead of the generic connection-lost text.
 
 ### 3. Real-Time Updates
 
@@ -230,16 +230,58 @@ When `resetKeys` changes (the user navigates to another tab), the boundary clear
 
 ## Shared Error Helpers
 
-`src/lib/errorMessage.ts` exports two functions used across control-plane calls:
+Every failed control-plane call is shown through one helper and one component, in the server's own words. Nothing in the dashboard rewords a server message.
 
-- **`humanizeError(e)`** — catches any thrown value; recognises the `MockServer returned <status>: <body>` shape (thrown by most lib helpers) and the `Replay failed (<status>): <body>` shape, then delegates to `humanizeServerError`. Falls back to a network-error message for `TypeError` / `Failed to fetch`. Returns `{ message, details? }`.
-- **`humanizeServerError(status, rawBody)`** — maps HTTP status + raw body to a short actionable `message`, keeping the raw body in `details`. Handles 400 (invalid, extracts `{ "error": "…" }` envelope or JSON-schema `N errors:` summary), 401/403 (not authorised), 404 (feature unavailable), 409 (conflict), 5xx (internal error).
+```mermaid
+flowchart LR
+  F["fetch (lib module)"] --> R{"res.ok?"}
+  R -- no --> S["serverError(res) / ensureOk(res)"]
+  S --> E["ServerError: status, kind, message, hint, fix, problems, docs, details"]
+  E --> A["ErrorAlert"]
+  X["any other caught value"] --> D["describeError(e)"] --> A
+```
 
-`src/components/HumanErrorAlert.tsx` (`HumanErrorAlert`) is the shared rendering component. It accepts a `HumanError` object (or discrete `message`/`details` props), shows the short message in an MUI `Alert`, and puts the raw `details` text behind an inline "Details" / "Hide details" toggle rendered in a monospace scrollable block. It replaces near-identical inline implementations that previously lived in `ComposerView`, `CaptureAsMockDialog`, and `ImportForm`. All panels added in subsequent rounds (`GrpcServicesPanel`, `BaselineCompareDialog`, `AsyncApiPanel`, etc.) use `HumanErrorAlert` and `humanizeError` consistently — there are no longer any inline error string concatenations in control-plane call sites.
+- **`src/lib/serverError.ts`**
+  - `serverError(res)` reads a failed response once into a `ServerError`; `ensureOk(res)` throws it for a non-2xx. `parseServerError(status, body, statusText?)` does the same for a body already read. Every lib module uses these; there are no local `ensureOk` copies and no `MockServer returned <status>: <body>` strings.
+  - It reads every form the server sends: the 10.x error JSON (`message`, `kind`, `problems`, `fix`, `docs`, `text`); the same error as text, recognised by its last two lines `kind: <KIND>` and `docs: <url>`; an older `{ "error": ... }` envelope; and a 9.x plain-text body, whose first line is the message and whose `- $.path: ...` lines are the problems. An empty body is named by its status line only (`HTTP 404 Not Found`).
+  - `describeError(e)` gives the `DisplayError` for any caught value: a `ServerError` as is, a fetch that never reached the server (`Failed to fetch`, `Load failed`, `NetworkError`, `ECONNREFUSED`) as the one transport message, and anything else by its own message. `errorMessage(e)` is that message with control and bidirectional characters escaped, for a snackbar or other plain text; pass `ErrorAlert` the caught value itself.
+  - `isFeatureUnavailable(e)` decides "this server does not offer that" from the kind (`UNKNOWN_ENDPOINT`, `FEATURE_DISABLED`, `NOT_SUPPORTED`) or, from a server without kinds, the status (404 or 501). No component searches error text for "404".
+  - `visibleText` shows C0, C1 and bidirectional control characters as `\uXXXX`, as a 10.x server already does, so an older server's text cannot reorder what is around it.
+- **`src/components/ErrorAlert.tsx`** is the only error alert. It shows an optional Title Case `title`; the message (cut at 500 characters, wrapped, scrolling past 8 lines); `Hint:` for the one problem the message names; the problem list (25 shown, then "and N more not shown"); `Fix:`. Each text is cut first and then escaped, and the hint and fix are cut at 500 characters too. The message box and the problem list take keyboard focus, so they can be scrolled without a mouse. It also shows `HTTP <status> · <KIND>` as text, so nothing depends on colour; an "About This Error" link, only when `docs` is on `https://www.mock-server.com` (any other URL stays in Details); and the server's whole text under a "Details" toggle (`aria-expanded`, a focusable scrolling `pre`, cut at 64 KB). It is an MUI `Alert` (`role="alert"`), so it is announced when it appears and never takes focus. Pass `unavailable={{ title, message }}` to show an unavailable feature as information; `message` is used only when the server sent no reason of its own.
+- Special cases that remain are thin subclasses or predicates over `ServerError`: `AsyncApiUnavailableError` (501, with a fallback when the 501 has no body), `WasmDisabledError` (kind `FEATURE_DISABLED`, or an older server's 403 naming `wasmEnabled`) and `isLoadGenerationDisabled` (kind `FEATURE_DISABLED`, or an older server's 403).
+- The dashboard sends `Accept: application/json` only on the two calls that submit expectation JSON the user wrote: the Composer's register (`PUT /mockserver/expectation` in `ComposerView.tsx`) and the Expectation JSON import (`importExpectationJson` in `lib/importMocks.ts`). Every other call gets the endpoint's usual form, usually text. The text form carries every field except a problem's `pointer`, which places the problem in the editor (see Server Problem Markers).
+- Tests: `src/__tests__/serverError.test.ts` reads every file in `test-fixtures/errors/` in both forms, and `ErrorAlert.test.tsx` renders them.
+
+### Server Problem Markers
+
+When the server rejects expectation JSON the user wrote, each problem it placed with a `pointer` is marked where it points, in the server's words (message, then `Hint:` and the hint, control and bidirectional characters escaped), until the text is next edited or sent again. `ErrorAlert` still shows the whole error as before.
+
+```mermaid
+flowchart LR
+  R["400, JSON error form"] --> P["pointerProblems(e): pointer, message, hint, kind"]
+  P --> U["problemsUnder / unwrapSingleEntry: pointers relative to the editor's text"]
+  U --> M["problemMarkers(text, problems): one pass over the text"]
+  M --> J["JsonEditor: Monaco model markers + summary line"]
+  M --> I["ImportForm: Problem Locations list; each selects its range"]
+```
+
+- **`src/lib/jsonPointerRange.ts`**
+  - `pointerProblems(e)` reads every problem with a `pointer` from a `ServerError` whose body is the JSON form (the one problem `ErrorAlert` folds into the message is still placed). A text body, an older server or a network error gives none. At most 25, as the server lists at most 25.
+  - `resolvePointers(text, pointers)` finds all pointers in one iterative pass, without building the document, so it is linear in the text and deep nesting cannot overflow the stack. A member is marked at its key when it is not allowed (`NOT_ALLOWED`) or holds an object or array, otherwise at its value; an array entry at its value (its opening bracket for an object or array); the root pointer `""` at the first character. A pointer that does not resolve marks its nearest existing ancestor. `~1` and `~0` are unescaped, keys written with escapes match, a later duplicate key wins as the server's parser reads it, and comments and trailing commas are skipped.
+  - `problemsUnder(problems, prefix, inner?)` makes pointers relative to an editor that holds the value at `prefix`; `unwrapSingleEntry` drops the `/0` of a single expectation the dashboard sent as a one-entry array.
+- **Where markers appear**
+  - Composer: the request body editor (`/httpRequest/body`; a JSON body matcher's text is the value at `/httpRequest/body/json`, so pointers inside it are placed inside the text) and the response body editors of Advanced and Quick mode (`/httpResponse/body`, marked at the start). Problems in fields that are form controls, such as `/httpRequest/path`, have no editor and are shown only by `ErrorAlert`. `RegisterProblemsContext` carries the last rejection's problems to the editors; a new register, a successful one, or a reset of the form clears them.
+  - `JsonEditor` takes `serverProblems` (pointers relative to its text). It sets them as Monaco model markers under its own owner (left out of the `onValidate` markers, which Monaco reports for every owner) and lists them first in its summary line. They apply only to the text they arrived with: the next edit hides them.
+  - Library → Import and the Composer's Import kind use a plain text area (`ImportForm`), so markers are a **Problem Locations** list under it: `Line L, Column C` buttons that select the range in the text area, then the server's words. The field is marked invalid and described by the list until the next edit.
+- **The editors** do the same when they load the open expectation file (`Load Expectations`), the one flow that sends a document's own JSON; both ask for the JSON form on that call only.
+  - VS Code: `src/problemDiagnostics.ts` places the problems with `jsonc-parser` (so `.jsonc` comments are fine; a single expectation is sent as a one-entry array, so its `/0` is dropped) and `extension.ts` sets them as `Error` diagnostics (source `MockServer`) in the `mockserver-expectation` collection. An edit of the file or the next load clears them; they are skipped when the file changed while the load was in flight.
+  - JetBrains: `ProblemPlacement.kt` is the same one-pass scanner as the dashboard (the file is sent as is), and `ProblemHighlights.kt` adds an error highlight, a gutter icon and an error-stripe mark per problem, whose HTML-escaped, credential-masked tooltip is the server's words. The next edit or load removes them; a file edited while the load was in flight is not marked.
+  - Other flows are not marked: verify and delete send request matchers taken out of the file, OpenAPI generation wraps a spec, and the breakpoint and LLM panels build their JSON from a form, so a pointer in the reply does not point into the file as written. The JetBrains chaos-experiment start does send its file as is; it is not an expectation, so it is left for now.
+- Tests: `jsonPointerRange.test.ts` (nesting, arrays, `~0`/`~1`, unknown keys, unresolvable pointers, duplicate keys, comments, deep nesting, the cap, the shared fixtures), `JsonEditor.test.tsx` (model markers, clearing on edit), `composerServerMarkers.test.tsx` and `importFormServerMarkers.test.tsx` (a 400 places the markers, the next edit or a success clears them, the text form places none). The e2e `mock.spec.ts` import test checks a real 400 against a live server.
 
 `monospaceFontFamily` exported from `src/theme.ts` is the canonical monospace font stack. All code, JSON, log, and identifier surfaces across the dashboard use it via `sx={{ fontFamily: monospaceFontFamily }}` or the MUI theme's `typography` overrides rather than hardcoded `'monospace'` strings, giving a consistent typeface across panels.
 
-`src/lib/replay.ts` wraps `PUT /mockserver/replay`: `replayRequests(params, httpRequest)` returns the upstream response parsed as JSON (wraps non-JSON bodies as `{ body: text }`), throwing `ReplayError(status, body)` on non-2xx so `humanizeError` can parse it.
+`src/lib/replay.ts` wraps `PUT /mockserver/replay`: `replayRequests(params, httpRequest)` returns the upstream response parsed as JSON (wraps non-JSON bodies as `{ body: text }`), throwing `ReplayError(status, body)` on non-2xx.
 
 `src/lib/expectations.ts` exposes `deleteExpectation(params, id)`, which issues `PUT /mockserver/clear?type=expectations` with body `{ "id": "<expectationId>" }` to remove a single expectation without disturbing logs or recorded requests.
 
@@ -462,7 +504,7 @@ There is **no charting dependency** (inline SVG) and no server change required. 
 - There is no Enable button or on/off switch. When **Off**, a line says the trail can only be switched on when MockServer starts.
 - An **Also record reads** checkbox wires `controlPlaneAuditReads` through `updateConfiguration` (`PUT /mockserver/configuration`; only mutations are recorded unless this is set; a `FORBIDDEN` read is always recorded regardless). It stays runtime-changeable and is disabled while the trail is off.
 
-A failed `updateConfiguration` (e.g. control-plane auth rejecting the write) surfaces through `HumanErrorAlert` and does **not** tick the checkbox. The audit-list load and the config load have independent error surfaces (fetched via `Promise.allSettled`), so a failure of one does not blank the other. When the connected server predates the endpoint, `GET /mockserver/audit` 404s and the panel shows a "not available on this server" branch. The empty state documents the `controlPlaneAuditEnabled` / `-Dmockserver.controlPlaneAuditEnabled` / `MOCKSERVER_CONTROL_PLANE_AUDIT_ENABLED` startup forms. The panel does not poll — the user pulls updates with the **Refresh** button (the audit trail is a control-plane history, not live traffic). The e2e main server (`e2e/start-mockserver.mjs`) starts with `controlPlaneAuditEnabled=true` for the audit specs.
+A failed `updateConfiguration` (e.g. control-plane auth rejecting the write) surfaces through `ErrorAlert` and does **not** tick the checkbox. The audit-list load and the config load have independent error surfaces (fetched via `Promise.allSettled`), so a failure of one does not blank the other. When the connected server predates the endpoint, `GET /mockserver/audit` 404s and the panel shows a "not available on this server" branch. The empty state documents the `controlPlaneAuditEnabled` / `-Dmockserver.controlPlaneAuditEnabled` / `MOCKSERVER_CONTROL_PLANE_AUDIT_ENABLED` startup forms. The panel does not poll — the user pulls updates with the **Refresh** button (the audit trail is a control-plane history, not live traffic). The e2e main server (`e2e/start-mockserver.mjs`) starts with `controlPlaneAuditEnabled=true` for the audit specs.
 
 ## Performance View
 
@@ -919,7 +961,7 @@ The server evaluates the objectives and returns an `SloVerdict` with `result` (`
 - **Live Contract Test** — calls `PUT /mockserver/contractTest` with a spec, a target `baseUrl`, and an optional `operationId` to exercise the live service and report pass/fail per operation. Results render as a table with columns: result (PASS/FAIL), operation, method, path, status code received, and validation errors. The UI result type `ContractTestOperationResult` (`lib/contractTest.ts`) has fields `operationId`, `method`, `path`, `statusCodeReceived`, `passed`, and `validationErrors: string[]`.
 - **Validate Recorded Traffic** — calls `PUT /mockserver/trafficValidate` with only a spec (no `baseUrl`; the endpoint contacts no live service). The server locates every request/response pair it has already recorded against the spec and validates each in place — the safer, CI-style twin of the live contract test. Results render as a table with columns: result, method, path, matched operation, request errors, and response errors. The UI result type `TrafficValidationResult` has fields `method`, `path`, `matchedOperation: string | null`, `passed`, `requestErrors: string[]`, and `responseErrors: string[]`; the report adds `totalRequests`/`passed`/`failed`/`allPassed`. When no traffic has been recorded (`totalRequests === 0`) the panel shows an info alert prompting the user to record or proxy traffic first.
 
-Both modes surface the server's `{ "error": ... }` envelope on failure via `HumanErrorAlert`. `lib/contractTest.ts` is framework-agnostic (plain `fetch`) so `runContractTest` and `validateRecordedTraffic` are unit-tested independently of the component.
+Both modes surface the server's `{ "error": ... }` error, in its own words, on failure via `ErrorAlert`. `lib/contractTest.ts` is framework-agnostic (plain `fetch`) so `runContractTest` and `validateRecordedTraffic` are unit-tested independently of the component.
 
 ## Cluster View
 
@@ -986,7 +1028,7 @@ The panel renders:
 - one **collapsible card per service** — service name in monospace, a per-service health chip (`SERVING` / `NOT_SERVING` / `SERVICE_UNKNOWN` / `UNKNOWN`), and a method count,
 - within each card, a **methods table** with columns: Method (name), Input (fully-qualified message type), Output (fully-qualified message type), and Kind (`unary` / `server stream` / `client stream` / `bidi stream`).
 
-When no descriptors are loaded, a centred prompt directs the user to `PUT /mockserver/grpc/descriptors`. Errors are surfaced via `HumanErrorAlert`. Health chip colours: `SERVING` → success, `NOT_SERVING` → error, `SERVICE_UNKNOWN` / `UNKNOWN` → warning.
+When no descriptors are loaded, a centred prompt directs the user to `PUT /mockserver/grpc/descriptors`. Errors are surfaced via `ErrorAlert`. Health chip colours: `SERVING` → success, `NOT_SERVING` → error, `SERVICE_UNKNOWN` / `UNKNOWN` → warning.
 
 ## MCP Session Handshake
 
@@ -1127,9 +1169,9 @@ The AppBar "Import / export" (wrench) menu groups one-off control-plane tools, e
 | Diff two requests | `DiffRequestsDialog` | `PUT /mockserver/diff` (renders `DiffPanel`) |
 | Compare against baseline | `BaselineCompareDialog` | `PUT /mockserver/baseline/compare` |
 
-**Baseline Compare** (`BaselineCompareDialog.tsx`, backed by `lib/baseline.ts`) lets the user paste a known-good array of expectations as the baseline and optionally a second array as the current state. When the current array is omitted, the server diffs the baseline against its live recorded expectations. It calls `PUT /mockserver/baseline/compare` with `{ baseline: [...], current?: [...] }` and displays a `BaselineDiffReport` with `added`, `removed`, and `changed` arrays keyed by `METHOD path`, plus a `hasDrift` boolean, rendered as summary chips and a `JsonViewer` tree. The dialog is full-screen below the `sm` breakpoint and surfaces errors via `HumanErrorAlert`.
+**Baseline Compare** (`BaselineCompareDialog.tsx`, backed by `lib/baseline.ts`) lets the user paste a known-good array of expectations as the baseline and optionally a second array as the current state. When the current array is omitted, the server diffs the baseline against its live recorded expectations. It calls `PUT /mockserver/baseline/compare` with `{ baseline: [...], current?: [...] }` and displays a `BaselineDiffReport` with `added`, `removed`, and `changed` arrays keyed by `METHOD path`, plus a `hasDrift` boolean, rendered as summary chips and a `JsonViewer` tree. The dialog is full-screen below the `sm` breakpoint and surfaces errors via `ErrorAlert`.
 
-`SamlDialog` is backed by `src/lib/saml.ts` (`createSamlProvider`), which calls `PUT /mockserver/saml` with a `SamlConfig` body and returns the count of expectations registered. All fields are optional; the server supplies sensible defaults so an empty submit produces a fully functional mock SAML 2.0 IdP. Errors are surfaced via `humanizeError`.
+`SamlDialog` is backed by `src/lib/saml.ts` (`createSamlProvider`), which calls `PUT /mockserver/saml` with a `SamlConfig` body and returns the count of expectations registered. All fields are optional; the server supplies sensible defaults so an empty submit produces a fully functional mock SAML 2.0 IdP. Errors are surfaced via `ErrorAlert`.
 
 ## Destructive-Action Safety & Feedback
 
@@ -1190,10 +1232,13 @@ const ws = new WebSocket(url);
 
 - `onopen`: Sends the current filter (serialized `HttpRequest`), resets reconnect counter
 - `onmessage`: Parses JSON, calls `applyMessage()` to update all four entity arrays
-- `onclose`: Sets `disconnected` and schedules a reconnect with a linear, capped back-off (3 s, 6 s, 9 s, 12 s, then every 15 s, with no retry limit); after the second failure it sets an error naming the host and port
+- `onclose`: Sets `disconnected` and schedules a reconnect with a linear, capped back-off (3 s, 6 s, 9 s, 12 s, then every 15 s, with no retry limit); after the second failure it sets the store's `connectionIssue` to `connectionLostMessage` (in `lib/connectionTarget.ts`), which names the host and port and explains the mixed-content and CORS cases. A `401`/`403` from the dashboard probe sets an `auth` issue instead.
 - `onerror`: Sets error status in store (immediately followed by `onclose`)
+- `onopen`: clears `connectionIssue` only. An unrelated error in the store's `error` slot (a failed clear, a parse failure) stays until it is dismissed.
 
-`App.tsx` shows a dismissable **Connection lost** banner once the socket has not been `connected` for 8 s (`CONNECTION_LOSS_BANNER_DELAY_MS`). The outage spans every retry: an attempt's `connecting` state neither restarts the delay nor re-arms a dismissed banner; only a successful reconnect ends the outage.
+One outage shows exactly one banner. `App.tsx` renders the dismissable **Connection Lost** banner (`connection-loss-banner`; **Authentication Required** for an `auth` issue) as soon as the hook reports a `connectionIssue`, or once the socket has not been `connected` for 8 s (`CONNECTION_LOSS_BANNER_DELAY_MS`), whichever comes first; its text is the issue's message, or `connectionLostMessage` when the delay passed first. `connectionIssue` is kept apart from `error`, so no later error replaces the banner and the banner never takes the general error slot. The outage spans every retry: an attempt's `connecting` state neither restarts the delay nor re-arms a dismissed banner; only a successful reconnect ends the outage and clears the banner, and the next outage shows one banner again. Tests: `AppConnectionBanner.test.tsx`, `useWebSocketTimers.test.ts`, `useWebSocket.test.ts`, and e2e `shell.spec.ts` (one connection alert per outage against a live server).
+
+The editors follow the same rule. The VS Code extension has no connection poll or reconnect loop (its breakpoint panel shows the socket state in the panel only). In JetBrains, `BreakpointConnectionStatus` gives the breakpoint debugger one status-line notice per outage and one per recovery, however many times the socket reports the failure (a failed open, an error then a close, a failed send), and no error balloon repeats it; a failed open names the port and asks "Is MockServer running there?". Tests: VS Code `extension.test.ts`, JetBrains `BreakpointConnectionStatusTest.kt`.
 
 ### Component Architecture
 
@@ -1304,7 +1349,7 @@ Expandable match failure reasons"]
 | `ErrorBoundary` | `ErrorBoundary.tsx` | Catches render-time exceptions; shows a recoverable inline fallback; keyed-reset on `view`; hard-reload for chunk-load failures |
 | `LintDialog` | `LintDialog.tsx` | Lint Expectations dialog over `PUT /mockserver/lint` (`lib/lint.ts`): severity, rule, message and a link to the shadowing expectation; ids open in the composer |
 | `LintWarningsBadge` | `LintWarningsBadge.tsx` | `N Lint Warnings` chip from `x-mockserver-lint-warnings` after a create; opens `LintDialog` |
-| `HumanErrorAlert` | `HumanErrorAlert.tsx` | Shared error alert: short `message` + inline "Details" expander for the raw server body |
+| `ErrorAlert` | `ErrorAlert.tsx` | The only error alert: the server's message, hint or fix, problem list, status and kind, and the whole text under "Details" (see Shared Error Helpers) |
 | `SamlDialog` | `SamlDialog.tsx` | Mock SAML 2.0 IdP registration dialog; backed by `lib/saml.ts` → `PUT /mockserver/saml` |
 | `GrpcServicesPanel` | `GrpcServicesPanel.tsx` | gRPC Services view: polls services + health every 5 s via `lib/grpc.ts` (`PUT /mockserver/grpc/services`, `GET /mockserver/grpc/health`); renders per-service method tables with streaming kind chips |
 | `BaselineCompareDialog` | `BaselineCompareDialog.tsx` | Tools-menu dialog: paste baseline + optional current expectation arrays, calls `PUT /mockserver/baseline/compare` via `lib/baseline.ts`, renders `BaselineDiffReport` summary chips and `JsonViewer` tree |
@@ -1479,7 +1524,7 @@ Vitest + React Testing Library + jsdom — see `mockserver-ui/src/__tests__/` fo
 | Area | Example test files |
 |------|--------------------|
 | Store + hooks | `store.test.ts`, `workspaces.test.ts`, `workspaceTargets.test.ts`, `connectionTarget.test.ts`, `useConnectionParams.test.ts`, `useKeyboardShortcuts.test.ts`, `useWebSocket.test.ts`, `useAutoRefresh.test.ts` |
-| App-chrome components | `AppBar.test.tsx`, `Panel.test.tsx`, `BecauseSection.test.tsx`, `CopyButton.test.tsx`, `DescriptionDisplay.test.tsx`, `HumanErrorAlert.test.tsx` |
+| App-chrome components | `AppBar.test.tsx`, `Panel.test.tsx`, `BecauseSection.test.tsx`, `CopyButton.test.tsx`, `DescriptionDisplay.test.tsx`, `ErrorAlert.test.tsx`, `serverError.test.ts` |
 | Log and request panels | `LogEntry.test.tsx`, `EventLogLossDetails.test.tsx`, `LogGroup.test.tsx`, `LogPanel.test.tsx`, `RequestPanel.test.tsx`, `ExpectationPanel.test.tsx`, `FilterPanel.test.tsx`, `JsonListItem.test.tsx` |
 | Traffic / Sessions inspectors | `TrafficInspector.test.tsx`, `SessionInspector.test.tsx`, `PredicatePills.test.tsx`, `AgentRunGraph.test.tsx` |
 | Responsive layout | `responsiveLayout.test.tsx` |

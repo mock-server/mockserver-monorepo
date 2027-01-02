@@ -137,11 +137,12 @@ public class HttpStateRetrieveOutOfMemoryTest {
         assertThat(tooLarge.getStatusCode(), is(500));
         assertThat(tooLarge.getBodyAsString(), allOf(
             containsString("the retrieve response is too large to build in memory"),
-            containsString("java.lang.OutOfMemoryError: Java heap space"),
             containsString("send a request matcher"),
-            containsString("clear the log")
+            containsString("clear the log"),
+            containsString("kind: INTERNAL_ERROR"),
+            not(containsString("OutOfMemoryError"))
         ));
-        assertThat(tooLarge.getBody().getContentType(), containsString("text/plain"));
+        assertThat(tooLarge.getFirstHeader("content-type"), containsString("text/plain"));
 
         // and the same retrieve is answered once it fits
         body.outOfMemory = false;

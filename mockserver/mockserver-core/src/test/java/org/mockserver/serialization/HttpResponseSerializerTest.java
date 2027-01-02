@@ -19,6 +19,7 @@ import org.mockserver.model.MediaType;
 import org.mockserver.serialization.model.BodyWithContentTypeDTO;
 import org.mockserver.serialization.model.DelayDTO;
 import org.mockserver.serialization.model.HttpResponseDTO;
+import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.jsonschema.JsonSchemaHttpResponseValidator;
 
 import java.io.IOException;
@@ -79,7 +80,7 @@ public class HttpResponseSerializerTest {
     @Test
     public void deserialize() throws IOException {
         // given
-        when(httpResponseValidator.isValid(eq("responseBytes"))).thenReturn("");
+        when(httpResponseValidator.reportWithoutThrowing(eq("responseBytes"), any())).thenReturn(SchemaProblemReport.valid());
         when(objectMapper.readValue(eq("responseBytes"), same(HttpResponseDTO.class))).thenReturn(fullHttpResponseDTO);
 
         // when

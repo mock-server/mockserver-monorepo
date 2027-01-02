@@ -30,7 +30,8 @@ import static org.mockserver.model.NottableSchemaString.schemaString;
 import static org.mockserver.model.NottableString.string;
 
 /**
- * MCP tool results carry the server's structured {@code schemaProblems} beside their text, and the mismatch hints
+ * MCP tool results carry the server's structured problems beside their text ({@code problems} on a refused document,
+ * located under the argument that held it, and {@code schemaProblems} on a mismatch), and the mismatch hints
  * MCP adds read the problems' kind rather than the difference text.
  */
 public class McpSchemaProblemsTest {
@@ -63,9 +64,9 @@ public class McpSchemaProblemsTest {
 
         // each validationErrors line is one problem, in the same order
         List<String> errors = texts(result.path("validationErrors"));
-        JsonNode problems = result.path("schemaProblems");
-        assertThat(result.toString(), lines(problems, ""), is(errors));
-        JsonNode extra = at(problems, "$.httpRequest.extra_field");
+        JsonNode problems = result.path("problems");
+        assertThat(result.toString(), lines(problems, "$.expectation", ""), is(errors));
+        JsonNode extra = at(problems, "$.expectation.httpRequest.extra_field");
         assertThat(result.toString(), extra.path("kind").asText(), is("NOT_ALLOWED"));
         assertThat(extra.path("keyword").asText(), is("additionalProperties"));
         assertThat(extra.path("message").asText(), is("field is not allowed, the schema does not allow additional properties"));
@@ -84,12 +85,13 @@ public class McpSchemaProblemsTest {
 
         JsonNode result = toolRegistry.callTool("raw_expectation", objectMapper.createObjectNode().set("expectation", expectations));
 
-        JsonNode problems = result.path("schemaProblems");
-        assertThat(result.toString(), lines(problems, "expectation 2: "), is(texts(result.path("validationErrors"))));
-        assertThat(at(problems, "$.httpRequest.paht").path("kind").asText(), is("NOT_ALLOWED"));
+        JsonNode problems = result.path("problems");
+        assertThat(result.toString(), lines(problems, "$.expectation[1]", "expectation 2: "), is(texts(result.path("validationErrors"))));
+        assertThat(at(problems, "$.expectation[1].httpRequest.paht").path("kind").asText(), is("NOT_ALLOWED"));
         // the closest declared field travels as the problem's hint, as the validationErrors line ends with it
-        assertThat(at(problems, "$.httpRequest.paht").path("hint").asText(), is("did you mean \"path\"?"));
-        problems.forEach(problem -> assertThat(problem.toString(), problem.path("expectation").asInt(), is(2)));
+        assertThat(at(problems, "$.expectation[1].httpRequest.paht").path("hint").asText(), is("did you mean \"path\"?"));
+        // the entry is in the location, so no separate position is given
+        problems.forEach(problem -> assertThat(problem.toString(), problem.has("expectation"), is(false)));
     }
 
     @Test
@@ -101,10 +103,11 @@ public class McpSchemaProblemsTest {
         JsonNode result = toolRegistry.callTool("raw_verify", objectMapper.createObjectNode().set("verification", verification));
 
         List<String> errors = texts(result.path("validationErrors"));
-        JsonNode problems = result.path("schemaProblems");
+        JsonNode problems = result.path("problems");
         assertThat(result.toString(), problems.size() > 0, is(true));
         assertThat(problems.size(), is(errors.size()));
-        assertThat(problems.toString(), locations(problems).contains("$.times"), is(true));
+        assertThat(problems.toString(), locations(problems).contains("$.verification.times"), is(true));
+        assertThat(result.path("kind").asText(), is("INVALID_VERIFICATION"));
     }
 
     @Test
@@ -142,10 +145,13 @@ public class McpSchemaProblemsTest {
         return texts;
     }
 
-    /** each problem as its validationErrors line, as SchemaProblem.line() writes it: prefix, location, message, then any branch and hint */
-    private static List<String> lines(JsonNode problems, String prefix) {
+    /**
+     * each problem as its validationErrors line, as SchemaProblem.line() writes it: prefix, location within the document
+     * (less {@code argument}, where the tool moved it), message, then any branch and hint
+     */
+    private static List<String> lines(JsonNode problems, String argument, String prefix) {
         List<String> lines = new ArrayList<>();
-        problems.forEach(problem -> lines.add(prefix + problem.path("location").asText() + ": " + problem.path("message").asText()
+        problems.forEach(problem -> lines.add(prefix + "$" + problem.path("location").asText().substring(argument.length()) + ": " + problem.path("message").asText()
             + (problem.hasNonNull("branch") ? " (" + problem.path("branch").asText() + ")" : "")
             + (problem.hasNonNull("hint") ? "; " + problem.path("hint").asText() : "")));
         return lines;

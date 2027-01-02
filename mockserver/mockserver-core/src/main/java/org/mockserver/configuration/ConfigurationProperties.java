@@ -429,6 +429,7 @@ public class ConfigurationProperties {
     private static final String MOCKSERVER_FAIL_VERIFICATION_ON_EVICTED_LOG = "mockserver.failVerificationOnEvictedLog";
     private static final String MOCKSERVER_ATTACH_MISMATCH_DIAGNOSTIC_TO_RESPONSE = "mockserver.attachMismatchDiagnosticToResponse";
     private static final String MOCKSERVER_CLOSEST_MATCH_HINT_ENABLED = "mockserver.closestMatchHintEnabled";
+    private static final String MOCKSERVER_NO_MATCH_CORRELATION_ID_ENABLED = "mockserver.noMatchCorrelationIdEnabled";
 
     // proxy
     private static final String MOCKSERVER_ATTEMPT_TO_PROXY_IF_NO_MATCHING_EXPECTATION = "mockserver.attemptToProxyIfNoMatchingExpectation";
@@ -6581,6 +6582,22 @@ public class ConfigurationProperties {
         setProperty(MOCKSERVER_CLOSEST_MATCH_HINT_ENABLED, "" + enable);
     }
 
+    public static boolean noMatchCorrelationIdEnabled() {
+        return Boolean.parseBoolean(readPropertyHierarchically(PROPERTIES, MOCKSERVER_NO_MATCH_CORRELATION_ID_ENABLED, "MOCKSERVER_NO_MATCH_CORRELATION_ID_ENABLED", "" + false));
+    }
+
+    /**
+     * If true, the data-plane 404 for a request that matched no expectation carries an x-mockserver-correlation-id
+     * header naming the request, so a client can ask {@code PUT /mockserver/explain?correlationId=<id>} which expectation
+     * came closest and why. Defaults to false, so an unmatched 404 costs nothing more; MockServer's other data-plane
+     * errors (a failed callback, template, response file or forward) always carry the header.
+     *
+     * @param enable add the correlation id header to unmatched 404 responses
+     */
+    public static void noMatchCorrelationIdEnabled(boolean enable) {
+        setProperty(MOCKSERVER_NO_MATCH_CORRELATION_ID_ENABLED, "" + enable);
+    }
+
     // proxy
 
     public static boolean attemptToProxyIfNoMatchingExpectation() {
@@ -9437,6 +9454,26 @@ public class ConfigurationProperties {
             }
         }
         return systemPropertyKeyToEnvKey;
+    }
+
+    /**
+     * The system property and environment variable that set {@code name}, given as {@code serverPort} or
+     * {@code mockserver.serverPort}, as {@code [systemProperty, environmentVariable]}; the environment variable is null
+     * for a setting read only as a system property. Null when MockServer has no setting of that name.
+     */
+    public static String[] startupKeysFor(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        String systemPropertyKey = name.startsWith("mockserver.") ? name : "mockserver." + name;
+        String environmentVariableKey = systemPropertyKeyToEnvironmentVariableKey().get(systemPropertyKey);
+        if (environmentVariableKey != null) {
+            return new String[]{systemPropertyKey, environmentVariableKey};
+        }
+        if ("mockserver.serverPort".equals(systemPropertyKey)) {
+            return new String[]{systemPropertyKey, "MOCKSERVER_SERVER_PORT"};
+        }
+        return SYSTEM_PROPERTY_ONLY_KEYS.contains(systemPropertyKey) ? new String[]{systemPropertyKey, null} : null;
     }
 
     /**

@@ -1,0 +1,29 @@
+{
+  "description" : "diffing without the actual request",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/diff",
+    "body" : "{\"expected\" : {\"path\" : \"/a\"}}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid request diff: $.actual: is required\n  hint: give the two requests to compare as expected and actual\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid request diff: $.actual: is required",
+      "message" : "invalid request diff: $.actual: is required",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.actual",
+        "pointer" : "/actual",
+        "message" : "is required",
+        "hint" : "give the two requests to compare as expected and actual"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid request diff: $.actual: is required\n  hint: give the two requests to compare as expected and actual\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

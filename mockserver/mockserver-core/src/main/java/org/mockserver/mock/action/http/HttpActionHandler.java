@@ -12,6 +12,8 @@ import org.apache.commons.text.StringEscapeUtils;
 import org.mockserver.closurecallback.websocketregistry.LocalCallbackRegistry;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.cors.CORSHeaders;
+import org.mockserver.error.DataPlaneError;
+import org.mockserver.error.ErrorKind;
 import org.mockserver.file.FileBodyException;
 import org.mockserver.file.StaticFileDirectory;
 import org.mockserver.filters.HopByHopHeaderFilter;
@@ -27,6 +29,7 @@ import org.mockserver.httpclient.SocketCommunicationException;
 import org.mockserver.log.model.DeferredLogArgument;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.logging.RepeatedFailureLog;
 import org.mockserver.mock.CrossProtocolEventBus;
 import org.mockserver.mock.Expectation;
 import org.mockserver.mock.HttpState;
@@ -131,6 +134,7 @@ public class HttpActionHandler {
     static final int MIN_PENDING_DRIFT_ANALYSES = 16;
     static final int PENDING_DRIFT_ANALYSES_PER_THREAD = 4;
     private MockServerLogger mockServerLogger;
+    private final RepeatedFailureLog repeatedActionFailures = new RepeatedFailureLog();
     private HttpResponseActionHandler httpResponseActionHandler;
     private FileBodyMaterialiser fileBodyMaterialiser;
     private HttpResponseTemplateActionHandler httpResponseTemplateActionHandler;
@@ -1991,16 +1995,17 @@ public class HttpActionHandler {
             // (issue #2450).
             logFileBodyError(request, fileBodyException);
             markGenerated(responseWriter);
-            writeResponseActionResponse(fileBodyErrorResponse(), responseWriter, request, action, synchronous, null, postProcessor);
+            writeResponseActionResponse(fileBodyErrorResponse(fileBodyException, request, action), responseWriter, request, action, synchronous, null, postProcessor);
         } catch (Throwable throwable) {
             // a failed template answers 500, or 404 when templateFailureAsServerError is false; it is logged as the engine's own failure
             TemplateFailureException templateFailure = throwable instanceof TemplateFailureException failure ? failure : null;
             Throwable cause = templateFailure != null ? templateFailure.loggedFailure() : throwable;
-            HttpResponse response = templateFailure != null && Boolean.TRUE.equals(configuration.templateFailureAsServerError()) ? templateFailureResponse(templateFailure) : notFoundResponse();
+            HttpResponse response = templateFailure != null && Boolean.TRUE.equals(configuration.templateFailureAsServerError()) ? templateFailureResponse(templateFailure, request, action) : notFoundResponse();
             markGenerated(responseWriter);
             writeResponseActionResponse(response, responseWriter, request, action, synchronous, null, postProcessor);
             if (mockServerLogger.isEnabledForInstance(Level.INFO)) {
-                mockServerLogger.logEvent(
+                // an action that fails, such as a template that fails for every request, is logged at most once a minute
+                repeatedActionFailures.log(mockServerLogger, (action != null ? action.getExpectationId() : "") + " " + cause.getClass().getName() + " " + cause.getMessage(),
                     new LogEntry()
                         .setType(WARN)
                         .setLogLevel(Level.INFO)
@@ -2014,16 +2019,27 @@ public class HttpActionHandler {
     }
 
     /**
-     * The answer to a failed template unless templateFailureAsServerError is false: a 500 whose header tells it apart from a
-     * mocked 500 and whose text body is the engine's own error message, without the whole template and request.
+     * The answer to a failed template unless templateFailureAsServerError is false: a 500 whose headers tell it apart from a
+     * mocked 500. Its text names the expectation and where the template failed, not the engine's message, which can
+     * quote the template; that message is logged under the request's correlation id.
      */
-    private static HttpResponse templateFailureResponse(TemplateFailureException templateFailure) {
-        return response()
-            .withStatusCode(500)
-            .withReasonPhrase("Internal Server Error")
-            .withHeader(TEMPLATE_ERROR_HEADER, "true")
-            .withHeader(CONTENT_TYPE.toString(), MediaType.PLAIN_TEXT_UTF_8.toString())
-            .withBody(templateFailure.getDetail());
+    private static HttpResponse templateFailureResponse(TemplateFailureException templateFailure, HttpRequest request, Action action) {
+        if (templateFailure.isAccessRefused()) {
+            return response()
+                .withStatusCode(500)
+                .withReasonPhrase("Internal Server Error")
+                .withHeader(TEMPLATE_ERROR_HEADER, "true")
+                .withHeader(CONTENT_TYPE.toString(), MediaType.PLAIN_TEXT_UTF_8.toString())
+                .withBody(templateFailure.getDetail());
+        }
+        return DataPlaneError.response(
+            DataPlaneError.error(ErrorKind.TEMPLATE_FAILED, DataPlaneError.matchedBut(action != null ? action.getExpectationId() : null, "its " + templateFailure.getSummary()), request)
+                .fix(templateFailure.getFix() != null
+                    ? templateFailure.getFix()
+                    : "correct the template: PUT /mockserver/template/test shows the engine's message for it, and the MockServer log has it under this correlation id")
+                .setting("templateFailureAsServerError", "true")
+                .build()
+        ).withHeader(TEMPLATE_ERROR_HEADER, "true");
     }
 
     private void dispatchSecondaryAction(final Action secondaryAction, final HttpRequest request, final boolean synchronous, final Expectation expectation) {
@@ -3681,14 +3697,14 @@ public class HttpActionHandler {
     }
 
     void handleExceptionDuringForwardingRequest(Action action, HttpRequest request, ResponseWriter responseWriter, Throwable exception) {
-        if (returnedTemplateFailure(request, responseWriter, exception)) {
+        if (returnedTemplateFailure(request, responseWriter, exception, action)) {
             return;
         }
         FileBodyException fileBodyFailure = fileBodyFailureIn(exception);
         if (fileBodyFailure != null) {
             // such as a forward response template that rendered a FILE body while a namespace mapping is set
             logFileBodyError(request, fileBodyFailure);
-            writeGenerated(responseWriter, request, fileBodyErrorResponse());
+            writeGenerated(responseWriter, request, fileBodyErrorResponse(fileBodyFailure, request, action));
             return;
         }
         Throwable failure = exception;
@@ -3737,7 +3753,7 @@ public class HttpActionHandler {
      * failure unless templateFailureAsServerError is false: it is logged as any forward failure and answered as in
      * {@link #handleAnyException}.
      */
-    private boolean returnedTemplateFailure(HttpRequest request, ResponseWriter responseWriter, Throwable exception) {
+    private boolean returnedTemplateFailure(HttpRequest request, ResponseWriter responseWriter, Throwable exception, Action action) {
         TemplateFailureException templateFailure = TemplateFailureException.in(exception);
         if (templateFailure == null || !Boolean.TRUE.equals(configuration.templateFailureAsServerError())) {
             return false;
@@ -3752,7 +3768,7 @@ public class HttpActionHandler {
                 .setMessageFormat(isNotBlank(cause.getMessage()) ? cause.getMessage() : cause.getClass().getSimpleName())
                 .setThrowable(cause)
         );
-        writeGenerated(responseWriter, request, templateFailureResponse(templateFailure));
+        writeGenerated(responseWriter, request, templateFailureResponse(templateFailure, request, action));
         return true;
     }
 
@@ -3762,9 +3778,9 @@ public class HttpActionHandler {
      */
     private void returnLoopHintOrBadGateway(ResponseWriter responseWriter, HttpRequest request, String error, String loopHint, String expectationId) {
         if (loopHint == null) {
-            returnBadGateway(responseWriter, request, error, badGatewayResponse(), expectationId);
+            returnBadGateway(responseWriter, request, error, upstreamFailure(request, null, expectationId), expectationId);
         } else {
-            returnBadGateway(responseWriter, request, isNotBlank(error) ? error + "; " + loopHint : loopHint, badGatewayResponse().withBody(loopHint), expectationId);
+            returnBadGateway(responseWriter, request, isNotBlank(error) ? error + "; " + loopHint : loopHint, upstreamFailure(request, loopHint, expectationId), expectationId);
         }
     }
 
@@ -4039,7 +4055,9 @@ public class HttpActionHandler {
                 .setArguments(request, target, reason)
                 .setThrowable(boundedFault(failure, scrub))
         );
-        returnBadGateway(responseWriter, request, reason, badGatewayResponse().withBody(reason), expectationId);
+        // the cause after the category can name a class, a configured file or a header, so the client gets the category
+        int causeStart = reason.indexOf(": ");
+        returnBadGateway(responseWriter, request, reason, upstreamFailure(request, causeStart > 0 ? reason.substring(0, causeStart) : reason, null, expectationId), expectationId);
         return true;
     }
 
@@ -4059,7 +4077,32 @@ public class HttpActionHandler {
                     .setThrowable(failure)
             );
         }
-        returnBadGateway(responseWriter, request, error, badGatewayResponse().withBody(reason), expectationId);
+        returnBadGateway(responseWriter, request, error, upstreamFailure(request, reason, expectationId), expectationId);
+    }
+
+    /**
+     * The 502 for a forward or proxied request that failed: {@code reason}, which names the cause and what to change
+     * and never the upstream, after the expectation whose forward it was, if any.
+     */
+    private static HttpResponse upstreamFailure(HttpRequest request, String reason, String expectationId) {
+        int fixStart = reason == null ? -1 : reason.indexOf(": ");
+        return upstreamFailure(request, fixStart > 0 ? reason.substring(0, fixStart) : reason, fixStart > 0 ? reason.substring(fixStart + 2) : null, expectationId);
+    }
+
+    /** As {@link #upstreamFailure(HttpRequest, String, String)}, for a cause and its fix given apart. */
+    private static HttpResponse upstreamFailure(HttpRequest request, String cause, String fix, String expectationId) {
+        String summary;
+        if (isNotBlank(expectationId)) {
+            summary = DataPlaneError.matchedBut(expectationId, isNotBlank(cause) ? "its forward failed: " + cause : "its forward to the upstream failed");
+        } else {
+            summary = isNotBlank(cause) ? cause : "the forward to the upstream failed";
+        }
+        String logPointer = "the MockServer log has the failure under this correlation id";
+        return DataPlaneError.response(
+            DataPlaneError.error(ErrorKind.UPSTREAM_FAILED, summary, request)
+                .fix(isNotBlank(fix) ? fix + "; " + logPointer : logPointer)
+                .build()
+        );
     }
 
     /**
@@ -4083,7 +4126,7 @@ public class HttpActionHandler {
         if (headerLimit == null) {
             return false;
         }
-        returnBadGateway(responseWriter, request, headerLimit.getMessage(), badGatewayResponse().withBody(headerLimit.getMessage()), expectationId);
+        returnBadGateway(responseWriter, request, headerLimit.getMessage(), upstreamFailure(request, headerLimit.getMessage(), "raise maxHeaderSize if the upstream's response headers are expected to be this large", expectationId), expectationId);
         return true;
     }
 
@@ -4226,6 +4269,13 @@ public class HttpActionHandler {
                 );
             }
         }
+        // a /mockserver path no expectation matched is a mistyped control-plane call, not a mock that missed
+        HttpResponse unknownEndpoint = isBlank(error) && !request.isAddressedToAnotherHost() && !response.containsHeader(httpStateHandler.getUniqueLoopPreventionHeaderName())
+            ? org.mockserver.error.ControlPlaneEndpoints.unknownEndpointResponse(request) : null;
+        if (unknownEndpoint != null) {
+            responseWriter.writeResponse(request, unknownEndpoint, true);
+            return;
+        }
         // Closest-match diagnostics. Up to three consumers can want the closest non-matching
         // expectation: the DEBUG diff log, the verbose response diagnostic (header + JSON body),
         // and the compact hint header. Each previously re-ran the (cold-path but non-trivial)
@@ -4259,11 +4309,18 @@ public class HttpActionHandler {
                 logClosestMatchDiff(request, closestDiff, truncatedAt);
             }
             if (wantVerboseDiagnostic) {
-                attachMismatchDiagnostic(response, closestDiff, closestMatchHint == null ? java.util.Collections.emptyMap() : closestMatchHint.getSchemaProblems(), truncatedAt);
+                // the response goes to whoever sent the request, so the real match's diff is shown with its credentials hidden
+                org.mockserver.mock.RequestMatchers.ClosestMatchHint shown = maskedForResponse(request, closestMatchHint);
+                attachMismatchDiagnostic(response, shown == null ? null : shown.getDifferences(), shown == null ? java.util.Collections.emptyMap() : shown.getSchemaProblems(), truncatedAt);
             }
             if (wantHintHeader) {
                 attachClosestMatchHint(response, closestMatchHint);
             }
+        }
+        if (configuration.noMatchCorrelationIdEnabled() && isNotBlank(request.getLogCorrelationId())) {
+            response
+                .withHeader(DataPlaneError.ERROR_KIND_HEADER, ErrorKind.NO_MATCH.name())
+                .withHeader(DataPlaneError.CORRELATION_ID_HEADER, request.getLogCorrelationId());
         }
         // breakpoint: RESPONSE-phase pause on the unmatched-404 before writing — lets a registered
         // matcher inspect / modify / abort the not-found response.
@@ -4321,6 +4378,17 @@ public class HttpActionHandler {
                         .setThrowable(e)
                 );
             }
+        }
+    }
+
+    private org.mockserver.mock.RequestMatchers.ClosestMatchHint maskedForResponse(HttpRequest request, org.mockserver.mock.RequestMatchers.ClosestMatchHint closestMatchHint) {
+        try {
+            return closestMatchHint == null ? null : httpStateHandler.getRequestMatchers().masked(request, closestMatchHint);
+        } catch (RuntimeException unmaskable) {
+            // still says which fields differ, with none of their values
+            java.util.Map<org.mockserver.matchers.MatchDifference.Field, java.util.List<String>> fields = new java.util.EnumMap<>(org.mockserver.matchers.MatchDifference.Field.class);
+            closestMatchHint.getDifferences().keySet().forEach(field -> fields.put(field, java.util.Collections.singletonList("differs (values masked)")));
+            return new org.mockserver.mock.RequestMatchers.ClosestMatchHint(closestMatchHint.getExpectationId(), fields, closestMatchHint.getExpectationsChecked(), closestMatchHint.isTruncated());
         }
     }
 
@@ -4601,7 +4669,7 @@ public class HttpActionHandler {
             return response.withBody(getFileBodyMaterialiser().materialise(fileBody, request));
         } catch (FileBodyException fileBodyException) {
             logFileBodyError(request, fileBodyException);
-            return fileBodyErrorResponse();
+            return fileBodyErrorResponse(fileBodyException, request, action);
         } finally {
             TemplateRenderScope.exit(scope);
         }
@@ -4635,6 +4703,7 @@ public class HttpActionHandler {
             mockServerLogger.logEvent(
                 new LogEntry()
                     .setLogLevel(Level.ERROR)
+                    .setCorrelationId(request != null ? request.getLogCorrelationId() : null)
                     .setHttpRequest(request)
                     .setMessageFormat("unable to read file \"{}\" for response body, returning 500 because:{}")
                     .setArguments(fileBodyException.getFilePath(), fileBodyException.getCause() != null ? fileBodyException.getCause().getMessage() : fileBodyException.getMessage())
@@ -4656,14 +4725,21 @@ public class HttpActionHandler {
     }
 
     /**
-     * A clean 500 for an unreadable response-body file. The body is deliberately generic and does NOT
-     * contain the file path (the path is logged server-side only via {@link #logFileBodyError}).
+     * A clean 500 for a response-body file that could not be read. The body never contains the file path, which is
+     * logged server-side only via {@link #logFileBodyError}.
      */
-    private static HttpResponse fileBodyErrorResponse() {
-        return response()
-            .withStatusCode(500)
-            .withReasonPhrase("Internal Server Error")
-            .withBody("Error reading file for response body");
+    private static HttpResponse fileBodyErrorResponse(FileBodyException failure, HttpRequest request, Action action) {
+        if (!failure.isUnreadable()) {
+            return response()
+                .withStatusCode(500)
+                .withReasonPhrase("Internal Server Error")
+                .withBody("Error reading file for response body");
+        }
+        return DataPlaneError.response(
+            DataPlaneError.error(ErrorKind.INTERNAL_ERROR, DataPlaneError.matchedBut(action != null ? action.getExpectationId() : null, "its response body file could not be read"), request)
+                .fix("check the file the expectation names exists and MockServer can read it; the MockServer log has the reason under this correlation id")
+                .build()
+        );
     }
 
     private HttpResponseTemplateActionHandler getHttpResponseTemplateActionHandler() {

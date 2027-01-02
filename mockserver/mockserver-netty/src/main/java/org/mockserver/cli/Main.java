@@ -7,6 +7,7 @@ import org.mockserver.client.MockServerClient;
 import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.mock.Expectation;
 import org.mockserver.configuration.IntegerStringListParser;
+import org.mockserver.error.StartupErrors;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.logging.Slf4jProviderFallback;
@@ -178,6 +179,12 @@ public class Main {
      */
     static volatile int lastExitCode = 0;
 
+    /** The exit code when MockServer could not start: a port in use, a bad certificate, a failed initialization file. */
+    static final int STARTUP_FAILED = 1;
+
+    /** The exit code for a wrong option, an invalid option value, or no port from any source. */
+    static final int USAGE_ERROR = 2;
+
     /**
      * Run the MockServer directly providing the arguments as specified below.
      *
@@ -215,7 +222,7 @@ public class Main {
             });
             cmd.setParameterExceptionHandler((ex, args) -> {
                 // Print the error message + picocli's concise usage for the offending (sub)command
-                systemErr.println("ERROR: " + ex.getMessage());
+                systemErr.println("ERROR: " + withoutCredentials(ex.getMessage(), args));
                 systemErr.flush();
                 systemOut.print(ex.getCommandLine().getUsageMessage());
                 systemOut.flush();
@@ -235,6 +242,27 @@ public class Main {
         } catch (Throwable throwable) {
             logStartupFailure(throwable, ConfigurationProperties.disableSystemOut());
         }
+    }
+
+    /**
+     * {@code message} with the value of each {@code name=value} argument whose name is a credential setting, such as
+     * {@code -Dmockserver.proxyAuthenticationPassword=...}, replaced, as a parse error can quote the argument.
+     */
+    static String withoutCredentials(String message, String[] arguments) {
+        if (message == null || arguments == null) {
+            return message;
+        }
+        String shown = message;
+        for (String argument : arguments) {
+            int equals = argument == null ? -1 : argument.indexOf('=');
+            if (equals > 0 && equals < argument.length() - 1) {
+                String name = argument.substring(0, equals).replaceFirst("^-+D?", "");
+                if (ConfigurationProperties.isSensitivePropertyName(name)) {
+                    shown = shown.replace(argument.substring(equals + 1), ConfigurationProperties.REDACTED_VALUE);
+                }
+            }
+        }
+        return shown;
     }
 
     /**
@@ -283,15 +311,31 @@ public class Main {
             logFailureItsMessageExplains(new LogEntry().setMessageFormat("mTLS configuration refused:{}"), dataPlaneMutualTls.getMessage(), disableSystemOut);
             return;
         }
+        if (StartupErrors.keepsItsOwnReport(throwable)) {
+            MOCK_SERVER_LOGGER.logEvent(
+                new LogEntry()
+                    .setType(SERVER_CONFIGURATION)
+                    .setLogLevel(ERROR)
+                    .setMessageFormat("exception while starting:{}")
+                    .setThrowable(throwable)
+            );
+            if (disableSystemOut) {
+                new RuntimeException("exception while starting: " + throwable.getMessage()).printStackTrace(System.err);
+            }
+            return;
+        }
+        // what failed, where and how to fix it; the stack trace only at DEBUG, where it is logged with the message
+        String failure = StartupErrors.describe(throwable).text();
         MOCK_SERVER_LOGGER.logEvent(
             new LogEntry()
                 .setType(SERVER_CONFIGURATION)
                 .setLogLevel(ERROR)
-                .setMessageFormat("exception while starting:{}")
-                .setThrowable(throwable)
+                .setMessageFormat("start-up failed:{}")
+                .setArguments(failure)
+                .setThrowable(MockServerLogger.isEnabled(DEBUG) ? throwable : null)
         );
         if (disableSystemOut) {
-            new RuntimeException("exception while starting: " + throwable.getMessage()).printStackTrace(System.err);
+            System.err.println(failure);
         }
     }
 
@@ -433,6 +477,11 @@ public class Main {
             }
         }
 
+        List<String> resolvedValueErrors = validateArguments(parsedArguments.get(Arguments.serverPort.name()), parsedArguments.get(Arguments.proxyRemotePort.name()), null, null);
+        if (!resolvedValueErrors.isEmpty()) {
+            printValidationError(resolvedValueErrors);
+            throw new IllegalArgumentException(resolvedValueErrors.toString());
+        }
         if (parsedArguments.size() > 0 && parsedArguments.containsKey(Arguments.serverPort.name())) {
             // Only log the resolved configuration when MockServer is actually starting, so the
             // no-port error path below stays clean (no empty "using environment variables: []
@@ -576,10 +625,7 @@ public class Main {
          *  successful start from a no-port/validation/startup failure that run() handled internally. */
         boolean started;
 
-        // Set to a non-zero value when the server fails to START (a failed port bind or any other
-        // startup exception caught below), so picocli returns it and a shell/CI caller gets a real
-        // failure signal instead of a false 0 from a server that never came up. A validation / no-port
-        // usage error deliberately leaves this at 0 to preserve the documented exit-code behaviour.
+        // STARTUP_FAILED when the server could not start, USAGE_ERROR for an invalid value or no port
         private int exitCode = 0;
 
         @Override
@@ -667,6 +713,7 @@ public class Main {
                     } catch (IllegalArgumentException proxyTargetEx) {
                         // Validation error already printed by parseProxyTarget (bordered box).
                         // Show picocli's concise usage for the "run" command, not the legacy blob.
+                        exitCode = USAGE_ERROR;
                         systemOut.print(new CommandLine(new RunCommand()).getUsageMessage());
                         systemOut.flush();
                         return;
@@ -735,14 +782,18 @@ public class Main {
                 }
 
                 started = startServer(resolvedPort, resolvedProxyRemotePort, resolvedProxyRemoteHost, resolvedLogLevel);
+                if (!started) {
+                    // no port from any source, already reported
+                    exitCode = USAGE_ERROR;
+                }
             } catch (IllegalArgumentException e) {
-                // Already handled — validation errors printed and usage shown via startServer. This is a
-                // usage error, not a startup failure, so keep exitCode at 0 (unchanged documented behaviour).
+                // a usage error: the validation errors are already printed
+                exitCode = USAGE_ERROR;
                 showUsage(null);
             } catch (Throwable throwable) {
                 // A genuine startup failure (e.g. a failed port bind rethrown from MockServer.createServerBootstrap).
                 // Report a non-zero exit code so a shell/CI caller can detect that the server never started.
-                exitCode = 1;
+                exitCode = STARTUP_FAILED;
                 logStartupFailure(throwable, ConfigurationProperties.disableSystemOut());
             }
         }
@@ -1247,9 +1298,13 @@ public class Main {
 
         if (isNotBlank(serverPortValue) && !serverPortValue.matches("^\\d+(,\\d+)*$")) {
             errorMessages.add("serverPort value \"" + serverPortValue + "\" is invalid, please specify a comma separated list of ports i.e. \"1080,1081,1082\"");
+        } else if (isNotBlank(serverPortValue) && Arrays.stream(serverPortValue.split(",")).anyMatch(port -> !isPortInRange(port, 0))) {
+            errorMessages.add("serverPort value \"" + serverPortValue + "\" is invalid, each port must be from 0 to 65535 (0 picks a free port)");
         }
         if (isNotBlank(proxyRemotePortValue) && !proxyRemotePortValue.matches("^\\d+$")) {
             errorMessages.add("proxyRemotePort value \"" + proxyRemotePortValue + "\" is invalid, please specify a port i.e. \"1080\"");
+        } else if (isNotBlank(proxyRemotePortValue) && !isPortInRange(proxyRemotePortValue, 1)) {
+            errorMessages.add("proxyRemotePort value \"" + proxyRemotePortValue + "\" is invalid, the port must be from 1 to 65535");
         }
         if (isNotBlank(proxyRemoteHostValue)) {
             String validIpAddressRegex = "^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$";
@@ -1267,6 +1322,10 @@ public class Main {
         }
 
         return errorMessages;
+    }
+
+    private static boolean isPortInRange(String port, int lowest) {
+        return port.length() <= 5 && Integer.parseInt(port) >= lowest && Integer.parseInt(port) <= 65535;
     }
 
     private static void printValidationError(List<String> errorMessages) {

@@ -7,7 +7,12 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mockserver.authentication.ControlPlaneAuthentication;
 import org.mockserver.lifecycle.LifeCycle;
+import org.mockserver.error.ArgumentProblems;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.log.model.LogEntry;
+import org.mockserver.uuid.UUIDService;
 import org.mockserver.metrics.Metrics;
 import org.mockserver.mock.HttpState;
 import org.mockserver.serialization.ObjectMapperFactory;
@@ -15,6 +20,8 @@ import org.mockserver.version.Version;
 import org.slf4j.event.Level;
 
 import java.nio.charset.StandardCharsets;
+
+import static org.mockserver.character.Character.NEW_LINE;
 
 /**
  * Transport-neutral MCP (Model Context Protocol) JSON-RPC request processor.
@@ -26,6 +33,7 @@ import java.nio.charset.StandardCharsets;
  * Both {@link McpStreamableHttpHandler} (TCP path) and the HTTP/3 MCP
  * dispatch in {@code Http3MockServerHandler} delegate to this processor.
  */
+
 public class McpRequestProcessor {
 
     static final String MCP_PATH = "/mockserver/mcp";
@@ -257,7 +265,7 @@ public class McpRequestProcessor {
     private McpResult handlePostWithinBuildBudget(String requestBody, String mcpSessionId, ControlPlaneAuthentication authentication) {
         if (requestBody == null || requestBody.isEmpty()) {
             return jsonResponse(400,
-                JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.PARSE_ERROR, "Empty request body"), null);
+                rpcError(null, JsonRpcMessage.PARSE_ERROR, "Empty request body", ErrorKind.MALFORMED_JSON, null, SEND_A_REQUEST), null);
         }
 
         try {
@@ -269,11 +277,11 @@ public class McpRequestProcessor {
                 return handleSingleRequest(jsonNode, mcpSessionId, authentication);
             } else {
                 return jsonResponse(400,
-                    JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.PARSE_ERROR, "Invalid JSON-RPC message"), null);
+                    rpcError(null, JsonRpcMessage.PARSE_ERROR, "Invalid JSON-RPC message", ErrorKind.INVALID_REQUEST, "$", SEND_A_REQUEST), null);
             }
         } catch (JsonProcessingException e) {
             return jsonResponse(400,
-                JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.PARSE_ERROR, "Parse error"), null);
+                rpcError(null, JsonRpcMessage.PARSE_ERROR, "Parse error", MockServerError.malformedJson(e)), null);
         }
     }
 
@@ -310,7 +318,7 @@ public class McpRequestProcessor {
             return emptyResponse(200);
         }
         return jsonResponse(405,
-            JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.INVALID_REQUEST, "Method not allowed"), null);
+            rpcError(null, JsonRpcMessage.INVALID_REQUEST, "Method not allowed", ErrorKind.METHOD_NOT_ALLOWED, null, "send MCP messages with POST"), null);
     }
 
     // ---- private request handling ----
@@ -368,7 +376,7 @@ public class McpRequestProcessor {
     private McpResult handleBatchRequest(JsonNode batchNode, String mcpSessionId, ControlPlaneAuthentication authentication) {
         if (batchNode.size() == 0) {
             return jsonResponse(400,
-                JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.INVALID_REQUEST, "Invalid Request: batch must not be empty"), null);
+                rpcError(null, JsonRpcMessage.INVALID_REQUEST, "Invalid Request: batch must not be empty", ErrorKind.INVALID_REQUEST, "$", "send at least one request in the batch, or a single request object"), null);
         }
 
         // The session is a property of the POST, not of an individual element, so it is validated
@@ -377,8 +385,7 @@ public class McpRequestProcessor {
         Integer batchRejectionStatus = sessionRejectionStatus(mcpSessionId);
         if (batchRejectionStatus != null) {
             return jsonResponse(batchRejectionStatus,
-                JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.INVALID_REQUEST,
-                    sessionRejectionMessage(batchRejectionStatus)), null);
+                sessionRejected(null, batchRejectionStatus), null);
         }
 
         ArrayNode responses = objectMapper.createArrayNode();
@@ -388,15 +395,15 @@ public class McpRequestProcessor {
             JsonRpcMessage.JsonRpcRequest rpcRequest = parseJsonRpcRequest(element);
             if (rpcRequest == null) {
                 responses.add(objectMapper.valueToTree(
-                    JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.INVALID_REQUEST, "Invalid JSON-RPC request")));
+                    rpcError(null, JsonRpcMessage.INVALID_REQUEST, "Invalid JSON-RPC request", ErrorKind.INVALID_REQUEST, "$", SEND_A_REQUEST)));
                 allNotifications = false;
                 continue;
             }
 
             if ("initialize".equals(rpcRequest.getMethod())) {
                 responses.add(objectMapper.valueToTree(
-                    JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
-                        "The 'initialize' method must be sent as a single request, not inside a batch.")));
+                    rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
+                        "The 'initialize' method must be sent as a single request, not inside a batch.", ErrorKind.INVALID_REQUEST, "$.method", "send initialize on its own, then the batch")));
                 allNotifications = false;
                 continue;
             }
@@ -418,8 +425,7 @@ public class McpRequestProcessor {
                 if (!isExemptFromInitializedPrecondition(rpcRequest.getMethod())
                     && (session == null || !session.isInitialized())) {
                     responses.add(objectMapper.valueToTree(
-                        JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
-                            "MCP session has not completed initialization. Send the 'notifications/initialized' notification first.")));
+                        notInitialized(rpcRequest.getId())));
                     continue;
                 }
                 JsonRpcMessage.JsonRpcResponse response = processRequest(rpcRequest, mcpSessionId, authentication);
@@ -437,7 +443,7 @@ public class McpRequestProcessor {
         JsonRpcMessage.JsonRpcRequest rpcRequest = parseJsonRpcRequest(jsonNode);
         if (rpcRequest == null) {
             return jsonResponse(400,
-                JsonRpcMessage.JsonRpcResponse.error(null, JsonRpcMessage.INVALID_REQUEST, "Invalid JSON-RPC request"), null);
+                rpcError(null, JsonRpcMessage.INVALID_REQUEST, "Invalid JSON-RPC request", ErrorKind.INVALID_REQUEST, "$", SEND_A_REQUEST), null);
         }
 
         if (rpcRequest.isNotification()) {
@@ -465,16 +471,14 @@ public class McpRequestProcessor {
         Integer rejectionStatus = sessionRejectionStatus(mcpSessionId);
         if (rejectionStatus != null) {
             return jsonResponse(rejectionStatus,
-                JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
-                    sessionRejectionMessage(rejectionStatus)), null);
+                sessionRejected(rpcRequest.getId(), rejectionStatus), null);
         }
 
         McpSession initializedSession = sessionManager.getSession(mcpSessionId);
         if (!isExemptFromInitializedPrecondition(rpcRequest.getMethod())
             && (initializedSession == null || !initializedSession.isInitialized())) {
             return jsonResponse(400,
-                JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
-                    "MCP session has not completed initialization. Send the 'notifications/initialized' notification first."), null);
+                notInitialized(rpcRequest.getId()), null);
         }
 
         JsonRpcMessage.JsonRpcResponse response = processRequest(rpcRequest, mcpSessionId, authentication);
@@ -518,7 +522,7 @@ public class McpRequestProcessor {
     private JsonRpcMessage.JsonRpcResponse processRequest(JsonRpcMessage.JsonRpcRequest rpcRequest, String mcpSessionId, ControlPlaneAuthentication authentication) {
         String method = rpcRequest.getMethod();
         if (method == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST, "Missing method");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST, "Missing method", ErrorKind.INVALID_REQUEST, "$.method", "name the method, such as tools/list or tools/call");
         }
 
         // A handler (most likely a tool) that throws must still yield a JSON-RPC error envelope:
@@ -548,20 +552,69 @@ public class McpRequestProcessor {
                 case "ping":
                     return handlePing(rpcRequest);
                 default:
-                    return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.METHOD_NOT_FOUND,
-                        "Method not found: " + method);
+                    return unknown(rpcRequest.getId(), JsonRpcMessage.METHOD_NOT_FOUND, "Method not found: " + method, "$.method", method, METHODS);
             }
         } catch (Throwable throwable) {
+            String correlationId = UUIDService.getNonSecureUUID();
             httpState.getMockServerLogger().logEvent(
                 new LogEntry()
                     .setLogLevel(Level.ERROR)
-                    .setMessageFormat("exception handling MCP method \"{}\"")
-                    .setArguments(method)
+                    .setCorrelationId(correlationId)
+                    .setMessageFormat("exception handling MCP method \"{}\"" + NEW_LINE + "correlation id:{}")
+                    .setArguments(method, correlationId)
                     .setThrowable(throwable)
             );
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INTERNAL_ERROR,
-                "Internal error");
+            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INTERNAL_ERROR, "Internal error",
+                McpToolErrors.data(objectMapper, MockServerError.error(ErrorKind.INTERNAL_ERROR, "Internal error").correlationId(correlationId).build()));
         }
+    }
+
+    private static final String SEND_A_REQUEST = "send a JSON-RPC 2.0 request object, such as {\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/list\"}";
+    private static final java.util.List<String> METHODS = java.util.List.of("initialize", "ping", "tools/list", "tools/call",
+        "resources/list", "resources/read", "prompts/list", "prompts/get", "sampling/createMessage");
+
+    /**
+     * A JSON-RPC error whose {@code data} carries MockServer's error fields: its kind, the problem at {@code location}
+     * (a JSONPath into the request, or null), the fix and the docs link.
+     */
+    private JsonRpcMessage.JsonRpcResponse rpcError(Object id, int code, String message, ErrorKind kind, String location, String fix) {
+        MockServerError.Builder error = MockServerError.error(kind, message).fix(fix);
+        if (location != null) {
+            error.problem(ArgumentProblems.problemAt(location, message));
+        }
+        return JsonRpcMessage.JsonRpcResponse.error(id, code, message, McpToolErrors.data(objectMapper, error.build()));
+    }
+
+    private JsonRpcMessage.JsonRpcResponse rpcError(Object id, int code, String message, MockServerError error) {
+        return JsonRpcMessage.JsonRpcResponse.error(id, code, message, McpToolErrors.data(objectMapper, error));
+    }
+
+    // a method, tool, resource or prompt that does not exist, with the closest one that does
+    private JsonRpcMessage.JsonRpcResponse unknown(Object id, int code, String message, String location, String name, java.util.Collection<String> known) {
+        String hint = name == null ? null : RequestErrors.didYouMean(name, known);
+        MockServerError error = MockServerError.error(ErrorKind.NOT_FOUND, message)
+            .problem(org.mockserver.validator.SchemaProblem.problem(org.mockserver.validator.SchemaProblem.Kind.ENUM, "names nothing this server has")
+                .location(location).pointer(RequestErrors.pointer(location)).hint(hint).build())
+            .fix("use one of " + String.join(", ", known))
+            .build();
+        return JsonRpcMessage.JsonRpcResponse.error(id, code, message, McpToolErrors.data(objectMapper, error));
+    }
+
+    private JsonRpcMessage.JsonRpcResponse forbidden(Object id) {
+        return rpcError(id, JsonRpcMessage.INVALID_REQUEST, "Forbidden for control plane", ErrorKind.FORBIDDEN, null,
+            "use control-plane credentials whose role allows this call, or a namespace the credentials are bound to");
+    }
+
+    private JsonRpcMessage.JsonRpcResponse notInitialized(Object id) {
+        return rpcError(id, JsonRpcMessage.INVALID_REQUEST,
+            "MCP session has not completed initialization. Send the 'notifications/initialized' notification first.",
+            ErrorKind.INVALID_REQUEST, null, "send the notifications/initialized notification, then this request again");
+    }
+
+    private JsonRpcMessage.JsonRpcResponse sessionRejected(Object id, int status) {
+        return rpcError(id, JsonRpcMessage.INVALID_REQUEST, sessionRejectionMessage(status),
+            status == 404 ? ErrorKind.NOT_FOUND : ErrorKind.INVALID_REQUEST, null,
+            "call initialize, then send the Mcp-Session-Id header it answers with on every request");
     }
 
     static class InitializeResult {
@@ -651,17 +704,16 @@ public class McpRequestProcessor {
     private JsonRpcMessage.JsonRpcResponse handleToolsCall(JsonRpcMessage.JsonRpcRequest rpcRequest, String mcpSessionId, ControlPlaneAuthentication authentication) {
         JsonNode params = rpcRequest.getParams();
         if (params == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params", ErrorKind.INVALID_REQUEST, "$.params", "give params, an object, as this method's MCP schema describes");
         }
 
         String toolName = params.path("name").asText(null);
         if (toolName == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing tool name");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing tool name", ErrorKind.INVALID_REQUEST, "$.params.name", "name the tool to call; tools/list lists them");
         }
 
         if (!toolRegistry.getTools().containsKey(toolName)) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.METHOD_NOT_FOUND,
-                "Unknown tool: " + toolName);
+            return unknown(rpcRequest.getId(), JsonRpcMessage.METHOD_NOT_FOUND, "Unknown tool: " + toolName, "$.params.name", toolName, toolRegistry.getTools().keySet());
         }
 
         // Control-plane authorization: a mutating tool requires the MUTATE role, a reading
@@ -671,8 +723,7 @@ public class McpRequestProcessor {
         // required because all tool calls arrive as a single tools/call POST.
         boolean isRead = !McpToolRegistry.isMutatingTool(toolName);
         if (!httpState.controlPlaneToolAuthorized(authentication, isRead, toolName)) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
-                "Forbidden for control plane");
+            return forbidden(rpcRequest.getId());
         }
 
         JsonNode arguments = params.path("arguments");
@@ -680,6 +731,11 @@ public class McpRequestProcessor {
         Metrics.incrementMcpToolCall(toolName);
 
         String contentSource = McpToolRegistry.untrustedContentSource(toolName);
+        if (toolResult instanceof ObjectNode && toolResult.has(McpToolErrors.UNTRUSTED_SOURCE_FIELD)) {
+            // an error quoting third-party text from a tool whose results otherwise carry none
+            String quoted = ((ObjectNode) toolResult).remove(McpToolErrors.UNTRUSTED_SOURCE_FIELD).asText();
+            contentSource = contentSource != null ? contentSource : quoted;
+        }
         ObjectNode result = objectMapper.createObjectNode();
         if (contentSource != null) {
             // first in the result, so the notice is read before the data as well as after it
@@ -752,25 +808,24 @@ public class McpRequestProcessor {
     private JsonRpcMessage.JsonRpcResponse handleResourcesRead(JsonRpcMessage.JsonRpcRequest rpcRequest, ControlPlaneAuthentication authentication) {
         JsonNode params = rpcRequest.getParams();
         if (params == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params", ErrorKind.INVALID_REQUEST, "$.params", "give params, an object, as this method's MCP schema describes");
         }
 
         String uri = params.path("uri").asText(null);
         if (uri == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing resource URI");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing resource URI", ErrorKind.INVALID_REQUEST, "$.params.uri", "give the resource's uri; resources/list lists them");
         }
 
         if (!resourceRegistry.getResources().containsKey(uri)) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS,
+            return unknown(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS,
                 "Unknown resource: " + uri + ". Use one of: " + String.join(", ", resourceRegistry.getResources().keySet()) +
-                    " (resources/list describes each)");
+                    " (resources/list describes each)", "$.params.uri", uri, resourceRegistry.getResources().keySet());
         }
 
         McpResourceRegistry.ResourceDefinition resourceDef = resourceRegistry.getResources().get(uri);
         // the JSON resources are server state shared by every namespace; the text ones are fixed documentation
         if (!resourceDef.isText() && httpState.controlPlaneNamespaceBound(authentication, "resource " + uri)) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_REQUEST,
-                "Forbidden for control plane");
+            return forbidden(rpcRequest.getId());
         }
         String contentSource = McpResourceRegistry.untrustedContentSource(uri);
 
@@ -833,19 +888,19 @@ public class McpRequestProcessor {
     private JsonRpcMessage.JsonRpcResponse handlePromptsGet(JsonRpcMessage.JsonRpcRequest rpcRequest) {
         JsonNode params = rpcRequest.getParams();
         if (params == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params", ErrorKind.INVALID_REQUEST, "$.params", "give params, an object, as this method's MCP schema describes");
         }
 
         String name = params.path("name").asText(null);
         if (name == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing prompt name");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing prompt name", ErrorKind.INVALID_REQUEST, "$.params.name", "name the prompt; prompts/list lists them");
         }
 
         McpPromptRegistry.PromptDefinition promptDef = promptRegistry.getPrompts().get(name);
         if (promptDef == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS,
+            return unknown(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS,
                 "Unknown prompt: " + name + ". Use one of: " + String.join(", ", promptRegistry.getPrompts().keySet()) +
-                    " (prompts/list describes each and its arguments)");
+                    " (prompts/list describes each and its arguments)", "$.params.name", name, promptRegistry.getPrompts().keySet());
         }
 
         JsonNode arguments = params.path("arguments");
@@ -853,7 +908,10 @@ public class McpRequestProcessor {
         try {
             messages = promptRegistry.getMessages(name, arguments.isMissingNode() ? null : arguments);
         } catch (McpPromptRegistry.MissingPromptArgumentsException e) {
-            ObjectNode data = objectMapper.createObjectNode();
+            MockServerError.Builder missing = MockServerError.error(ErrorKind.INVALID_REQUEST, e.getMessage())
+                .fix("give each argument listed in params.arguments; prompts/list describes them");
+            e.getMissingArguments().forEach(argument -> missing.problem(ArgumentProblems.problemAt(RequestErrors.child("$.params.arguments", argument), "is required")));
+            ObjectNode data = McpToolErrors.data(objectMapper, missing.build());
             ArrayNode missingArguments = data.putArray("missingArguments");
             e.getMissingArguments().forEach(missingArguments::add);
             return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, e.getMessage(), data);
@@ -875,13 +933,13 @@ public class McpRequestProcessor {
     private JsonRpcMessage.JsonRpcResponse handleSamplingCreateMessage(JsonRpcMessage.JsonRpcRequest rpcRequest) {
         JsonNode params = rpcRequest.getParams();
         if (params == null) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "Missing params", ErrorKind.INVALID_REQUEST, "$.params", "give params, an object, as this method's MCP schema describes");
         }
 
         JsonNode messagesNode = params.path("messages");
         if (!messagesNode.isArray() || messagesNode.size() == 0) {
-            return JsonRpcMessage.JsonRpcResponse.error(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS,
-                "'messages' must be a non-empty array");
+            return rpcError(rpcRequest.getId(), JsonRpcMessage.INVALID_PARAMS, "'messages' must be a non-empty array", ErrorKind.INVALID_REQUEST, "$.params.messages",
+                "give params.messages as an array of at least one {role, content} message");
         }
 
         // The mocked completion text: an explicit 'mockResponse' override, else a deterministic echo.

@@ -1,0 +1,69 @@
+{
+  "description": "synthetic: the wrong-order verdict with a verdict, a problem kind and fields this server does not send, as a newer server might; a client must still decode it",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyAgentRun",
+    "body": {
+      "provider": "AUTO",
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-4"
+      },
+      "order": "IN_ORDER",
+      "expectedTools": [
+        {
+          "name": "search"
+        },
+        {
+          "name": "book"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 406,
+    "json": {
+      "result": "PARTIAL",
+      "passed": false,
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-4"
+      },
+      "summary": "book was called before search",
+      "text": "PARTIAL: book was called before search\n- no call to book follows search (expected book after search, found book at call 1, search at call 2). Fix: Fix the agent's order, or use ANY_ORDER if order does not matter",
+      "observed": {
+        "modelCalls": 3,
+        "toolCallCount": 2,
+        "toolCalls": [
+          "book",
+          "search"
+        ],
+        "costUsd": 0.00975,
+        "costLowUsd": 0.00975,
+        "priceSource": "BUILT_IN",
+        "pricesAsOf": "2026-10",
+        "retries": 1
+      },
+      "problems": [
+        {
+          "kind": "WRONG_ORDER",
+          "location": "$.expectedTools[1]",
+          "expected": "book after search",
+          "found": "book at call 1, search at call 2",
+          "message": "no call to book follows search",
+          "hint": "Fix the agent's order, or use ANY_ORDER if order does not matter",
+          "severity": "HIGH"
+        },
+        {
+          "kind": "LOOPED_TOOL",
+          "location": "$.expectedTools[0]",
+          "message": "search was called in a loop",
+          "severity": "LOW"
+        }
+      ],
+      "confidence": 0.4
+    }
+  }
+}

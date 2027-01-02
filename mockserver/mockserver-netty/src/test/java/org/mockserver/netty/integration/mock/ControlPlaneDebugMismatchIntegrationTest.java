@@ -326,9 +326,8 @@ public class ControlPlaneDebugMismatchIntegrationTest {
         // then
         assertThat(response.getStatusCode(), is(400));
         JsonNode body = json(response);
-        assertThat(body.get("error").asText(), is("debugMismatch only supports HttpRequest definitions"));
-        assertThat(body.get("correlationId"), is(not(nullValue())));
-        assertThat(body.get("timestamp"), is(not(nullValue())));
+        assertThat(body.get("error").asText(), is("the request matcher cannot be debugged: is not an HTTP request matcher; only HTTP request matchers can be debugged"));
+        assertThat(body.get("kind").asText(), is("INVALID_REQUEST"));
     }
 
     @Test
@@ -338,7 +337,7 @@ public class ControlPlaneDebugMismatchIntegrationTest {
 
         // then
         assertThat(response.getStatusCode(), is(400));
-        assertThat(json(response).get("error").asText(), containsString("failed to debug request mismatch"));
+        assertThat(json(response).get("error").asText(), is("incorrect request matcher json format: $.path: expected a string, found 12345"));
     }
 
     @Test

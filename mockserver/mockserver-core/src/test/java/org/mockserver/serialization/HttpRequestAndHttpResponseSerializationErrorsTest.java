@@ -7,6 +7,8 @@ import org.junit.Test;
 import org.junit.rules.ExpectedException;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerErrorException;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequestAndHttpResponse;
 import org.mockserver.serialization.model.HttpRequestAndHttpResponseDTO;
@@ -16,11 +18,12 @@ import java.io.IOException;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.Assert.assertThrows;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.Matchers.containsString;
-import static org.junit.Assert.assertArrayEquals;
 import static org.mockito.Mockito.*;
 import static org.mockito.MockitoAnnotations.openMocks;
-import static org.mockserver.character.Character.NEW_LINE;
 import static org.junit.Assert.fail;
 
 /**
@@ -83,43 +86,41 @@ public class HttpRequestAndHttpResponseSerializationErrorsTest {
 
     @Test
     public void shouldHandleExceptionWhileDeserializingObject() {
-        try {
-            // when
-            httpRequestSerializer.deserialize("requestBytes");
-            fail("expected exception to be thrown");
-        } catch (IllegalArgumentException iae) {
-            // then
-            assertThat(iae.getMessage(), containsString("incorrect json format for:"));
-            assertThat(iae.getMessage(), containsString("requestBytes"));
-            assertThat(iae.getMessage(), containsString("schema validation errors:"));
-            assertThat(iae.getMessage(), containsString("Unrecognized token"));
-        }
+        MockServerErrorException refused = assertThrows(MockServerErrorException.class, () -> httpRequestSerializer.deserialize("requestBytes"));
+
+        // where it stops being JSON, with no copy of the document
+        assertThat(refused.getError().getKind(), is(ErrorKind.MALFORMED_JSON));
+        assertThat(refused.getMessage(), startsWith("not valid JSON at line 1, column 1"));
+        assertThat(refused.getMessage(), not(containsString("for:")));
+        assertThat(refused.getMessage(), not(containsString("schema validation errors")));
+        assertThat(refused.getMessage(), containsString("found an unquoted word of 12 characters"));
+        assertThat(refused.getMessage(), not(containsString("requestBytes")));
     }
 
     @Test
     public void shouldHandleExceptionWhileDeserializingArray() {
-        // when
-        try {
-            httpRequestSerializer.deserializeArray("requestBytes");
-            fail("expected exception");
-        } catch (IllegalArgumentException iae) {
-            // then
-            assertThat(iae.getMessage(), containsString("Unrecognized token"));
-            assertThat(iae.getMessage(), containsString("requestBytes"));
-        }
+        MockServerErrorException refused = assertThrows(MockServerErrorException.class, () -> httpRequestSerializer.deserializeArray("requestBytes"));
+
+        assertThat(refused.getError().getKind(), is(ErrorKind.MALFORMED_JSON));
+        assertThat(refused.getMessage(), startsWith("not valid JSON at line 1, column "));
+        assertThat(refused.getMessage(), not(containsString("com.fasterxml")));
+        assertThat(refused.getMessage(), not(containsString("JsonParseException")));
+    }
+
+    @Test
+    public void shouldLocateAnEntrysProblemInTheArray() {
+        MockServerErrorException refused = assertThrows(MockServerErrorException.class, () -> httpRequestSerializer.deserializeArray("[{\"httpRequest\": {\"path\": \"/a\"}}, {\"httpRequest\": {\"path\": 5}}]"));
+
+        assertThat(refused.getMessage(), startsWith(HttpRequestAndHttpResponseSerializer.INCORRECT_FORMAT + ": $[1].httpRequest.path: "));
+        assertThat(refused.getError().getProblems().get(0).getLocation(), is("$[1].httpRequest.path"));
     }
 
     @Test
     public void shouldValidateInputForArray() {
-        try {
-            // when
-            assertArrayEquals(new HttpRequestAndHttpResponse[]{}, httpRequestSerializer.deserializeArray(""));
-            fail("expected exception to be thrown");
-        } catch (Throwable throwable) {
-            // then
-            assertThat(throwable, instanceOf(IllegalArgumentException.class));
-            assertThat(throwable.getMessage(), is("1 error:" + NEW_LINE +
-                " - a request or request array is required but value was \"\""));
-        }
+        MockServerErrorException refused = assertThrows(MockServerErrorException.class, () -> httpRequestSerializer.deserializeArray(""));
+
+        assertThat(refused.getError().getKind(), is(ErrorKind.INVALID_REQUEST));
+        assertThat(refused.getMessage(), startsWith(HttpRequestAndHttpResponseSerializer.INCORRECT_FORMAT + ": "));
+        assertThat(refused.getMessage(), containsString("is required, but the body is empty"));
     }
 }

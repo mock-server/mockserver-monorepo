@@ -18,6 +18,8 @@ import org.slf4j.event.Level;
 import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -45,10 +47,14 @@ public class HttpActionHandlerMismatchDiagnosticSchemaProblemsTest {
     }
 
     private JsonNode notFoundDiagnostic(Configuration configuration, HttpRequest request) throws Exception {
+        return notFoundDiagnostic(configuration, request, new Expectation(request().withMethod("POST").withPath("/orders")
+            .withBody(jsonSchema("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}"))).withId("orders").thenRespond(response()));
+    }
+
+    private JsonNode notFoundDiagnostic(Configuration configuration, HttpRequest request, Expectation expectation) throws Exception {
         MockServerLogger logger = new MockServerLogger(configuration, HttpActionHandlerMismatchDiagnosticSchemaProblemsTest.class);
         httpState = new HttpState(configuration, logger, new Scheduler(configuration, logger, true));
-        httpState.add(new Expectation(request().withMethod("POST").withPath("/orders")
-            .withBody(jsonSchema("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}"))).withId("orders").thenRespond(response()));
+        httpState.add(expectation);
         ResponseWriter writer = mock(ResponseWriter.class);
 
         new HttpActionHandler(configuration, null, httpState, null, null).processAction(request, writer, null, Set.of("localhost"), false, true);
@@ -58,6 +64,22 @@ public class HttpActionHandlerMismatchDiagnosticSchemaProblemsTest {
         assertThat(written.getValue().getStatusCode(), is(404));
         String body = written.getValue().getBodyAsString();
         return body == null || body.isEmpty() ? null : ObjectMapperFactory.createObjectMapper().readTree(body);
+    }
+
+    @Test
+    public void showsNoCredentialOfTheRequestOrTheExpectationWhateverItsLength() throws Exception {
+        String longToken = "Bearer sent-SECRETMARKER-" + "x".repeat(1_100);
+        Expectation expectation = new Expectation(request().withMethod("GET").withPath("/account")
+            .withHeader("Authorization", "Bearer expected-SECRETMARKER-1")
+            .withHeader("X-Api-Key", "abc")).withId("account").thenRespond(response());
+
+        JsonNode diagnostic = notFoundDiagnostic(configuration().logLevel(Level.WARN).attachMismatchDiagnosticToResponse(true),
+            request().withMethod("GET").withPath("/account").withHeader("Authorization", longToken).withHeader("X-Api-Key", "xyz"), expectation);
+
+        assertThat(diagnostic.toString(), diagnostic.path("differences").has("headers"), is(true));
+        assertThat(diagnostic.toString(), not(containsString("SECRETMARKER")));
+        assertThat(diagnostic.toString(), not(containsString("abc")));
+        assertThat(diagnostic.toString(), not(containsString("xyz")));
     }
 
     @Test

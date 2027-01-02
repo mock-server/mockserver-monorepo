@@ -144,7 +144,7 @@ public class AsyncApiControlPlaneMqttSslStartupOnlyTest {
 
             IllegalArgumentException refused = refusal(brokerConfig);
 
-            assertThat(value, refused.getMessage(), containsString("'mqttSecurity.sslProperties' cannot be set over the control plane"));
+            assertThat(value, refused.getMessage(), containsString("$.mqttSecurity.sslProperties: cannot be set over the control plane"));
             assertThat(value, refused.getMessage(), not(containsString("/proc/self/environ")));
         }
     }
@@ -179,7 +179,7 @@ public class AsyncApiControlPlaneMqttSslStartupOnlyTest {
 
         assertThat(refusal(inMqttSecurity).getMessage(), containsString("mockserver.asyncMqttSslKeystoreLocation"));
         assertThat(refusal(atTopLevel).getMessage(), containsString("mockserver.asyncMqttSslKeystorePassword"));
-        assertThat(refusal(sslPropertiesAtTopLevel).getMessage(), containsString("'mqttSecurity.sslProperties' cannot be set"));
+        assertThat(refusal(sslPropertiesAtTopLevel).getMessage(), containsString("$.mqttSecurity.sslProperties: cannot be set"));
         for (ObjectNode brokerConfig : Arrays.asList(inMqttSecurity, atTopLevel, sslPropertiesAtTopLevel)) {
             assertThat(refusal(brokerConfig).getMessage(), not(containsString("/proc/self/environ")));
         }

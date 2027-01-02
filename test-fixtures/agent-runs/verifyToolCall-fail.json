@@ -1,0 +1,46 @@
+{
+  "description": "cancel was never called",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyToolCall",
+    "body": {
+      "provider": "OPENAI",
+      "toolName": "cancel",
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  },
+  "response": {
+    "status": 406,
+    "json": {
+      "result": "FAIL",
+      "passed": false,
+      "summary": "cancel was not called",
+      "text": "FAIL: cancel was not called\n- cancel was not called (expected a call to cancel, found 2 tool calls, none to cancel). Fix: Check the agent calls cancel, and that every one of its model calls carries the run value",
+      "toolName": "cancel",
+      "provider": "OPENAI",
+      "count": 0,
+      "atLeast": 1,
+      "satisfied": false,
+      "message": "FAIL: cancel was not called\n- cancel was not called (expected a call to cancel, found 2 tool calls, none to cancel). Fix: Check the agent calls cancel, and that every one of its model calls carries the run value",
+      "problems": [
+        {
+          "kind": "MISSING_CALL",
+          "location": "$.expectedTools[0]",
+          "expected": "a call to cancel",
+          "found": "2 tool calls, none to cancel",
+          "message": "cancel was not called",
+          "hint": "Check the agent calls cancel, and that every one of its model calls carries the run value"
+        }
+      ],
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  }
+}

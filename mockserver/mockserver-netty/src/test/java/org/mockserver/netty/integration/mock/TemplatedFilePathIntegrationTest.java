@@ -100,13 +100,17 @@ public class TemplatedFilePathIntegrationTest {
     }
 
     @Test
-    public void shouldAnswerMissingRenderedFileLikeMissingLiteralFile() throws Exception {
+    public void shouldAnswerMissingRenderedFileWithTheUniformServerError() throws Exception {
         HttpResponse literal = send(request().withPath("/literal-missing"));
         HttpResponse rendered = send(request().withPath("/files/carol"));
 
+        // the expectation's author chose a literal path, so its error may say the file could not be read
         assertThat(literal.getStatusCode(), is(500));
-        assertThat(rendered.getStatusCode(), is(literal.getStatusCode()));
-        assertThat(rendered.getBodyAsString(), is(literal.getBodyAsString()));
+        assertThat(literal.getFirstHeader("x-mockserver-error-kind"), is("INTERNAL_ERROR"));
+        // the request chose a rendered path, so the answer stays the same whether or not a file exists there
+        assertThat(rendered.getStatusCode(), is(500));
+        assertThat(rendered.getBodyAsString(), is("Error reading file for response body"));
+        assertThat(rendered.getFirstHeader("x-mockserver-error-kind"), is(""));
     }
 
     @Test

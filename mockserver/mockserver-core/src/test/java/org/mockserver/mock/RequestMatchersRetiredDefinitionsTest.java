@@ -75,7 +75,7 @@ public class RequestMatchersRetiredDefinitionsTest {
 
         assertThat(matchers.retiredRequestDefinitions.size(), is(0));
         IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class, () -> resolve("cleared"));
-        assertThat(unknown.getMessage(), is("No expectation found with id cleared"));
+        assertThat(unknown.getMessage(), startsWith("no expectation is active with this id"));
     }
 
     @Test

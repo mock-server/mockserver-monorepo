@@ -158,7 +158,7 @@ public class CassetteRegistryEndpointIntegrationTest {
 
         // then
         assertThat(response.getStatusCode(), is(400));
-        assertThat(json(response).get("error").asText(), containsString("'path' field is required"));
+        assertThat(json(response).get("error").asText(), is("invalid cassette request: $.path: is required"));
     }
 
     @Test
@@ -280,7 +280,7 @@ public class CassetteRegistryEndpointIntegrationTest {
 
         // then
         assertThat(response.getStatusCode(), is(400));
-        assertThat(json(response).get("error").asText(), containsString("'path' is required (query parameter or body field)"));
+        assertThat(json(response).get("error").asText(), is("invalid cassette request: $.path: is required (query parameter or body field)"));
 
         // then - the rejected delete removed nothing
         assertThat(json(send("GET", "/mockserver/cassettes", null)).get("cassettes").size(), is(1));

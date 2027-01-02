@@ -9,6 +9,7 @@ import java.util.Base64;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.junit.Assert.assertThrows;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -33,7 +34,8 @@ public class MockServerClientCredentialRedactionTest {
         try {
             ClientException failure = assertThrows(ClientException.class, client::reset);
 
-            assertThat(failure.getMessage(), containsString("/mockserver/reset"));
+            // the server's text only: the request, and so its credentials, is never part of the message
+            assertThat(failure.getMessage(), is("failed"));
             assertThat(failure.getMessage(), not(containsString("pa55-near-miss")));
             assertThat(failure.getMessage(), not(containsString(Base64.getEncoder().encodeToString("admin:pa55-near-miss".getBytes(StandardCharsets.UTF_8)))));
         } finally {

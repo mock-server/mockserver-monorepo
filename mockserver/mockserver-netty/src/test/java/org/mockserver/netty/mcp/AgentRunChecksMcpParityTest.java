@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -182,7 +183,17 @@ public class AgentRunChecksMcpParityTest {
             HttpResponse rest = rest("verifyToolCall", argument);
             assertThat(argument, mcp.path("error").asBoolean(), is(true));
             assertThat(argument, rest.getStatusCode(), is(400));
-            assertThat(argument, MAPPER.readTree(rest.getBodyAsString()).path("error").asText(), is(mcp.path("message").asText()));
+            // the same problems, located in the same arguments; REST's message also names the check
+            JsonNode restError = MAPPER.readTree(rest.getBodyAsString());
+            assertThat(argument, restError.path("kind").asText(), is(mcp.path("kind").asText()));
+            assertThat(argument, locationsAndMessages(restError), is(locationsAndMessages(mcp)));
+            assertThat(argument, restError.path("error").asText(), startsWith("invalid verifyToolCall request: "));
         }
+    }
+
+    private static java.util.List<String> locationsAndMessages(JsonNode error) {
+        java.util.List<String> problems = new java.util.ArrayList<>();
+        error.path("problems").forEach(problem -> problems.add(problem.path("location").asText() + " " + problem.path("message").asText()));
+        return problems;
     }
 }

@@ -1,0 +1,28 @@
+{
+  "description" : "storing a file without its content",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/files/store",
+    "body" : "{\"name\" : \"a.txt\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid file store request: $.content: is required\n  hint: give the file's name and its content, with \"base64\": true for binary content\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid file store request: $.content: is required",
+      "message" : "invalid file store request: $.content: is required",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.content",
+        "pointer" : "/content",
+        "message" : "is required",
+        "hint" : "give the file's name and its content, with \"base64\": true for binary content"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid file store request: $.content: is required\n  hint: give the file's name and its content, with \"base64\": true for binary content\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

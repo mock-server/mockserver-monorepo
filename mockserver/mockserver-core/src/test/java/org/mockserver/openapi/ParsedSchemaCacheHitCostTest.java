@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
+import static org.mockserver.testing.AllocationMeasurement.assumeC1Only;
 import static org.mockserver.testing.AllocationMeasurement.allocatedBytes;
 
 /**
@@ -30,6 +31,7 @@ public class ParsedSchemaCacheHitCostTest {
 
     @Test
     public void shouldReadACachedSpecWithinItsPinnedAllocation() {
+        assumeC1Only("what a cache hit allocates");
         String spec = FileReader.readFileFromClassPathOrPath("org/mockserver/openapi/openapi_petstore_example.json");
 
         long bytes = perOperation(() -> OpenAPIParser.loadOpenAPI(spec, mockServerLogger, null));
@@ -39,6 +41,7 @@ public class ParsedSchemaCacheHitCostTest {
 
     @Test
     public void shouldReadACachedCompiledSchemaWithinItsPinnedAllocation() {
+        assumeC1Only("what a cache hit allocates");
         String schema = "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"}},\"required\":[\"id\",\"name\"]}";
 
         long bytes = perOperation(() -> JsonSchemaValidator.cachedJsonSchemaValidator(mockServerLogger, schema));

@@ -86,7 +86,7 @@ public class JsonSchemaValidatorTest {
         // then
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid("{arrayField: [ ],         enumField: \\\"one\\\"}"),
             is("1 error:" + NEW_LINE +
-                " - not valid JSON at line 1, column 38: Unexpected character ('\\' (code 92)): expected a JSON value" + NEW_LINE +
+                " - not valid JSON at line 1, column 38: found '\\' where a JSON value was expected" + NEW_LINE +
                 NEW_LINE +
                 OPEN_API_SPECIFICATION_URL));
     }
@@ -95,7 +95,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleJsonTooLongString() {
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid("{arrayField: [ \\\"one\\\" ], enumField: \\\"one\\\", stringField: \\\"1234567\\\"}"),
             is("1 error:" + NEW_LINE +
-                " - not valid JSON at line 1, column 16: Unexpected character ('\\' (code 92)): expected a JSON value" + NEW_LINE +
+                " - not valid JSON at line 1, column 16: found '\\' where a JSON value was expected" + NEW_LINE +
                 NEW_LINE +
                 OPEN_API_SPECIFICATION_URL));
     }
@@ -104,7 +104,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleJsonIncorrectEnum() {
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid("{arrayField: [ \\\"one\\\" ], enumField: \\\"four\\\"}"),
             is("1 error:" + NEW_LINE +
-                " - not valid JSON at line 1, column 16: Unexpected character ('\\' (code 92)): expected a JSON value" + NEW_LINE +
+                " - not valid JSON at line 1, column 16: found '\\' where a JSON value was expected" + NEW_LINE +
                 NEW_LINE +
                 OPEN_API_SPECIFICATION_URL));
     }
@@ -113,7 +113,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleJsonExtraField() {
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid("{arrayField: [ \\\"one\\\" ], enumField: \\\"one\\\", extra: \\\"field\\\"}"),
             is("1 error:" + NEW_LINE +
-                " - not valid JSON at line 1, column 16: Unexpected character ('\\' (code 92)): expected a JSON value" + NEW_LINE +
+                " - not valid JSON at line 1, column 16: found '\\' where a JSON value was expected" + NEW_LINE +
                 NEW_LINE +
                 OPEN_API_SPECIFICATION_URL));
     }
@@ -122,7 +122,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleJsonIncorrectSubField() {
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid("{arrayField: [ \\\"one\\\" ], enumField: \\\"one\\\", objectField: {stringField: \\\"1234\\\"} }"),
             is("1 error:" + NEW_LINE +
-                " - not valid JSON at line 1, column 16: Unexpected character ('\\' (code 92)): expected a JSON value" + NEW_LINE +
+                " - not valid JSON at line 1, column 16: found '\\' where a JSON value was expected" + NEW_LINE +
                 NEW_LINE +
                 OPEN_API_SPECIFICATION_URL));
     }
@@ -131,7 +131,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleJsonMissingSubField() {
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid("{arrayField: [ \\\"one\\\" ], enumField: \\\"one\\\", objectField: { } }"),
             is("1 error:" + NEW_LINE +
-                " - not valid JSON at line 1, column 16: Unexpected character ('\\' (code 92)): expected a JSON value" + NEW_LINE +
+                " - not valid JSON at line 1, column 16: found '\\' where a JSON value was expected" + NEW_LINE +
                 NEW_LINE +
                 OPEN_API_SPECIFICATION_URL));
     }
@@ -140,7 +140,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleJsonMultipleErrors() {
         assertThat(new JsonSchemaValidator(mockServerLogger, JSON_SCHEMA).isValid("{arrayField: [ ],  stringField: \\\"1234\\\"}"),
             is("1 error:" + NEW_LINE +
-                " - not valid JSON at line 1, column 33: Unexpected character ('\\' (code 92)): expected a JSON value" + NEW_LINE +
+                " - not valid JSON at line 1, column 33: found '\\' where a JSON value was expected" + NEW_LINE +
                 NEW_LINE +
                 OPEN_API_SPECIFICATION_URL));
     }
@@ -606,7 +606,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleIllegalJson() {
         // then
         exception.expect(IllegalArgumentException.class);
-        exception.expectMessage("Schema must either be a path reference to a *.json file or a json string");
+        exception.expectMessage("a JSON schema must be an object, or a path to a .json file; true and false are not supported here");
 
         // given
         new JsonSchemaValidator(mockServerLogger, "illegal_json").isValid("illegal_json");
@@ -625,7 +625,7 @@ public class JsonSchemaValidatorTest {
     public void shouldHandleEmptyExpectation() {
         // then
         exception.expect(IllegalArgumentException.class);
-        exception.expectMessage("Schema must either be a path reference to a *.json file or a json string");
+        exception.expectMessage("a JSON schema must be an object, or a path to a .json file; true and false are not supported here");
 
         // given
         new JsonSchemaValidator(mockServerLogger, "").isValid("some_value");

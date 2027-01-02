@@ -1,0 +1,29 @@
+{
+  "description" : "setting a gRPC health status that does not exist",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/grpc/health",
+    "body" : "{\"service\" : \"orders\", \"status\" : \"UP\"}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid gRPC health request: $.status: is not a serving status\n  hint: give one of UNKNOWN, SERVING, NOT_SERVING or SERVICE_UNKNOWN\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid gRPC health request: $.status: is not a serving status",
+      "message" : "invalid gRPC health request: $.status: is not a serving status",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.status",
+        "pointer" : "/status",
+        "message" : "is not a serving status",
+        "hint" : "give one of UNKNOWN, SERVING, NOT_SERVING or SERVICE_UNKNOWN"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid gRPC health request: $.status: is not a serving status\n  hint: give one of UNKNOWN, SERVING, NOT_SERVING or SERVICE_UNKNOWN\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

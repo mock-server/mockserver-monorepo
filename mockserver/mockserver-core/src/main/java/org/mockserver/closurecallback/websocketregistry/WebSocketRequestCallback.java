@@ -19,4 +19,12 @@ public interface WebSocketRequestCallback {
         handleError(HttpResponse.badGatewayResponse());
     }
 
+    /**
+     * Called instead of {@link #handleError} when the client replied with an error, whose text is {@code message}; by
+     * default handles {@code clientError}, the 404 with that text a client error was answered with before.
+     */
+    default void clientFailed(String message, HttpResponse clientError) {
+        handleError(clientError);
+    }
+
 }

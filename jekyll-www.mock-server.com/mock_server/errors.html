@@ -1,0 +1,267 @@
+---
+title: Errors
+description: How MockServer reports an error - the message, kind, problems and fix it gives, how to ask for JSON or plain text, and what each kind of error means.
+shortTitle: Errors
+layout: page
+pageOrder: 2.6
+section: 'Operations'
+subsection: true
+sitemap:
+  priority: 0.7
+  changefreq: 'monthly'
+  lastmod: 2026-12-31T00:00:00+00:00
+keywords: "mockserver error, mockserver 400, mockserver 406, mockserver error kind, incorrect expectation json format, verification failed"
+---
+
+<p>When MockServer rejects a request it says what is wrong, where, and what to do next, in the same shape everywhere. Read the first line, or the <span class="inline_code">message</span> field, to see what happened. Test the <span class="inline_code">kind</span> field in code, not the wording, because wording can improve between releases and kinds never change.</p>
+
+<a id="format" class="anchor" href="#format">&nbsp;</a>
+
+<h2>What an error contains</h2>
+
+<p>For example, sending an expectation with <span class="inline_code">"paht"</span> instead of <span class="inline_code">"path"</span> gives:</p>
+
+<pre class="code"><code class="code">incorrect expectation json format: $.httpRequest.paht: field is not allowed, the schema does not allow additional properties
+  hint: did you mean "path"?
+kind: INVALID_EXPECTATION
+docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION</code></pre>
+
+<p>Or, with <span class="inline_code">Accept: application/json</span>:</p>
+
+<pre class="code"><code class="code">{
+  "error" : "incorrect expectation json format: $.httpRequest.paht: field is not allowed, ...",
+  "message" : "incorrect expectation json format: $.httpRequest.paht: field is not allowed, ...",
+  "kind" : "INVALID_EXPECTATION",
+  "problems" : [ {
+    "kind" : "NOT_ALLOWED",
+    "schemaType" : "JSON_SCHEMA",
+    "keyword" : "additionalProperties",
+    "location" : "$.httpRequest.paht",
+    "pointer" : "/httpRequest/paht",
+    "message" : "field is not allowed, the schema does not allow additional properties",
+    "hint" : "did you mean \"path\"?"
+  } ],
+  "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+  "text" : "incorrect expectation json format: ..."
+}</code></pre>
+
+<table class="table-scroll">
+    <thead>
+    <tr><th>Field</th><th>Always there?</th><th>What it holds</th></tr>
+    </thead>
+    <tbody>
+    <tr><td><span class="inline_code">message</span></td><td>yes</td><td>One line: what is wrong, and where when there is a single problem. The plain-text form always starts with it.</td></tr>
+    <tr><td><span class="inline_code">kind</span></td><td>yes</td><td>What went wrong, as a fixed name such as <span class="inline_code">INVALID_EXPECTATION</span>; see <a href="#kinds">the kinds</a> below.</td></tr>
+    <tr><td><span class="inline_code">problems</span></td><td>when there are any</td><td>Each problem: its <span class="inline_code">kind</span>, <span class="inline_code">location</span> (such as <span class="inline_code">$.httpRequest.path</span>), <span class="inline_code">pointer</span> (the same place as a JSON pointer), <span class="inline_code">message</span>, and when known <span class="inline_code">expected</span>, <span class="inline_code">found</span> and a <span class="inline_code">hint</span>. A problem's <span class="inline_code">kind</span> may gain new values; treat one you do not know as <span class="inline_code">OTHER</span>.</td></tr>
+    <tr><td><span class="inline_code">problemsNotShown</span></td><td>when some are left out</td><td>How many more problems were found than are listed.</td></tr>
+    <tr><td><span class="inline_code">fix</span></td><td>unless a problem has a hint</td><td>What to do next.</td></tr>
+    <tr><td><span class="inline_code">example</span></td><td>sometimes</td><td>A corrected request that would work.</td></tr>
+    <tr><td><span class="inline_code">excerpt</span></td><td>for a document you sent that could not be parsed, unless the line may hold a credential</td><td>The line where reading stopped, and under it a caret (<span class="inline_code">^</span>) at the position. The plain text shows it after <span class="inline_code">excerpt:</span>, indented by four spaces.</td></tr>
+    <tr><td><span class="inline_code">setting</span></td><td>sometimes</td><td>The configuration property that governs the error, as <span class="inline_code">name</span> and <span class="inline_code">value</span>. A credential's value is never shown.</td></tr>
+    <tr><td><span class="inline_code">docs</span></td><td>yes</td><td>A link to the explanation of the kind on this page.</td></tr>
+    <tr><td><span class="inline_code">correlationId</span></td><td>for faults in MockServer</td><td>The id to look up in the MockServer log.</td></tr>
+    <tr><td><span class="inline_code">text</span></td><td>yes</td><td>The whole plain-text form, so a client can show it without building it again.</td></tr>
+    <tr><td><span class="inline_code">error</span></td><td>yes</td><td>The same as <span class="inline_code">message</span>, kept because many older error bodies have an <span class="inline_code">error</span> field. Read <span class="inline_code">message</span> instead.</td></tr>
+    </tbody>
+</table>
+
+<a id="forms" class="anchor" href="#forms">&nbsp;</a>
+
+<h2>Asking for JSON or plain text</h2>
+
+<ul>
+    <li>Send <span class="inline_code">Accept: application/json</span> to get the JSON form, or <span class="inline_code">Accept: text/plain</span> to get the plain-text form. <span class="inline_code">application/problem+json</span> and the other <span class="inline_code">+json</span> types also get the JSON form.</li>
+    <li>With no <span class="inline_code">Accept</span> header, or one that prefers neither, such as <span class="inline_code">*/*</span> or <span class="inline_code">application/json, text/plain, */*</span> (the default of some HTTP libraries), each endpoint answers with the content type it always has, so existing scripts keep working. For example, <span class="inline_code">PUT /mockserver/expectation</span> and <span class="inline_code">PUT /mockserver/verify</span> answer in plain text.</li>
+    <li>A failed verification's plain text is the verification report, exactly as before: its first line, such as <span class="inline_code">Request not found exactly once, expected:&lt;...</span>, is unchanged.</li>
+</ul>
+
+<a id="data_plane" class="anchor" href="#data_plane">&nbsp;</a>
+
+<h2>Errors on a mocked request</h2>
+
+<p>When an expectation matches but MockServer cannot answer with what it describes, the response is an error in plain text, whatever the request's <span class="inline_code">Accept</span> header, because the client calling a mock is usually the system under test.</p>
+
+<ul>
+    <li>The <span class="inline_code">x-mockserver-error-kind</span> header names the kind, so a test can tell a MockServer error from a response the expectation returned, and the <span class="inline_code">x-mockserver-correlation-id</span> header names the request in the MockServer log.</li>
+    <li>The first line names the expectation and what failed, for example <span class="inline_code">expectation login matched, but its callback client is not connected</span>. The kinds are <a href="#CALLBACK_FAILED">CALLBACK_FAILED</a> (502), <a href="#TEMPLATE_FAILED">TEMPLATE_FAILED</a> (500), <a href="#INTERNAL_ERROR">INTERNAL_ERROR</a> (500, a response body file that cannot be read) and <a href="#UPSTREAM_FAILED">UPSTREAM_FAILED</a> (502).</li>
+    <li>It never shows a value from the expectation, the template's text or the engine's message about it, a class name or a file path. Those are in the MockServer log under the correlation id, and <span class="inline_code">PUT /mockserver/template/test</span> shows a template's own error.</li>
+    <li>A request that matches no expectation is still answered <span class="inline_code">404</span> with an empty body, so a mock of a missing resource looks the same as before. Set <span class="inline_code">noMatchCorrelationIdEnabled=true</span> to add the kind and correlation id headers to it, then send the correlation id to <span class="inline_code">PUT /mockserver/explain?correlationId=...</span> to see which expectation came closest and why.</li>
+    <li>A gRPC client gets the first line as its <span class="inline_code">grpc-message</span>. For an unmatched gRPC request, <span class="inline_code">grpc-message</span> also carries the closest-match hint.</li>
+</ul>
+
+<a id="mcp" class="anchor" href="#mcp">&nbsp;</a>
+
+<h2>Errors from MCP tools</h2>
+
+<p>An MCP tool that refuses its arguments, or fails, returns a result with <span class="inline_code">isError: true</span> whose JSON has the same fields as a REST error, so an agent can correct the call at once:</p>
+
+<pre class="prettyprint lang-json code"><code class="code">{
+  "error": true,
+  "message": "'limit' must be between 1 and 500",
+  "kind": "INVALID_REQUEST",
+  "problems": [ { "location": "$.limit", "pointer": "/limit", "kind": "RANGE", "message": "must be between 1 and 500" } ],
+  "fix": "Pass a number from 1 to 500, or leave 'limit' out for the default of 50.",
+  "example": { "method": "GET", "path": "/users/1", "limit": 50 },
+  "docs": "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+}</code></pre>
+
+<ul>
+    <li>Each problem's <span class="inline_code">location</span> is in the tool's own argument names, such as <span class="inline_code">$.chaos.latency.timeUnit</span> or <span class="inline_code">$.expectation[1].httpRequest.path</span>. A misspelt argument is a <span class="inline_code">NOT_ALLOWED</span> problem with a <span class="inline_code">hint</span> naming the closest one.</li>
+    <li>A failure in MockServer itself is <span class="inline_code">INTERNAL_ERROR</span> with a <span class="inline_code">correlationId</span>, the id it is logged under, once, with its stack trace.</li>
+    <li>An error that quotes recorded traffic or other third-party text carries the same untrusted-content notice as the tool's other results.</li>
+    <li>A JSON-RPC error, such as an unknown tool, resource or prompt, a missing parameter or a refused call, stays a valid JSON-RPC error with the same <span class="inline_code">code</span> and <span class="inline_code">message</span>; its <span class="inline_code">data</span> holds the <span class="inline_code">kind</span>, <span class="inline_code">problems</span> (located in the request, such as <span class="inline_code">$.params.name</span>, with the closest name as a hint), <span class="inline_code">fix</span> and <span class="inline_code">docs</span>.</li>
+</ul>
+
+<a id="startup" class="anchor" href="#startup">&nbsp;</a>
+
+<h2>Errors when MockServer starts</h2>
+
+<p>When the command line or the Docker image cannot start MockServer, it reports one error in the same format, in the log and, with <span class="inline_code">disableSystemOut</span>, on standard error: what failed, where (the port, setting or file), the fix, the kind and a link to this page. It shows no stack trace unless the log level is <span class="inline_code">DEBUG</span>, and never the value of a credential setting. An embedded MockServer (<span class="inline_code">ClientAndServer</span>, the JUnit rule and extension, Spring, the WAR) throws the failure to the code that started it instead.</p>
+
+<pre class="prettyprint lang-text code"><code class="code">MockServer could not start: port 1080 is already in use
+fix: stop the application using port 1080 (lsof -nP -iTCP:1080 -sTCP:LISTEN finds it), or start MockServer on another port, such as -p 1081, or -p 0 for a free one
+setting: serverPort=1080
+kind: PORT_IN_USE
+docs: https://www.mock-server.com/mock_server/errors.html#PORT_IN_USE</code></pre>
+
+<table class="table-scroll">
+    <thead>
+        <tr><th>Exit code</th><th>Meaning</th></tr>
+    </thead>
+    <tbody>
+        <tr><td><span class="inline_code">0</span></td><td>MockServer started (and keeps running), or a command such as <span class="inline_code">--help</span> or <span class="inline_code">version</span> finished</td></tr>
+        <tr><td><span class="inline_code">1</span></td><td>MockServer could not start: a port in use (<a href="#PORT_IN_USE">PORT_IN_USE</a>), a port this process may not bind (<a href="#INVALID_SETTING">INVALID_SETTING</a>), an initialization file that did not load with <span class="inline_code">failOnInitializationError=true</span> (<a href="#INVALID_EXPECTATION">INVALID_EXPECTATION</a>), or any other failure (<a href="#INTERNAL_ERROR">INTERNAL_ERROR</a>); also an <span class="inline_code">import</span> or <span class="inline_code">lint</span> that failed</td></tr>
+        <tr><td><span class="inline_code">2</span></td><td>A usage error: an option that does not exist, an option value that is not valid, such as <span class="inline_code">-p A</span> or a port outside 0 to 65535, or no port from any source</td></tr>
+    </tbody>
+</table>
+
+<a id="safety" class="anchor" href="#safety">&nbsp;</a>
+
+<h2>What an error never shows</h2>
+
+<ul>
+    <li><strong>Credentials:</strong> the values of credential headers, cookies and query parameters (such as <span class="inline_code">Authorization</span>, <span class="inline_code">Cookie</span> or <span class="inline_code">api_key</span>) and of the body fields named by <span class="inline_code">fixtureBodyRedactFields</span> show as <span class="inline_code">***REDACTED***</span>, or as <span class="inline_code">a redacted value</span> where a problem would show the value it found, even when <span class="inline_code">redactSecretsInLog</span> is off. That holds whether the request you sent gives them as an object (<span class="inline_code">{"Authorization": [...]}</span>) or a list (<span class="inline_code">[{"name": "Authorization", "values": [...]}]</span>), and whatever type of value they have. If a request is too large to search for credentials in full, no value it holds is shown at all.</li>
+    <li><strong>A body that is not JSON:</strong> the error gives the line and column where reading stopped and what was expected there, but never the text it could not read, as that is often a value sent without its quotes, such as a token. For example, <span class="inline_code">not valid JSON at line 1, column 58: found an unquoted word of 28 characters where a JSON value was expected; put a string in double quotes</span>.</li>
+    <li><strong>A spec document that cannot be parsed:</strong> for an AsyncAPI document you send in the request, the error also quotes the line where reading stopped, in <span class="inline_code">excerpt</span>, so you can see what to correct. A line longer than 120 characters is cut to the part around the position. Nothing in the line is masked: if the line, or the few lines before it, look as if they could hold a credential, the line is not quoted at all, and the hint says so. That includes a name such as <span class="inline_code">password</span>, <span class="inline_code">secret</span>, <span class="inline_code">token</span>, <span class="inline_code">api_key</span>, <span class="inline_code">Authorization</span> or a <span class="inline_code">fixtureBodyRedactFields</span> field in any spelling, an authentication scheme such as <span class="inline_code">Bearer</span> or <span class="inline_code">Basic</span>, or a user name and password in a URL. The position and the parser's explanation are always given. A document MockServer reads from a file or fetches from a URL is never quoted.</li>
+    <li><strong>Credentials in a failed verification:</strong> the report shows both the verification you sent and the recorded requests and responses with those credentials masked, including a credential header's value copied into a body, so a long token, a form body or a base64 copy of a body cannot show one. Matching uses the real values, so the closest match diff reports a credential as differing only when it really differs, and then without its value. A form body has just the fields named by <span class="inline_code">fixtureBodyRedactFields</span> masked; one that cannot be decoded, or any other body that names such a field but cannot be read as JSON, is replaced whole by <span class="inline_code">&lt;redacted: body could not be parsed for field redaction&gt;</span>.</li>
+    <li><strong>Tokens in messages:</strong> in an error's own message and problems, a credential after <span class="inline_code">Bearer</span>, <span class="inline_code">Basic</span> or another authentication scheme is masked when it contains a digit or punctuation. This does not apply to recorded traffic that a verification report quotes, such as a request body, which is masked only as the point above says.</li>
+    <li><strong>Internals:</strong> no Java class names, server file paths or file contents.</li>
+    <li><strong>Control characters:</strong> control and bidirectional characters, such as an escape code that would recolour a terminal, are written as <span class="inline_code">\u001b</span>-style escapes.</li>
+    <li><strong>Huge text:</strong> a message is at most 500 characters, a value 80, a location 200, an example 2 KB, at most 25 problems are listed (the rest are counted), and the plain text is at most 32 KB. A failed verification keeps its own limits, set by <span class="inline_code">maximumNumberOfRequestToReturnInVerificationFailure</span>. The input is never echoed back whole.</li>
+</ul>
+
+<a id="kinds" class="anchor" href="#kinds">&nbsp;</a>
+
+<h2>Kinds</h2>
+
+<p>Each kind has the HTTP status it is usually answered with. A kind is never renamed once released.</p>
+
+<a id="MALFORMED_JSON" class="anchor" href="#MALFORMED_JSON">&nbsp;</a>
+<h3>MALFORMED_JSON (400)</h3>
+<p>The body is not valid JSON. The message gives the line and column where reading stopped, for example <span class="inline_code">not valid JSON at line 1, column 2: it ends before it is complete</span>. Check for a missing quote, comma or bracket there.</p>
+
+<a id="INVALID_EXPECTATION" class="anchor" href="#INVALID_EXPECTATION">&nbsp;</a>
+<h3>INVALID_EXPECTATION (400)</h3>
+<p>An expectation was not saved because it does not match the expectation format, because a schema it matches with cannot work, or because its action can never work: an inline Velocity, Mustache or JavaScript template that does not parse, or a forwarded request's path modifier whose <span class="inline_code">regex</span> does not compile. A template problem gives the line and column where it fails to parse. Nothing in the request is saved. Each problem gives its <span class="inline_code">location</span>; for an array of expectations the location starts with the entry's index, such as <span class="inline_code">$[1].httpRequest.path</span>. Correct each problem and send the expectation again. See <a href="creating_expectations.html">creating expectations</a>.</p>
+
+<a id="INVALID_VERIFICATION" class="anchor" href="#INVALID_VERIFICATION">&nbsp;</a>
+<h3>INVALID_VERIFICATION (400)</h3>
+<p>A verification or verification sequence does not match its format, so nothing was verified. Correct each problem listed. See <a href="verification.html">verification</a>.</p>
+
+<a id="INVALID_REQUEST" class="anchor" href="#INVALID_REQUEST">&nbsp;</a>
+<h3>INVALID_REQUEST (400)</h3>
+<p>Another control-plane request has a value that is missing or not valid. The problems say which. This includes a clear, retrieve or verification whose request matcher cannot be used, such as one whose JSON or XML schema does not compile, and a verification whose schema never matches in the way saving an expectation refuses: nothing is cleared, retrieved or verified, and each schema problem is located where it is in the matcher, such as <span class="inline_code">$.body</span> for a clear or retrieve and <span class="inline_code">$.httpRequest.body</span> or <span class="inline_code">$.httpRequests[i].body</span> for a verification.</p>
+
+<a id="UNKNOWN_SETTING" class="anchor" href="#UNKNOWN_SETTING">&nbsp;</a>
+<h3>UNKNOWN_SETTING (400)</h3>
+<p>A configuration property name is not one that <span class="inline_code">PUT /mockserver/configuration</span> accepts, often a typo. A hint names the closest property. A property MockServer reads only at startup, such as <span class="inline_code">serverPort</span>, is refused too, and its hint says how to set it when MockServer starts. See <a href="configuration_properties.html">configuration properties</a>.</p>
+
+<a id="INVALID_SETTING" class="anchor" href="#INVALID_SETTING">&nbsp;</a>
+<h3>INVALID_SETTING (400)</h3>
+<p>A configuration property has a value of the wrong type or outside its range. The error names the property and the values it accepts.</p>
+
+<a id="UNAUTHORIZED" class="anchor" href="#UNAUTHORIZED">&nbsp;</a>
+<h3>UNAUTHORIZED (401)</h3>
+<p>The control plane requires authentication and the request did not pass it. Send the credentials it is configured for. See <a href="control_plane_authorisation.html">control plane authorisation</a>.</p>
+
+<a id="FORBIDDEN" class="anchor" href="#FORBIDDEN">&nbsp;</a>
+<h3>FORBIDDEN (403)</h3>
+<p>The caller is authenticated but may not make this request, for example because it is bound to a namespace that does not allow it.</p>
+
+<a id="FEATURE_DISABLED" class="anchor" href="#FEATURE_DISABLED">&nbsp;</a>
+<h3>FEATURE_DISABLED (403)</h3>
+<p>The request needs a feature that is off. The error names the setting that turns it on.</p>
+
+<a id="NOT_FOUND" class="anchor" href="#NOT_FOUND">&nbsp;</a>
+<h3>NOT_FOUND (404)</h3>
+<p>No item has the id or name given, such as an expectation id or a load scenario name. List what exists, then try again.</p>
+
+<a id="UNKNOWN_ENDPOINT" class="anchor" href="#UNKNOWN_ENDPOINT">&nbsp;</a>
+<h3>UNKNOWN_ENDPOINT (404)</h3>
+<p>No control-plane endpoint has this path. A hint names the closest path when one is close. Check it against the <a href="https://app.swaggerhub.com/apis/jamesdbloom/mock-server-openapi">REST API specification</a>. MockServer answers this only when no expectation matches the request, so an expectation you create for a <span class="inline_code">/mockserver/</span> path still works.</p>
+
+<a id="METHOD_NOT_ALLOWED" class="anchor" href="#METHOD_NOT_ALLOWED">&nbsp;</a>
+<h3>METHOD_NOT_ALLOWED (405)</h3>
+<p>The endpoint exists but not with this HTTP method. The <span class="inline_code">Allow</span> header lists the methods it has. As for <a href="#UNKNOWN_ENDPOINT">UNKNOWN_ENDPOINT</a>, an expectation that matches the request is used instead.</p>
+
+<a id="VERIFICATION_FAILED" class="anchor" href="#VERIFICATION_FAILED">&nbsp;</a>
+<h3>VERIFICATION_FAILED (406)</h3>
+<p>A verification ran and the requests received do not satisfy it. The text is the verification report: what was expected, what was received, and the closest request with the fields that differ. Credentials in it are always masked. See <a href="verification.html">verification</a>.</p>
+
+<a id="CONFLICT" class="anchor" href="#CONFLICT">&nbsp;</a>
+<h3>CONFLICT (409)</h3>
+<p>The request conflicts with MockServer's current state, for example something with that name already exists or is running.</p>
+
+<a id="TOO_LARGE" class="anchor" href="#TOO_LARGE">&nbsp;</a>
+<h3>TOO_LARGE (413)</h3>
+<p>The request, or what it would create, is larger than a limit. The error names the limit; send less or raise it.</p>
+
+<a id="TOO_MANY_REQUESTS" class="anchor" href="#TOO_MANY_REQUESTS">&nbsp;</a>
+<h3>TOO_MANY_REQUESTS (429)</h3>
+<p>Too many requests of this kind are in progress. Wait, then try again.</p>
+
+<a id="NO_MATCH" class="anchor" href="#NO_MATCH">&nbsp;</a>
+<h3>NO_MATCH (404)</h3>
+<p>A request to a mock matched no expectation. See <a href="troubleshooting_matching.html">troubleshooting matching</a> to find the closest expectation and why it did not match.</p>
+
+<a id="INTERNAL_ERROR" class="anchor" href="#INTERNAL_ERROR">&nbsp;</a>
+<h3>INTERNAL_ERROR (500)</h3>
+<p>A fault in MockServer, not in the request. Look up the <span class="inline_code">correlationId</span> in the MockServer log, and report the problem if it happens again.</p>
+
+<a id="TEMPLATE_FAILED" class="anchor" href="#TEMPLATE_FAILED">&nbsp;</a>
+<h3>TEMPLATE_FAILED (500)</h3>
+<p>A response or forward template could not be run. The error gives the line and column in the template. A <span class="inline_code">JAVASCRIPT</span> template also fails this way when the optional GraalJS engine is not installed: the fix line then says to add it or to use the Velocity or Mustache engine. The <span class="inline_code">-graaljs</span> Docker image includes it. See <a href="response_templates.html">response templates</a>.</p>
+
+<a id="NOT_SUPPORTED" class="anchor" href="#NOT_SUPPORTED">&nbsp;</a>
+<h3>NOT_SUPPORTED (501)</h3>
+<p>This deployment cannot do what was asked, for example a feature the WAR deployment or HTTP/3 does not support.</p>
+
+<a id="UPSTREAM_FAILED" class="anchor" href="#UPSTREAM_FAILED">&nbsp;</a>
+<h3>UPSTREAM_FAILED (502)</h3>
+<p>A forward or proxy could not get a response from the upstream server. Check that it is running and that MockServer can reach it.</p>
+
+<a id="CALLBACK_FAILED" class="anchor" href="#CALLBACK_FAILED">&nbsp;</a>
+<h3>CALLBACK_FAILED (502)</h3>
+<p>An expectation matched, but its callback could not run: the callback class is not on the classpath, or the client that registered an object callback is no longer connected.</p>
+
+<a id="TIMED_OUT" class="anchor" href="#TIMED_OUT">&nbsp;</a>
+<h3>TIMED_OUT (503)</h3>
+<p>MockServer stopped waiting for an answer. Try again, or raise the timeout the error names.</p>
+
+<a id="UNAVAILABLE" class="anchor" href="#UNAVAILABLE">&nbsp;</a>
+<h3>UNAVAILABLE (503)</h3>
+<p>MockServer is starting, stopping or too busy to take the request. Try again once it is ready.</p>
+
+<a id="PORT_IN_USE" class="anchor" href="#PORT_IN_USE">&nbsp;</a>
+<h3>PORT_IN_USE (409)</h3>
+<p>MockServer could not listen on a port because another process is using it. Stop the other process or choose another port, for example with <span class="inline_code">-p</span> or <span class="inline_code">serverPort</span>.</p>
+
+<a id="clients" class="anchor" href="#clients">&nbsp;</a>
+
+<h2>For client and tool authors</h2>
+
+<ul>
+    <li>Send <span class="inline_code">Accept: application/json</span> on control-plane calls and read <span class="inline_code">kind</span>, <span class="inline_code">problems</span> and <span class="inline_code">fix</span>.</li>
+    <li>Show <span class="inline_code">text</span> or <span class="inline_code">message</span> as it is; do not reword it. If a body is not JSON, for example from an older MockServer, show it as it is.</li>
+    <li>Use a problem's <span class="inline_code">pointer</span> to mark the field in an editor.</li>
+</ul>

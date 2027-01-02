@@ -33,7 +33,6 @@ import static org.mockserver.model.HttpResponse.response;
 import static org.mockserver.model.HttpStatusCode.NOT_FOUND_404;
 import static org.mockserver.model.HttpStatusCode.OK_200;
 import static org.mockserver.stop.Stop.stopQuietly;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 
 /**
  * WAR-transport control-plane decode smoke test.
@@ -321,30 +320,12 @@ public class ControlPlaneWARSmokeTest extends AbstractMockingIntegrationTestBase
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect expectation json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "    \"httpRequest\" : {" + NEW_LINE +
-            "      \"path\" : \"/path_one\"" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"incorrectField\" : {" + NEW_LINE +
-            "      \"body\" : \"some_body_one\"" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"times\" : {" + NEW_LINE +
-            "      \"remainingTimes\" : 1" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"timeToLive\" : {" + NEW_LINE +
-            "      \"unlimited\" : true" + NEW_LINE +
-            "    }" + NEW_LINE +
-            "  }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  2 errors:" + NEW_LINE +
-            "   - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps" + NEW_LINE +
-            "   - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), is("incorrect expectation json format: 2 errors" + NEW_LINE +
+            " - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps" + NEW_LINE +
+            " - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
+            "fix: correct each problem listed and send the expectation again" + NEW_LINE +
+            "kind: INVALID_EXPECTATION" + NEW_LINE +
+            "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"));
     }
 
     private static void assertEquals(HttpResponse expected, HttpResponse actual) {

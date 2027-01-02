@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.matchesPattern;
@@ -148,7 +149,9 @@ public class DataPlaneMutualTlsBundledCaIntegrationTest {
         HttpResponse<String> response = sendConfiguration(server, "PUT", "{\"tlsMutualAuthenticationRequired\": true}");
 
         assertThat(response.statusCode(), is(400));
-        assertThat(response.body(), containsString("tlsMutualAuthenticationAllowBundledCa=true"));
+        assertThat(response.body(), startsWith("invalid configuration: $.tlsMutualAuthenticationRequired: is enabled while MockServer's CA certificate is the default CA bundled with MockServer"));
+        assertThat(response.body(), containsString("\nfix: configure your own CA with certificateAuthorityCertificate and certificateAuthorityPrivateKey"));
+        assertThat(response.body(), containsString("set tlsMutualAuthenticationAllowBundledCa=true\nkind: INVALID_SETTING"));
         assertThat("nothing in the refused update is applied", sendConfiguration(server, "GET", null).body(),
             matchesPattern("(?s).*\"tlsMutualAuthenticationRequired\"\\s*:\\s*false.*"));
     }

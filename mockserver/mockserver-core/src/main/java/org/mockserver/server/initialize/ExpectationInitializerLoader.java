@@ -6,6 +6,7 @@ import org.mockserver.cache.LRUCache;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.file.FilePath;
 import org.mockserver.file.FileReader;
+import org.mockserver.error.StartupErrors;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
@@ -88,7 +89,7 @@ public class ExpectationInitializerLoader {
      */
     private void failFastIfConfigured(String sourceType, String source, Throwable throwable) {
         if (configuration.failOnInitializationError()) {
-            throw new ExpectationInitializerException("exception while loading " + sourceType + " expectation initializer (failOnInitializationError=true), failing startup for:" + source, throwable);
+            throw new ExpectationInitializerException("exception while loading " + sourceType + " expectation initializer (failOnInitializationError=true), failing startup for:" + source, sourceType, source, throwable);
         }
     }
 
@@ -140,7 +141,8 @@ public class ExpectationInitializerLoader {
                 expectations = Arrays.stream(expectations).filter(expectation -> !skipped.contains(expectation)).toArray(Expectation[]::new);
             }
         } catch (Throwable throwable) {
-            if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+            // with failOnInitializationError the start-up failure reports it, so it is logged once
+            if (!configuration.failOnInitializationError() && mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
                 mockServerLogger.logEvent(
                     new LogEntry()
                         .setType(SERVER_CONFIGURATION)
@@ -212,7 +214,7 @@ public class ExpectationInitializerLoader {
                             .setArguments(expectations, initializationOpenAPIPath)
                     );
                 }
-                update(expectations.toArray(new Expectation[0]), new Cause(initializationOpenAPIPath, causeType), fileWatcherReload);
+                update("OpenAPI file", expectations.toArray(new Expectation[0]), new Cause(initializationOpenAPIPath, causeType), fileWatcherReload);
                 return expectations.stream();
             })
             .collect(Collectors.toList());
@@ -282,14 +284,17 @@ public class ExpectationInitializerLoader {
                     } catch (Throwable throwable) {
                         // a file that did not load prunes no other route's keyed expectations
                         callerNamespacePrefixes.clear();
-                        if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+                        // at start-up with failOnInitializationError, the start-up failure reports it, so it is logged once
+                        if ((fileWatcherReload || !configuration.failOnInitializationError()) && mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
                             mockServerLogger.logEvent(
                                 new LogEntry()
                                     .setType(SERVER_CONFIGURATION)
                                     .setLogLevel(WARN)
-                                    .setMessageFormat(expectationLogMessage)
-                                    .setArguments(initializationJsonPath)
-                                    .setThrowable(throwable)
+                                    .setMessageFormat(expectationLogMessage + "because:{}" + (configuration.watchInitializationJson()
+                                        ? "correct the file, and it loads when MockServer next reads it"
+                                        : "correct the file and restart MockServer, or enable watchInitializationJson to load it when it changes"))
+                                    .setArguments(initializationJsonPath, StartupErrors.reason(throwable))
+                                    .setThrowable(mockServerLogger.isEnabledForInstance(DEBUG) ? throwable : null)
                             );
                         }
                         failFastIfConfigured("JSON file", initializationJsonPath, throwable);
@@ -304,7 +309,7 @@ public class ExpectationInitializerLoader {
                             .setArguments(Arrays.asList(expectations), initializationJsonPath)
                     );
                 }
-                update(expectations, new Cause(initializationJsonPath, causeType), fileWatcherReload);
+                update("file", expectations, new Cause(initializationJsonPath, causeType), fileWatcherReload);
                 if (!callerNamespacePrefixes.isEmpty()) {
                     // an OpenAPI entry with a specKey owns its namespace, whichever route added its old expectations
                     requestMatchers.pruneOpenAPINamespaces(Arrays.stream(expectations).map(Expectation::getId).collect(Collectors.toSet()), callerNamespacePrefixes);
@@ -314,11 +319,11 @@ public class ExpectationInitializerLoader {
             .collect(Collectors.toList());
     }
 
-    private void update(Expectation[] expectations, Cause cause, boolean fileWatcherReload) {
+    private void update(String sourceType, Expectation[] expectations, Cause cause, boolean fileWatcherReload) {
         if (fileWatcherReload) {
             requestMatchers.update(expectations, cause, true);
         } else {
-            failOnUnbuildable("file", cause.getSource(), requestMatchers.update(expectations, cause));
+            failOnUnbuildable(sourceType, cause.getSource(), requestMatchers.update(expectations, cause));
         }
     }
 
@@ -326,7 +331,7 @@ public class ExpectationInitializerLoader {
     private void failOnUnbuildable(String sourceType, String source, List<Expectation> unbuildable) {
         if (!unbuildable.isEmpty() && configuration.failOnInitializationError()) {
             throw new ExpectationInitializerException("could not add " + unbuildable.size() + " expectation(s), as they are invalid or their request matcher could not be built, from " + sourceType
-                + " expectation initializer (failOnInitializationError=true), failing startup for:" + source, null);
+                + " expectation initializer (failOnInitializationError=true), failing startup for:" + source, sourceType, source, null);
         }
     }
 

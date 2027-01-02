@@ -261,10 +261,11 @@ public class MockServer extends LifeCycle {
         try {
             bindServerPorts(portBindings);
         } catch (Throwable throwable) {
+            // DEBUG only: the failure is rethrown, and whoever started the server reports it once (the CLI as one message)
             mockServerLogger.logEvent(
                 new LogEntry()
                     .setType(SERVER_CONFIGURATION)
-                    .setLogLevel(Level.ERROR)
+                    .setLogLevel(Level.DEBUG)
                     .setMessageFormat("exception binding to port(s) " + portBindings)
                     .setThrowable(throwable)
             );

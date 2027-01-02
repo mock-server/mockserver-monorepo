@@ -30,9 +30,44 @@ public class SchemaProblemsTest {
     public void shouldSayWhatTextIsNotJsonWithoutJacksonJargon() {
         SchemaProblem problem = SchemaProblems.notJson(parseFailure("hello"), SchemaProblems.SHOW_VALUES);
 
-        assertThat(problem.line(), is("not valid JSON at line 1, column 1: Unrecognized token 'hello': was expecting a JSON value"));
+        assertThat(problem.line(), is("not valid JSON at line 1, column 1: found an unquoted word of 5 characters where a JSON value was expected; put a string in double quotes"));
         assertThat(problem.line(), not(containsString("StreamReadFeature")));
         assertThat(problem.line(), not(containsString("Exception")));
+    }
+
+    @Test
+    public void shouldDescribeEveryParseFailureInItsOwnWordsWithoutTheParsersText() {
+        String[][] cases = {
+            {"{\"id\" 1}", "not valid JSON at line 1, column 7: found an unexpected character where a colon was expected after a field name"},
+            {"{\"id\": 1,}", "not valid JSON at line 1, column 10: found '}' where a field name in double quotes was expected"},
+            {"{\"id\": 1 \"name\": 2}", "not valid JSON at line 1, column 10: found '\"' where a comma or the end of the object was expected"},
+            {"[1 2]", "not valid JSON at line 1, column 4: found an unexpected character where a comma or the end of the array was expected"},
+            {"[1,,2]", "not valid JSON at line 1, column 4: found ',' where a JSON value was expected"},
+            {"[1}", "not valid JSON at line 1, column 3: found a closing '}' where ']' was expected"},
+            {"\"a\u0001b\"", "not valid JSON at line 1, column 3: found a control character (code 1) in a string; write it as an escape, such as \\n or \\u0000"},
+            {"\"a\\qb\"", "not valid JSON at line 1, column 4: found a backslash escape JSON does not have in a string; a backslash starts one of \\\\ \\\" \\/ \\b \\f \\n \\r \\t \\uXXXX"},
+            {"[01]", "not valid JSON at line 1, column 3: found a number JSON does not allow"},
+            {"[1ex]", "not valid JSON at line 1, column 3: found an unexpected character in a number"}
+        };
+        java.util.List<String> expected = new java.util.ArrayList<>();
+        java.util.List<String> actual = new java.util.ArrayList<>();
+        for (String[] aCase : cases) {
+            String line = SchemaProblems.notJson(parseFailure(aCase[0]), SchemaProblems.SHOW_VALUES).line();
+            expected.add(aCase[1]);
+            actual.add(line);
+            assertThat(aCase[0], line, not(containsString("was expecting")));
+            assertThat(aCase[0], line, not(containsString("Source")));
+            assertThat(aCase[0], line, not(containsString("code 1)) ")));
+        }
+        assertThat(String.join("\n", actual), is(String.join("\n", expected)));
+    }
+
+    @Test
+    public void shouldNotQuoteALetterThatStoppedTheParser() {
+        SchemaProblem problem = SchemaProblems.notJson(parseFailure("{\"token\" s3cr3t}"), SchemaProblems.SHOW_VALUES);
+
+        assertThat(problem.line(), is("not valid JSON at line 1, column 10: found an unexpected character where a colon was expected after a field name"));
+        assertThat(problem.line(), not(containsString("'s'")));
     }
 
     @Test

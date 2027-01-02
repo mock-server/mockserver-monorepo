@@ -1,0 +1,21 @@
+{
+  "description" : "a cost-budget check whose body is not valid JSON",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/llm/verifyCostBudget",
+    "body" : "{\"maxCostUsd\": "
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "not valid JSON at line 1, column 16: it ends before it is complete\nfix: send valid JSON: check for a missing quote, comma or bracket near that position\nkind: MALFORMED_JSON\ndocs: https://www.mock-server.com/mock_server/errors.html#MALFORMED_JSON",
+    "json" : {
+      "error" : "not valid JSON at line 1, column 16: it ends before it is complete",
+      "message" : "not valid JSON at line 1, column 16: it ends before it is complete",
+      "kind" : "MALFORMED_JSON",
+      "fix" : "send valid JSON: check for a missing quote, comma or bracket near that position",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#MALFORMED_JSON",
+      "text" : "not valid JSON at line 1, column 16: it ends before it is complete\nfix: send valid JSON: check for a missing quote, comma or bracket near that position\nkind: MALFORMED_JSON\ndocs: https://www.mock-server.com/mock_server/errors.html#MALFORMED_JSON"
+    }
+  }
+}

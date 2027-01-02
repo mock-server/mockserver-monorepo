@@ -3,33 +3,33 @@ package org.mockserver.serialization;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
-import com.google.common.base.Joiner;
-import org.apache.commons.lang3.Strings;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.RequestDefinition;
 import org.mockserver.serialization.model.HttpRequestPrettyPrintedDTO;
 import org.mockserver.serialization.model.RequestDefinitionDTO;
-import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaRequestDefinitionValidator;
 import org.slf4j.event.Level;
 
 import java.io.Writer;
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
-import static org.mockserver.character.Character.NEW_LINE;
-import static org.mockserver.formatting.StringFormatter.formatLogMessage;
 import static org.mockserver.validator.jsonschema.JsonSchemaRequestDefinitionValidator.jsonSchemaRequestDefinitionValidator;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 
 /**
  * @author jamesdbloom
  */
 @SuppressWarnings("FieldMayBeFinal")
 public class RequestDefinitionSerializer implements Serializer<RequestDefinition> {
+    public static final String INCORRECT_FORMAT = "incorrect request matcher json format";
     private final MockServerLogger mockServerLogger;
     private ObjectWriter objectWriter = ObjectMapperFactory.createObjectMapper(true, false);
     private ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
@@ -172,48 +172,24 @@ public class RequestDefinitionSerializer implements Serializer<RequestDefinition
 
     public RequestDefinition deserialize(String jsonRequestDefinition) {
         if (isBlank(jsonRequestDefinition)) {
-            throw new IllegalArgumentException(
-                "1 error:" + NEW_LINE
-                    + " - a request is required but value was \"" + jsonRequestDefinition + "\"" + NEW_LINE +
-                    NEW_LINE +
-                    OPEN_API_SPECIFICATION_URL
-            );
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_REQUEST, INCORRECT_FORMAT)
+                .problem(SchemaProblem.problem(SchemaProblem.Kind.REQUIRED, "a request matcher is required, but the body is empty").build())
+                .build());
         } else {
-            if (jsonRequestDefinition.contains("\"httpRequest\"")) {
+            if (jsonRequestDefinition.contains("\"httpRequest\"") || jsonRequestDefinition.contains("\"openAPIDefinition\"")) {
                 try {
                     JsonNode jsonNode = objectMapper.readTree(jsonRequestDefinition);
                     if (jsonNode.has("httpRequest")) {
                         jsonRequestDefinition = jsonNode.get("httpRequest").toString();
-                    }
-                } catch (Throwable throwable) {
-                    mockServerLogger.logEvent(
-                        new LogEntry()
-                            .setLogLevel(Level.ERROR)
-                            .setMessageFormat("exception while parsing{}for RequestDefinition " + throwable.getMessage())
-                            .setArguments(jsonRequestDefinition)
-                            .setThrowable(throwable)
-                    );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonRequestDefinition + "] for RequestDefinition", throwable);
-                }
-            } else if (jsonRequestDefinition.contains("\"openAPIDefinition\"")) {
-                try {
-                    JsonNode jsonNode = objectMapper.readTree(jsonRequestDefinition);
-                    if (jsonNode.has("openAPIDefinition")) {
+                    } else if (jsonNode.has("openAPIDefinition")) {
                         jsonRequestDefinition = jsonNode.get("openAPIDefinition").toString();
                     }
-                } catch (Throwable throwable) {
-                    mockServerLogger.logEvent(
-                        new LogEntry()
-                            .setLogLevel(Level.ERROR)
-                            .setMessageFormat("exception while parsing{}for RequestDefinition " + throwable.getMessage())
-                            .setArguments(jsonRequestDefinition)
-                            .setThrowable(throwable)
-                    );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonRequestDefinition + "] for RequestDefinition", throwable);
+                } catch (com.fasterxml.jackson.core.JsonProcessingException notJson) {
+                    throw new MockServerErrorException(MockServerError.malformedJson(notJson));
                 }
             }
-            String validationErrors = getValidator().isValid(jsonRequestDefinition);
-            if (validationErrors.isEmpty()) {
+            SchemaProblemReport report = getValidator().reportWithoutThrowing(jsonRequestDefinition, SchemaProblems.SHOW_VALUES);
+            if (report.isValid()) {
                 RequestDefinition requestDefinition = null;
                 try {
                     RequestDefinitionDTO requestDefinitionDTO = objectMapper.readValue(jsonRequestDefinition, RequestDefinitionDTO.class);
@@ -228,11 +204,13 @@ public class RequestDefinitionSerializer implements Serializer<RequestDefinition
                             .setArguments(jsonRequestDefinition)
                             .setThrowable(throwable)
                     );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonRequestDefinition + "] for RequestDefinition", throwable);
+                    throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_REQUEST, INCORRECT_FORMAT)
+                        .problem(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "it could not be read" + ExpectationSerializer.rootCauseMessage(throwable)).build())
+                        .build());
                 }
                 return requestDefinition;
             } else {
-                throw new IllegalArgumentException(Strings.CI.removeEnd(formatLogMessage("incorrect request matcher json format for:{}schema validation errors:{}", jsonRequestDefinition, validationErrors), "\n"));
+                throw new MockServerErrorException(MockServerError.rejected(ErrorKind.INVALID_REQUEST, INCORRECT_FORMAT, report, jsonRequestDefinition));
             }
         }
     }
@@ -243,32 +221,14 @@ public class RequestDefinitionSerializer implements Serializer<RequestDefinition
     }
 
     public RequestDefinition[] deserializeArray(String jsonRequestDefinitions) {
-        List<RequestDefinition> requestDefinitions = new ArrayList<>();
         if (isBlank(jsonRequestDefinitions)) {
-            throw new IllegalArgumentException("1 error:" + NEW_LINE + " - a request or request array is required but value was \"" + jsonRequestDefinitions + "\"");
-        } else {
-            List<String> jsonRequestList = jsonArraySerializer.splitJSONArray(jsonRequestDefinitions);
-            if (jsonRequestList.isEmpty()) {
-                throw new IllegalArgumentException("1 error:" + NEW_LINE + " - a request or array of request is required");
-            } else {
-                BoundedValidationErrors validationErrorsList = new BoundedValidationErrors();
-                for (int i = 0; i < jsonRequestList.size(); i++) {
-                    if (validationErrorsList.isFull()) {
-                        validationErrorsList.notChecked(jsonRequestList.size() - i);
-                        break;
-                    }
-                    try {
-                        requestDefinitions.add(deserialize(jsonRequestList.get(i)));
-                    } catch (IllegalArgumentException iae) {
-                        validationErrorsList.add(iae.getMessage());
-                    }
-                }
-                if (!validationErrorsList.isEmpty()) {
-                    throw new IllegalArgumentException((validationErrorsList.size() > 1 ? "[" : "") + Joiner.on("," + NEW_LINE).join(validationErrorsList) + (validationErrorsList.size() > 1 ? "]" : ""));
-                }
-            }
+            throw SerializedEntries.empty(INCORRECT_FORMAT, "a request matcher or array of request matchers");
         }
-        return requestDefinitions.toArray(new RequestDefinition[0]);
+        List<String> entries = SerializedEntries.split(jsonArraySerializer, jsonRequestDefinitions);
+        if (entries.isEmpty()) {
+            throw SerializedEntries.emptyArray(INCORRECT_FORMAT, "a request matcher or array of request matchers");
+        }
+        return SerializedEntries.each(entries, jsonRequestDefinitions.trim().startsWith("["), INCORRECT_FORMAT, this::deserialize).toArray(new RequestDefinition[0]);
     }
 
 }

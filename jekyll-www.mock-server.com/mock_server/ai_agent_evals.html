@@ -275,6 +275,22 @@ def mock_tools(client):
     <span class="inline_code">AssertionError</span> holding the verdict when the run does not pass.
 </p>
 
+<a id="client_libraries" class="anchor" href="#client_libraries">&nbsp;</a>
+<h3>Checking a Run from a Client Library</h3>
+
+<p>
+    From MockServer 10.0.0, every client library can check one run in a single call: which tools the model asked for, <!-- version-ref:keep -->
+    with which arguments, in what order and how often, how many tool calls the run made, and what its model calls
+    cost. Each check comes in two forms. The verify form fails the test when the run does not pass, with MockServer's
+    verdict in words as the message, such as <span class="inline_code">FAIL: book was not called</span> followed by
+    each problem and its fix. The check form returns the verdict either way, so an eval can count passed runs. MockServer decides
+    every verdict, and a run it could not see enough of to decide is <span class="inline_code">INCONCLUSIVE</span>,
+    which is never a pass. The clients also have the older checks, each scoped to the same
+    <span class="inline_code">run</span>: tool call counts, cost budget, structured output and the run's summary.
+</p>
+
+{% include_subpage _includes/agent_run_checks_code_examples.html %}
+
 <a id="pass_rate" class="anchor" href="#pass_rate">&nbsp;</a>
 <h2>4. Turn Checks into a Pass Rate CI Can Use</h2>
 

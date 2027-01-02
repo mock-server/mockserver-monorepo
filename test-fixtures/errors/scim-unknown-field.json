@@ -1,0 +1,28 @@
+{
+  "description" : "configuring SCIM with a misspelt field",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/scim",
+    "body" : "{\"basePathh\" : \"/scim\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid SCIM provider configuration: $.basePathh: field is not allowed\n  hint: did you mean \"basePath\"?\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid SCIM provider configuration: $.basePathh: field is not allowed",
+      "message" : "invalid SCIM provider configuration: $.basePathh: field is not allowed",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "NOT_ALLOWED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.basePathh",
+        "pointer" : "/basePathh",
+        "message" : "field is not allowed",
+        "hint" : "did you mean \"basePath\"?"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid SCIM provider configuration: $.basePathh: field is not allowed\n  hint: did you mean \"basePath\"?\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

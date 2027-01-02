@@ -54,8 +54,9 @@ public class BinaryResponseUpstreamSerializationTest {
 
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> serializer.deserialize(json));
 
-        assertThat(refused.getMessage(), containsString("schema validation errors"));
-        assertThat(refused.getMessage(), containsString("$.binaryResponse.upstream"));
+        // a schema rejection in the house format, located where the value is
+        assertThat(((org.mockserver.error.MockServerErrorException) refused).getError().getKind(), is(org.mockserver.error.ErrorKind.INVALID_EXPECTATION));
+        assertThat(refused.getMessage(), containsString("$.binaryResponse.upstream: expected one of"));
     }
 
     @Test

@@ -19,6 +19,7 @@ import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
 import org.mockserver.templates.engine.TemplateFunctions;
 import org.mockserver.templates.engine.TemplateRenderScope;
+import org.mockserver.templates.engine.TemplateSyntaxProblem;
 import org.mockserver.templates.engine.TemplateWarning;
 import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.RequestBodyExtractionHelper;
@@ -113,6 +114,33 @@ public class MustacheTemplateEngine implements TemplateEngine {
     private volatile IsolatedRendering isolatedRendering;
 
     private record IsolatedRendering(Mustache.Compiler compiler, Map<String, Template> compiledTemplates, Map<String, Object> bindingsWithoutSharedState) {
+    }
+
+    // parses as the serving compilers do (the collector only changes rendering); a partial is never loaded
+    private static final Mustache.Compiler SYNTAX_CHECK_COMPILER = Mustache
+        .compiler()
+        .emptyStringIsFalse(true)
+        .zeroIsFalse(true)
+        .strictSections(false)
+        .defaultValue("")
+        .withLoader(name -> new java.io.StringReader(""));
+
+    /**
+     * Where {@code template} fails to compile, or null when it compiles or could not be checked. The template is only
+     * compiled, never rendered, so nothing in it runs and no partial it names is read.
+     */
+    public static TemplateSyntaxProblem syntaxProblem(String template) {
+        if (template == null || template.length() > TemplateSyntaxProblem.MAX_CHECKED_CHARACTERS) {
+            return null;
+        }
+        try {
+            SYNTAX_CHECK_COMPILER.compile(template);
+            return null;
+        } catch (MustacheParseException parseException) {
+            return TemplateSyntaxProblem.fromMessage(parseException.getMessage());
+        } catch (RuntimeException | StackOverflowError notChecked) {
+            return null;
+        }
     }
 
     private static Map<String, Template> parsedTemplateCache() {

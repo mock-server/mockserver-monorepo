@@ -1,0 +1,29 @@
+{
+  "description" : "calling a control-plane path that does not exist",
+  "operation" : "",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/expectatoin",
+    "body" : "{}"
+  },
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "no control-plane endpoint has this path: path: is not a MockServer REST API path\n  hint: did you mean /mockserver/expectation?\nkind: UNKNOWN_ENDPOINT\ndocs: https://www.mock-server.com/mock_server/errors.html#UNKNOWN_ENDPOINT",
+    "json" : {
+      "error" : "no control-plane endpoint has this path: path: is not a MockServer REST API path",
+      "message" : "no control-plane endpoint has this path: path: is not a MockServer REST API path",
+      "kind" : "UNKNOWN_ENDPOINT",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "path",
+        "found" : "/mockserver/expectatoin",
+        "message" : "is not a MockServer REST API path",
+        "hint" : "did you mean /mockserver/expectation?"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#UNKNOWN_ENDPOINT",
+      "text" : "no control-plane endpoint has this path: path: is not a MockServer REST API path\n  hint: did you mean /mockserver/expectation?\nkind: UNKNOWN_ENDPOINT\ndocs: https://www.mock-server.com/mock_server/errors.html#UNKNOWN_ENDPOINT"
+    }
+  }
+}

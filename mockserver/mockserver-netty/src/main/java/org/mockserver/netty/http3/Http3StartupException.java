@@ -1,8 +1,6 @@
 package org.mockserver.netty.http3;
 
-import org.apache.commons.lang3.exception.ExceptionUtils;
-
-import java.net.BindException;
+import org.mockserver.socket.BindFailure;
 
 /**
  * Thrown at start-up when {@code http3Port} is set and the HTTP/3 server could not be started on it, so that
@@ -35,6 +33,6 @@ public class Http3StartupException extends RuntimeException {
     }
 
     private static boolean portUnavailable(Throwable cause) {
-        return ExceptionUtils.indexOfType(cause, BindException.class) >= 0;
+        return BindFailure.find(cause) != null;
     }
 }

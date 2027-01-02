@@ -1,0 +1,49 @@
+{
+  "httpRequest": {
+    "path": "/unknown/arrays"
+  },
+  "httpResponses": [
+    {
+      "statusCode": 200,
+      "body": "first",
+      "firstResponseExtra": 1
+    },
+    {
+      "statusCode": 503,
+      "body": "second",
+      "secondResponseExtra": {
+        "k": "v"
+      }
+    }
+  ],
+  "responseMode": "SEQUENTIAL",
+  "beforeActions": [
+    {
+      "httpRequest": {
+        "path": "/notify-before",
+        "method": "POST",
+        "beforeRequestExtra": "r"
+      },
+      "blocking": true,
+      "timeout": {
+        "timeUnit": "SECONDS",
+        "value": 2,
+        "timeoutExtra": 3
+      },
+      "actionExtra": [
+        {
+          "x": 1
+        }
+      ]
+    }
+  ],
+  "afterActions": [
+    {
+      "httpClassCallback": {
+        "callbackClass": "org.mockserver.examples.AfterCallback",
+        "callbackExtra": "c"
+      },
+      "blocking": false
+    }
+  ]
+}

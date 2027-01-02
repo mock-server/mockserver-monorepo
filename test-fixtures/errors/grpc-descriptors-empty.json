@@ -1,0 +1,26 @@
+{
+  "description" : "loading a gRPC descriptor set with no body",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/grpc/descriptors",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid gRPC descriptor set: the body is empty\n  hint: send the binary FileDescriptorSet protoc writes with --descriptor_set_out and --include_imports\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid gRPC descriptor set: the body is empty",
+      "message" : "invalid gRPC descriptor set: the body is empty",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "the body is empty",
+        "hint" : "send the binary FileDescriptorSet protoc writes with --descriptor_set_out and --include_imports"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid gRPC descriptor set: the body is empty\n  hint: send the binary FileDescriptorSet protoc writes with --descriptor_set_out and --include_imports\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

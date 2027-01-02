@@ -295,27 +295,8 @@ final class PolyglotRunner {
         return template == null ? 0 : template.split("\r\n|\r|\n", -1).length;
     }
 
-    static <T> T run(
-        String script,
-        boolean includeResponse,
-        HttpRequest request,
-        HttpResponse response,
-        org.mockserver.load.IterationContext iteration,
-        Predicate<String> classFilter,
-        ObjectMapper objectMapper,
-        MockServerLogger mockServerLogger,
-        HttpTemplateOutputDeserializer httpTemplateOutputDeserializer,
-        Class<? extends DTO<T>> dtoClass,
-        long executionTimeoutMillis,
-        boolean rawText,
-        Object fakerOverride,
-        Map<String, Object> onDemandOverrides,
-        Map<String, Object> parameters,
-        boolean cacheSource,
-        Object extensionHelpers,
-        Configuration configuration,
-        boolean withoutSharedState
-    ) {
+    // the script run for a wrapped template: the same text for the same arguments, so it keys the parsed-source cache
+    private static String fullScript(String script, boolean includeResponse, boolean rawText) {
         // rawText (streaming payload templating): coerce the handle(request) return value to text — a
         // returned string is emitted verbatim, any other value is JSON.stringify'd — instead of always
         // JSON.stringify'ing and then deserialising into a response object. rawText always implies the
@@ -370,7 +351,54 @@ final class PolyglotRunner {
             + " __mockserverLazy(part, field, true, function() { return source.partField(partName, index, field); }); }); }); }); }"
             + " return value; }); }); }"
             + " return request; }";
-        String fullScript = script + serialiseFunction + headerAccessorFunction + derivedFieldsFunction;
+        return script + serialiseFunction + headerAccessorFunction + derivedFieldsFunction;
+    }
+
+    /**
+     * Where a wrapped template fails to parse, or null when it parses. Only parses, never runs it, and leaves the
+     * parsed source in the cache a serving render reuses.
+     */
+    static org.mockserver.templates.engine.TemplateSyntaxProblem syntaxProblem(String template, String script, boolean includeResponse) {
+        String fullScript = fullScript(script, includeResponse, false);
+        CachedScript cachedScript = sourceFor(script, fullScript);
+        // every context of the shared engine must have the same host access, or GraalJS refuses the later ones; parsing
+        // runs nothing, so no host object is reachable from it either way
+        try (Context context = Context.newBuilder("js").engine(ENGINE).allowHostAccess(HOST_ACCESS).build()) {
+            context.parse(cachedScript.source());
+            return null;
+        } catch (PolyglotException polyglotException) {
+            if (!polyglotException.isSyntaxError()) {
+                return null;
+            }
+            TemplateLocation location = templateLocation(polyglotException, template);
+            return location == null || location.line() == null
+                ? org.mockserver.templates.engine.TemplateSyntaxProblem.UNLOCATED
+                : new org.mockserver.templates.engine.TemplateSyntaxProblem(location.line(), location.column() != null ? location.column() : 0);
+        }
+    }
+
+    static <T> T run(
+        String script,
+        boolean includeResponse,
+        HttpRequest request,
+        HttpResponse response,
+        org.mockserver.load.IterationContext iteration,
+        Predicate<String> classFilter,
+        ObjectMapper objectMapper,
+        MockServerLogger mockServerLogger,
+        HttpTemplateOutputDeserializer httpTemplateOutputDeserializer,
+        Class<? extends DTO<T>> dtoClass,
+        long executionTimeoutMillis,
+        boolean rawText,
+        Object fakerOverride,
+        Map<String, Object> onDemandOverrides,
+        Map<String, Object> parameters,
+        boolean cacheSource,
+        Object extensionHelpers,
+        Configuration configuration,
+        boolean withoutSharedState
+    ) {
+        String fullScript = fullScript(script, includeResponse, rawText);
 
         // HOST_ACCESS is HostAccess.ALL (equivalent to the previous JSR-223 polyglot.js.allowHostAccess=true)
         // minus every member of java.lang.Class and java.lang.ClassLoader — see HOST_ACCESS below. Together

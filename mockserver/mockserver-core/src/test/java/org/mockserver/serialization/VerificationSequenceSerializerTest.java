@@ -1,5 +1,6 @@
 package org.mockserver.serialization;
 
+import org.mockserver.validator.SchemaProblemReport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import org.junit.Before;
@@ -62,7 +63,7 @@ public class VerificationSequenceSerializerTest {
     @Test
     public void deserialize() throws IOException {
         // given
-        when(verificationSequenceValidator.isValid(eq("requestBytes"))).thenReturn("");
+        when(verificationSequenceValidator.reportWithoutThrowing(eq("requestBytes"), any())).thenReturn(SchemaProblemReport.valid());
         when(objectMapper.readValue(eq("requestBytes"), same(VerificationSequenceDTO.class))).thenReturn(fullVerificationSequenceDTO);
 
         // when

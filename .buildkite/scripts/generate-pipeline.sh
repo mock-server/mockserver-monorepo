@@ -242,7 +242,7 @@ trigger_client_if_changed "^(mockserver-client-dotnet/|mockserver-testcontainers
 # The Rust step scripts and pipeline file route here too, so repointing the MSRV image runs it.
 trigger_client_if_changed "^(mockserver-client-rust/|mockserver-testcontainers/rust/|\.buildkite/pipeline-rust\.yml|\.buildkite/scripts/steps/rust-)" "mockserver-rust" "MockServer Rust"
 trigger_client_if_changed "^mockserver-client-php/" "mockserver-php" "MockServer PHP"
-trigger_if_changed "^(mockserver-vscode/|mockserver-jetbrains/)" "mockserver-editors" "MockServer Editors"
+trigger_if_changed "^(mockserver-vscode/|mockserver-jetbrains/|test-fixtures/errors/)" "mockserver-editors" "MockServer Editors"
 # Its build step also runs the configuration call-site guard over the plugin, so a
 # change to that guard or to the step itself must run it too.
 trigger_if_changed "^(mockserver/mockserver-maven-plugin/|\.buildkite/pipeline-maven-plugin\.yml|\.buildkite/scripts/steps/maven-plugin-build\.sh|mockserver/mockserver-netty/src/test/java/org/mockserver/configuration/ConfigurationCallSiteGuardTest\.java)" "mockserver-maven-plugin" "MockServer Maven Plugin"

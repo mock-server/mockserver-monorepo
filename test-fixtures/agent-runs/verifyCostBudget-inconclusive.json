@@ -1,0 +1,64 @@
+{
+  "description": "the run's model has no list price, so the budget cannot be checked either way",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyCostBudget",
+    "body": {
+      "provider": "OPENAI",
+      "maxCostUsd": 0.05,
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "local-1"
+      }
+    }
+  },
+  "response": {
+    "status": 406,
+    "json": {
+      "result": "INCONCLUSIVE",
+      "passed": false,
+      "summary": "inconclusive: no price is known for acme-local-7b",
+      "text": "INCONCLUSIVE: no price is known for acme-local-7b\n- no price is known for acme-local-7b. Fix: Name a model with a known price in model, to price every call as that model",
+      "provider": "OPENAI",
+      "checked": 2,
+      "skippedNoUsage": 0,
+      "unpriceable": 2,
+      "totalInputTokens": 2100,
+      "totalOutputTokens": 100,
+      "totalCostUsd": 0,
+      "maxCostUsd": 0.05,
+      "withinBudget": true,
+      "budgetCheckAuthoritative": false,
+      "results": [
+        {
+          "path": "/v1/chat/completions",
+          "model": "acme-local-7b",
+          "inputTokens": 1000,
+          "outputTokens": 50,
+          "priceable": false
+        },
+        {
+          "path": "/v1/chat/completions",
+          "model": "acme-local-7b",
+          "inputTokens": 1100,
+          "outputTokens": 50,
+          "priceable": false
+        }
+      ],
+      "problems": [
+        {
+          "kind": "INCOMPLETE_EVIDENCE",
+          "location": "$.maxCostUsd",
+          "message": "no price is known for acme-local-7b",
+          "hint": "Name a model with a known price in model, to price every call as that model"
+        }
+      ],
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "local-1"
+      }
+    }
+  }
+}

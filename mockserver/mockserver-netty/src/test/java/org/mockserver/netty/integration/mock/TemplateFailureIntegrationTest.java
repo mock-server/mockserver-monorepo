@@ -6,6 +6,7 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockserver.client.MockServerClient;
+import org.mockserver.client.ServerErrorException;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.httpclient.NettyHttpClient;
 import org.mockserver.logging.MockServerLogger;
@@ -24,6 +25,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.Assert.assertThrows;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpOverrideForwardedRequest.forwardOverriddenRequest;
 import static org.mockserver.model.HttpRequest.request;
@@ -34,13 +36,15 @@ import static org.mockserver.stop.Stop.stopQuietly;
 /**
  * A response or forward template that fails, end to end: a Velocity loop that never ends is stopped and
  * its template thread serves the next request, and a failed template answers, by default, 500 with an
- * x-mockserver-template-error header and the error as its body, or 404 when templateFailureAsServerError is
+ * x-mockserver-template-error header and a TEMPLATE_FAILED error naming what failed as its body, or 404 when templateFailureAsServerError is
  * false. The flag also covers output that is not a valid response or request, and a forward's response template.
  */
 public class TemplateFailureIntegrationTest {
 
     private static final String LOOPS_FOREVER = "#foreach($i in [1..2147483647])#foreach($j in [1..2147483647])#end#end";
     private static final String DOES_NOT_PARSE = "#foreach(";
+    // parses, so it is saved, then fails on every request: the method it calls throws
+    private static final String FAILS_WHEN_RUN = "#set($tail = $request.path.substring(999))";
     private static final String TEMPLATE_ERROR_HEADER = "x-mockserver-template-error";
     private static final String NOT_A_VALID_RESPONSE = "{ 'statusCode': 'two hundred' }";
     private static final String NOT_A_VALID_REQUEST = "{ 'statusCode': 200 }";
@@ -101,14 +105,26 @@ public class TemplateFailureIntegrationTest {
     }
 
     @Test
+    public void shouldRefuseToSaveATemplateThatDoesNotParse() {
+        ServerErrorException refused = assertThrows(ServerErrorException.class, () -> defaultServerClient
+            .when(request().withPath("/does-not-parse"))
+            .respond(template(HttpTemplate.TemplateType.VELOCITY, DOES_NOT_PARSE)));
+
+        assertThat(refused.getStatus(), is(400));
+        assertThat(refused.getKind(), is("INVALID_EXPECTATION"));
+        assertThat(refused.getProblems().get(0).getPointer(), is("/httpResponseTemplate/template"));
+        assertThat(refused.getProblems().get(0).getMessage(), startsWith("the Velocity template does not parse at line 1"));
+    }
+
+    @Test
     public void shouldAnswerFailedTemplateWithNotFoundWhenDisabled() throws Exception {
         // given
         optedOutServerClient
-            .when(request().withPath("/does-not-parse"))
-            .respond(template(HttpTemplate.TemplateType.VELOCITY, DOES_NOT_PARSE));
+            .when(request().withPath("/fails-when-run"))
+            .respond(template(HttpTemplate.TemplateType.VELOCITY, FAILS_WHEN_RUN));
 
         // when
-        HttpResponse response = send(optedOutServer, "/does-not-parse");
+        HttpResponse response = send(optedOutServer, "/fails-when-run");
 
         // then
         assertThat(response.getStatusCode(), is(404));
@@ -119,16 +135,16 @@ public class TemplateFailureIntegrationTest {
     public void shouldAnswerFailedResponseTemplateWithServerErrorByDefault() throws Exception {
         // given
         defaultServerClient
-            .when(request().withPath("/does-not-parse"))
-            .respond(template(HttpTemplate.TemplateType.VELOCITY, DOES_NOT_PARSE));
+            .when(request().withPath("/fails-when-run"))
+            .respond(template(HttpTemplate.TemplateType.VELOCITY, FAILS_WHEN_RUN));
 
         // when
-        HttpResponse response = send(defaultServer, "/does-not-parse");
+        HttpResponse response = send(defaultServer, "/fails-when-run");
 
         // then
         assertThat(response.getStatusCode(), is(500));
         assertThat(response.getFirstHeader(TEMPLATE_ERROR_HEADER), is("true"));
-        assertThat(response.getBodyAsString(), startsWith("VELOCITY response template failed: "));
+        assertThat(response.getBodyAsString(), containsString("matched, but its VELOCITY response template failed"));
         assertThat(response.getBodyAsString(), not(containsString("transforming template")));
     }
 
@@ -152,16 +168,16 @@ public class TemplateFailureIntegrationTest {
     public void shouldAnswerFailedForwardTemplateWithServerErrorByDefault() throws Exception {
         // given
         defaultServerClient
-            .when(request().withPath("/forward-does-not-parse"))
-            .forward(template(HttpTemplate.TemplateType.VELOCITY, DOES_NOT_PARSE));
+            .when(request().withPath("/forward-fails-when-run"))
+            .forward(template(HttpTemplate.TemplateType.VELOCITY, FAILS_WHEN_RUN));
 
         // when
-        HttpResponse response = send(defaultServer, "/forward-does-not-parse");
+        HttpResponse response = send(defaultServer, "/forward-fails-when-run");
 
         // then
         assertThat(response.getStatusCode(), is(500));
         assertThat(response.getFirstHeader(TEMPLATE_ERROR_HEADER), is("true"));
-        assertThat(response.getBodyAsString(), startsWith("VELOCITY forward template failed: "));
+        assertThat(response.getBodyAsString(), containsString("matched, but its VELOCITY forward template failed"));
     }
 
     @Test
@@ -198,8 +214,9 @@ public class TemplateFailureIntegrationTest {
         // then
         assertThat(response.getStatusCode(), is(500));
         assertThat(response.getFirstHeader(TEMPLATE_ERROR_HEADER), is("true"));
-        assertThat(response.getBodyAsString(), startsWith("VELOCITY response template rendered output that is not a valid response: "));
-        assertThat(response.getBodyAsString(), containsString("$.statusCode: expected an integer, found \"two hundred\""));
+        assertThat(response.getBodyAsString(), containsString("matched, but its VELOCITY response template rendered output that is not a valid response\n"));
+        // the rendered output can carry the expectation's values, so the template dry run shows what is wrong with it
+        assertThat(response.getBodyAsString(), not(containsString("two hundred")));
     }
 
     @Test
@@ -215,18 +232,18 @@ public class TemplateFailureIntegrationTest {
         // then
         assertThat(velocityResponse.getStatusCode(), is(500));
         assertThat(velocityResponse.getFirstHeader(TEMPLATE_ERROR_HEADER), is("true"));
-        assertThat(velocityResponse.getBodyAsString(), startsWith("VELOCITY forward template rendered output that is not a valid request: "));
-        assertThat(velocityResponse.getBodyAsString(), containsString("statusCode"));
+        assertThat(velocityResponse.getBodyAsString(), containsString("matched, but its VELOCITY forward template rendered output that is not a valid request\n"));
+        assertThat(velocityResponse.getFirstHeader("x-mockserver-error-kind"), is("TEMPLATE_FAILED"));
     }
 
     @Test
     public void shouldAnswerForwardResponseTemplateFailuresAsAnyForwardWhenDisabled() throws Exception {
         // given
-        forwardToUpstreamWithResponseTemplate(optedOutServer, optedOutServerClient, "/forward-response-does-not-parse", DOES_NOT_PARSE);
+        forwardToUpstreamWithResponseTemplate(optedOutServer, optedOutServerClient, "/forward-response-fails-when-run", FAILS_WHEN_RUN);
         forwardToUpstreamWithResponseTemplate(optedOutServer, optedOutServerClient, "/forward-response-invalid", NOT_A_VALID_RESPONSE);
 
         // when
-        HttpResponse throwingTemplateAnswer = send(optedOutServer, "/forward-response-does-not-parse");
+        HttpResponse throwingTemplateAnswer = send(optedOutServer, "/forward-response-fails-when-run");
         HttpResponse invalidOutputAnswer = send(optedOutServer, "/forward-response-invalid");
 
         // then - a template that throws fails the forward, and output that is not valid leaves the upstream response
@@ -239,20 +256,20 @@ public class TemplateFailureIntegrationTest {
     @Test
     public void shouldAnswerFailedForwardResponseTemplateWithServerErrorByDefault() throws Exception {
         // given
-        forwardToUpstreamWithResponseTemplate(defaultServer, defaultServerClient, "/forward-response-does-not-parse", DOES_NOT_PARSE);
+        forwardToUpstreamWithResponseTemplate(defaultServer, defaultServerClient, "/forward-response-fails-when-run", FAILS_WHEN_RUN);
         forwardToUpstreamWithResponseTemplate(defaultServer, defaultServerClient, "/forward-response-invalid", NOT_A_VALID_RESPONSE);
 
         // when
-        HttpResponse throwingTemplateAnswer = send(defaultServer, "/forward-response-does-not-parse");
+        HttpResponse throwingTemplateAnswer = send(defaultServer, "/forward-response-fails-when-run");
         HttpResponse invalidOutputAnswer = send(defaultServer, "/forward-response-invalid");
 
         // then
         assertThat(throwingTemplateAnswer.getStatusCode(), is(500));
         assertThat(throwingTemplateAnswer.getFirstHeader(TEMPLATE_ERROR_HEADER), is("true"));
-        assertThat(throwingTemplateAnswer.getBodyAsString(), startsWith("VELOCITY forward response template failed: "));
+        assertThat(throwingTemplateAnswer.getBodyAsString(), containsString("matched, but its VELOCITY forward response template failed"));
         assertThat(invalidOutputAnswer.getStatusCode(), is(500));
         assertThat(invalidOutputAnswer.getFirstHeader(TEMPLATE_ERROR_HEADER), is("true"));
-        assertThat(invalidOutputAnswer.getBodyAsString(), startsWith("VELOCITY forward response template rendered output that is not a valid response: "));
+        assertThat(invalidOutputAnswer.getBodyAsString(), containsString("matched, but its VELOCITY forward response template rendered output that is not a valid response\n"));
     }
 
     /**

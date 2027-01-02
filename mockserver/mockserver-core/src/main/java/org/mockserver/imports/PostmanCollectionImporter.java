@@ -69,7 +69,8 @@ public class PostmanCollectionImporter {
         try {
             root = OBJECT_MAPPER.readTree(collectionJson);
         } catch (Exception e) {
-            throw new IllegalArgumentException("failed to parse Postman collection JSON: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the Postman collection document is " + (e instanceof com.fasterxml.jackson.core.JsonProcessingException
+                ? org.mockserver.validator.SchemaProblems.notJson((com.fasterxml.jackson.core.JsonProcessingException) e, org.mockserver.validator.SchemaProblems.SHOW_VALUES).getMessage() : "not valid JSON"), e);
         }
 
         if (root.path("info").isMissingNode()) {

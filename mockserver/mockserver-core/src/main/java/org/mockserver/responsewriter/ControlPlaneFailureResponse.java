@@ -4,6 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.exc.StreamWriteException;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import org.mockserver.authentication.ProxyAuthenticationValidator;
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.MockServerFaultException;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
@@ -13,6 +17,7 @@ import org.mockserver.uuid.UUIDService;
 import org.slf4j.event.Level;
 
 import static io.netty.handler.codec.http.HttpResponseStatus.BAD_REQUEST;
+import static org.mockserver.character.Character.NEW_LINE;
 import static io.netty.handler.codec.http.HttpResponseStatus.INTERNAL_SERVER_ERROR;
 
 /**
@@ -20,7 +25,9 @@ import static io.netty.handler.codec.http.HttpResponseStatus.INTERNAL_SERVER_ERR
  * and the servlets).
  * <p>
  * A client error (see {@link #isClientError(Throwable)}) is answered {@code 400} with the exception's message, which
- * tells the caller what to correct. Anything else is a fault in MockServer: it is answered {@code 500} with a generic
+ * tells the caller what to correct; a {@link MockServerErrorException} is answered with its error, in the form the
+ * request's {@code Accept} header asks for, or else its endpoint's form. A {@link MockServerFaultException} is logged as
+ * a fault below and answered with its error and the correlation id. Anything else is a fault in MockServer: it is answered {@code 500} with a generic
  * message naming a correlation id, and logged once at {@code ERROR} with that id and the stack trace, so the
  * exception's text never reaches the caller as if it described their request.
  */
@@ -57,18 +64,42 @@ public final class ControlPlaneFailureResponse {
                     .setMessageFormat("exception processing request:{}error:{}")
                     .setArguments(logged, throwable.getMessage())
             );
-            responseWriter.writeResponse(request, BAD_REQUEST, throwable.getMessage(), MediaType.create("text", "plain").toString());
+            if (throwable instanceof MockServerErrorException) {
+                MockServerErrorException clientMistake = (MockServerErrorException) throwable;
+                responseWriter.writeResponse(request, clientMistake.getError().toResponse(request, clientMistake.getEndpointForm()), true);
+            } else {
+                responseWriter.writeResponse(request, BAD_REQUEST, throwable.getMessage(), MediaType.create("text", "plain").toString());
+            }
+        } else {
+            writeUnexpectedFailure(mockServerLogger, responseWriter, request, throwable);
+        }
+    }
+
+    /**
+     * Answers a failure the caller has already decided is a fault in MockServer, logged once at {@code ERROR} with the
+     * stack trace, whatever the exception's type: a {@link MockServerFaultException} with its error and the correlation
+     * id, anything else {@code 500} with a generic message naming the id.
+     */
+    public static void writeUnexpectedFailure(MockServerLogger mockServerLogger, ResponseWriter responseWriter, HttpRequest request, Throwable throwable) {
+        if (throwable instanceof MockServerFaultException) {
+            MockServerFaultException fault = (MockServerFaultException) throwable;
+            String correlationId = logFault(mockServerLogger, request, throwable);
+            responseWriter.writeResponse(request, fault.getError().withCorrelationId(correlationId).toResponse(request, fault.getEndpointForm()), true);
         } else {
             responseWriter.writeResponse(request, INTERNAL_SERVER_ERROR, logUnexpectedFailure(mockServerLogger, request, throwable), MediaType.create("text", "plain").toString());
         }
     }
 
     /**
-     * Answers a failure the caller has already decided is a fault in MockServer: {@code 500}, generic message, logged
-     * once at {@code ERROR} with the stack trace, whatever the exception's type.
+     * {@code error}, a fault in MockServer caused by {@code throwable}, as the response to {@code request}: logged once at
+     * {@code ERROR} with its stack trace under a correlation id, and answered with that id in {@code endpointForm}
+     * unless the request's {@code Accept} header asks for the other form.
      */
-    public static void writeUnexpectedFailure(MockServerLogger mockServerLogger, ResponseWriter responseWriter, HttpRequest request, Throwable throwable) {
-        responseWriter.writeResponse(request, INTERNAL_SERVER_ERROR, logUnexpectedFailure(mockServerLogger, request, throwable), MediaType.create("text", "plain").toString());
+    public static HttpResponse faultResponse(MockServerLogger mockServerLogger, HttpRequest request, Throwable throwable, MockServerError error, ErrorForm endpointForm) {
+        String correlationId = correlationId(request);
+        MockServerError answered = error.withCorrelationId(correlationId);
+        logFault(mockServerLogger, request, throwable, correlationId, answered);
+        return answered.toResponse(request, endpointForm);
     }
 
     /**
@@ -77,18 +108,31 @@ public final class ControlPlaneFailureResponse {
      * @return the generic message naming that correlation id, to answer the request with
      */
     public static String logUnexpectedFailure(MockServerLogger mockServerLogger, HttpRequest request, Throwable throwable) {
+        return UNEXPECTED_FAILURE_MESSAGE + logFault(mockServerLogger, request, throwable);
+    }
+
+    // logs a fault once at ERROR with its stack trace, and returns the correlation id it is logged under
+    private static String logFault(MockServerLogger mockServerLogger, HttpRequest request, Throwable throwable) {
         String correlationId = correlationId(request);
+        logFault(mockServerLogger, request, throwable, correlationId,
+            throwable instanceof MockServerFaultException ? ((MockServerFaultException) throwable).getError().withCorrelationId(correlationId) : null);
+        return correlationId;
+    }
+
+    // the answer's own text, when there is one, so the line found by its correlation id reads as the caller's answer did
+    private static void logFault(MockServerLogger mockServerLogger, HttpRequest request, Throwable throwable, String correlationId, MockServerError answered) {
         HttpRequest logged = forLog(mockServerLogger, request);
-        mockServerLogger.logEvent(
-            new LogEntry()
-                .setLogLevel(Level.ERROR)
-                .setCorrelationId(correlationId)
-                .setHttpRequest(logged)
-                .setMessageFormat("unexpected exception processing request:{}correlation id:{}")
-                .setArguments(logged, correlationId)
-                .setThrowable(throwable)
-        );
-        return UNEXPECTED_FAILURE_MESSAGE + correlationId;
+        LogEntry entry = new LogEntry()
+            .setLogLevel(Level.ERROR)
+            .setCorrelationId(correlationId)
+            .setHttpRequest(logged)
+            .setThrowable(throwable);
+        if (answered != null) {
+            entry.setMessageFormat("{}" + NEW_LINE + "request:{}").setArguments(answered.text(), logged);
+        } else {
+            entry.setMessageFormat("unexpected exception processing request:{}correlation id:{}").setArguments(logged, correlationId);
+        }
+        mockServerLogger.logEvent(entry);
     }
 
     // a failure before processAction leaves the proxy hop's credential on the request

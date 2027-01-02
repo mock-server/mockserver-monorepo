@@ -238,7 +238,7 @@ public class HarImporterTest {
             IllegalArgumentException.class,
             () -> importer.importExpectations("{not valid json")
         );
-        assertThat(ex.getMessage(), containsString("failed to parse HAR JSON"));
+        assertThat(ex.getMessage(), containsString("the HAR document is not valid JSON"));
     }
 
     @Test

@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
@@ -138,7 +139,7 @@ public class HttpStateControlPlaneBasicAuthenticationTest {
         HttpResponse wrong = handle(putExpectation(basic("admin", "guess")));
         assertThat(wrong.getStatusCode(), is(401));
         assertThat(wrong.getFirstHeader("WWW-Authenticate"), is("Basic realm=\"MockServer control plane\", charset=\"UTF-8\""));
-        assertThat(wrong.getBodyAsString(), is("Unauthorized for control plane - control plane request failed basic authentication"));
+        assertThat(wrong.getBodyAsString(), startsWith("Unauthorized for control plane - control plane request failed basic authentication" + "\n"));
 
         HttpResponse missing = handle(putExpectation(null));
         assertThat(missing.getStatusCode(), is(401));
@@ -153,7 +154,7 @@ public class HttpStateControlPlaneBasicAuthenticationTest {
         HttpResponse plainText = handle(putExpectation(basic("admin", "admin-pass")).withSecure(false));
 
         assertThat(plainText.getStatusCode(), is(401));
-        assertThat(plainText.getBodyAsString(), is("Unauthorized for control plane - basic authentication requires TLS"));
+        assertThat(plainText.getBodyAsString(), startsWith("Unauthorized for control plane - basic authentication requires TLS" + "\n"));
         assertThat("a browser on plain HTTP must not be invited to send a password", plainText.getFirstHeader("WWW-Authenticate"), is(""));
         assertThat(handle(putExpectation(null).withSecure(false)).getFirstHeader("WWW-Authenticate"), is(""));
     }

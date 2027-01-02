@@ -1,0 +1,48 @@
+{
+  "description": "the run's answer conforms to the schema",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyStructuredOutput",
+    "body": {
+      "provider": "OPENAI",
+      "schema": {
+        "type": "object",
+        "required": [
+          "hotel"
+        ]
+      },
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  },
+  "response": {
+    "status": 202,
+    "json": {
+      "result": "PASS",
+      "passed": true,
+      "summary": "all 1 outputs conform to the schema",
+      "text": "PASS: all 1 outputs conform to the schema",
+      "provider": "OPENAI",
+      "checked": 1,
+      "conforming": 1,
+      "nonConforming": 0,
+      "skippedNoOutput": 2,
+      "allConform": true,
+      "results": [
+        {
+          "path": "/v1/chat/completions",
+          "conforms": true
+        }
+      ],
+      "problems": [],
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  }
+}

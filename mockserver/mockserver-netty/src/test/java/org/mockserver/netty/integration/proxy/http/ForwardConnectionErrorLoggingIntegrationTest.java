@@ -67,6 +67,7 @@ import java.util.stream.Collectors;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
@@ -274,8 +275,9 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(mockServer, "/http2/invalid-frame");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("HTTP/2 error from the upstream: PROTOCOL_ERROR: Frame of type 0 must be associated with a stream."));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, is("HTTP/2 error from the upstream: PROTOCOL_ERROR: Frame of type 0 must be associated with a stream."));
         List<LogEntry> entries = awaitConnectionEntries(port(http2Upstream));
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
         assertThat(describe(entries), entries, hasSize(1));
@@ -293,10 +295,11 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(mockServer, "/http2/not-tls");
 
         assertThat(response.toString(), response.status, is(502));
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
         // after the handshake OpenSSL reads them as a record of an unknown version, the JDK as no record at all
-        assertThat(response.body, startsWith("TLS with the upstream failed: "));
+        assertThat(reason, startsWith("TLS with the upstream failed: "));
         assertThat(response.body, not(containsString("0000000000")));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
         List<LogEntry> entries = awaitConnectionEntries(port(http2Upstream));
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
         assertThat(describe(entries), entries, hasSize(1));
@@ -311,9 +314,10 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(mockServer, "/not-tls");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, startsWith("TLS with the upstream failed: NotSslRecordException: not an SSL/TLS record"));
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, startsWith("TLS with the upstream failed: NotSslRecordException: not an SSL/TLS record"));
         assertThat(response.body, not(containsString("7878787878")));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
         List<LogEntry> entries = awaitConnectionEntries(notTlsUpstream.port());
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
         assertThat(describe(entries), entries, hasSize(1));
@@ -329,9 +333,10 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(mockServer, "/plain-http");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, startsWith("TLS with the upstream failed: NotSslRecordException: not an SSL/TLS record"));
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, startsWith("TLS with the upstream failed: NotSslRecordException: not an SSL/TLS record"));
         assertThat("the upstream's answer, as a hex dump", response.body, not(containsString("485454502f")));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
     }
 
@@ -340,10 +345,11 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(validating, "/untrusted");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, startsWith("TLS with the upstream failed: SSLHandshakeException: "));
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, startsWith("TLS with the upstream failed: SSLHandshakeException: "));
         // with the JDK's TLS provider in its message, with OpenSSL's in its cause
-        assertThat(response.body, containsString("unable to find valid certification path to requested target"));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
+        assertThat(reason, containsString("unable to find valid certification path to requested target"));
         List<LogEntry> entries = awaitConnectionEntries(port(untrustedUpstream));
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
         assertThat(describe(entries), entries, hasSize(1));
@@ -355,10 +361,11 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(validating, "/http2/served");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, startsWith("TLS with the upstream failed: SSLHandshakeException: "));
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, startsWith("TLS with the upstream failed: SSLHandshakeException: "));
         // which, as the JDK words it, depends on whether the TLS handler was given a name or an address
-        assertThat(response.body, matchesPattern(".*No (name matching|subject alternative names).*"));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
+        assertThat(reason, matchesPattern(".*No (name matching|subject alternative names).*"));
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
     }
 
@@ -367,8 +374,9 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(validating, "/silent");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("TLS with the upstream failed: SslHandshakeTimeoutException: handshake timed out after 1000ms"));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, is("TLS with the upstream failed: SslHandshakeTimeoutException: handshake timed out after 1000ms"));
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
     }
 
@@ -377,8 +385,9 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(mockServer, "/closing");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("TLS with the upstream failed: SSLHandshakeException: upstream closed the connection during the TLS handshake"));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, is("TLS with the upstream failed: SSLHandshakeException: upstream closed the connection during the TLS handshake"));
         assertThat(nettysLog.since(nettysLogBeforeThisTest), empty());
     }
 
@@ -387,8 +396,9 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         Response response = post(misconfigured, "/http2/served");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, is("connection to the upstream could not be set up: RuntimeException: Exception creating SSL context for client"));
-        assertForwardFailureLoggedOnceAsAnError(response.body);
+        String reason = forwardFailureLoggedOnceAsAnError();
+        assertUpstreamFailedWithoutItsDetail(response.body, reason);
+        assertThat(reason, is("connection to the upstream could not be set up: RuntimeException: Exception creating SSL context for client"));
         assertThat("logged by Netty's ChannelInitializer", nettysLog.since(nettysLogBeforeThisTest), empty());
     }
 
@@ -423,7 +433,8 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
     /**
      * The forward's own entry: an {@code ERROR}, with the request, that names the reason its {@code 502} gives.
      */
-    private static void assertForwardFailureLoggedOnceAsAnError(String reason) throws InterruptedException {
+    // the reason the failure was logged with, which names its cause in full
+    private static String forwardFailureLoggedOnceAsAnError() throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (forwardFailures().isEmpty() && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(20);
@@ -431,8 +442,22 @@ public class ForwardConnectionErrorLoggingIntegrationTest {
         List<LogEntry> failures = forwardFailures();
         assertThat(describe(logged), failures, hasSize(1));
         assertThat(failures.get(0).getHttpRequest(), is(notNullValue()));
-        assertThat(Arrays.asList(failures.get(0).getArguments()), hasItem(reason));
         assertThat(failures.get(0).getThrowable(), is(notNullValue()));
+        Object[] arguments = failures.get(0).getArguments();
+        return String.valueOf(arguments[arguments.length - 1]);
+    }
+
+    // the 502 gives the reason's category, before its first ": ", and where the rest is, which is only in the log
+    private static void assertUpstreamFailedWithoutItsDetail(String body, String reason) {
+        int detail = reason.indexOf(": ");
+        String category = detail < 0 ? reason : reason.substring(0, detail);
+        assertThat(body.split("\n", 2)[0], endsWith("its forward failed: " + category));
+        assertThat(body, containsString("\nfix: "));
+        assertThat(body, containsString("the MockServer log has the failure under this correlation id"));
+        assertThat(body, containsString("\nkind: UPSTREAM_FAILED"));
+        if (detail >= 0) {
+            assertThat(body, not(containsString(reason.substring(detail + 2))));
+        }
     }
 
     private static List<LogEntry> forwardFailures() {

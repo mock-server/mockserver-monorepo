@@ -257,7 +257,7 @@ public class ResponseTransformerIntegrationTest {
 
     @Test
     public void shouldTransformATemplateFailureResponseAsGenerated() throws Exception {
-        mockServerClient.when(request().withPath("/template-failure")).respond(template(HttpTemplate.TemplateType.VELOCITY, "#foreach("));
+        mockServerClient.when(request().withPath("/template-failure")).respond(template(HttpTemplate.TemplateType.VELOCITY, "#set($tail = $request.path.substring(999))"));
         try (PipelinedHttp1Client client = PipelinedHttp1Client.plain(mockServer.getLocalPort())) {
             client.pipeline(get("/template-failure"));
             Response response = client.readResponse();

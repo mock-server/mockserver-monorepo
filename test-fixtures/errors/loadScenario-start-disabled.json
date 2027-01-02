@@ -1,0 +1,26 @@
+{
+  "description" : "starting a load scenario while load generation is off",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/loadScenario/start",
+    "body" : "{\"name\" : \"checkout\"}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 403,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "load generation is not enabled\nfix: set loadGenerationEnabled to true, as -Dmockserver.loadGenerationEnabled=true, the MOCKSERVER_LOAD_GENERATION_ENABLED environment variable or PUT /mockserver/configuration, then try again\nsetting: loadGenerationEnabled=false\nkind: FEATURE_DISABLED\ndocs: https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED",
+    "json" : {
+      "error" : "load generation is not enabled",
+      "message" : "load generation is not enabled",
+      "kind" : "FEATURE_DISABLED",
+      "fix" : "set loadGenerationEnabled to true, as -Dmockserver.loadGenerationEnabled=true, the MOCKSERVER_LOAD_GENERATION_ENABLED environment variable or PUT /mockserver/configuration, then try again",
+      "setting" : {
+        "name" : "loadGenerationEnabled",
+        "value" : "false"
+      },
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED",
+      "text" : "load generation is not enabled\nfix: set loadGenerationEnabled to true, as -Dmockserver.loadGenerationEnabled=true, the MOCKSERVER_LOAD_GENERATION_ENABLED environment variable or PUT /mockserver/configuration, then try again\nsetting: loadGenerationEnabled=false\nkind: FEATURE_DISABLED\ndocs: https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED"
+    }
+  }
+}

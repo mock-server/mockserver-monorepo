@@ -250,7 +250,10 @@ public abstract class AbstractExtendedSameJVMMockingIntegrationTest extends Abst
     private static void assertJavaScriptTemplateFailure(HttpResponse response) {
         assertEquals(Integer.valueOf(500), response.getStatusCode());
         assertEquals("true", response.getFirstHeader("x-mockserver-template-error"));
-        assertTrue(response.getBodyAsString(), response.getBodyAsString().startsWith("JAVASCRIPT response template failed: JavaScript response templates require the GraalJS engine"));
+        assertTrue(response.getBodyAsString(), response.getBodyAsString().startsWith("expectation "));
+        assertTrue(response.getBodyAsString(), response.getBodyAsString().contains(" matched, but its JAVASCRIPT response template could not run because the GraalJS engine is not on MockServer's classpath\n"
+            + "fix: add the org.graalvm.polyglot:js (or js-community) dependency, or use the Velocity or Mustache template engine\n"));
+        assertEquals("TEMPLATE_FAILED", response.getFirstHeader("x-mockserver-error-kind"));
     }
 
     @Test // same JVM due to issues detecting Nashorn is enabled via Maven plugin

@@ -255,11 +255,11 @@ public class ExpectationSerializerTest {
         } catch (Throwable throwable) {
             assertThat(throwable, instanceOf(IllegalArgumentException.class));
             String message = throwable.getMessage();
-            assertThat(message, containsString("incorrect expectation json format for:"));
-            assertThat(message, containsString("schema validation errors:"));
-            assertThat(message, containsString("2 errors:"));
-            assertThat(message, containsString("$.httpRequest.extra_field: field is not allowed, the schema does not allow additional properties"));
-            assertThat(message, containsString("$.httpResponse.extra_field: field is not allowed, the schema does not allow additional properties"));
+            assertThat(message, startsWith("incorrect expectation json format: 2 errors\n"));
+            assertThat(message, containsString(" - $.httpRequest.extra_field: field is not allowed, the schema does not allow additional properties"));
+            assertThat(message, containsString(" - $.httpResponse.extra_field: field is not allowed, the schema does not allow additional properties"));
+            assertThat(message, containsString("kind: INVALID_EXPECTATION"));
+            assertThat(message, not(containsString("extra_value")));
             assertThat(message, not(containsString("oneOf of the following must be specified")));
         }
     }
@@ -367,15 +367,13 @@ public class ExpectationSerializerTest {
         } catch (Throwable throwable) {
             assertThat(throwable, instanceOf(IllegalArgumentException.class));
             String message = throwable.getMessage();
-            // verify the response is an array-style error
-            assertThat(message, startsWith("["));
-            // verify the error is reported for all 3 array elements (one block per element)
-            assertThat(message, containsString("incorrect expectation json format for:"));
-            assertThat(message.split("incorrect expectation json format for:", -1).length - 1, is(3));
-            assertThat(message, containsString("schema validation errors:"));
-            assertThat(message, containsString("2 errors:"));
-            assertThat(message, containsString("$.httpRequest.extra_field: field is not allowed, the schema does not allow additional properties"));
-            assertThat(message, containsString("$.httpResponse.extra_field: field is not allowed, the schema does not allow additional properties"));
+            // one error listing the problems of all 3 entries, each located by its index
+            assertThat(message, startsWith("incorrect expectation json format: 6 errors\n"));
+            for (int i = 0; i < 3; i++) {
+                assertThat(message, containsString(" - $[" + i + "].httpRequest.extra_field: field is not allowed, the schema does not allow additional properties"));
+                assertThat(message, containsString(" - $[" + i + "].httpResponse.extra_field: field is not allowed, the schema does not allow additional properties"));
+            }
+            assertThat(message, not(containsString("extra_value")));
             assertThat(message, not(containsString("oneOf of the following must be specified")));
         }
     }

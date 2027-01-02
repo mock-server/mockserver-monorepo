@@ -231,6 +231,22 @@ public class McpExpectationSchemaErrorsTest {
         assertThat(activeExpectationCount(), is(1));
     }
 
+    @Test
+    public void rawExpectationAndRawVerifyShowACredentialInNoFieldOfTheirError() throws Exception {
+        String expectation = "{\"httpRequest\": {\"path\": \"/a\", \"headers\": {\"Authorization\": 12345678}}, \"httpResponse\": {\"statusCode\": 200}}";
+        String verification = "{\"httpRequest\": {\"path\": \"/a\", \"headers\": {\"Authorization\": 12345678}}, \"times\": {\"atLeast\": 1}}";
+
+        JsonNode expectationResult = toolRegistry.callTool("raw_expectation", objectMapper.createObjectNode().set("expectation", objectMapper.readTree(expectation)));
+        JsonNode verifyResult = toolRegistry.callTool("raw_verify", objectMapper.createObjectNode().set("verification", objectMapper.readTree(verification)));
+
+        for (JsonNode result : List.of(expectationResult, verifyResult)) {
+            assertThat(result.toString(), result.path("error").asBoolean(), is(true));
+            assertThat(result.toString(), result.path("validationErrors").size() > 0, is(true));
+            assertThat(result.path("validationErrors").toString(), containsString("a redacted value"));
+            assertThat("no field quotes the credential", result.toString(), not(containsString("12345678")));
+        }
+    }
+
     private JsonNode listedExpectations() {
         return toolRegistry.callTool("list_expectations", objectMapper.createObjectNode()).path("expectations");
     }

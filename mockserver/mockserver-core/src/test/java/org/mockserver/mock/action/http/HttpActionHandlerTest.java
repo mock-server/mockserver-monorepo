@@ -896,13 +896,14 @@ public class HttpActionHandlerTest {
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
         // then
-        HttpResponse templateError = response()
-            .withStatusCode(500)
-            .withReasonPhrase("Internal Server Error")
-            .withHeader("x-mockserver-template-error", "true")
-            .withHeader("content-type", "text/plain; charset=utf-8")
-            .withBody("VELOCITY response template failed: TEST_EXCEPTION");
-        verify(mockResponseWriter).writeResponse(request, templateError, false);
+        ArgumentCaptor<HttpResponse> templateError = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter).writeResponse(eq(request), templateError.capture(), eq(false));
+        assertThat(templateError.getValue().getStatusCode(), is(500));
+        assertThat(templateError.getValue().getFirstHeader("x-mockserver-template-error"), is("true"));
+        assertThat(templateError.getValue().getFirstHeader("x-mockserver-error-kind"), is("TEMPLATE_FAILED"));
+        assertThat(templateError.getValue().getFirstHeader("content-type"), is("text/plain; charset=utf-8"));
+        assertThat(templateError.getValue().getBodyAsString(), containsString("matched, but its VELOCITY response template failed\n"));
+        assertThat("the engine's message stays in the log", templateError.getValue().getBodyAsString(), not(containsString("TEST_EXCEPTION")));
         verify(mockServerLogger).logEvent(
             new LogEntry()
                 .setType(WARN)
@@ -927,13 +928,14 @@ public class HttpActionHandlerTest {
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
         // then
-        HttpResponse templateError = response()
-            .withStatusCode(500)
-            .withReasonPhrase("Internal Server Error")
-            .withHeader("x-mockserver-template-error", "true")
-            .withHeader("content-type", "text/plain; charset=utf-8")
-            .withBody("MUSTACHE forward template failed: TEST_EXCEPTION");
-        verify(mockResponseWriter).writeResponse(request, templateError, false);
+        ArgumentCaptor<HttpResponse> templateError = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockResponseWriter).writeResponse(eq(request), templateError.capture(), eq(false));
+        assertThat(templateError.getValue().getStatusCode(), is(500));
+        assertThat(templateError.getValue().getFirstHeader("x-mockserver-template-error"), is("true"));
+        assertThat(templateError.getValue().getFirstHeader("x-mockserver-error-kind"), is("TEMPLATE_FAILED"));
+        assertThat(templateError.getValue().getFirstHeader("content-type"), is("text/plain; charset=utf-8"));
+        assertThat(templateError.getValue().getBodyAsString(), containsString("matched, but its MUSTACHE forward template failed\n"));
+        assertThat("the engine's message stays in the log", templateError.getValue().getBodyAsString(), not(containsString("TEST_EXCEPTION")));
     }
 
     @Test

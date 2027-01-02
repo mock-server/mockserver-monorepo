@@ -1,0 +1,25 @@
+{
+  "description" : "loading a WASM module while WASM is off",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/wasm/modules?name=rule",
+    "body" : "AGFzbQEAAAA="
+  },
+  "response" : {
+    "status" : 403,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "WASM support is disabled\nfix: set wasmEnabled to true, as -Dmockserver.wasmEnabled=true, the MOCKSERVER_WASM_ENABLED environment variable or PUT /mockserver/configuration, then try again\nsetting: wasmEnabled=false\nkind: FEATURE_DISABLED\ndocs: https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED",
+    "json" : {
+      "error" : "WASM support is disabled",
+      "message" : "WASM support is disabled",
+      "kind" : "FEATURE_DISABLED",
+      "fix" : "set wasmEnabled to true, as -Dmockserver.wasmEnabled=true, the MOCKSERVER_WASM_ENABLED environment variable or PUT /mockserver/configuration, then try again",
+      "setting" : {
+        "name" : "wasmEnabled",
+        "value" : "false"
+      },
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED",
+      "text" : "WASM support is disabled\nfix: set wasmEnabled to true, as -Dmockserver.wasmEnabled=true, the MOCKSERVER_WASM_ENABLED environment variable or PUT /mockserver/configuration, then try again\nsetting: wasmEnabled=false\nkind: FEATURE_DISABLED\ndocs: https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED"
+    }
+  }
+}

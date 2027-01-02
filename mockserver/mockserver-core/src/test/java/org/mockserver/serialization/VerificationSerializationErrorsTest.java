@@ -16,6 +16,8 @@ import java.io.IOException;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
@@ -68,10 +70,8 @@ public class VerificationSerializationErrorsTest {
             fail("expected exception");
         } catch (IllegalArgumentException iae) {
             // then
-            assertThat(iae.getMessage(), containsString("incorrect verification json format for:"));
-            assertThat(iae.getMessage(), containsString("requestBytes"));
-            assertThat(iae.getMessage(), containsString("schema validation errors:"));
-            assertThat(iae.getMessage(), containsString("Unrecognized token"));
+            assertThat(iae.getMessage(), startsWith("not valid JSON at line 1, column 1: found an unquoted word of "));
+            assertThat(iae.getMessage(), containsString("kind: MALFORMED_JSON"));
         }
     }
 
@@ -93,10 +93,9 @@ public class VerificationSerializationErrorsTest {
             fail("expected exception");
         } catch (IllegalArgumentException iae) {
             // then
-            assertThat(iae.getMessage(), containsString("incorrect verification json format for:"));
-            assertThat(iae.getMessage(), containsString("schema validation errors:"));
-            assertThat(iae.getMessage(), containsString("1 error:"));
-            assertThat(iae.getMessage(), containsString("must match exactly one of 3 alternatives, matched 2"));
+            assertThat(iae.getMessage(), startsWith("incorrect verification json format: $: give httpRequest or expectationId, not both" + NEW_LINE));
+            assertThat(iae.getMessage(), containsString("kind: INVALID_VERIFICATION"));
+            assertThat(iae.getMessage(), not(containsString("some_body_one")));
         }
     }
 

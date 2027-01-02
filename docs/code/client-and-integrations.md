@@ -21,6 +21,8 @@ Some client logic breaks this rule today and is being migrated, for example Java
 
 The round-trip fidelity tests ([`test-fixtures/README.md`](../../test-fixtures/README.md)) deserialise each shared fixture with a client's model and serialise it again, so they catch a model that drops or changes a field (`known-gaps.json` lists drops not yet fixed). They do not yet exercise builders or API calls, so they do not catch a client adding a field the user did not set; that test guard is planned. Until then, code review catches it: the review constitution's CON-09 flags a client default, check or verdict the server owns.
 
+A model read from a dict, hash or array sends back every key it did not read, unchanged, so the server can refuse a mistyped field and name it (`$.httpRequest.paht` with `did you mean "path"?`). Python (`mockserver/_unknown_fields.py`) and Ruby (`lib/mockserver/unknown_fields.rb`) wrap every model's `from_dict`/`from_hash` and `to_dict`/`to_h`. The wrapper reads through a copy of the input that records each key touched; anything that sees the whole input (iteration, a copy, JSON encoding) counts as reading every key, so no field is invented. Only the outermost reader of one input keeps the leftovers, and a kept key never replaces a key the model writes. PHP keeps the decoded expectation verbatim, and `HttpRequest` and `LoadCheck` keep unmodelled keys. Node sends the caller's objects through. Go, .NET and Rust catch typos in struct literals and builders at compile time, and keep unknown fields when JSON is read into a model, so that they can be sent again unchanged. Go stores each object's unknown members as raw text in an unexported `unknownFields` string, which keeps models comparable with `==` and keeps exact numbers and written order (`mockserver-client-go/unknown_fields.go`). `Expectation`, `HttpRequest` and `OpenAPIExpectation` collect them after the normal decode, so decoding, errors included, is unchanged. Each model's `MarshalJSON` appends them, and drops any key the typed part already wrote. .NET uses an `internal` `[JsonExtensionData]` member on each model, which stays `null` when nothing is unknown. `HttpRequestConverter` and `BodyJsonConverter` write the unknown members last and never repeat a typed key. Rust uses a public `#[serde(flatten)] extra` map, and `FirstKeyWins` (`src/model.rs`) drops a key in `extra` that a typed field already wrote. A header, query, cookie or path-parameter matcher value a model cannot hold, such as a `schema` matcher or a typo like `{"vaule":"a"}`, is kept as it came and written back unchanged, never reduced to `""`, which MockServer reads as any value (Go's `MatcherValue` unknown members, .NET's internal raw `JsonElement` in `MatcherValue`, Rust's `MatcherValue.extra`). The Go object callbacks pass the request and reply as JSON text rather than through `map[string]interface{}`. `test-fixtures/unknown-fields/` is the shared corpus, and its README says what each language cannot keep. The Java client validates expectations it reads against the server's schema, so an unknown field raises an error there instead of being dropped. The Kotlin DSL reads no JSON into models.
+
 TLS is transport, so each client owns it. Every non-Java client has a live test of its HTTP control plane against two real TLS MockServers ([`test-fixtures/tls/README.md`](../../test-fixtures/tls/README.md)): it trusts a configured CA and rejects an unrelated one, presents a client certificate for mutual TLS, and skips verification when asked. The Java client's equivalents are the `ControlPlaneMTLS*IntegrationTest` and `MockServerClientWebSocketTlsIntegrationTest` classes in `mockserver-netty`. Not every client has every option:
 
 | Client | CA | Client certificate | Skip verification |
@@ -35,6 +37,40 @@ TLS is transport, so each client owns it. Every non-Java client has a live test 
 | .NET | `WithCaCertificate` | `WithClientCertificate` | an `HttpClient` that accepts any certificate, passed to the `MockServerClient(baseUrl, httpClient)` constructor |
 
 Go presents its client certificate even when the server's list of accepted CAs spells the issuer's name with a different string type, because `crypto/tls` compares those names byte for byte and would otherwise send none. The Ruby callback WebSocket checks the certificate's host name itself: websocket-client-simple checks only the chain.
+
+## Errors from MockServer
+
+Every client asks for MockServer's error JSON and raises one server-error type whose message is MockServer's own text. It never rewords it, adds a prefix, or decides the outcome itself.
+
+```mermaid
+flowchart LR
+  C["control-plane call\nAccept: application/json"] --> S{"status"}
+  S -->|"2xx"| OK["result"]
+  S -->|"406 from verify"| V["the framework's failed-verification type\nmessage: the server's report"]
+  S -->|"other 4xx / 5xx"| E["server-error type\nstatus, kind, problems, fix, body"]
+  C -->|"no answer"| T["transport failure type"]
+```
+
+- **Message:** the JSON body's `text`; from an older server's JSON, its `message` or `error`; else the body as sent (a 9.x server answers in text and ignores `Accept`); else `HTTP <status>` for an empty body.
+- **Fields:** `status`, `kind` (null or empty for a body that is not MockServer's error JSON; a newer server may send a kind the client does not know, so treat it by its status), `problems` (the JSON problem objects, with `kind`, `location`, `pointer`, `message`, `hint`, `expected` and `found` where the server gave them), `fix`, and the raw `body`.
+- **Three separate types:** a server answer, a local argument error (a call the client cannot turn into a request), and a transport failure (refused, timed out, TLS).
+- **Verification:** only a `202` passes and only a `406` is a failed verification. A `400` for a verification, a server fault, any other status (such as a `200` from something that is not MockServer) or a connection failure is raised as itself, so a test sees why it could not verify.
+- **Size:** an error keeps at most 1 MiB of its message and of its body (characters, or bytes in Go, PHP and Rust); a longer value keeps its start and ends `\n[truncated by the client]`. A 10.x server bounds its own text far below this; an older server or a proxy may not.
+- **Tests:** each client reads the shared cases in [`test-fixtures/errors`](../../test-fixtures/errors/README.md) in both forms, JSON and text.
+
+| Client | Server-error type | Failed verification | Transport failure |
+|---|---|---|---|
+| Java | `ServerErrorException`, a `ClientException` and so an `IllegalArgumentException` (a `401` stays `AuthenticationException`, with the server's text) | `AssertionError` | `SocketConnectionException` |
+| Kotlin DSL | the Java client's | `AssertionError` | `SocketConnectionException` |
+| Node | `MockServerError` (`status`, `statusCode`, `kind`, `problems`, `fix`, `body`) | `MockServerError` with status `406` | a string |
+| Python | `MockServerServerError` (`status`, `kind`, `problems`, `fix`, `body`), a `MockServerError` | `MockServerVerificationError`, a `MockServerServerError` and an `AssertionError` | `MockServerConnectionError` |
+| Ruby | `MockServer::ServerError` (`status`, `kind`, `problems`, `fix`, `body`), a `MockServer::Error` | `MockServer::VerificationError`, a `ServerError` | `MockServer::ConnectionError` |
+| PHP | `ServerErrorException` (`getStatus()`, `getKind()`, `getProblems()`, `getFix()`, `getBody()`); `InvalidRequestException` and `FeatureNotEnabledException` extend it | `VerificationException` | `ConnectionException` |
+| Go | `*ServerError` (`Status`, `Kind`, `Problems`, `Fix`, `Body`), found with `errors.As`; `FeatureDisabledError` unwraps to it | `*VerificationError` | the transport error, wrapped as `mockserver: request failed: %w` |
+| Rust | `Error::Server(Box<ServerError>)` (`status`, `kind`, `problems`, `fix`, `body`, `message()`); `NotFound`, `FeatureDisabled` and `UnexpectedStatus` are deprecated and no longer returned | `Error::VerificationFailure` | `Error::Transport` |
+| .NET | `MockServerServerException` (`Status`, `Kind`, `Problems`, `Fix`, `Body`), a `MockServerClientException` | `VerificationException` | `HttpRequestException`, or `TaskCanceledException` for a timeout |
+
+Some clients still check arguments or rebuild values locally before they send a request; those breaches of the thin-client rule predate this format and are listed for removal in their own units. Java's `401` stays an `AuthenticationException`, and Node's transport failures are still strings, to keep those public APIs.
 
 ## MockServerClient
 
@@ -139,6 +175,34 @@ constructor always targets `localhost` with an empty context path). The `Builder
 
 **Default count.** The server owns the verify default: a `PUT /mockserver/verify` with no `times` (or an empty `"times": {}`) checks at least once. `VerificationDTO.buildObject` leaves `times` unset and `Verification.getTimes()` returns `atLeast(1)` when none were given, while `hasTimes()` lets the serializer omit them. Clients therefore send no `times` when the caller gives no count (Java `verify(HttpResponse)` and `verify(Verification)` without `withTimes`, the Kotlin `verify { }` DSL, Node, Python, Ruby, PHP, .NET, Rust `verify_raw`, Go `Verify`/`VerifyResponse` with nil times, and the MCP `raw_verify` tool when its JSON has no `times`) and send an explicit count unchanged. A client must not fill in its own default.
 
+#### Agent-run checks
+
+Every client wraps the five `PUT /mockserver/llm/` checks (served from 10.0.0): `verifyAgentRun`, `verifyToolCall`, `verifyCostBudget`, `verifyStructuredOutput` and `explainAgentRun`. Each of the four verify checks has two methods. The verify method returns on `202` and raises the client's existing failed-verification error on `406`. Its message is the verdict's `text` (`"<RESULT>: <summary>"` then one line per problem with its fix), or the whole body when the answer has no string `text`, and the error keeps the body as sent. So an `INCONCLUSIVE` run reads `INCONCLUSIVE: ...`, MockServer could not tell, not a broken rule. The check method returns the decoded answer for `202` and `406`, for a pass-rate loop. Any other status is the server-error type. `passed` is `status == 202` in every client; no client reads the pass fields in the body or decides anything else. <!-- version-ref:keep -->
+
+```mermaid
+flowchart LR
+  C["verify / check call\nonly the fields set"] --> S{"status"}
+  S -->|"202"| P["result, passed = true"]
+  S -->|"406"| N{"form"}
+  N -->|"verify"| V["failed-verification error\nmessage = text, body kept"]
+  N -->|"check"| F["result, passed = false"]
+  S -->|"other"| E["server-error type"]
+```
+
+| Client | Methods | Result |
+|---|---|---|
+| Java | `verifyAgentRun` / `checkAgentRun(AgentRunCheck)`, `verifyToolCall` / `checkToolCall(ToolCallCheck)`, `verifyCostBudget` / `checkCostBudget(CostBudgetCheck)`, `verifyStructuredOutput` / `checkStructuredOutput(StructuredOutputCheck)`, `explainAgentRun(AgentRunExplainRequest)`; each also takes the check as a JSON string | `AgentRunVerdict` record (typed verdict, `text`, `json()`), `AgentCheckResult` (`statusCode`, `passed`, `result`, `summary`, `text`, `problems`, `json`), `JsonNode` for explain; verify raises `AgentRunAssertionError`, an `AssertionError` with `getBody()` |
+| Kotlin DSL | the same names as `MockServerClient` extensions taking a block, such as `verifyAgentRun { run = AgentRun.header(...); expectTool("search") }`; `order` is the enum and `orderName` sends an order a newer server adds | the Java types |
+| Node | `verifyAgentRun` / `checkAgentRun`, and the same pairs, plus `explainAgentRun`, taking plain objects | `{statusCode, passed, result, summary, text, problems, body}` (`AgentCheckResult<T>`, `AgentCheckVerdict` in `mockServerClient.d.ts`); verify rejects with `MockServerError` (`body`) |
+| Python | `verify_agent_run` / `check_agent_run` and the same pairs, plus `explain_agent_run`, sync and async, taking a dict | `AgentCheckResult` dataclass (`status`, `body`, `passed`, `result`, `summary`, `text`, `problems`); verify raises `MockServerVerificationError` (`body`) |
+| Ruby | `verify_agent_run` / `check_agent_run` and the same pairs, plus `explain_agent_run`, taking a Hash | `MockServer::AgentCheckResult` (`status`, `body`, `passed?`, `result`, `summary`, `text`, `problems`); verify raises `VerificationError` (`body`) |
+| PHP | `verifyAgentRun` / `checkAgentRun` and the same pairs, plus `explainAgentRun`, taking an array or object | `MockServer\AgentCheckResult` (`status`, `passed`, `result`, `summary`, `text`, `problems`, `body`); verify throws `VerificationException` (`getBody()`) |
+| Go | `VerifyAgentRun` / `CheckAgentRun(AgentRunCheck)` and the same pairs, plus `ExplainAgentRun` (`agent_run.go`) | `AgentRunVerdict` (typed, with `Text` and `Raw`), `AgentCheckResult` (`Result`, `Summary`, `Text`, `Problems`); `VerifyAgentRun` returns the verdict beside a `*VerificationError` (`Body`) |
+| Rust | `verify_agent_run` / `check_agent_run(&AgentRunCheck)` and the same pairs, plus `explain_agent_run` (`src/agent_run.rs`) | `AgentRunVerdict`, `AgentCheckResult` (`#[non_exhaustive]`, with `result`, `summary`, `text`, `problems`); a 406 from verify is `Error::VerificationFailure(VerificationError)`, which reads as the message and has `body` |
+| .NET | `VerifyAgentRun` / `CheckAgentRun` and the same pairs, each with an `Async` twin, plus `ExplainAgentRun` | `AgentRunVerdict` (typed, with `Text` and `Raw`), `AgentCheckResult` (`Result`, `Summary`, `Text`, `Problems`, `Body` as `JsonElement`); verify throws `VerificationException` (`Body`) |
+
+Requests send only the fields that were set, and send an empty or zero value as written: an empty list, `{}`, `0`, `0.0` and `""` go out, and only an unset field is left out (so `order: STRICT` with `expectedTools: []`, meaning no tool calls, and `maxCostUsd: 0` reach the server). Every client tests this against `test-fixtures/agent-runs/requests/empty-and-zero-values.json`. Go's optional fields are pointers (`*string`, `*int`, `*float64`), and a nil `ExpectedTools` is left out while an empty one is sent as `[]`; the fields the server requires (`AgentRun`'s `Source`, `Name` and `Value`, `ExpectedTool.Name`, `ToolCallCheck.ToolName`) are plain strings and always sent, so an unset one goes out as `""`, which the server refuses as it refuses a missing one. The server applies every default and checks every value. Type names are the same in every typed client: `AgentRun`, `ExpectedTool`, `AgentRunCheck`, `ToolCallCheck`, `CostBudgetCheck`, `StructuredOutputCheck`, `AgentRunExplainRequest`, `AgentRunVerdict`, `AgentRunObserved`, `AgentRunProblem` and `AgentCheckResult`. Every check's answer starts with `result`, `passed`, `summary` and `text`, and the older checks then add their own fields (`satisfied`, `withinBudget`, `allConform` and the rest). Check results expose the four common fields and `problems` and keep the whole answer for the rest. Typed results keep `result` and each problem's `kind` as strings, so a verdict, kind or field a newer server adds decodes. Each client's fixture test runs every case in `test-fixtures/agent-runs/`, real answers recorded by `capture.py` plus one synthetic newer-server verdict that `capture.py` derives (see that folder's README to refresh them), and each has a live test that records a run and checks it; Java's is `AgentRunClientIntegrationTest` in `mockserver-netty`.
+
 #### Retrieval
 
 | Method | Return Type | Description |
@@ -157,7 +221,7 @@ constructor always targets `localhost` with an empty context path). The `Builder
 | Method | Return Type | Description |
 |--------|-------------|-------------|
 | `debugMismatch(RequestDefinition)` | `String` | Per-expectation match analysis for a request, as JSON. Wraps `PUT /mockserver/debugMismatch`. |
-| `explain(String correlationId)` | `RequestExplanation` | Which expectation would serve a recorded request now, why each one ahead of it was skipped (`Reason`: `NAMESPACE`, `INACTIVE`, `FIELDS_DIFFER`, `NOT_OPERATOR`, `CONVERSATION`, `SCENARIO_STATE`, `PERCENTAGE`), which it shadows (`LOWER_PRIORITY`), and the outcome at arrival. Wraps `PUT /mockserver/explain`. A blank id or non-HTTP request throws `IllegalArgumentException`; an unknown or evicted id throws `ClientException` with the server's reason. |
+| `explain(String correlationId)` | `RequestExplanation` | Which expectation would serve a recorded request now, why each one ahead of it was skipped (`Reason`: `NAMESPACE`, `INACTIVE`, `FIELDS_DIFFER`, `NOT_OPERATOR`, `CONVERSATION`, `SCENARIO_STATE`, `PERCENTAGE`), which it shadows (`LOWER_PRIORITY`), and the outcome at arrival. Wraps `PUT /mockserver/explain`. A blank id throws `IllegalArgumentException`; an unknown or evicted id, a non-HTTP request or any other error answer throws `ServerErrorException` with the server's text and status. |
 
 `RequestExplanation` (`org.mockserver.client`) is a record with nested `ExplainedRequest`, `Arrival` and `ExplainedExpectation` records; an unknown enum value from a newer server parses as `UNKNOWN` (both `Reason` and `Outcome`) rather than failing, so a skipped expectation never has a `null` reason; only the matched one does. Each `ExplainedExpectation.schemaProblems()` entry keeps every problem the server sent: an unknown `kind` reads as `SchemaProblem.Kind.OTHER` and its name is not kept, because a name field would cost every `SchemaProblem` the data plane builds. The seven other clients and the dashboard type `kind` as a string and keep the name. `Arrival.forwardFailure()` (a `ForwardFailure` record) is `null` unless the request was forwarded and the forward failed, and always from a server that predates it; `Arrival` keeps its three-argument constructor.
 
@@ -165,13 +229,13 @@ All seven other clients wrap the three diagnostic endpoints with typed results. 
 
 | Client | Methods | Result types | Unknown `reason` / `outcome` | Failure |
 |--------|---------|--------------|------------------------------|---------|
-| Node | `explain`, `debugMismatch`, `explainUnmatched({limit, suggestFixes})` | `RequestExplanation`, `DebugMismatchResult`, `ExplainUnmatchedResult` (`mockServer.d.ts`) | kept as sent | blank id throws; non-200 rejects with the server's `error` |
-| Python | `explain`, `debug_mismatch`, `explain_unmatched(limit=, suggest_fixes=)` (sync and async) | `RequestExplanation`, `DebugMismatchResult`, `ExplainUnmatchedResult` dataclasses | kept as sent | `ValueError`; `MockServerError` with the server's `error` |
-| Ruby | `explain`, `debug_mismatch`, `explain_unmatched(limit:, suggest_fixes:)` | `RequestExplanation`, `DebugMismatchResult`, `ExplainUnmatchedResult` | kept as sent | `ArgumentError`; `MockServer::Error` with the server's `error` |
-| Go | `Explain(correlationID)`, `DebugMismatch(*RequestBuilder)`, `ExplainUnmatched(*ExplainUnmatchedOptions)` (`diagnostics.go`) | `*RequestExplanation`, `*MismatchReport`, `*UnmatchedExplanation` | kept as sent | error carrying the server's reason |
-| Rust | `explain`, `debug_mismatch`, `explain_unmatched` (`src/diagnostics.rs`) | `RequestExplanation`, `MismatchReport`, `UnmatchedExplanation` | reads as `Unknown` | `Error::InvalidRequest` (blank id), `Error::NotFound` (unknown id) |
-| .NET | `Explain`, `DebugMismatch`, `ExplainUnmatched`, each with an `Async` twin | `RequestExplanation`, `MismatchDebugResult`, `UnmatchedExplanation` (`MockServer.Client.Models`) | reads as `UNKNOWN`, as Java does | `MockServerClientException` with the server's `error` |
-| PHP | `explain`, `debugMismatch`, `explainUnmatched` | readonly classes in `MockServer\Diagnostics` (`RequestExplanation`, `MismatchDebugResult`, `UnmatchedExplanation`) | kept as sent (constants for known values) | `InvalidRequestException` for a 400 or 404, else `MockServerException` |
+| Node | `explain`, `debugMismatch`, `explainUnmatched({limit, suggestFixes})` | `RequestExplanation`, `DebugMismatchResult`, `ExplainUnmatchedResult` (`mockServer.d.ts`) | kept as sent | blank id throws; an error answer rejects with `MockServerError` and the server's text |
+| Python | `explain`, `debug_mismatch`, `explain_unmatched(limit=, suggest_fixes=)` (sync and async) | `RequestExplanation`, `DebugMismatchResult`, `ExplainUnmatchedResult` dataclasses | kept as sent | `ValueError`; `MockServerServerError` with the server's text |
+| Ruby | `explain`, `debug_mismatch`, `explain_unmatched(limit:, suggest_fixes:)` | `RequestExplanation`, `DebugMismatchResult`, `ExplainUnmatchedResult` | kept as sent | `ArgumentError`; `MockServer::ServerError` with the server's text |
+| Go | `Explain(correlationID)`, `DebugMismatch(*RequestBuilder)`, `ExplainUnmatched(*ExplainUnmatchedOptions)` (`diagnostics.go`) | `*RequestExplanation`, `*MismatchReport`, `*UnmatchedExplanation` | kept as sent | `*ServerError` with the server's text |
+| Rust | `explain`, `debug_mismatch`, `explain_unmatched` (`src/diagnostics.rs`) | `RequestExplanation`, `MismatchReport`, `UnmatchedExplanation` | reads as `Unknown` | `Error::InvalidRequest` (blank id, not sent); `Error::Server` for every error answer, such as a `404` for an unknown id |
+| .NET | `Explain`, `DebugMismatch`, `ExplainUnmatched`, each with an `Async` twin | `RequestExplanation`, `MismatchDebugResult`, `UnmatchedExplanation` (`MockServer.Client.Models`) | reads as `UNKNOWN`, as Java does | `MockServerServerException` with the server's text |
+| PHP | `explain`, `debugMismatch`, `explainUnmatched` | readonly classes in `MockServer\Diagnostics` (`RequestExplanation`, `MismatchDebugResult`, `UnmatchedExplanation`) | kept as sent (constants for known values) | `InvalidRequestException` (a `ServerErrorException`) for a 400 or 404, else `ServerErrorException` |
 
 A blank correlation id fails in every client before any request is sent. The Node, Python and Ruby clients each have a test that reads the embedded OpenAPI spec and fails when a property of either schema is not modelled; the Go and Rust integration tests call the endpoints on a server built from HEAD.
 
@@ -283,9 +347,10 @@ flowchart LR
 
 - Every spec class carries the `@MockServerDsl` `@DslMarker`, so a nested block cannot call an outer
   block's builder by accident (for example `respond { }` inside `request { }` does not compile).
-- An expectation must have exactly one `request { }` and exactly one action; `ExpectationSpec.build()`
-  throws `IllegalStateException` before anything is sent. `forward { }` without a `host` throws
-  `IllegalArgumentException`.
+- An expectation must have exactly one `request { }` and at most one action; `ExpectationSpec.build()`
+  throws `IllegalStateException` before anything is sent. An expectation with no action is sent, and
+  MockServer refuses it with a `ServerErrorException` in its own words. `forward { }` without a `host`
+  throws `IllegalArgumentException`.
 - `customize { }` on the request and response specs runs after the DSL's own settings and exposes
   the Java builder, so the DSL never has to mirror the whole Java model. `body(Body<*>)` accepts any
   Java body matcher.
@@ -886,7 +951,7 @@ The Node.js client (`mockserver-client-node/`) mirrors the Java client's API sur
 
 | Outcome | Rejection |
 |---------|-----------|
-| MockServer gives an answer the method could not use (usually 4xx or 5xx; a 2xx `explain`, `debugMismatch`, `explainUnmatched` or `pactVerify` answer whose body is not a usable report too) | `MockServerError` (exported from the package) with `statusCode`, `body`, and a `message` (also `String(error)`) that is `"404 Not Found"` for a 404, otherwise the body. Methods that explain a failure (verify, `verifySLO`, `explain`, `pactVerify`, `startLoadScenarios`) reject with a `MockServerError` that keeps the status and body but carries their own message |
+| MockServer answers with an error (4xx or 5xx; a 2xx `explain`, `debugMismatch`, `explainUnmatched` or `pactVerify` answer whose body is not a usable report too) | `MockServerError` (exported from the package) with `status` (also `statusCode`), `body`, `kind`, `problems` and `fix`, built by `MockServerError.fromResponse`; its `message` (also `String(error)`) is the server's text (see [Errors from MockServer](#errors-from-mockserver)). A failed verification is one with status `406` and the whole report as its message |
 | No answer within `requestTimeoutMillis` (default 60000 ms of socket idle time, `0` waits for ever) | a string naming the method, path and limit |
 | Connection refused, or another transport failure | a string, as before |
 | TLS, no `caCertPemFilePath`, and the CA certificate cannot be downloaded | the download's failure, a string starting `Fetching` |
@@ -1000,7 +1065,7 @@ graph TB
 4. Server's `CallbackWebSocketServerHandler` stores the mapping (`WebSocketClientRegistry.registerChannel(clientId, channel, ...)`) before it writes the `101` handshake response, then sends a `WebSocketClientIdDTO` once the `101` write has succeeded. If the handshake throws or the `101` write fails, the id goes back to the channel it was registered to before (`restoreChannel`), or is unregistered, and the connection is closed
 5. Expectation created with `HttpObjectCallback(clientId)`
 
-The mapping is stored first because the Java client takes the `101`, and the Node client the `WebSocketClientIdDTO`, as the acknowledgement: a request matching the callback's expectation can arrive straight after either, and would get a `404` if the client id were not yet routable.
+The mapping is stored first because the Java client takes the `101`, and the Node client the `WebSocketClientIdDTO`, as the acknowledgement: a request matching the callback's expectation can arrive straight after either, and would get a `502` `CALLBACK_FAILED` (client not connected) if the client id were not yet routable.
 
 ### Invocation Flow
 
@@ -1012,6 +1077,8 @@ The mapping is stored first because the Java client takes the `101`, and the Nod
 6. Client sends `HttpResponse` JSON back via WebSocket
 7. Server's `WebSocketClientRegistry.receivedTextWebSocketFrame()` dispatches response
 8. Original request handler receives response and writes it to the client channel
+
+When the callback throws, the client replies with a `WebSocketErrorDTO` carrying the request's correlation id, and MockServer answers the waiting request `502` `CALLBACK_FAILED` at once. The client replies the same way when it cannot read the request at step 4: it checks the request against the schema, so a request from a newer MockServer with a field this client does not know is refused. It reads the correlation id from the raw frame, logs the problem at `ERROR` and keeps the connection open. A frame whose correlation id cannot be read still fails the connection, and MockServer answers it as a client that disconnected.
 
 ### Cleanup
 

@@ -110,6 +110,10 @@ public class XmlStringMatcherDifferentialTest {
                 outcome.append("\n  ").append(difference);
             }
             return outcome.toString();
+        } catch (NullPointerException implicit) {
+            // once C2 compiles the throwing site, a JVM-raised NPE is a preallocated one with no message
+            // (OmitStackTraceInFastThrow), so its message depends on JIT timing, not on the pipeline
+            return "threw " + implicit.getClass().getName();
         } catch (Throwable throwable) {
             return "threw " + throwable.getClass().getName() + ": " + throwable.getMessage();
         }

@@ -2395,12 +2395,18 @@ public class HttpStateTest {
 
     @Test
     public void shouldThrowExceptionForInvalidClearType() {
-        // given
-        exception.expect(IllegalArgumentException.class);
-        exception.expectMessage(containsString("\"invalid\" is not a valid value for \"type\" parameter, only the following values are supported [log, expectations, all]"));
+        assertRefusedParameter(() -> httpState.clear(request().withQueryStringParameter("type", "invalid")), "?type", "invalid", "log, expectations, all");
+    }
 
-        // when
-        httpState.clear(request().withQueryStringParameter("type", "invalid"));
+    // a bad query parameter is refused at its location, naming the values it may take
+    private static void assertRefusedParameter(Runnable call, String location, String found, String allowed) {
+        org.mockserver.error.MockServerErrorException refused = org.junit.Assert.assertThrows(org.mockserver.error.MockServerErrorException.class, call::run);
+        org.mockserver.validator.SchemaProblem problem = refused.getError().getProblems().get(0);
+        assertThat(refused.getError().getKind(), is(org.mockserver.error.ErrorKind.INVALID_REQUEST));
+        assertThat(problem.getLocation(), is(location));
+        assertThat(problem.getFound(), is(found));
+        assertThat(problem.getExpected(), is(allowed));
+        assertThat(refused.getMessage(), containsString(location + ": expected one of " + allowed + ", found " + found));
     }
 
     @Test
@@ -2411,7 +2417,8 @@ public class HttpStateTest {
             fail("expected exception to be thrown");
         } catch (IllegalArgumentException iae) {
             // then
-            assertThat(iae.getMessage(), is("Schema must either be a path reference to a *.json file or a json string"));
+            assertThat(iae.getMessage(), is("invalid request matcher, so nothing was cleared: $.body: a JSON schema must be an object, or a path to a .json file; true and false are not supported here\n"
+                + "fix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"));
         }
     }
 
@@ -3505,7 +3512,7 @@ public class HttpStateTest {
 
         // then
         exception.expect(IllegalArgumentException.class);
-        exception.expectMessage(containsString("No expectation found with id does_not_exist"));
+        exception.expectMessage(containsString("no expectation is active with this id"));
 
         // when
         httpState
@@ -3849,28 +3856,24 @@ public class HttpStateTest {
 
     @Test
     public void shouldThrowExceptionForInvalidRetrieveType() {
-        try {
-            // when
-            httpState.retrieve(request().withQueryStringParameter("type", "invalid"));
-            fail("expected exception to be thrown");
-        } catch (Throwable throwable) {
-            // then
-            assertThat(throwable, instanceOf(IllegalArgumentException.class));
-            assertThat(throwable.getMessage(), is("\"invalid\" is not a valid value for \"type\" parameter, only the following values are supported [logs, requests, request_responses, recorded_expectations, active_expectations, metrics]"));
-        }
+        assertRefusedParameter(() -> httpState.retrieve(request().withQueryStringParameter("type", "invalid")), "?type", "invalid",
+            "logs, requests, request_responses, recorded_expectations, active_expectations, metrics");
     }
 
     @Test
     public void shouldThrowExceptionForInvalidRetrieveFormat() {
-        try {
-            // when
-            httpState.retrieve(request().withQueryStringParameter("format", "invalid"));
-            fail("expected exception to be thrown");
-        } catch (Throwable throwable) {
-            // then
-            assertThat(throwable, instanceOf(IllegalArgumentException.class));
-            assertThat(throwable.getMessage(), is("\"invalid\" is not a valid value for \"format\" parameter, only the following values are supported [java, javascript, python, go, csharp, ruby, rust, php, json, log_entries, har, openapi, postman, bruno, curl]"));
-        }
+        assertRefusedParameter(() -> httpState.retrieve(request().withQueryStringParameter("format", "invalid")), "?format", "invalid",
+            "java, javascript, python, go, csharp, ruby, rust, php, json, log_entries, har, openapi, postman, bruno, curl");
+    }
+
+    @Test
+    public void shouldLocateAnInvalidUnmatchedOrLimitFilter() {
+        assertRefusedParameter(() -> httpState.retrieve(request().withQueryStringParameter("type", "requests").withQueryStringParameter("unmatched", "maybe")), "?unmatched", "maybe", "true, false");
+
+        org.mockserver.error.MockServerErrorException limit = org.junit.Assert.assertThrows(org.mockserver.error.MockServerErrorException.class,
+            () -> httpState.retrieve(request().withQueryStringParameter("type", "requests").withQueryStringParameter("limit", "-1")));
+        assertThat(limit.getError().getProblems().get(0).getLocation(), is("?limit"));
+        assertThat(limit.getMessage(), containsString("?limit: expected an integer of zero or more, found -1"));
     }
 
     @Test
@@ -4688,7 +4691,7 @@ public class HttpStateTest {
 
             // then
             assertThat(responseWriter.response.getStatusCode(), is(400));
-            assertThat(responseWriter.response.getBodyAsString(), is("not a valid WASM module: GC struct and array types are not supported"));
+            assertThat(responseWriter.response.getBodyAsString(), startsWith("the WASM module was not loaded: not a valid WASM module: GC struct and array types are not supported\n"));
             assertThat(org.mockserver.wasm.WasmStore.getInstance().contains("gc"), is(false));
         } finally {
             org.mockserver.wasm.WasmStore.getInstance().reset();
@@ -4707,7 +4710,7 @@ public class HttpStateTest {
             FakeResponseWriter responseWriter = uploadWasmModule("garbage", "this is not webassembly".getBytes(UTF_8));
 
             // then
-            assertThat(responseWriter.response.getBodyAsString(), is("not a valid WASM module: missing the WASM magic number"));
+            assertThat(responseWriter.response.getBodyAsString(), startsWith("the WASM module was not loaded: not a valid WASM module: missing the WASM magic number\n"));
         } finally {
             org.mockserver.wasm.WasmStore.getInstance().reset();
             configuration.wasmEnabled(original);
@@ -5578,7 +5581,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("unknown action 'rewind'"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("$.action: is not an action"));
     }
 
     @Test
@@ -5595,7 +5598,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("'action' field is required"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("invalid clock request: $.action: is required"));
     }
 
     @Test
@@ -5612,7 +5615,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("'durationMillis' must be a positive number"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("$.durationMillis: must be a positive number"));
     }
 
     @Test
@@ -5629,7 +5632,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("invalid 'instant' value"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("$.instant: is not an ISO-8601 instant"));
     }
 
     @Test
@@ -5757,7 +5760,7 @@ public class HttpStateTest {
             .withBody("{\"chaos\":{\"errorStatus\":503}}");
         assertThat(httpState.handle(putRequest, writer, false), is(true));
         assertThat(writer.response.getStatusCode(), is(400));
-        assertThat(writer.response.getBodyAsString(), containsString("'host' field is required"));
+        assertThat(writer.response.getBodyAsString(), containsString("invalid service chaos request: $.host: is required"));
     }
 
     @Test
@@ -5877,7 +5880,7 @@ public class HttpStateTest {
             .withBody("{\"host\":\"upstream.svc\",\"chaos\":{\"errorStatus\":503},\"ttlMillis\":0}");
         assertThat(httpState.handle(putRequest, writer, false), is(true));
         assertThat(writer.response.getStatusCode(), is(400));
-        assertThat(writer.response.getBodyAsString(), containsString("'ttlMillis' must be >= 1"));
+        assertThat(writer.response.getBodyAsString(), containsString("$.ttlMillis: must be >= 1"));
     }
 
     @Test
@@ -5894,7 +5897,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("request body is required"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("invalid clock request: $.action: is required"));
     }
 
     @Test
@@ -6215,7 +6218,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("unsupported import format"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("?format: expected one of har, postman, pact, wiremock, mountebank, mockoon, recording, found insomnia"));
     }
 
     @Test
@@ -6419,7 +6422,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("must not be empty"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("invalid Pact verification request: the body is empty"));
     }
 
     @Test
@@ -6479,7 +6482,7 @@ public class HttpStateTest {
         // then
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(400));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("request body must contain an HttpRequest JSON definition"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("invalid replay request: the body is empty"));
     }
 
     @Test
@@ -6550,7 +6553,7 @@ public class HttpStateTest {
         // then — 403 returned and handler was never called
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(403));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("SSRF policy"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("the request was not replayed"));
         assertThat(responseWriter.response.getBodyAsString(), containsString("loopback"));
         assertThat("replay handler must not be called when SSRF policy blocks", handlerCalled[0], is(false));
     }
@@ -6579,7 +6582,7 @@ public class HttpStateTest {
         // then — 403 returned and handler was never called
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(403));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("SSRF policy"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("the request was not replayed"));
         assertThat(responseWriter.response.getBodyAsString(), containsString("private network"));
         assertThat("replay handler must not be called when SSRF policy blocks", handlerCalled[0], is(false));
     }
@@ -6631,7 +6634,7 @@ public class HttpStateTest {
         // then — 502 returned for oversized upstream response
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(502));
-        assertThat(responseWriter.response.getBodyAsString(), containsString("response too large to return via control plane"));
+        assertThat(responseWriter.response.getBodyAsString(), containsString("the replayed request's response is too large to return"));
     }
 
     @Test
@@ -6812,6 +6815,55 @@ public class HttpStateTest {
         assertThat(handle, is(true));
         assertThat(responseWriter.response.getStatusCode(), is(501));
         assertThat(responseWriter.response.getBodyAsString(), containsString("mockserver-async"));
+    }
+
+
+    @Test
+    public void shouldLogARepeatedFailureAgainAfterAResetOrALogClearAndCountTheRepeatsLeftOut() {
+        // recorded as logged: the event log reuses an entry once it has taken it
+        List<String> failuresAndCounts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        MockServerLogger recordingLogger = new MockServerLogger(configuration, MockServerLogger.class) {
+            @Override
+            public void logEvent(LogEntry logEntry) {
+                String format = logEntry.getMessageFormat();
+                if (format != null && format.startsWith("ClassNotFoundException")) {
+                    failuresAndCounts.add("failure");
+                } else if (format != null && format.startsWith("a failure that repeats is logged at most once a minute")) {
+                    failuresAndCounts.add("left out " + logEntry.getArguments()[0]);
+                }
+                super.logEvent(logEntry);
+            }
+        };
+        Scheduler scheduler = mock(Scheduler.class);
+        org.mockito.Mockito.when(scheduler.getExecutorService()).thenReturn(schedulerExecutor);
+        HttpState state = new HttpState(configuration, recordingLogger, scheduler);
+        try {
+            org.mockserver.mock.action.http.HttpResponseClassCallbackActionHandler handler = new org.mockserver.mock.action.http.HttpResponseClassCallbackActionHandler(state.getMockServerLogger());
+            Runnable fail = () -> handler.handle(org.mockserver.model.HttpClassCallback.callback("org.mockserver.mock.NotThere"), request("/x"));
+
+            // the time is fixed, so every failure below falls in the same minute
+            fail.run();
+            fail.run();
+            fail.run();
+            state.reset();
+            fail.run();
+            fail.run();
+            state.clear(request().withQueryStringParameter("type", "log"));
+            fail.run();
+            state.clear(request());
+            fail.run();
+            fail.run();
+        } finally {
+            state.stop();
+        }
+
+        assertThat(failuresAndCounts, is(List.of(
+            "failure", "left out 2",
+            "failure", "left out 1",
+            "failure",
+            // a stop does not log the count left out
+            "failure"
+        )));
     }
 
 }

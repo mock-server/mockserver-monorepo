@@ -1,0 +1,29 @@
+{
+  "description" : "verifying a sequence by an expectation id that no active expectation has",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/verifySequence",
+    "body" : "{\"expectationIds\": [{\"id\": \"no-such-expectation\"}]}"
+  },
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "no expectation is active with this id: $.id: \"no-such-expectation\" names nothing that exists\nfix: list the active expectations with PUT /mockserver/retrieve?type=ACTIVE_EXPECTATIONS\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+    "json" : {
+      "error" : "no expectation is active with this id: $.id: \"no-such-expectation\" names nothing that exists",
+      "message" : "no expectation is active with this id: $.id: \"no-such-expectation\" names nothing that exists",
+      "kind" : "NOT_FOUND",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.id",
+        "pointer" : "/id",
+        "found" : "no-such-expectation",
+        "message" : "\"no-such-expectation\" names nothing that exists"
+      } ],
+      "fix" : "list the active expectations with PUT /mockserver/retrieve?type=ACTIVE_EXPECTATIONS",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+      "text" : "no expectation is active with this id: $.id: \"no-such-expectation\" names nothing that exists\nfix: list the active expectations with PUT /mockserver/retrieve?type=ACTIVE_EXPECTATIONS\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND"
+    }
+  }
+}

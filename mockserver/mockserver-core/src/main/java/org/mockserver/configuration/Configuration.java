@@ -374,6 +374,7 @@ public class Configuration {
     private volatile Boolean failVerificationOnEvictedLog;
     private volatile Boolean attachMismatchDiagnosticToResponse;
     private volatile Boolean closestMatchHintEnabled;
+    private volatile Boolean noMatchCorrelationIdEnabled;
 
     // proxy
     // volatile: mutated at runtime via PUT /mockserver/mode (control-plane thread) and read on the
@@ -5695,6 +5696,26 @@ public class Configuration {
      */
     public Configuration closestMatchHintEnabled(Boolean closestMatchHintEnabled) {
         this.closestMatchHintEnabled = closestMatchHintEnabled;
+        return this;
+    }
+
+    public Boolean noMatchCorrelationIdEnabled() {
+        if (noMatchCorrelationIdEnabled == null) {
+            return ConfigurationProperties.noMatchCorrelationIdEnabled();
+        }
+        return noMatchCorrelationIdEnabled;
+    }
+
+    /**
+     * If true, the data-plane 404 for a request that matched no expectation carries an x-mockserver-correlation-id
+     * header naming the request, so a client can ask {@code PUT /mockserver/explain?correlationId=<id>} which expectation
+     * came closest and why. Defaults to false, so an unmatched 404 costs nothing more; MockServer's other data-plane
+     * errors (a failed callback, template, response file or forward) always carry the header.
+     *
+     * @param noMatchCorrelationIdEnabled add the correlation id header to unmatched 404 responses
+     */
+    public Configuration noMatchCorrelationIdEnabled(Boolean noMatchCorrelationIdEnabled) {
+        this.noMatchCorrelationIdEnabled = noMatchCorrelationIdEnabled;
         return this;
     }
 

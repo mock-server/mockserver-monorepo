@@ -9,6 +9,7 @@ import org.mockserver.collections.CircularHashMap;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
+import org.mockserver.logging.RepeatedFailureLog;
 import org.mockserver.metrics.Metrics;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpRequestAndHttpResponse;
@@ -74,6 +75,7 @@ public class WebSocketClientRegistry {
     private final Map<String, PendingCallback> responseCallbackClients;
     private final Map<String, PendingCallback> forwardCallbackClients;
     private final Metrics metrics;
+    private final RepeatedFailureLog missingClientFailures = new RepeatedFailureLog();
 
     /**
      * Callback interface for stream-frame breakpoint decision replies received
@@ -150,19 +152,11 @@ public class WebSocketClientRegistry {
                 if (forwardCallbackRegistry.containsKey(webSocketErrorDTO.getWebSocketCorrelationId())) {
                     forwardCallbackRegistry
                         .get(webSocketErrorDTO.getWebSocketCorrelationId())
-                        .handleError(
-                            response()
-                                .withStatusCode(404)
-                                .withBody(webSocketErrorDTO.getMessage())
-                        );
+                        .clientFailed(webSocketErrorDTO.getMessage(), response().withStatusCode(404).withBody(webSocketErrorDTO.getMessage()));
                 } else if (responseCallbackRegistry.containsKey(webSocketErrorDTO.getWebSocketCorrelationId())) {
                     responseCallbackRegistry
                         .get(webSocketErrorDTO.getWebSocketCorrelationId())
-                        .handle(
-                            response()
-                                .withStatusCode(404)
-                                .withBody(webSocketErrorDTO.getMessage())
-                        );
+                        .clientFailed(webSocketErrorDTO.getMessage(), response().withStatusCode(404).withBody(webSocketErrorDTO.getMessage()));
                 }
             } else {
                 throw new WebSocketException("Unsupported web socket message " + deserializedMessage);
@@ -625,7 +619,8 @@ public class WebSocketClientRegistry {
                 return true;
             } else {
                 if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
-                    mockServerLogger.logEvent(
+                    // every request for a client that is gone fails the same way, so it is logged at most once a minute
+                    missingClientFailures.log(mockServerLogger, clientId,
                         new LogEntry()
                             .setLogLevel(WARN)
                             .setHttpRequest(httpRequest)

@@ -2,6 +2,8 @@ package org.mockserver.mock.action.http;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.httpclient.NettyHttpClient;
 import org.mockserver.logging.MockServerLogger;
@@ -13,6 +15,9 @@ import org.mockserver.model.HttpResponse;
 import java.util.concurrent.CompletableFuture;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.core.Is.is;
 import static org.mockito.Mockito.*;
 import static org.mockito.MockitoAnnotations.openMocks;
@@ -50,9 +55,26 @@ public class HttpForwardClassCallbackActionHandlerTest {
             .handle(httpClassCallback, request().withBody("some_body"))
             .getHttpResponse();
 
-        // then
-        assertThat(actualHttpResponse.get(), is(httpResponse.get()));
-        verify(mockHttpClient).sendRequest(request().withBody("some_body"), null);
+        // then: a callback class that cannot be loaded answers 502, and the request is not forwarded unchanged
+        HttpResponse answered = actualHttpResponse.get();
+        assertThat(answered.getStatusCode(), is(502));
+        assertThat(answered.getFirstHeader("x-mockserver-error-kind"), is("CALLBACK_FAILED"));
+        assertThat(answered.getBodyAsString(), startsWith("the matched expectation matched, but its callback class could not be loaded or created\n"));
+        assertThat(answered.getBodyAsString(), not(containsString("FooBar")));
+        verifyNoInteractions(mockHttpClient);
+    }
+
+    @Test
+    public void shouldLogAnUnloadableClassOnceUnderTheRequestsCorrelationId() {
+        MockServerLogger mockServerLogger = mock(MockServerLogger.class);
+
+        new HttpForwardClassCallbackActionHandler(mockServerLogger, Configuration.configuration(), mockHttpClient)
+            .handle(callback("org.mockserver.mock.action.FooBar"), (HttpRequest) request().withLogCorrelationId("some-correlation-id"));
+
+        ArgumentCaptor<LogEntry> logged = ArgumentCaptor.forClass(LogEntry.class);
+        verify(mockServerLogger, atLeastOnce()).logEvent(logged.capture());
+        assertThat(logged.getAllValues().stream().filter(entry -> entry.getMessageFormat() != null && entry.getMessageFormat().contains("ClassNotFoundException")).count(), is(1L));
+        assertThat(logged.getAllValues().stream().filter(entry -> entry.getMessageFormat() != null && entry.getMessageFormat().contains("ClassNotFoundException")).findFirst().orElseThrow().getCorrelationId(), is("some-correlation-id"));
     }
 
     @Test

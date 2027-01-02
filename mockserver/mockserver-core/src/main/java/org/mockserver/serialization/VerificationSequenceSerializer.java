@@ -1,19 +1,22 @@
 package org.mockserver.serialization;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
-import org.apache.commons.lang3.Strings;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.serialization.model.VerificationSequenceDTO;
 import org.mockserver.validator.jsonschema.JsonSchemaVerificationSequenceValidator;
 import org.mockserver.verify.VerificationSequence;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.slf4j.event.Level;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
-import static org.mockserver.character.Character.NEW_LINE;
-import static org.mockserver.formatting.StringFormatter.formatLogMessage;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 import static org.mockserver.validator.jsonschema.JsonSchemaVerificationSequenceValidator.jsonSchemaVerificationSequenceValidator;
 
 /**
@@ -21,6 +24,11 @@ import static org.mockserver.validator.jsonschema.JsonSchemaVerificationSequence
  */
 @SuppressWarnings("FieldMayBeFinal")
 public class VerificationSequenceSerializer implements Serializer<VerificationSequence> {
+
+    /**
+     * The first words of every error for a verification sequence that is not valid.
+     */
+    public static final String INCORRECT_FORMAT = "incorrect verification sequence json format";
     private final MockServerLogger mockServerLogger;
     private ObjectWriter objectWriter = ObjectMapperFactory.createObjectMapper(true, false);
     private ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
@@ -54,15 +62,12 @@ public class VerificationSequenceSerializer implements Serializer<VerificationSe
 
     public VerificationSequence deserialize(String jsonVerificationSequence) {
         if (isBlank(jsonVerificationSequence)) {
-            throw new IllegalArgumentException(
-                "1 error:" + NEW_LINE +
-                    " - a verification sequence is required but value was \"" + jsonVerificationSequence + "\"" + NEW_LINE +
-                    NEW_LINE +
-                    OPEN_API_SPECIFICATION_URL
-            );
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_VERIFICATION, INCORRECT_FORMAT)
+                .problem(SchemaProblem.problem(SchemaProblem.Kind.REQUIRED, "a verification sequence is required, but the body is empty").build())
+                .build());
         } else {
-            String validationErrors = getValidator().isValid(jsonVerificationSequence);
-            if (validationErrors.isEmpty()) {
+            SchemaProblemReport report = getValidator().reportWithoutThrowing(jsonVerificationSequence, SchemaProblems.SHOW_VALUES);
+            if (report.isValid()) {
                 VerificationSequence verificationSequence = null;
                 try {
                     VerificationSequenceDTO verificationDTO = objectMapper.readValue(jsonVerificationSequence, VerificationSequenceDTO.class);
@@ -77,11 +82,11 @@ public class VerificationSequenceSerializer implements Serializer<VerificationSe
                             .setArguments(jsonVerificationSequence)
                             .setThrowable(throwable)
                     );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonVerificationSequence + "] for VerificationSequence", throwable);
+                    throw RejectedBodyProblems.bindingFailure(ErrorKind.INVALID_VERIFICATION, INCORRECT_FORMAT, throwable, jsonVerificationSequence);
                 }
                 return verificationSequence;
             } else {
-                throw new IllegalArgumentException(Strings.CI.removeEnd(formatLogMessage("incorrect verification sequence json format for:{}schema validation errors:{}", jsonVerificationSequence, validationErrors), "\n"));
+                throw new MockServerErrorException(MockServerError.rejected(ErrorKind.INVALID_VERIFICATION, INCORRECT_FORMAT, report.map(RejectedBodyProblems.oneOf(readTreeOrNull(jsonVerificationSequence), "httpRequests", "expectationIds")), jsonVerificationSequence));
             }
         }
     }
@@ -91,4 +96,12 @@ public class VerificationSequenceSerializer implements Serializer<VerificationSe
         return VerificationSequence.class;
     }
 
+
+    private JsonNode readTreeOrNull(String json) {
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception notJson) {
+            return null;
+        }
+    }
 }

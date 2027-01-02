@@ -1,0 +1,30 @@
+{
+  "description" : "setting a configuration property to the wrong type",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/configuration",
+    "body" : "{\"maxExpectations\" : \"lots\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid configuration: $.maxExpectations: expected an integer, found \"lots\"\nfix: give the setting a value of the type and range it accepts\nkind: INVALID_SETTING\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_SETTING",
+    "json" : {
+      "error" : "invalid configuration: $.maxExpectations: expected an integer, found \"lots\"",
+      "message" : "invalid configuration: $.maxExpectations: expected an integer, found \"lots\"",
+      "kind" : "INVALID_SETTING",
+      "problems" : [ {
+        "kind" : "TYPE",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.maxExpectations",
+        "pointer" : "/maxExpectations",
+        "expected" : "an integer",
+        "found" : "lots",
+        "message" : "expected an integer, found \"lots\""
+      } ],
+      "fix" : "give the setting a value of the type and range it accepts",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_SETTING",
+      "text" : "invalid configuration: $.maxExpectations: expected an integer, found \"lots\"\nfix: give the setting a value of the type and range it accepts\nkind: INVALID_SETTING\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_SETTING"
+    }
+  }
+}

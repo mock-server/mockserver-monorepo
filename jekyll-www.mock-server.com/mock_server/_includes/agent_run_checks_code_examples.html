@@ -1,0 +1,323 @@
+<button class="accordion title"><strong>Verify One Agent Run</strong> &mdash; fail the test when the run called the wrong tools or cost too much</button>
+<div class="panel title">
+    <p>The check fails the test with MockServer's verdict as the message when the run failed a check or was <span class="inline_code">INCONCLUSIVE</span>, which means MockServer could not see enough of the run to decide. An invalid check, such as a <span class="inline_code">run</span> without its <span class="inline_code">value</span>, is an error instead.</p>
+
+    <button class="accordion inner">Java</button>
+    <div class="panel">
+        <pre class="prettyprint lang-java code"><code class="code">import static org.mockserver.client.AgentRunCheck.agentRunCheck;
+import static org.mockserver.client.AgentRunCheck.expectedTool;
+
+import java.math.BigDecimal;
+import org.mockserver.client.AgentRun;
+import org.mockserver.client.MockServerClient;
+
+new MockServerClient("localhost", 1080).verifyAgentRun(
+    agentRunCheck()
+        .withRun(AgentRun.header("x-eval-run", "paris-3"))
+        .withExpectedTools(
+            expectedTool("search").withArguments("{\"city\": \"Paris\"}"),
+            expectedTool("book").withMaxCalls(1))
+        .withMaxToolCalls(4)
+        .withMaxCostUsd(new BigDecimal("0.05"))
+);</code></pre>
+    </div>
+
+    <button class="accordion inner">JavaScript</button>
+    <div class="panel">
+        <pre class="prettyprint lang-javascript code"><code class="code">var mockServerClient = require('mockserver-client').mockServerClient;
+
+await mockServerClient('localhost', 1080).verifyAgentRun({
+    run: { source: 'header', name: 'x-eval-run', value: 'paris-3' },
+    expectedTools: [
+        { name: 'search', arguments: { city: 'Paris' } },
+        { name: 'book', maxCalls: 1 }
+    ],
+    maxToolCalls: 4,
+    maxCostUsd: 0.05
+});</code></pre>
+    </div>
+
+    <button class="accordion inner">Python</button>
+    <div class="panel">
+        <pre class="prettyprint lang-python code"><code class="code">from mockserver import MockServerClient
+
+client = MockServerClient('localhost', 1080)
+
+client.verify_agent_run({
+    'run': {'source': 'header', 'name': 'x-eval-run', 'value': 'paris-3'},
+    'expectedTools': [
+        {'name': 'search', 'arguments': {'city': 'Paris'}},
+        {'name': 'book', 'maxCalls': 1},
+    ],
+    'maxToolCalls': 4,
+    'maxCostUsd': 0.05,
+})</code></pre>
+    </div>
+
+    <button class="accordion inner">Ruby</button>
+    <div class="panel">
+        <pre class="prettyprint lang-ruby code"><code class="code">require 'mockserver-client'
+include MockServer
+
+client = Client.new('localhost', 1080)
+
+client.verify_agent_run(
+  'run' =&gt; { 'source' =&gt; 'header', 'name' =&gt; 'x-eval-run', 'value' =&gt; 'paris-3' },
+  'expectedTools' =&gt; [
+    { 'name' =&gt; 'search', 'arguments' =&gt; { 'city' =&gt; 'Paris' } },
+    { 'name' =&gt; 'book', 'maxCalls' =&gt; 1 }
+  ],
+  'maxToolCalls' =&gt; 4,
+  'maxCostUsd' =&gt; 0.05
+)</code></pre>
+    </div>
+
+    <button class="accordion inner">Go</button>
+    <div class="panel">
+        <pre class="prettyprint lang-go code"><code class="code">import mockserver "github.com/mock-server/mockserver-monorepo/mockserver-client-go/v9"
+
+client := mockserver.New("localhost", 1080)
+
+maxCalls, maxToolCalls, maxCostUsd := 1, 4, 0.05
+if _, err := client.VerifyAgentRun(mockserver.AgentRunCheck{
+    Run: &amp;mockserver.AgentRun{Source: "header", Name: "x-eval-run", Value: "paris-3"},
+    ExpectedTools: []mockserver.ExpectedTool{
+        {Name: "search", Arguments: map[string]interface{}{"city": "Paris"}},
+        {Name: "book", MaxCalls: &amp;maxCalls},
+    },
+    MaxToolCalls: &amp;maxToolCalls,
+    MaxCostUsd:   &amp;maxCostUsd,
+}); err != nil {
+    panic(err) // a *mockserver.VerificationError holding the verdict when the run did not pass
+}</code></pre>
+    </div>
+
+    <button class="accordion inner">.NET</button>
+    <div class="panel">
+        <pre class="prettyprint lang-csharp code"><code class="code">using MockServer.Client;
+using MockServer.Client.Models;
+
+var client = new MockServerClient("localhost", 1080);
+
+// throws VerificationException holding the verdict when the run did not pass
+client.VerifyAgentRun(new AgentRunCheck
+{
+    Run = AgentRun.Header("x-eval-run", "paris-3"),
+    ExpectedTools = new List&lt;ExpectedTool&gt;
+        { new() { Name = "search", Arguments = new { city = "Paris" } }, new() { Name = "book", MaxCalls = 1 } },
+    MaxToolCalls = 4,
+    MaxCostUsd = 0.05
+});</code></pre>
+    </div>
+
+    <button class="accordion inner">Rust</button>
+    <div class="panel">
+        <pre class="prettyprint lang-rust code"><code class="code">use mockserver_client::{AgentRun, AgentRunCheck, ClientBuilder, ExpectedTool};
+use serde_json::json;
+
+let client = ClientBuilder::new("localhost".to_string(), 1080).build().unwrap();
+
+let check = AgentRunCheck::new(AgentRun::header("x-eval-run", "paris-3"))
+    .expected_tool(ExpectedTool::new("search").arguments(json!({"city": "Paris"})))
+    .expected_tool(ExpectedTool::new("book").max_calls(1))
+    .max_tool_calls(4)
+    .max_cost_usd(0.05);
+// Err(Error::VerificationFailure(verdict)) when the run did not pass
+client.verify_agent_run(&amp;check).unwrap();</code></pre>
+    </div>
+
+    <button class="accordion inner">PHP</button>
+    <div class="panel">
+        <pre class="prettyprint lang-php code"><code class="code">use MockServer\MockServerClient;
+
+$client = new MockServerClient('localhost', 1080);
+
+$client-&gt;verifyAgentRun([
+    'run' =&gt; ['source' =&gt; 'header', 'name' =&gt; 'x-eval-run', 'value' =&gt; 'paris-3'],
+    'expectedTools' =&gt; [
+        ['name' =&gt; 'search', 'arguments' =&gt; ['city' =&gt; 'Paris']],
+        ['name' =&gt; 'book', 'maxCalls' =&gt; 1],
+    ],
+    'maxToolCalls' =&gt; 4,
+    'maxCostUsd' =&gt; 0.05,
+]);</code></pre>
+    </div>
+
+    <button class="accordion inner">REST API</button>
+    <div class="panel">
+        <pre class="prettyprint lang-bash code"><code class="code">curl -i -X PUT http://localhost:1080/mockserver/llm/verifyAgentRun -d '{
+  "run": { "source": "header", "name": "x-eval-run", "value": "paris-3" },
+  "expectedTools": [
+    { "name": "search", "arguments": { "city": "Paris" } },
+    { "name": "book", "maxCalls": 1 }
+  ],
+  "maxToolCalls": 4,
+  "maxCostUsd": 0.05
+}'</code></pre>
+    </div>
+
+</div>
+
+<button class="accordion title"><strong>Count Passed Runs</strong> &mdash; get each verdict without an exception, for a pass rate</button>
+<div class="panel title">
+    <p>The check form returns the verdict whether or not the run passed; it counts as passed only when MockServer answered <span class="inline_code">202</span>. An <span class="inline_code">INCONCLUSIVE</span> run is not a pass.</p>
+
+    <button class="accordion inner">Java</button>
+    <div class="panel">
+        <pre class="prettyprint lang-java code"><code class="code">import static org.mockserver.client.AgentRunCheck.agentRunCheck;
+import static org.mockserver.client.AgentRunCheck.expectedTool;
+
+import org.mockserver.client.AgentRun;
+import org.mockserver.client.MockServerClient;
+
+MockServerClient client = new MockServerClient("localhost", 1080);
+int passed = 0;
+for (String run : new String[]{"run-1", "run-2", "run-3"}) {
+    if (client.checkAgentRun(agentRunCheck()
+            .withRun(AgentRun.header("x-eval-run", run))
+            .withExpectedTools(expectedTool("search"))).passed()) {
+        passed++;
+    }
+}
+System.out.println("pass rate: " + passed + "/3");</code></pre>
+    </div>
+
+    <button class="accordion inner">JavaScript</button>
+    <div class="panel">
+        <pre class="prettyprint lang-javascript code"><code class="code">var mockServerClient = require('mockserver-client').mockServerClient;
+var client = mockServerClient('localhost', 1080);
+
+var passed = 0;
+for (var run of ['run-1', 'run-2', 'run-3']) {
+    var result = await client.checkAgentRun({
+        run: { source: 'header', name: 'x-eval-run', value: run },
+        expectedTools: [{ name: 'search' }]
+    });
+    if (result.passed) passed++;
+}
+console.log('pass rate: ' + passed + '/3');</code></pre>
+    </div>
+
+    <button class="accordion inner">Python</button>
+    <div class="panel">
+        <pre class="prettyprint lang-python code"><code class="code">from mockserver import MockServerClient
+
+client = MockServerClient('localhost', 1080)
+
+passed = 0
+for run in ['run-1', 'run-2', 'run-3']:
+    result = client.check_agent_run({
+        'run': {'source': 'header', 'name': 'x-eval-run', 'value': run},
+        'expectedTools': [{'name': 'search'}],
+    })
+    passed += result.passed
+print(f'pass rate: {passed}/3')</code></pre>
+    </div>
+
+    <button class="accordion inner">Ruby</button>
+    <div class="panel">
+        <pre class="prettyprint lang-ruby code"><code class="code">require 'mockserver-client'
+include MockServer
+
+client = Client.new('localhost', 1080)
+
+passed = %w[run-1 run-2 run-3].count do |run|
+  client.check_agent_run(
+    'run' =&gt; { 'source' =&gt; 'header', 'name' =&gt; 'x-eval-run', 'value' =&gt; run },
+    'expectedTools' =&gt; [{ 'name' =&gt; 'search' }]
+  ).passed?
+end
+puts "pass rate: #{passed}/3"</code></pre>
+    </div>
+
+    <button class="accordion inner">Go</button>
+    <div class="panel">
+        <pre class="prettyprint lang-go code"><code class="code">import (
+    "fmt"
+    mockserver "github.com/mock-server/mockserver-monorepo/mockserver-client-go/v9"
+)
+client := mockserver.New("localhost", 1080)
+passed := 0
+for _, run := range []string{"run-1", "run-2", "run-3"} {
+    verdict, err := client.CheckAgentRun(mockserver.AgentRunCheck{
+        Run:           &amp;mockserver.AgentRun{Source: "header", Name: "x-eval-run", Value: run},
+        ExpectedTools: []mockserver.ExpectedTool{{Name: "search"}}})
+    if err != nil {
+        panic(err)
+    }
+    if verdict.Passed {
+        passed++
+    }
+}
+fmt.Printf("pass rate: %d/3\n", passed)</code></pre>
+    </div>
+
+    <button class="accordion inner">.NET</button>
+    <div class="panel">
+        <pre class="prettyprint lang-csharp code"><code class="code">using MockServer.Client;
+using MockServer.Client.Models;
+
+var client = new MockServerClient("localhost", 1080);
+
+var passed = 0;
+foreach (var run in new[] { "run-1", "run-2", "run-3" })
+{
+    var verdict = client.CheckAgentRun(new AgentRunCheck
+        { Run = AgentRun.Header("x-eval-run", run), ExpectedTools = new List&lt;ExpectedTool&gt; { new() { Name = "search" } } });
+    if (verdict.Passed) passed++;
+}
+Console.WriteLine($"pass rate: {passed}/3");</code></pre>
+    </div>
+
+    <button class="accordion inner">Rust</button>
+    <div class="panel">
+        <pre class="prettyprint lang-rust code"><code class="code">use mockserver_client::{AgentRun, AgentRunCheck, ClientBuilder, ExpectedTool};
+
+let client = ClientBuilder::new("localhost".to_string(), 1080).build().unwrap();
+
+let mut passed = 0;
+for run in ["run-1", "run-2", "run-3"] {
+    let check = AgentRunCheck::new(AgentRun::header("x-eval-run", run))
+        .expected_tool(ExpectedTool::new("search"));
+    if client.check_agent_run(&amp;check).unwrap().passed {
+        passed += 1;
+    }
+}
+println!("pass rate: {passed}/3");</code></pre>
+    </div>
+
+    <button class="accordion inner">PHP</button>
+    <div class="panel">
+        <pre class="prettyprint lang-php code"><code class="code">use MockServer\MockServerClient;
+
+$client = new MockServerClient('localhost', 1080);
+
+$passed = 0;
+foreach (['run-1', 'run-2', 'run-3'] as $run) {
+    $result = $client-&gt;checkAgentRun([
+        'run' =&gt; ['source' =&gt; 'header', 'name' =&gt; 'x-eval-run', 'value' =&gt; $run],
+        'expectedTools' =&gt; [['name' =&gt; 'search']],
+    ]);
+    $passed += $result-&gt;passed ? 1 : 0;
+}
+echo "pass rate: {$passed}/3\n";</code></pre>
+    </div>
+
+    <button class="accordion inner">REST API</button>
+    <div class="panel">
+        <pre class="prettyprint lang-bash code"><code class="code"># 202 means the run passed; 406 means it failed or was INCONCLUSIVE
+curl -s -o /dev/null -w "run-1 %{http_code}\n" -X PUT http://localhost:1080/mockserver/llm/verifyAgentRun -d '{
+  "run": { "source": "header", "name": "x-eval-run", "value": "run-1" },
+  "expectedTools": [ { "name": "search" } ]
+}'
+curl -s -o /dev/null -w "run-2 %{http_code}\n" -X PUT http://localhost:1080/mockserver/llm/verifyAgentRun -d '{
+  "run": { "source": "header", "name": "x-eval-run", "value": "run-2" },
+  "expectedTools": [ { "name": "search" } ]
+}'
+curl -s -o /dev/null -w "run-3 %{http_code}\n" -X PUT http://localhost:1080/mockserver/llm/verifyAgentRun -d '{
+  "run": { "source": "header", "name": "x-eval-run", "value": "run-3" },
+  "expectedTools": [ { "name": "search" } ]
+}'</code></pre>
+    </div>
+
+</div>

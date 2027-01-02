@@ -4,11 +4,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.log.model.LogEntry;
 import org.mockserver.mock.HttpState;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.uuid.UUIDService;
 import org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator;
+import org.slf4j.event.Level;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -192,9 +197,7 @@ public class McpResourceRegistry {
             }
             return objectMapper.createArrayNode();
         } catch (Exception e) {
-            ObjectNode error = objectMapper.createObjectNode();
-            error.put("error", "Failed to read expectations");
-            return error;
+            return readFailed("Failed to read expectations", e);
         }
     }
 
@@ -221,9 +224,7 @@ public class McpResourceRegistry {
             }
             return objectMapper.createArrayNode();
         } catch (Exception e) {
-            ObjectNode error = objectMapper.createObjectNode();
-            error.put("error", "Failed to read requests");
-            return error;
+            return readFailed("Failed to read requests", e);
         }
     }
 
@@ -241,9 +242,7 @@ public class McpResourceRegistry {
             result.put("logs", body != null ? body : "");
             return result;
         } catch (Exception e) {
-            ObjectNode error = objectMapper.createObjectNode();
-            error.put("error", "Failed to read logs");
-            return error;
+            return readFailed("Failed to read logs", e);
         }
     }
 
@@ -258,9 +257,7 @@ public class McpResourceRegistry {
             config.put("maxLogEntries", httpState.getConfiguration().maxLogEntries());
             return config;
         } catch (Exception e) {
-            ObjectNode error = objectMapper.createObjectNode();
-            error.put("error", "Failed to read configuration");
-            return error;
+            return readFailed("Failed to read configuration", e);
         }
     }
 
@@ -279,10 +276,22 @@ public class McpResourceRegistry {
             empty.set("unmatchedRequests", objectMapper.createArrayNode());
             return empty;
         } catch (Exception e) {
-            ObjectNode error = objectMapper.createObjectNode();
-            error.put("error", "Failed to read unmatched requests");
-            return error;
+            return readFailed("Failed to read unmatched requests", e);
         }
+    }
+
+    // a fault in MockServer: logged once with its stack trace, and answered with the correlation id it is logged under
+    private JsonNode readFailed(String message, Exception exception) {
+        String correlationId = UUIDService.getNonSecureUUID();
+        httpState.getMockServerLogger().logEvent(
+            new LogEntry()
+                .setLogLevel(Level.ERROR)
+                .setCorrelationId(correlationId)
+                .setMessageFormat("MCP resource error:{}correlation id:{}")
+                .setArguments(message, correlationId)
+                .setThrowable(exception)
+        );
+        return McpToolErrors.resourceError(objectMapper, MockServerError.error(ErrorKind.INTERNAL_ERROR, message).correlationId(correlationId).build());
     }
 
     public static class ResourceDefinition {

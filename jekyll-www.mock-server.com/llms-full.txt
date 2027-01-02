@@ -2234,6 +2234,10 @@ MockServer exposes an MCP endpoint for AI coding assistants to interact with the
 
 The MCP endpoint follows the Model Context Protocol specification and provides tools and resources for AI assistants.
 
+### MCP Tool Errors
+
+A tool error is a result with `isError: true` whose JSON has `error: true`, `message`, and MockServer's error fields: `kind`, `problems` (each with a `location` in the tool's own argument names, such as `$.limit` or `$.chaos.latency.timeUnit`, and a `hint` naming the closest argument for a misspelt one), `fix` and `docs`. A failure in MockServer itself is `INTERNAL_ERROR` with a `correlationId`. A JSON-RPC error (unknown tool, resource or prompt, missing parameter) keeps its `code` and `message` and carries the same fields in `data`, located in the request, such as `$.params.name`. These fields need MockServer 10.0 or later. See https://www.mock-server.com/mock_server/errors.html#mcp
+
 ### Available MCP Tools
 
 **create_expectation** - Create an expectation with request matcher and response action.
@@ -2548,6 +2552,7 @@ Full guide: https://www.mock-server.com/mock_server/upgrading_to_10.html
 - `SIGTERM` and Ctrl+C now always stop the command line and Docker image gracefully, draining in-flight requests for up to `stopDrainMillis` before exiting (previously immediate unless a persistence property was on); the `stopDrainMillis` default drops from 15 seconds to 5 seconds, to fit inside `docker stop`'s 10-second grace period; also applies to `PUT /mockserver/stop` and Java's `stop()`.
 - Node client: an expectation created with no `times` now matches unlimited times instead of exactly once.
 - Node client: `mockSimpleResponse` returns a string body exactly as given (no added quotes), and sends only the fields you set.
+- Command line: a usage error (an invalid option value such as `-p A`, or no port) now exits `2` instead of `0`; a failed start exits `1` with one message saying what failed, where and how to fix it (such as `MockServer could not start: port 1080 is already in use`, `kind: PORT_IN_USE`), and a stack trace only at `DEBUG`.
 - Node client: a rejected control-plane call now rejects with a `MockServerError` object (has `.statusCode` and `.body`), not a plain string.
 - Node client: `retrieveExpectationsAsCode` and `retrieveRecordedExpectationsAsCode` with no format now return JSON instead of Java; pass `'java'` to keep Java.
 - Rust client: `HttpRequest` gains new fields, so a struct literal built without `..Default::default()` no longer compiles.

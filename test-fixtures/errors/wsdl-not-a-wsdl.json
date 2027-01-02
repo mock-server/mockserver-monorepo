@@ -1,0 +1,26 @@
+{
+  "description" : "generating expectations from XML that is not a WSDL",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/wsdl",
+    "body" : "<root/>"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "the WSDL document could not be read: not a WSDL document — expected a <definitions> root element\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "the WSDL document could not be read: not a WSDL document — expected a <definitions> root element",
+      "message" : "the WSDL document could not be read: not a WSDL document — expected a <definitions> root element",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "not a WSDL document — expected a <definitions> root element"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "the WSDL document could not be read: not a WSDL document — expected a <definitions> root element\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

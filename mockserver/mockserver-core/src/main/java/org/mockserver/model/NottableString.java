@@ -287,6 +287,28 @@ public class NottableString extends ObjectWithJsonToString implements Comparable
     }
 
     private static final int MAX_REGEX_LENGTH = 8192;
+    // kept in place of a value that does not compile, so it is not compiled again on every request; matches nothing,
+    // as a value that does not compile never matched as a regex
+    private static final Pattern DOES_NOT_COMPILE = Pattern.compile("(?!)");
+
+    /**
+     * Why this value does not compile as the regex it is matched as, or null when it compiles, is not set or is too long
+     * to be matched as one. Compiled as matching compiles it and kept, so a request is not compiled again for it.
+     */
+    public PatternSyntaxException regexProblem() {
+        String regex = getValue();
+        Pattern compiled = pattern;
+        if (regex == null || regex.length() > MAX_REGEX_LENGTH || (compiled != null && compiled != DOES_NOT_COMPILE)) {
+            return null;
+        }
+        try {
+            pattern = Pattern.compile(regex, Pattern.DOTALL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            return null;
+        } catch (PatternSyntaxException e) {
+            pattern = DOES_NOT_COMPILE;
+            return e;
+        }
+    }
 
     public boolean matches(String input) {
         return matches(input, false);
@@ -322,6 +344,7 @@ public class NottableString extends ObjectWithJsonToString implements Comparable
                 try {
                     caseSensitivePattern = Pattern.compile(regex, Pattern.DOTALL);
                 } catch (PatternSyntaxException e) {
+                    caseSensitivePattern = DOES_NOT_COMPILE;
                     return false;
                 }
             }
@@ -335,6 +358,7 @@ public class NottableString extends ObjectWithJsonToString implements Comparable
             try {
                 pattern = Pattern.compile(regex, Pattern.DOTALL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
             } catch (PatternSyntaxException e) {
+                pattern = DOES_NOT_COMPILE;
                 return false;
             }
         }

@@ -9,6 +9,8 @@ import org.slf4j.event.Level;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.instanceOf;
+import static org.hamcrest.Matchers.is;
 import static org.junit.Assert.assertThrows;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.model.HttpRequest.request;
@@ -114,28 +116,10 @@ public class MockServerClientServerValidationErrorsTest {
             // when
             ClientException clientException = assertThrows(ClientException.class, () -> mockServerClient.when(request()).respond(response()));
 
-            // then
-            assertThat(
-                clientException.getMessage(),
-                containsString("error:" + NEW_LINE +
-                            "" + NEW_LINE +
-                            "  {" + NEW_LINE +
-                            "    \"statusCode\" : 403," + NEW_LINE +
-                            "    \"reasonPhrase\" : \"Forbidden\"," + NEW_LINE +
-                            "    \"headers\" : {" + NEW_LINE +
-                            "      \"content-type\" : [ \"text/plain\" ]," + NEW_LINE +
-                            "      \"content-length\" : [ \"20\" ]" + NEW_LINE +
-                            "    }," + NEW_LINE +
-                            "    \"body\" : {" + NEW_LINE +
-                            "      \"type\" : \"STRING\"," + NEW_LINE +
-                            "      \"string\" : \"some_random_response\"," + NEW_LINE +
-                            "      \"contentType\" : \"text/plain\"" + NEW_LINE +
-                            "    }")
-            );
-            assertThat(
-                clientException.getMessage(),
-                containsString("while submitted expectation:")
-            );
+            // then - the server's text, without the client's request or the response's headers
+            assertThat(clientException, instanceOf(ServerErrorException.class));
+            assertThat(clientException.getMessage(), is(responseBody));
+            assertThat(((ServerErrorException) clientException).getStatus(), is(403));
         } finally {
             UUIDService.fixedUUIDGlobally(false);
             if (originalLevel != null) {

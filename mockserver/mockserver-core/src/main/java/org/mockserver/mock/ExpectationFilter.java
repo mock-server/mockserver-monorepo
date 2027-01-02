@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.jayway.jsonpath.JsonPath;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.matchers.JsonPathRegexTimeout;
 import org.mockserver.matchers.MatchingTimeoutExecutor;
 import org.mockserver.model.HttpRequest;
@@ -294,7 +296,7 @@ public class ExpectationFilter extends ObjectWithJsonToString {
             if ("true".equalsIgnoreCase(unmatchedValue)) {
                 filter.unmatched = true;
             } else if (!"false".equalsIgnoreCase(unmatchedValue)) {
-                throw new IllegalArgumentException("\"" + unmatchedValue + "\" is not a valid value for \"" + UNMATCHED_PARAMETER + "\", only true or false are supported");
+                throw new MockServerErrorException(RequestErrors.notOneOf("invalid \"" + UNMATCHED_PARAMETER + "\" parameter", "?" + UNMATCHED_PARAMETER, unmatchedValue, "true, false"));
             }
         }
         filter.limit = nonNegativeInteger(parameters, LIMIT_PARAMETER);
@@ -462,7 +464,7 @@ public class ExpectationFilter extends ObjectWithJsonToString {
         } catch (NumberFormatException ignore) {
             // reported below
         }
-        throw new IllegalArgumentException("\"" + value + "\" is not a valid value for \"" + name + "\", it must be an integer of zero or more");
+        throw new MockServerErrorException(RequestErrors.invalid("invalid \"" + name + "\" parameter", "?" + name, "expected an integer of zero or more, found " + value));
     }
 
     /**

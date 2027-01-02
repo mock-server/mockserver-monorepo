@@ -35,6 +35,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
@@ -89,7 +90,6 @@ public class FileBodyReadPoolIntegrationTest {
         mockServerClient.when(request("/inline-binary")).respond(response().withBody(new BinaryBody(binary, BINARY_TYPE)));
         mockServerClient.when(request("/file-empty")).respond(response().withBody(new FileBody(empty.getAbsolutePath(), TEXT_TYPE)));
         mockServerClient.when(request("/file-missing")).respond(response().withBody(new FileBody(new File(mocks, "missing.json").getAbsolutePath(), TEXT_TYPE)));
-        mockServerClient.when(request("/string-error")).respond(response().withStatusCode(500).withReasonPhrase("Internal Server Error").withBody("Error reading file for response body"));
         for (int i = 0; i < STREAMS; i++) {
             File large = write(new File(mocks, "large-" + i + ".txt"), largeBody(i).getBytes(StandardCharsets.UTF_8));
             mockServerClient.when(request("/large-" + i)).respond(response().withBody(new FileBody(large.getAbsolutePath(), MediaType.TEXT_PLAIN)));
@@ -111,12 +111,17 @@ public class FileBodyReadPoolIntegrationTest {
     public void shouldWriteFileBodiesAsInlineBodiesOnOneKeepAliveConnection() throws Exception {
         try (Socket socket = new Socket("localhost", mockServer.getLocalPort())) {
             socket.setSoTimeout(10_000);
-            String[][] pairs = {{"/file-text", "/string-text"}, {"/file-binary", "/inline-binary"}, {"/file-missing", "/string-error"}};
+            String[][] pairs = {{"/file-text", "/string-text"}, {"/file-binary", "/inline-binary"}};
             for (String[] pair : pairs) {
                 byte[] fromFile = exchange(socket, pair[0]);
                 byte[] inline = exchange(socket, pair[1]);
                 assertThat("response to " + pair[0] + " differs from " + pair[1], new String(fromFile, StandardCharsets.ISO_8859_1), is(new String(inline, StandardCharsets.ISO_8859_1)));
             }
+            // a missing file's error names the request, so it is checked for its shape on the same connection
+            String missing = new String(exchange(socket, "/file-missing"), StandardCharsets.UTF_8);
+            assertThat(missing, startsWith("HTTP/1.1 500 Internal Server Error\r\n"));
+            assertThat(missing, containsString("x-mockserver-error-kind: INTERNAL_ERROR\r\n"));
+            assertThat(missing, containsString("its response body file could not be read\n"));
             // an inline empty body loses its content type when sent to the server, so this one is pinned
             assertThat(new String(exchange(socket, "/file-empty"), StandardCharsets.ISO_8859_1),
                 is("HTTP/1.1 200 OK\r\nconnection: keep-alive\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 0\r\n\r\n"));

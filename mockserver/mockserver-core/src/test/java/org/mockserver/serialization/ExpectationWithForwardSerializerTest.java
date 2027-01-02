@@ -1,5 +1,8 @@
 package org.mockserver.serialization;
 
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import org.junit.Before;
@@ -137,7 +140,7 @@ public class ExpectationWithForwardSerializerTest {
     public void shouldDeserializeObject() throws IOException {
         // given
         when(objectMapper.readValue(eq("requestBytes"), same(ExpectationDTO.class))).thenReturn(fullExpectationDTO);
-        when(expectationValidator.isValid("requestBytes")).thenReturn("");
+        when(expectationValidator.reportWithoutThrowing(eq("requestBytes"), any())).thenReturn(SchemaProblemReport.valid());
 
         // when
         Expectation expectation = expectationSerializer.deserialize("requestBytes");
@@ -150,7 +153,7 @@ public class ExpectationWithForwardSerializerTest {
     public void shouldDeserializeObjectWithError() throws IOException {
         // given
         when(objectMapper.readValue(eq("requestBytes"), same(ExpectationDTO.class))).thenReturn(fullExpectationDTO);
-        when(expectationValidator.isValid("requestBytes")).thenReturn("an error");
+        when(expectationValidator.reportWithoutThrowing(eq("requestBytes"), any())).thenReturn(SchemaProblemReport.of(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "an error").location("$").build()));
 
         // then
         thrown.expect(IllegalArgumentException.class);

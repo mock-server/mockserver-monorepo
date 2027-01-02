@@ -91,7 +91,7 @@ public class JsonSchemaProblemWordingTest {
     @Test
     public void shouldExplainADocumentThatIsNotJson() {
         assertReport("{\"type\":\"object\"}", "{\"id\": 1, \"name\"", "not valid JSON at line 1, column 17: it ends before it is complete");
-        assertReport("{\"type\":\"object\"}", "hello", "not valid JSON at line 1, column 1: Unrecognized token 'hello': was expecting a JSON value");
+        assertReport("{\"type\":\"object\"}", "hello", "not valid JSON at line 1, column 1: found an unquoted word of 5 characters where a JSON value was expected; put a string in double quotes");
     }
 
     @Test

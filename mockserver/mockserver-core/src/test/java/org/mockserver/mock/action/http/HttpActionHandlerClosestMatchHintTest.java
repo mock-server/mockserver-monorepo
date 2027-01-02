@@ -104,6 +104,10 @@ public class HttpActionHandlerClosestMatchHintTest {
         when(mockHttpStateHandler.getUniqueLoopPreventionHeaderValue()).thenReturn("MockServer_" + UUIDService.getUUID());
         when(mockHttpStateHandler.getUniqueLoopPreventionHeaderName()).thenReturn("x-forwarded-by");
         when(mockHttpStateHandler.getCrudDispatcher()).thenReturn(new CrudDispatcher());
+        // the diff a response shows is of masked copies; the stubbed hints hold no credential, so it is shown as it is
+        RequestMatchers requestMatchers = mock(RequestMatchers.class);
+        when(mockHttpStateHandler.getRequestMatchers()).thenReturn(requestMatchers);
+        when(requestMatchers.masked(any(), any())).thenAnswer(invocation -> invocation.getArgument(1));
         actionHandler = new HttpActionHandler(configuration, null, mockHttpStateHandler, null, null);
 
         openMocks(this);
@@ -435,5 +439,33 @@ public class HttpActionHandlerClosestMatchHintTest {
         actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
 
         assertThat(capturedNotFound(request).getFirstHeader(HINT_HEADER), is(prefix + "x".repeat(ascii) + "..."));
+    }
+
+    @Test
+    public void whenNoMatchCorrelationIdEnabled_notFoundNamesTheRequestForExplain() {
+        configuration.noMatchCorrelationIdEnabled(true);
+        HttpRequest request = (HttpRequest) request("some_path").withLogCorrelationId("unmatched-correlation-id");
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        HttpResponse writtenResponse = capturedNotFound(request);
+        assertThat(writtenResponse.getStatusCode(), is(404));
+        assertThat(writtenResponse.getFirstHeader("x-mockserver-correlation-id"), is("unmatched-correlation-id"));
+        assertThat(writtenResponse.getFirstHeader("x-mockserver-error-kind"), is("NO_MATCH"));
+        // an unmatched 404 keeps an empty body
+        assertThat(writtenResponse.getBodyAsString(), is(emptyOrNullString()));
+    }
+
+    @Test
+    public void byDefault_notFoundCarriesNoCorrelationId() {
+        HttpRequest request = (HttpRequest) request("some_path").withLogCorrelationId("unmatched-correlation-id");
+        when(mockHttpStateHandler.firstMatchingExpectation(request)).thenReturn(null);
+
+        actionHandler.processAction(request, mockResponseWriter, null, new HashSet<>(), false, true);
+
+        HttpResponse writtenResponse = capturedNotFound(request);
+        assertThat(writtenResponse.getFirstHeader("x-mockserver-correlation-id"), is(""));
+        assertThat(writtenResponse.getFirstHeader("x-mockserver-error-kind"), is(""));
     }
 }

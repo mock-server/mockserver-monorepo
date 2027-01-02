@@ -36,9 +36,10 @@ import java.util.stream.Collectors;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
-import static org.hamcrest.Matchers.startsWith;
+import static org.hamcrest.Matchers.not;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpForward.forward;
 import static org.mockserver.model.HttpRequest.request;
@@ -134,10 +135,11 @@ public class ForwardUndecodableResponseIntegrationTest {
         Response response = exchange("/proxied/invalid-header", "127.0.0.1:" + upstreamPort());
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, startsWith(REASON + "IllegalArgumentException: "));
+        assertUpstreamFailedWithoutItsDetail(response.body);
         List<String> entries = decodingEntries();
         assertThat(entries.toString(), entries.size(), is(1));
         assertThat(entries.get(0), containsString("failed to proxy request"));
+        assertThat(entries.get(0), containsString(REASON + "IllegalArgumentException: "));
     }
 
     @Test
@@ -145,20 +147,28 @@ public class ForwardUndecodableResponseIntegrationTest {
         Response response = get("/pass/invalid-header");
 
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, startsWith(REASON + "IllegalArgumentException: "));
+        assertUpstreamFailedWithoutItsDetail(response.body);
         List<String> entries = decodingEntries();
         assertThat(entries.toString(), entries.size(), is(1));
         assertThat(entries.get(0), containsString("failed to proxy pass request"));
-        assertThat(entries.get(0), containsString(response.body));
+        assertThat(entries.get(0), containsString(REASON + "IllegalArgumentException: "));
     }
 
     private static void assertFailedOnce(Response response, String cause) {
         assertThat(response.toString(), response.status, is(502));
-        assertThat(response.body, startsWith(REASON + cause));
+        assertUpstreamFailedWithoutItsDetail(response.body);
         List<String> entries = decodingEntries();
         assertThat(entries.toString(), entries.size(), is(1));
         assertThat(entries.get(0), containsString("failed to forward request"));
-        assertThat(entries.get(0), containsString(response.body));
+        assertThat(entries.get(0), containsString(REASON + cause));
+    }
+
+    // the 502 names what failed and where the detail is; the decoder's own words are only in the log
+    private static void assertUpstreamFailedWithoutItsDetail(String body) {
+        assertThat(body.split("\n", 2)[0], endsWith(REASON.substring(0, REASON.length() - 2)));
+        assertThat(body, containsString("\nfix: the MockServer log has the failure under this correlation id"));
+        assertThat(body, containsString("\nkind: UPSTREAM_FAILED"));
+        assertThat(body, not(containsString("Exception")));
     }
 
     /**

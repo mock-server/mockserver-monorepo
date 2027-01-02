@@ -128,7 +128,10 @@ public class GraphQLExpectationGeneratorTest {
     public void shouldRejectMalformedSchema() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
             () -> generator.generate("type Query { this is not valid sdl"));
-        assertThat(e.getMessage(), containsString("Unable to parse GraphQL schema"));
+        assertThat(e.getMessage(), containsString("the GraphQL schema is not valid: a syntax error at line 1, column "));
+        // the schema's own words are described, never quoted
+        assertThat(e.getMessage(), not(containsString("sdl")));
+        assertThat(e.getMessage(), not(containsString("offending")));
     }
 
     @Test
@@ -137,6 +140,6 @@ public class GraphQLExpectationGeneratorTest {
         // by graphql-java up front (a schema MUST define a query operation)
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
             () -> generator.generate("type Widget { id: ID }"));
-        assertThat(e.getMessage(), containsString("Unable to parse GraphQL schema"));
+        assertThat(e.getMessage(), containsString("the GraphQL schema is not valid"));
     }
 }

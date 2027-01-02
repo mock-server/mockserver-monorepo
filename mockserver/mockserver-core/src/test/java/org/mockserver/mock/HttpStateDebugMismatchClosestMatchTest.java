@@ -197,6 +197,18 @@ public class HttpStateDebugMismatchClosestMatchTest {
         assertThat(result.get("results").size(), is(1));
     }
 
+    @Test
+    public void shouldKeepTheCorrelationIdAndTimestampEarlierReleasesSentInItsErrors() throws Exception {
+        for (String body : new String[]{"{\"path\" : 5}", "{\"specUrlOrPayload\" : \"org/mockserver/openapi/openapi_petstore_example.json\"}"}) {
+            HttpResponse response = httpState.debugMismatch(request().withMethod("PUT").withPath("/mockserver/debugMismatch").withBody(body));
+            JsonNode error = objectMapper.readTree(response.getBodyAsString());
+
+            assertThat(body, response.getStatusCode(), is(400));
+            assertThat(body, error.path("correlationId").asText().isEmpty(), is(false));
+            java.time.Instant.parse(error.path("timestamp").asText());
+        }
+    }
+
     // ---- helpers ----
 
     /** The request under test: matches "near" on everything except the token header. */

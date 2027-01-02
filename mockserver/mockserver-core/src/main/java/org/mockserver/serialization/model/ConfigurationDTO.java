@@ -150,6 +150,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
     private Integer maximumNumberOfRequestToReturnInVerificationFailure;
     private Boolean attachMismatchDiagnosticToResponse;
     private Boolean closestMatchHintEnabled;
+    private Boolean noMatchCorrelationIdEnabled;
 
     private Boolean attemptToProxyIfNoMatchingExpectation;
     private String forwardHttpProxy;
@@ -572,6 +573,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
             this.maximumNumberOfRequestToReturnInVerificationFailure = configuration.maximumNumberOfRequestToReturnInVerificationFailure();
             this.attachMismatchDiagnosticToResponse = configuration.attachMismatchDiagnosticToResponse();
             this.closestMatchHintEnabled = configuration.closestMatchHintEnabled();
+            this.noMatchCorrelationIdEnabled = configuration.noMatchCorrelationIdEnabled();
 
             this.attemptToProxyIfNoMatchingExpectation = configuration.attemptToProxyIfNoMatchingExpectation();
             InetSocketAddress httpProxy = configuration.forwardHttpProxy();
@@ -1141,6 +1143,7 @@ public class ConfigurationDTO implements DTO<Configuration> {
         configuration.maximumNumberOfRequestToReturnInVerificationFailure(maximumNumberOfRequestToReturnInVerificationFailure);
         configuration.attachMismatchDiagnosticToResponse(attachMismatchDiagnosticToResponse);
         configuration.closestMatchHintEnabled(closestMatchHintEnabled);
+        configuration.noMatchCorrelationIdEnabled(noMatchCorrelationIdEnabled);
 
         configuration.attemptToProxyIfNoMatchingExpectation(attemptToProxyIfNoMatchingExpectation);
         if (forwardHttpProxy != null) {
@@ -1904,6 +1907,9 @@ public class ConfigurationDTO implements DTO<Configuration> {
         }
         if (closestMatchHintEnabled != null) {
             target.closestMatchHintEnabled(closestMatchHintEnabled);
+        }
+        if (noMatchCorrelationIdEnabled != null) {
+            target.noMatchCorrelationIdEnabled(noMatchCorrelationIdEnabled);
         }
         if (attemptToProxyIfNoMatchingExpectation != null) {
             target.attemptToProxyIfNoMatchingExpectation(attemptToProxyIfNoMatchingExpectation);
@@ -3702,6 +3708,15 @@ public class ConfigurationDTO implements DTO<Configuration> {
 
     public ConfigurationDTO setClosestMatchHintEnabled(Boolean closestMatchHintEnabled) {
         this.closestMatchHintEnabled = closestMatchHintEnabled;
+        return this;
+    }
+
+    public Boolean getNoMatchCorrelationIdEnabled() {
+        return noMatchCorrelationIdEnabled;
+    }
+
+    public ConfigurationDTO setNoMatchCorrelationIdEnabled(Boolean noMatchCorrelationIdEnabled) {
+        this.noMatchCorrelationIdEnabled = noMatchCorrelationIdEnabled;
         return this;
     }
 

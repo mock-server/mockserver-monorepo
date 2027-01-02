@@ -1,0 +1,28 @@
+{
+  "description" : "a structured-output check with no schema",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/llm/verifyStructuredOutput",
+    "body" : "{\"provider\": \"OPENAI\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid verifyStructuredOutput request: $.schema: is required and must not be blank\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid verifyStructuredOutput request: $.schema: is required and must not be blank",
+      "message" : "invalid verifyStructuredOutput request: $.schema: is required and must not be blank",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.schema",
+        "pointer" : "/schema",
+        "message" : "is required and must not be blank"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid verifyStructuredOutput request: $.schema: is required and must not be blank\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

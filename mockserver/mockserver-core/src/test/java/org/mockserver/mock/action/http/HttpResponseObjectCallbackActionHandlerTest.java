@@ -12,13 +12,14 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.responsewriter.ResponseWriter;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockserver.model.HttpResponse.response;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.Mockito.*;
-import static org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.WEB_SOCKET_CORRELATION_ID_HEADER_NAME;
 import static org.mockserver.model.HttpRequest.request;
-import static org.mockserver.model.HttpResponse.notFoundResponse;
 
 /**
  * @author jamesdbloom
@@ -45,7 +46,7 @@ public class HttpResponseObjectCallbackActionHandlerTest {
     }
 
     @Test
-    public void shouldReturnNotFound() {
+    public void shouldAnswerBadGatewayWhenTheCallbackClientIsNotConnected() {
         // given
         HttpActionHandler mockActionHandler = mock(HttpActionHandler.class);
         HttpState mockHttpStateHandler = mock(HttpState.class);
@@ -63,7 +64,12 @@ public class HttpResponseObjectCallbackActionHandlerTest {
         // then
         verify(mockWebSocketClientRegistry).registerResponseCallbackHandler(any(String.class), any(String.class), any(WebSocketResponseCallback.class));
         verify(mockWebSocketClientRegistry).sendClientMessage(eq("some_clientId"), any(HttpRequest.class), isNull());
-        verify(mockActionHandler).writeResponseActionResponse(notFoundResponse().removeHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME), mockResponseWriter, request, httpObjectCallback, true, null, null);
+        ArgumentCaptor<HttpResponse> written = ArgumentCaptor.forClass(HttpResponse.class);
+        verify(mockActionHandler).writeResponseActionResponse(written.capture(), same(mockResponseWriter), same(request), same(httpObjectCallback), eq(true), isNull(), isNull());
+        assertThat(written.getValue().getStatusCode(), is(502));
+        assertThat(written.getValue().getFirstHeader("x-mockserver-error-kind"), is("CALLBACK_FAILED"));
+        assertThat(written.getValue().getBodyAsString(), startsWith("the matched expectation matched, but its callback client is not connected\n"));
+        assertThat(written.getValue().getBodyAsString(), not(containsString("some_clientId")));
     }
 
     @Test

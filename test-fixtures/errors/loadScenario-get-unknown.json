@@ -1,0 +1,30 @@
+{
+  "description" : "reading a load scenario that was never registered",
+  "operation" : "GET /mockserver/loadScenario/{name}",
+  "request" : {
+    "method" : "GET",
+    "path" : "/mockserver/loadScenario/nope",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "no load scenario is registered with this name: path: \"nope\" names nothing that exists\nfix: list the registered scenarios with GET /mockserver/loadScenario\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+    "json" : {
+      "error" : "no load scenario is registered with this name: path: \"nope\" names nothing that exists",
+      "message" : "no load scenario is registered with this name: path: \"nope\" names nothing that exists",
+      "kind" : "NOT_FOUND",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "path",
+        "found" : "nope",
+        "message" : "\"nope\" names nothing that exists"
+      } ],
+      "fix" : "list the registered scenarios with GET /mockserver/loadScenario",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+      "text" : "no load scenario is registered with this name: path: \"nope\" names nothing that exists\nfix: list the registered scenarios with GET /mockserver/loadScenario\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND"
+    }
+  }
+}

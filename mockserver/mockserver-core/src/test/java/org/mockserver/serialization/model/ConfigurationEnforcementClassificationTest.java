@@ -175,6 +175,8 @@ public class ConfigurationEnforcementClassificationTest {
         // ---- feature gates ----
         ENFORCEMENT_VERIFIED.put("closestMatchHintEnabled",
             "org.mockserver.mock.action.http.HttpActionHandlerClosestMatchHintTest#whenEnabled_nearMiss_headerNamesExpectationAndField");
+        ENFORCEMENT_VERIFIED.put("noMatchCorrelationIdEnabled",
+            "org.mockserver.mock.action.http.HttpActionHandlerClosestMatchHintTest#whenNoMatchCorrelationIdEnabled_notFoundNamesTheRequestForExplain");
         ENFORCEMENT_VERIFIED.put("clusterEnabled",
             "org.mockserver.state.infinispan.ClusteredTwoNodeTest#expectationWrittenOnNodeAShouldBeVisibleOnNodeB");
         ENFORCEMENT_VERIFIED.put("clusterSharedTimesEnabled",

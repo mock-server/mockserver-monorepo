@@ -1,0 +1,66 @@
+{
+  "id": "unknown-fields-nested",
+  "priority": 3,
+  "zuluTopLevel": "kept",
+  "httpRequest": {
+    "method": "POST",
+    "path": "/unknown/nested",
+    "paht": "/typo-in-request",
+    "headers": {
+      "Accept": [
+        "application/json"
+      ]
+    },
+    "body": {
+      "type": "STRING",
+      "string": "hello",
+      "bodyExtra": {
+        "deep": [
+          1,
+          {
+            "deeper": null
+          }
+        ]
+      }
+    },
+    "requestExtra": {
+      "b": 2,
+      "a": 1
+    }
+  },
+  "httpResponse": {
+    "statusCode": 201,
+    "body": "created",
+    "delay": {
+      "timeUnit": "MILLISECONDS",
+      "value": 10,
+      "delayExtra": true
+    },
+    "connectionOptions": {
+      "closeSocket": false,
+      "connectionExtra": "x"
+    },
+    "responseExtra": [
+      "one",
+      2,
+      false,
+      null
+    ]
+  },
+  "times": {
+    "remainingTimes": 2,
+    "unlimited": false,
+    "timesExtra": 7
+  },
+  "timeToLive": {
+    "timeUnit": "SECONDS",
+    "timeToLive": 60,
+    "unlimited": false,
+    "timeToLiveExtra": "y"
+  },
+  "alphaTopLevel": {
+    "nested": {
+      "kept": true
+    }
+  }
+}

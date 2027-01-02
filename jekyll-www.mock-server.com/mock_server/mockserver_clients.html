@@ -148,6 +148,10 @@ String prometheusText = mockServerClient.scrapeMetrics();</code></pre>
 
 <p>Lifecycle and connection-state methods: <span class="inline_code">hasStarted()</span> / <span class="inline_code">hasStopped()</span> poll (with optional attempts/timeout overloads) until the server answers or stops answering; <span class="inline_code">isRunning()</span> also polls (10 attempts, 500ms apart, by default — same as its <span class="inline_code">isRunning(attempts, timeout, timeUnit)</span> overload with explicit arguments) but is <span class="inline_code">@Deprecated</span> in favour of <span class="inline_code">hasStarted()</span> / <span class="inline_code">hasStopped()</span>; <span class="inline_code">stopAsync()</span> stops the server without blocking, returning a <span class="inline_code">Future&lt;MockServerClient&gt;</span>; <span class="inline_code">isSecure()</span> reports whether this client talks TLS; <span class="inline_code">remoteAddress()</span> returns the <span class="inline_code">InetSocketAddress</span> this client connects to.</p>
 
+<h3>Errors</h3>
+
+<p>When MockServer refuses a request or fails, the client throws a <span class="inline_code">ServerErrorException</span>. Its message is MockServer's own text, and <span class="inline_code">getStatus()</span>, <span class="inline_code">getKind()</span> (such as <span class="inline_code">INVALID_EXPECTATION</span>), <span class="inline_code">getProblems()</span>, <span class="inline_code">getFix()</span> and <span class="inline_code">getBody()</span> say what went wrong; see <a href="errors.html">Errors</a>. It is an <span class="inline_code">IllegalArgumentException</span> and a <span class="inline_code">ClientException</span>, so existing <span class="inline_code">catch</span> blocks still catch it. A failed verification throws an <span class="inline_code">AssertionError</span> with MockServer's report. A request MockServer refuses, such as a verification with an unknown field, throws a <span class="inline_code">ServerErrorException</span>, and a MockServer that cannot be reached a <span class="inline_code">SocketConnectionException</span>, not an <span class="inline_code">AssertionError</span>.</p>
+
 <h3>Retrieving by expectation id</h3>
 
 <p>Every <span class="inline_code">retrieve...</span> family has an <span class="inline_code">*ById(expectationId)</span> variant that scopes the result to one expectation: <span class="inline_code">retrieveActiveExpectationsById</span>, <span class="inline_code">retrieveRecordedExpectationsById</span>, <span class="inline_code">retrieveRecordedRequestsById</span>, and <span class="inline_code">retrieveRecordedRequestsAndResponsesById</span> each additionally have a <span class="inline_code">Format</span> overload for the serialized-string form; <span class="inline_code">retrieveLogMessagesById</span> (returns the joined log text as a <span class="inline_code">String</span>) and <span class="inline_code">retrieveLogMessagesArrayById</span> (the same text split into a <span class="inline_code">String[]</span>) do not take a <span class="inline_code">Format</span> — there is only the one text representation for logs.</p>
@@ -248,9 +252,11 @@ import org.mockserver.client.kotlin.response
 
 mockServer.`when`(request { path = &quot;/teapot&quot; }).respond(response { status = 418 })</code></pre>
 
-<p>An expectation needs exactly one <span class="inline_code">request { }</span> and exactly one action; the DSL
-    throws <span class="inline_code">IllegalStateException</span> before contacting MockServer if either is missing
-    or repeated. The client calls block, as the Java client's do; from a coroutine, call them inside
+<p>An expectation needs exactly one <span class="inline_code">request { }</span> and at most one action; the DSL
+    throws <span class="inline_code">IllegalStateException</span> before contacting MockServer if the request is
+    missing or either is repeated. An expectation with no action is sent, and MockServer refuses it with a
+    <span class="inline_code">ServerErrorException</span> in its own words, as for the
+    <a href="#java-mockserver-client">Java client</a>. The client calls block, as the Java client's do; from a coroutine, call them inside
     <span class="inline_code">withContext(Dispatchers.IO)</span>.</p>
 
 <a id="spring-boot-starter" class="anchor" href="#spring-boot-starter">&nbsp;</a>
@@ -395,7 +401,7 @@ const client = mockServerClient("localhost", 1080, undefined, false, undefined, 
 
 <h3>Errors and the request timeout</h3>
 
-<p>When MockServer gives an answer the method could not use (usually 4xx or 5xx), the promise rejects with a <span class="inline_code">MockServerError</span>. Its <span class="inline_code">statusCode</span> and <span class="inline_code">body</span> are MockServer's answer, so a test can tell a rejected request matcher (<span class="inline_code">400</span>) from a failed verification (<span class="inline_code">406</span>) or a server error (<span class="inline_code">500</span>). Its <span class="inline_code">message</span>, and <span class="inline_code">String(error)</span>, is the text the rejection carried before: <span class="inline_code">"404 Not Found"</span> for a 404, otherwise the body or the method's explanation of it, such as <span class="inline_code">"Request not found at least once"</span>. A request that gets no answer, for example because the connection is refused, rejects with a string.</p>
+<p>When MockServer answers with an error (4xx or 5xx), the promise rejects with a <span class="inline_code">MockServerError</span>. Its <span class="inline_code">status</span> (also <span class="inline_code">statusCode</span>) and <span class="inline_code">body</span> are MockServer's answer, so a test can tell a rejected request matcher (<span class="inline_code">400</span>) from a failed verification (<span class="inline_code">406</span>) or a server error (<span class="inline_code">500</span>). Its <span class="inline_code">kind</span>, <span class="inline_code">problems</span> and <span class="inline_code">fix</span> say what went wrong and what to do (see <a href="errors.html">Errors</a>). Its <span class="inline_code">message</span>, and <span class="inline_code">String(error)</span>, is MockServer's own text: for a failed verification that is the whole report. A request that gets no answer, for example because the connection is refused, rejects with a string.</p>
 
 <p>A request also rejects if MockServer sends nothing for 60 seconds. Set <span class="inline_code">requestTimeoutMillis</span> in <span class="inline_code">options</span> to change that, or to <span class="inline_code">0</span> to wait for ever. With <span class="inline_code">tls</span> set and no CA certificate path, the client first downloads MockServer's CA certificate into <span class="inline_code">CertificateAuthorityCertificate.pem</span> in the working directory; if that download fails, the request rejects with a message naming it.</p>
 
@@ -462,7 +468,7 @@ async with AsyncMockServerClient("localhost", 1080) as client:
         HttpResponse(status_code=200, body="world")
     )</code></pre>
 
-<p>Verification failures raise <span class="inline_code">MockServerVerificationError</span> (a subclass of both <span class="inline_code">MockServerError</span> and <span class="inline_code">AssertionError</span>). Connection failures raise <span class="inline_code">MockServerConnectionError</span>:</p>
+<p>When MockServer refuses a request or fails, the client raises <span class="inline_code">MockServerServerError</span>. Its message is MockServer's own text, and <span class="inline_code">status</span>, <span class="inline_code">kind</span> (such as <span class="inline_code">INVALID_EXPECTATION</span>), <span class="inline_code">problems</span>, <span class="inline_code">fix</span> and <span class="inline_code">body</span> say what went wrong and what to do (see <a href="errors.html">Errors</a>). Verification failures raise <span class="inline_code">MockServerVerificationError</span> (a subclass of <span class="inline_code">MockServerServerError</span>, <span class="inline_code">MockServerError</span> and <span class="inline_code">AssertionError</span>), whose message is MockServer's whole report. Connection failures raise <span class="inline_code">MockServerConnectionError</span>:</p>
 
 <pre class="prettyprint lang-python code"><code class="code">from mockserver import MockServerClient, HttpRequest, VerificationTimes
 from mockserver.exceptions import MockServerVerificationError, MockServerConnectionError
@@ -521,7 +527,7 @@ end</code></pre>
 
 <p>You can <span class="inline_code">include MockServer</span> to use shorter class names (e.g. <span class="inline_code">HttpRequest</span> instead of <span class="inline_code">MockServer::HttpRequest</span>). All accordion examples below use this pattern for brevity.</p>
 
-<p>Verification failures raise <span class="inline_code">MockServer::VerificationError</span>. Connection failures raise <span class="inline_code">MockServer::ConnectionError</span>:</p>
+<p>When MockServer refuses a request or fails, the client raises <span class="inline_code">MockServer::ServerError</span>. Its message is MockServer's own text, and <span class="inline_code">status</span>, <span class="inline_code">kind</span> (such as <span class="inline_code">INVALID_EXPECTATION</span>), <span class="inline_code">problems</span>, <span class="inline_code">fix</span> and <span class="inline_code">body</span> say what went wrong and what to do (see <a href="errors.html">Errors</a>). Verification failures raise <span class="inline_code">MockServer::VerificationError</span>, a <span class="inline_code">ServerError</span> whose message is MockServer's whole report. Connection failures raise <span class="inline_code">MockServer::ConnectionError</span>:</p>
 
 <pre class="prettyprint lang-ruby code"><code class="code">require 'mockserver-client'
 include MockServer
@@ -561,7 +567,7 @@ client.When(
     mockserver.Response().StatusCode(200).Body("world"),
 )</code></pre>
 
-<p>Verification failures return a <span class="inline_code">*mockserver.VerificationError</span>:</p>
+<p>When MockServer refuses a request or fails, the call returns a <span class="inline_code">*mockserver.ServerError</span> (use <span class="inline_code">errors.As</span>). Its <span class="inline_code">Error()</span> is MockServer's own text, and <span class="inline_code">Status</span>, <span class="inline_code">Kind</span> (such as <span class="inline_code">INVALID_EXPECTATION</span>), <span class="inline_code">Problems</span>, <span class="inline_code">Fix</span> and <span class="inline_code">Body</span> say what went wrong and what to do (see <a href="errors.html">Errors</a>). Verification failures return a <span class="inline_code">*mockserver.VerificationError</span>, whose message is MockServer's whole report:</p>
 
 <pre class="prettyprint lang-go code"><code class="code">import mockserver "github.com/mock-server/mockserver-monorepo/mockserver-client-go/v9"
 
@@ -614,7 +620,7 @@ client.When(
         .WithBody("world")
 );</code></pre>
 
-<p>Verification failures throw <span class="inline_code">VerificationException</span>. Connection failures throw <span class="inline_code">MockServerClientException</span>:</p>
+<p>When MockServer refuses a request or fails, the client throws <span class="inline_code">MockServerServerException</span>, a <span class="inline_code">MockServerClientException</span>. Its <span class="inline_code">Message</span> is MockServer's own text, and <span class="inline_code">Status</span>, <span class="inline_code">Kind</span> (such as <span class="inline_code">INVALID_EXPECTATION</span>), <span class="inline_code">Problems</span>, <span class="inline_code">Fix</span> and <span class="inline_code">Body</span> say what went wrong and what to do (see <a href="errors.html">Errors</a>). Verification failures throw <span class="inline_code">VerificationException</span>, also a <span class="inline_code">MockServerClientException</span>, whose message is MockServer's whole report. A connection failure surfaces as the <span class="inline_code">HttpRequestException</span> (or <span class="inline_code">TaskCanceledException</span> for a timeout) that <span class="inline_code">HttpClient</span> threw:</p>
 
 <pre class="prettyprint lang-csharp code"><code class="code">using MockServer.Client;
 using MockServer.Client.Models;
@@ -632,7 +638,11 @@ catch (VerificationException e)
 {
     Console.WriteLine($"Verification failed: {e.Message}");
 }
-catch (MockServerClientException e)
+catch (MockServerServerException e)
+{
+    Console.WriteLine($"MockServer answered {e.Status} {e.Kind}: {e.Message}");
+}
+catch (HttpRequestException e)
 {
     Console.WriteLine($"Connection failed: {e.Message}");
 }</code></pre>
@@ -663,7 +673,7 @@ client.when(HttpRequest::new().method("GET").path("/hello"))
     .respond(HttpResponse::new().status_code(200).body("world"))
     .unwrap();</code></pre>
 
-<p>Verification failures return <span class="inline_code">Err(Error::VerificationFailure)</span>:</p>
+<p>When MockServer refuses a request or fails, the call returns <span class="inline_code">Err(Error::Server(..))</span>; <span class="inline_code">error.server_error()</span> gives the <span class="inline_code">ServerError</span>, whose <span class="inline_code">message()</span> is MockServer's own text, and whose <span class="inline_code">status</span>, <span class="inline_code">kind</span> (such as <span class="inline_code">INVALID_EXPECTATION</span>), <span class="inline_code">problems</span>, <span class="inline_code">fix</span> and <span class="inline_code">body</span> say what went wrong and what to do (see <a href="errors.html">Errors</a>). Verification failures return <span class="inline_code">Err(Error::VerificationFailure)</span> with MockServer's whole report. A connection failure is <span class="inline_code">Err(Error::Transport(..))</span>:</p>
 
 <pre class="prettyprint lang-rust code"><code class="code">use mockserver_client::{ClientBuilder, HttpRequest, VerificationTimes};
 
@@ -704,7 +714,7 @@ $client-&gt;when(
     HttpResponse::response()-&gt;statusCode(200)-&gt;body('world')
 );</code></pre>
 
-<p>Verification failures throw <span class="inline_code">MockServer\Exception\VerificationException</span>. Connection failures throw <span class="inline_code">MockServer\Exception\ConnectionException</span>:</p>
+<p>When MockServer refuses a request or fails, the client throws <span class="inline_code">MockServer\Exception\ServerErrorException</span> (<span class="inline_code">InvalidRequestException</span> and <span class="inline_code">FeatureNotEnabledException</span> extend it). Its message is MockServer's own text, and <span class="inline_code">getStatus()</span>, <span class="inline_code">getKind()</span> (such as <span class="inline_code">INVALID_EXPECTATION</span>), <span class="inline_code">getProblems()</span>, <span class="inline_code">getFix()</span> and <span class="inline_code">getBody()</span> say what went wrong and what to do (see <a href="errors.html">Errors</a>). Verification failures throw <span class="inline_code">MockServer\Exception\VerificationException</span>, whose message is MockServer's whole report. Connection failures throw <span class="inline_code">MockServer\Exception\ConnectionException</span>:</p>
 
 <pre class="prettyprint lang-php code"><code class="code">use MockServer\MockServerClient;
 use MockServer\HttpRequest;

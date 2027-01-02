@@ -1,0 +1,28 @@
+{
+  "description" : "verifying with a request matcher whose XML schema does not compile",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/verify",
+    "body" : "{\"httpRequest\": {\"path\": \"/a\", \"body\": {\"type\": \"XML_SCHEMA\", \"xmlSchema\": \"<xs:schema xmlns:xs=\\\"http://www.w3.org/2001/XMLSchema\\\"><xs:element name=\\\"a\\\" type=\\\"xs:nope\\\"/></xs:schema>\"}}, \"times\": {\"atMost\": 0}}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid request matcher, so nothing was verified: $.httpRequest.body: XML schema is invalid: line 1, column 93: cannot find \"xs:nope\", the XML Schema namespace has nothing of that name (src-resolve.4.2)\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid request matcher, so nothing was verified: $.httpRequest.body: XML schema is invalid: line 1, column 93: cannot find \"xs:nope\", the XML Schema namespace has nothing of that name (src-resolve.4.2)",
+      "message" : "invalid request matcher, so nothing was verified: $.httpRequest.body: XML schema is invalid: line 1, column 93: cannot find \"xs:nope\", the XML Schema namespace has nothing of that name (src-resolve.4.2)",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "SCHEMA_INVALID",
+        "schemaType" : "XML_SCHEMA",
+        "location" : "$.httpRequest.body",
+        "pointer" : "/httpRequest/body",
+        "message" : "XML schema is invalid: line 1, column 93: cannot find \"xs:nope\", the XML Schema namespace has nothing of that name (src-resolve.4.2)"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid request matcher, so nothing was verified: $.httpRequest.body: XML schema is invalid: line 1, column 93: cannot find \"xs:nope\", the XML Schema namespace has nothing of that name (src-resolve.4.2)\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

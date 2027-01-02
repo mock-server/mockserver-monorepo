@@ -16,6 +16,7 @@ import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.ObjectMapperFactory;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
@@ -130,7 +131,7 @@ public class HttpStateAuditEndpointTest {
         httpState.setControlPlaneAuthenticationHandler(handler);
         HttpResponse response = get(null);
         assertThat(response.getStatusCode(), is(401));
-        assertThat(response.getBodyAsString(), is("Unauthorized for control plane - Expired JWT"));
+        assertThat(response.getBodyAsString(), startsWith("Unauthorized for control plane - Expired JWT" + "\n"));
     }
 
     @Test
@@ -144,7 +145,7 @@ public class HttpStateAuditEndpointTest {
         httpState.setControlPlaneAuthenticationHandler(handler);
         HttpResponse response = get(null);
         assertThat(response.getStatusCode(), is(401));
-        assertThat(response.getBodyAsString(), is("Unauthorized for control plane"));
+        assertThat(response.getBodyAsString(), startsWith("Unauthorized for control plane" + "\n"));
         assertThat(response.getBodyAsString(), not(containsString("evil.example.com")));
         assertThat(response.getBodyAsString(), not(containsString("idp.example.com")));
     }

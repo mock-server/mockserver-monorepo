@@ -94,6 +94,10 @@ public class HttpActionHandlerMismatchDiagnosticTest {
         when(mockHttpStateHandler.getUniqueLoopPreventionHeaderValue()).thenReturn("MockServer_" + UUIDService.getUUID());
         when(mockHttpStateHandler.getUniqueLoopPreventionHeaderName()).thenReturn("x-forwarded-by");
         when(mockHttpStateHandler.getCrudDispatcher()).thenReturn(new CrudDispatcher());
+        // a response shows the diff with its credentials hidden; the stubbed hints hold none, so it is shown as it is
+        RequestMatchers requestMatchers = mock(RequestMatchers.class);
+        when(mockHttpStateHandler.getRequestMatchers()).thenReturn(requestMatchers);
+        when(requestMatchers.masked(any(), any())).thenAnswer(invocation -> invocation.getArgument(1));
         actionHandler = new HttpActionHandler(configuration, null, mockHttpStateHandler, null, null);
 
         openMocks(this);

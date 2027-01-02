@@ -111,7 +111,9 @@ public class ExpectationLlmRoundTripTest {
         }) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> serializer.deserialize(llmExpectationJson("\"generate\":" + generate)));
-            assertThat(generate, e.getMessage(), containsString("schema validation errors"));
+            // a schema rejection in the house format, located under generate
+            assertThat(generate, ((org.mockserver.error.MockServerErrorException) e).getError().getKind(), is(org.mockserver.error.ErrorKind.INVALID_EXPECTATION));
+            assertThat(generate, e.getMessage(), containsString("$.httpLlmResponse.completion.generate."));
         }
     }
 

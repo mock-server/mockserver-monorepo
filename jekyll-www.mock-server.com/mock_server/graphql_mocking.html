@@ -78,6 +78,8 @@ curl -s -X PUT "http://localhost:1080/mockserver/graphql" \
 
 <p>The synthesized response is wrapped in a <code class="inline code">{"data": {...}}</code> envelope. An explicit response body on the expectation always takes precedence — schema synthesis only fires when the response body is absent.</p>
 
+<p>The response is made for the operation the request runs: the one its <code class="inline code">operationName</code> names, or the only operation when it names none (no <code class="inline code">operationName</code>, or a null one). For a document of several operations and no <code class="inline code">operationName</code>, or an <code class="inline code">operationName</code> no operation has, including an empty one, MockServer logs a warning and leaves the body unset.</p>
+
 <p><strong>Example:</strong> given the schema above, a client query of <code class="inline code">{ user(id: "1") { name email } }</code> produces:</p>
 
 <pre class="prettyprint code"><code class="code">{
@@ -141,7 +143,7 @@ curl -s -X PUT "http://localhost:1080/mockserver/graphql" \
         <tr>
             <td><code class="inline code">operationName</code></td>
             <td>string</td>
-            <td>Optional exact operation name to match (plain string or regex). Only applies to named operations.</td>
+            <td>Optional exact operation name to match (plain string or regex). Only applies to named operations. A request that gives no <code class="inline code">operationName</code>, or a null one, matches when its query has exactly one operation with this name, because that is the operation it runs. An empty <code class="inline code">operationName</code> in the JSON body is a name like any other, as the GraphQL over HTTP specification says, so it matches only a pattern that matches the empty string.</td>
         </tr>
         <tr>
             <td><code class="inline code">variablesSchema</code></td>

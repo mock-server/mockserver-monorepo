@@ -131,6 +131,20 @@ public class XmlSchemaListingBoundsTest {
     }
 
     @Test
+    public void shouldCountAProblemNotShownOnceHoweverOftenItRepeats() throws Exception {
+        XmlSchemaProblems.Collector errors = XmlSchemaProblems.documentErrors(() -> false);
+        for (int column = 1; column <= 26; column++) {
+            errors.error(new SAXParseException("cvc-datatype-valid.1.2.1: 'x' is not a valid value for 'integer'.", null, null, 1, column));
+        }
+        for (int i = 0; i < 10; i++) {
+            errors.error(new SAXParseException("cvc-datatype-valid.1.2.1: 'x' is not a valid value for 'integer'.", null, null, 1, 26));
+        }
+
+        assertThat(errors.report().text(), startsWith("26 errors:" + NEW_LINE));
+        assertThat(errors.report().text(), endsWith(NEW_LINE + " - 1 more error not shown"));
+    }
+
+    @Test
     public void shouldRethrowWhatStoppedTheListingBeforeItFoundAnyError() throws Exception {
         IllegalStateException failure = new IllegalStateException("failed before any error");
 

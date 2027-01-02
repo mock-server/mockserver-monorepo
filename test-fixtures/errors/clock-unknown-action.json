@@ -1,0 +1,29 @@
+{
+  "description" : "moving the clock with an action that does not exist",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/clock",
+    "body" : "{\"action\" : \"rewind\"}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid clock request: $.action: is not an action\n  hint: give one of freeze, advance or reset\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid clock request: $.action: is not an action",
+      "message" : "invalid clock request: $.action: is not an action",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.action",
+        "pointer" : "/action",
+        "message" : "is not an action",
+        "hint" : "give one of freeze, advance or reset"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid clock request: $.action: is not an action\n  hint: give one of freeze, advance or reset\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

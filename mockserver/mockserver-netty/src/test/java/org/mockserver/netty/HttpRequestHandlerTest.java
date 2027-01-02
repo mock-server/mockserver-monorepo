@@ -377,8 +377,50 @@ public class HttpRequestHandlerTest {
         // then
         HttpResponse httpResponse = embeddedChannel.readOutbound();
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("Exception while binding MockServer to port 1090 port already in use: " + conflict.getMessage()));
+        assertThat(httpResponse.getBodyAsString(), startsWith("the ports could not be bound: $.ports[0]: " + conflict.getMessage()));
         assertThat(httpResponse.getBodyAsString(), containsString("lsof -nP -iTCP:1090 -sTCP:LISTEN"));
+    }
+
+    @Test
+    public void shouldNameTheReasonForANativeTransportsBindFailure() {
+        // given - epoll reports a refused bind as its own IOException, not a BindException
+        java.io.IOException inUse = new java.io.IOException("bind(..) failed with error(-98): Address already in use");
+        when(server.bindServerPorts(anyList())).thenThrow(new RuntimeException("Exception while binding MockServer to port 1090", inUse));
+
+        // when
+        embeddedChannel.writeInbound(request("/mockserver/bind").withMethod("PUT").withBody(portBindingSerializer.serialize(portBinding(1090))));
+
+        // then
+        HttpResponse httpResponse = embeddedChannel.readOutbound();
+        assertThat(httpResponse.getStatusCode(), is(400));
+        assertThat(httpResponse.getBodyAsString(), startsWith("the ports could not be bound: $.ports[0]: includes a port that is already in use, found 1090\n"));
+    }
+
+    @Test
+    public void shouldRefuseAValueThatIsNotAPortNumberBeforeBindingAny() {
+        // when
+        embeddedChannel.writeInbound(request("/mockserver/bind").withMethod("PUT").withBody("{\"ports\": [1090, 99999, -1]}"));
+
+        // then
+        HttpResponse httpResponse = embeddedChannel.readOutbound();
+        assertThat(httpResponse.getStatusCode(), is(400));
+        assertThat(httpResponse.getBodyAsString(), startsWith("the ports could not be bound: 2 errors\n"
+            + " - $.ports[1]: is not a port number, found 99999\n"
+            + "   hint: give port numbers from 1 to 65535, or 0 for any free port\n"
+            + " - $.ports[2]: is not a port number, found -1\n"));
+        verify(server, never()).bindServerPorts(anyList());
+    }
+
+    @Test
+    public void shouldSayAStartupOnlySettingCanBeSetOnlyAtStartup() {
+        // when
+        embeddedChannel.writeInbound(request("/mockserver/configuration").withMethod("PUT").withBody("{\"mockserver.serverPort\": 1090, \"maxExpectations\": 2}"));
+
+        // then
+        HttpResponse httpResponse = embeddedChannel.readOutbound();
+        assertThat(httpResponse.getStatusCode(), is(400));
+        assertThat(httpResponse.getBodyAsString(), containsString("hint: serverPort is read only at startup; set it with -Dmockserver.serverPort or MOCKSERVER_SERVER_PORT"));
+        assertThat(httpResponse.getBodyAsString(), containsString("kind: UNKNOWN_SETTING"));
     }
 
     @Test
@@ -393,7 +435,7 @@ public class HttpRequestHandlerTest {
         // then
         HttpResponse httpResponse = embeddedChannel.readOutbound();
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("invalid or missing port binding"));
+        assertThat(httpResponse.getBodyAsString(), startsWith("invalid port binding: $.ports: is required\n"));
         verify(server, never()).bindServerPorts(anyList());
     }
 

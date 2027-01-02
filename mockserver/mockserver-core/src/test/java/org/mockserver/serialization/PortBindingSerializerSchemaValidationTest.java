@@ -1,6 +1,7 @@
 package org.mockserver.serialization;
 
 import org.junit.Test;
+import org.mockserver.error.MockServerErrorException;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.PortBinding;
 import org.mockserver.version.Version;
@@ -13,6 +14,7 @@ import static org.hamcrest.Matchers.not;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.model.PortBinding.portBinding;
 import static org.hamcrest.Matchers.is;
+import static org.junit.Assert.assertThrows;
 
 /**
  * @author jamesdbloom
@@ -20,7 +22,7 @@ import static org.hamcrest.Matchers.is;
 public class PortBindingSerializerSchemaValidationTest {
 
     @Test
-    public void shouldIgnoreExtraFields() {
+    public void shouldRefuseAFieldItDoesNotRead() {
         // given
         String requestBytes = "{" + NEW_LINE +
             "    \"ports\": [" + NEW_LINE +
@@ -32,10 +34,18 @@ public class PortBindingSerializerSchemaValidationTest {
             "}";
 
         // when
-        PortBinding portBinding = new PortBindingSerializer(new MockServerLogger()).deserialize(requestBytes);
+        MockServerErrorException refused = assertThrows(MockServerErrorException.class, () -> new PortBindingSerializer(new MockServerLogger()).deserialize(requestBytes));
 
         // then
-        assertThat( portBinding, is(portBinding(0, 1090, 0)));
+        assertThat(refused.getMessage(), containsString("invalid port binding: $.extra_field: field is not allowed"));
+    }
+
+    @Test
+    public void shouldReadTheFieldsItSerializesInAnyCase() {
+        PortBinding portBinding = new PortBindingSerializer(new MockServerLogger()).deserialize(
+            new PortBindingSerializer(new MockServerLogger()).serialize(portBinding(0, 1090)).replace("\"ports\"", "\"Ports\""));
+
+        assertThat(portBinding, is(portBinding(0, 1090)));
     }
 
     @Test

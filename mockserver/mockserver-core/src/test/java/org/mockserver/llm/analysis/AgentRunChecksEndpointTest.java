@@ -271,8 +271,56 @@ public class AgentRunChecksEndpointTest {
         HttpResponse response = put("verifyToolCall", "{\"provider\":\"NOPE\",\"toolName\":\"search\"}");
 
         assertThat(response.getBodyAsString(), response.getStatusCode(), is(400));
-        assertThat(json(response).path("error").asText(), is("unsupported LLM provider: NOPE"));
-        assertThat(json(response).path("supported").toString(), containsString("OPENAI"));
+        assertThat(json(response).path("kind").asText(), is("INVALID_REQUEST"));
+        assertThat(json(response).path("error").asText(), is("invalid verifyToolCall request: $.provider: is not a provider MockServer has a codec for, found \"NOPE\""));
+        assertThat(json(response).path("problems").path(0).path("location").asText(), is("$.provider"));
+        assertThat(json(response).path("problems").path(0).path("found").asText(), is("NOPE"));
+        assertThat(json(response).path("problems").path(0).path("expected").asText(), containsString("OPENAI"));
+        assertThat(json(response).path("fix").asText(), containsString("AUTO"));
+    }
+
+    @Test
+    public void shouldSayProviderNamesAreUpperCaseForALowerCaseProvider() throws Exception {
+        start();
+
+        for (String[] call : new String[][]{{"verifyToolCall", ",\"toolName\":\"search\""}, {"verifyCostBudget", ",\"maxCostUsd\":1"}, {"explainAgentRun", ""}}) {
+            String check = call[0];
+            HttpResponse response = put(check, "{\"provider\":\"openai\"" + call[1] + "}");
+
+            assertThat(check + " " + response.getBodyAsString(), response.getStatusCode(), is(400));
+            assertThat(check, json(response).path("error").asText(), is("invalid " + check + " request: $.provider: is not a provider MockServer has a codec for, found \"openai\"; provider names are upper case, such as \"OPENAI\""));
+            assertThat(check, json(response).path("problems").path(0).path("found").asText(), is("openai"));
+        }
+        HttpResponse unknown = put("verifyToolCall", "{\"provider\":\"nope\",\"toolName\":\"search\"}");
+        assertThat(json(unknown).path("error").asText(), is("invalid verifyToolCall request: $.provider: is not a provider MockServer has a codec for, found \"nope\"; provider names are upper case"));
+    }
+
+    @Test
+    public void shouldNameAnUnknownFieldThatLooksLikeACredentialRatherThanMaskIt() throws Exception {
+        start();
+
+        HttpResponse response = put("verifyToolCall", "{\"provider\":\"OPENAI\",\"toolName\":\"search\",\"apiKey\":\"sk-SECRETMARKER-0123456789\"}");
+
+        assertThat(response.getBodyAsString(), response.getStatusCode(), is(400));
+        JsonNode problem = json(response).path("problems").path(0);
+        assertThat(problem.path("kind").asText(), is("NOT_ALLOWED"));
+        assertThat(problem.path("location").asText(), is("$.apiKey"));
+        assertThat(problem.path("found").asText(), is("apiKey"));
+        assertThat(problem.path("message").asText(), startsWith("unknown field 'apiKey'"));
+        assertThat(response.getBodyAsString(), not(containsString("SECRETMARKER")));
+    }
+
+    @Test
+    public void shouldSuggestTheFieldAnUnknownFieldWasProbablyMeantToBe() throws Exception {
+        start();
+
+        HttpResponse response = put("verifyToolCall", "{\"provider\":\"OPENAI\",\"toolNmae\":\"search\"}");
+
+        assertThat(response.getBodyAsString(), response.getStatusCode(), is(400));
+        JsonNode problem = json(response).path("problems").path(0);
+        assertThat(problem.path("location").asText(), is("$.toolNmae"));
+        assertThat(problem.path("message").asText(), startsWith("unknown field 'toolNmae': did you mean 'toolName'?"));
+        assertThat(problem.path("hint").asText(), is("did you mean 'toolName'?"));
     }
 
     // --- the checks MCP offers too ---
@@ -364,10 +412,11 @@ public class AgentRunChecksEndpointTest {
         HttpResponse missing = put("verifyStructuredOutput", "{\"provider\":\"OPENAI\"}");
 
         assertThat(filePath.getBodyAsString(), filePath.getStatusCode(), is(400));
-        assertThat(json(filePath).path("error").asText(), is("'schema' must be a JSON Schema given inline, as a JSON object or its text"));
+        assertThat(json(filePath).path("error").asText(), is("invalid verifyStructuredOutput request: $.schema: must be a JSON Schema given inline, as a JSON object or its text"));
         assertThat(array.getBodyAsString(), array.getStatusCode(), is(400));
         assertThat(missing.getBodyAsString(), missing.getStatusCode(), is(400));
-        assertThat(json(missing).path("error").asText(), is("'schema' is required and must not be blank"));
+        assertThat(json(missing).path("error").asText(), is("invalid verifyStructuredOutput request: $.schema: is required and must not be blank"));
+        assertThat(json(missing).path("problems").path(0).path("kind").asText(), is("REQUIRED"));
     }
 
     @Test
@@ -496,6 +545,9 @@ public class AgentRunChecksEndpointTest {
 
             assertThat(response.getBodyAsString(), response.getStatusCode(), is(429));
             assertThat(json(response).path("error").asText(), containsString("at most " + httpState.getAgentRunChecks().limit()));
+            assertThat(json(response).path("kind").asText(), is("TOO_MANY_REQUESTS"));
+            assertThat(json(response).path("docs").asText(), is("https://www.mock-server.com/mock_server/errors.html#TOO_MANY_REQUESTS"));
+            assertThat(json(response).path("fix").asText(), not(is("")));
         } finally {
             httpState.getAgentRunChecks().running().release(taken);
         }

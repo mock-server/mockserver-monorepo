@@ -86,7 +86,7 @@ public class OpenAPIExpectationSerializationErrorsTest {
             assertThat(iae.getMessage(), containsString("incorrect openapi expectation json format for:"));
             assertThat(iae.getMessage(), containsString("requestBytes"));
             assertThat(iae.getMessage(), containsString("schema validation errors:"));
-            assertThat(iae.getMessage(), containsString("Unrecognized token"));
+            assertThat(iae.getMessage(), containsString("found an unquoted word of 12 characters"));
         }
     }
 

@@ -109,7 +109,7 @@ public final class DateTimeComparisonMatcher {
      */
     public static DateTimeComparisonMatcher compile(Operator operator, String expected, String actualFormat, String truncateExpected, String truncateActual, Boolean applyTruncationLast, String zone) {
         if (operator == null) {
-            throw new IllegalArgumentException("a date-time matcher needs one of before, after or equalToDateTime");
+            throw new IllegalArgumentException("a dateTime matcher needs one of before, after or equalToDateTime");
         }
         String expectedText = expected == null ? "" : expected.trim();
         if (expectedText.isEmpty()) {
@@ -117,7 +117,7 @@ public final class DateTimeComparisonMatcher {
         }
         for (String value : new String[]{expectedText, actualFormat, truncateExpected, truncateActual, zone}) {
             if (value != null && value.length() > MAX_LENGTH) {
-                throw new IllegalArgumentException("a date-time matcher value is at most " + MAX_LENGTH + " characters");
+                throw new IllegalArgumentException("a dateTime matcher value is at most " + MAX_LENGTH + " characters");
             }
         }
         ZoneId zoneId = zone == null ? ZoneOffset.UTC : zone(zone.trim());

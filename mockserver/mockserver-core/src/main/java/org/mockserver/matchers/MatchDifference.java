@@ -284,7 +284,12 @@ public class MatchDifference {
             budget = otherwise;
         }
         if (budget == null || budget.keeps(length(text) + length(schema))) {
-            return addSchemaDifference(mockServerLogger, null, report.getProblems(), messageFormat, text, schema);
+            Object[] arguments = {text, schema};
+            logDifference(mockServerLogger, null, messageFormat, arguments);
+            if (detailedMatchFailures && isNotBlank(messageFormat) && fieldName != null) {
+                record(fieldName, report.getProblems().isEmpty() ? new LazyMessage(messageFormat, arguments) : new ReportMessage(report, messageFormat, arguments));
+            }
+            return this;
         }
         if (budget.firstNotShownIn(this, fieldName)) {
             return addDifference(mockServerLogger, "validation failed:{}", (Object) budget.notShown(text));
@@ -300,7 +305,12 @@ public class MatchDifference {
         if (recordsNothing(mockServerLogger)) {
             return this;
         }
-        return addSchemaDifference(mockServerLogger, throwable, Collections.singletonList(undecided), messageFormat, undecided.line(), schema);
+        Object[] arguments = {undecided.line(), schema};
+        logDifference(mockServerLogger, throwable, messageFormat, arguments);
+        if (detailedMatchFailures && isNotBlank(messageFormat) && fieldName != null) {
+            record(fieldName, new LineMessage(Collections.singletonList(undecided), messageFormat, arguments));
+        }
+        return this;
     }
 
     /**
@@ -531,6 +541,17 @@ public class MatchDifference {
         return addDifference(fieldName, messageFormat, arguments);
     }
 
+    /**
+     * How a schema problem found while matching under {@code context} shows a value of the request: masked first,
+     * where {@code redactSecretsInLog} is on and it holds one of the request's credentials, then escaped.
+     */
+    static java.util.function.UnaryOperator<String> foundValues(org.mockserver.logging.MockServerLogger mockServerLogger, MatchDifference context) {
+        if (context == null || context.getHttpRequest() == null) {
+            return org.mockserver.validator.SchemaProblems.SHOW_VALUES;
+        }
+        return org.mockserver.log.model.LogEntry.foundValueRedactor(mockServerLogger == null ? null : mockServerLogger.getConfiguration(), context.getHttpRequest());
+    }
+
     public RequestDefinition getHttpRequest() {
         return httpRequest;
     }
@@ -596,6 +617,54 @@ public class MatchDifference {
     }
 
     /**
+     * How a report shows the values in differences a match recorded; see {@link #shown}.
+     */
+    public interface ShownValues {
+
+        /**
+         * {@code text}, a value or reason a difference of {@code field} prints, as it may be shown.
+         */
+        String text(Field field, String text);
+
+        /**
+         * {@code schema}, the schema a schema difference of {@code field} repeats, as it may be shown.
+         */
+        String schema(Field field, String schema);
+
+        /**
+         * {@code problems}, one schema check's problems for {@code field}, as they may be shown: one for each, in order.
+         */
+        List<SchemaProblem> problems(Field field, List<SchemaProblem> problems);
+    }
+
+    /**
+     * {@code differences}, as a match recorded them, with each value they print passed through {@code shown}; reasons,
+     * schema problems and their counts stay those of the match, and a schema failure's text is built again from its
+     * shown problems. Formats every difference, so only for a report that shows them.
+     */
+    public static Map<Field, List<String>> shown(Map<Field, List<String>> differences, ShownValues shown) {
+        if (differences == null || differences.isEmpty()) {
+            return differences;
+        }
+        Map<Field, List<String>> result = new java.util.EnumMap<>(Field.class);
+        for (Map.Entry<Field, List<String>> entry : differences.entrySet()) {
+            Field field = entry.getKey();
+            List<LazyMessage> messages = new ArrayList<>(entry.getValue().size());
+            if (entry.getValue() instanceof LazyStringList) {
+                for (LazyMessage message : ((LazyStringList) entry.getValue()).backing) {
+                    messages.add(message.shown(field, shown));
+                }
+            } else {
+                for (String difference : entry.getValue()) {
+                    messages.add(new LazyMessage(shown.text(field, difference)));
+                }
+            }
+            result.put(field, new LazyStringList(messages));
+        }
+        return result;
+    }
+
+    /**
      * A recorded difference whose human-readable string is formatted lazily on first read and
      * then cached. The arguments are captured as strings at construction time (comparison time)
      * so the deferred format is byte-identical to the previous eager
@@ -609,8 +678,8 @@ public class MatchDifference {
         // Not thread-safe by design: a MatchDifference and its LazyMessages are single-threaded,
         // request-scoped objects (see the class-level note), so 'formatted' is cached without a
         // volatile/lock. Even a benign race would only recompute the same deterministic string.
-        private final String messageFormat;
-        private final String[] arguments;
+        final String messageFormat;
+        final String[] arguments;
         private String formatted;
 
         private LazyMessage(String messageFormat, Object... arguments) {
@@ -643,13 +712,29 @@ public class MatchDifference {
         List<SchemaProblem> schemaProblems() {
             return Collections.emptyList();
         }
+
+        LazyMessage shown(Field field, ShownValues shown) {
+            if (messageFormat == null) {
+                return new LazyMessage(shown.text(field, formatted));
+            }
+            return new LazyMessage(shown.text(field, messageFormat), (Object[]) shownArguments(field, shown, -1));
+        }
+
+        String[] shownArguments(Field field, ShownValues shown, int schemaArgument) {
+            String[] values = new String[arguments.length];
+            for (int i = 0; i < arguments.length; i++) {
+                values[i] = i == schemaArgument ? shown.schema(field, arguments[i]) : shown.text(field, arguments[i]);
+            }
+            return values;
+        }
     }
 
     /**
-     * A difference explained by schema problems; a subclass so other differences carry no extra field.
+     * A difference explained by schema problems, with the matcher's own text; a subclass so other differences carry
+     * no extra field.
      */
-    private static final class SchemaMessage extends LazyMessage {
-        private final List<SchemaProblem> problems;
+    private static class SchemaMessage extends LazyMessage {
+        final List<SchemaProblem> problems;
 
         private SchemaMessage(List<SchemaProblem> problems, String messageFormat, Object... arguments) {
             super(messageFormat, arguments);
@@ -659,6 +744,55 @@ public class MatchDifference {
         @Override
         List<SchemaProblem> schemaProblems() {
             return problems;
+        }
+
+        @Override
+        LazyMessage shown(Field field, ShownValues shown) {
+            return new SchemaMessage(shown.problems(field, problems), shown.text(field, messageFormat), (Object[]) shownArguments(field, shown, -1));
+        }
+    }
+
+    /**
+     * A schema failure whose first argument is its report's text and whose second is the schema, so a report that
+     * masks values builds the text again from the masked problems, keeping the report's counts.
+     */
+    private static final class ReportMessage extends SchemaMessage {
+        private final SchemaProblemReport report;
+
+        private ReportMessage(SchemaProblemReport report, String messageFormat, Object... arguments) {
+            super(report.getProblems(), messageFormat, arguments);
+            this.report = report;
+        }
+
+        @Override
+        LazyMessage shown(Field field, ShownValues shown) {
+            List<SchemaProblem> shownProblems = shown.problems(field, problems);
+            java.util.IdentityHashMap<SchemaProblem, SchemaProblem> byProblem = new java.util.IdentityHashMap<>();
+            for (int i = 0; i < problems.size(); i++) {
+                byProblem.put(problems.get(i), shownProblems.get(i));
+            }
+            SchemaProblemReport shownReport = report.map(byProblem::get);
+            String[] values = shownArguments(field, shown, 1);
+            values[0] = shownReport.text();
+            return new ReportMessage(shownReport, messageFormat, (Object[]) values);
+        }
+    }
+
+    /**
+     * A check that could not decide, whose first argument is its one problem's line and whose second is the schema.
+     */
+    private static final class LineMessage extends SchemaMessage {
+
+        private LineMessage(List<SchemaProblem> problems, String messageFormat, Object... arguments) {
+            super(problems, messageFormat, arguments);
+        }
+
+        @Override
+        LazyMessage shown(Field field, ShownValues shown) {
+            List<SchemaProblem> shownProblems = shown.problems(field, problems);
+            String[] values = shownArguments(field, shown, 1);
+            values[0] = shownProblems.get(0).line();
+            return new LineMessage(shownProblems, messageFormat, (Object[]) values);
         }
     }
 

@@ -55,7 +55,7 @@ public class ExpectationSerializationErrorsTest {
     public void shouldValidateInputForObject() {
         // given
         thrown.expect(IllegalArgumentException.class);
-        thrown.expectMessage("1 error:" + NEW_LINE + " - an expectation is required but value was \"\"");
+        thrown.expectMessage("incorrect expectation json format: an expectation is required, but the body is empty" + NEW_LINE);
         // when
         expectationSerializer.deserialize("");
     }
@@ -64,7 +64,7 @@ public class ExpectationSerializationErrorsTest {
     public void shouldValidateInputForArray() {
         // given
         thrown.expect(IllegalArgumentException.class);
-        thrown.expectMessage("1 error:" + NEW_LINE + " - an expectation or expectation array is required but value was \"\"");
+        thrown.expectMessage("incorrect expectation json format: an expectation or expectation array is required, but the body is empty" + NEW_LINE);
         // when
         expectationSerializer.deserializeArray("", false);
     }

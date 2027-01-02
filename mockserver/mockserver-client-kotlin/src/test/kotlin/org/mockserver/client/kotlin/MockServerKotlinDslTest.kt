@@ -15,6 +15,8 @@ import org.hamcrest.MatcherAssert.assertThat
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.equalTo
 import org.hamcrest.Matchers.greaterThanOrEqualTo
+import org.hamcrest.Matchers.instanceOf
+import org.hamcrest.Matchers.startsWith
 import org.hamcrest.Matchers.`is`
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
+import org.mockserver.client.ServerErrorException
 import org.mockserver.integration.ClientAndServer
 import org.mockserver.matchers.Times
 import org.mockserver.model.RegexBody.regex
@@ -277,7 +280,6 @@ class MockServerKotlinDslTest {
 
     @Test
     fun `invalid expectations are rejected before anything is sent`() {
-        assertThrows<IllegalStateException> { expectation { request { path = "/no-action" } } }
         assertThrows<IllegalStateException> { expectation { respond { status = 200 } } }
         assertThrows<IllegalStateException> {
             expectation { request { path = "/two" } respond { status = 200 }; error { dropConnection = true } }
@@ -285,5 +287,24 @@ class MockServerKotlinDslTest {
         assertThrows<IllegalArgumentException> { expectation { request { path = "/f" } forward { port = 1 } } }
         assertThrows<IllegalArgumentException> { mockServer.verifySequence { } }
         assertThat(mockServer.retrieveActiveExpectations { }.size, equalTo(0))
+    }
+
+    @Test
+    fun `an expectation the server refuses raises its error in the server's words`() {
+        val error = assertThrows<ServerErrorException> { mockServer.expect { request { path = "/no-action" } } }
+
+        assertThat(error, instanceOf(IllegalArgumentException::class.java))
+        assertThat(error.status, equalTo(400))
+        assertThat(error.kind, equalTo("INVALID_EXPECTATION"))
+        assertThat(error.message, startsWith("incorrect expectation json format"))
+        assertThat(error.message, equalTo(error.body.let { org.mockserver.serialization.ObjectMapperFactory.createObjectMapper().readTree(it).path("text").asText() }))
+        assertThat(mockServer.retrieveActiveExpectations { }.size, equalTo(0))
+    }
+
+    @Test
+    fun `a failed verification raises an AssertionError with the server's whole report`() {
+        val failure = assertThrows<AssertionError> { mockServer.verify { path = "/never" } }
+
+        assertThat(failure.message, startsWith("Request not found at least once, expected:<"))
     }
 }

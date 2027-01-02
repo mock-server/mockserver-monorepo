@@ -82,7 +82,8 @@ public class McpForwardFailurePromptIntegrationTest {
         assertThat("a failed forward of GET /inventory from explain_forward_failure", failure, notNullValue());
         assertThat(failure.toString(), failure.path("statusCode").asInt(), is(502));
         assertThat(failure.path("reason").asText(), containsString("upstream refused the connection"));
-        assertThat(failure.path("reason").asText(), is(forwarded.body()));
+        // the logged reason is "<cause>: <what to change>"; the 502 gives them as its first line and fix
+        assertThat(forwarded.body(), containsString("matched, but its forward failed: " + failure.path("reason").asText().replaceFirst(": ", "\nfix: ")));
         assertThat(failure.path("causeNamed").asBoolean(), is(true));
         assertThat(failure.path("forwardLoopSuspected").asBoolean(), is(false));
 

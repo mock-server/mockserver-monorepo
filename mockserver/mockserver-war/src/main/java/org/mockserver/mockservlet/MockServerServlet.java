@@ -5,6 +5,9 @@ import io.netty.channel.EventLoopGroup;
 import io.netty.channel.nio.NioEventLoopGroup;
 import org.mockserver.authentication.ControlPlaneAuthenticationHandlerFactory;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
 import org.mockserver.extension.ExtensionRegistry;
 import org.mockserver.log.MockServerEventLog;
 import org.mockserver.logging.MockServerLogger;
@@ -34,7 +37,6 @@ import java.util.List;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
 import static io.netty.handler.codec.http.HttpResponseStatus.OK;
-import static io.netty.handler.codec.rtsp.RtspResponseStatuses.NOT_IMPLEMENTED;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -176,7 +178,8 @@ public class MockServerServlet extends HttpServlet implements ServletContextList
 
                 if (request.getPath().getValue().equals("/_mockserver_callback_websocket")) {
 
-                    responseWriter.writeResponse(request, NOT_IMPLEMENTED, "ExpectationResponseCallback, ExpectationForwardCallback or ExpectationForwardAndResponseCallback is not supported by MockServer deployed as a WAR", "text/plain");
+                    responseWriter.writeResponse(request, MockServerError.error(ErrorKind.NOT_SUPPORTED, "object callbacks, which a client registers over a WebSocket, are not supported when MockServer is deployed as a WAR")
+                        .fix("use a class callback, or run MockServer as a server or container").build().toResponse(request, ErrorForm.TEXT), true);
 
                 } else if (request.matches("PUT", PATH_PREFIX + "/status", "/status") ||
                     isNotBlank(configuration.livenessHttpGetPath()) && request.matches("GET", configuration.livenessHttpGetPath())) {
@@ -185,11 +188,11 @@ public class MockServerServlet extends HttpServlet implements ServletContextList
 
                 } else if (request.matches("PUT", PATH_PREFIX + "/bind", "/bind")) {
 
-                    responseWriter.writeResponse(request, NOT_IMPLEMENTED);
+                    responseWriter.writeResponse(request, notSupportedInWar(request, "binding more ports"), true);
 
                 } else if (request.matches("PUT", PATH_PREFIX + "/stop", "/stop")) {
 
-                    responseWriter.writeResponse(request, NOT_IMPLEMENTED);
+                    responseWriter.writeResponse(request, notSupportedInWar(request, "stopping MockServer"), true);
 
                 } else {
 
@@ -231,4 +234,11 @@ public class MockServerServlet extends HttpServlet implements ServletContextList
         }
     }
 
+
+    // the servlet container owns the ports and the lifecycle of a WAR
+    private static org.mockserver.model.HttpResponse notSupportedInWar(HttpRequest request, String what) {
+        return MockServerError.error(ErrorKind.NOT_SUPPORTED, what + " is not supported when MockServer is deployed as a WAR")
+            .fix("use the servlet container to change ports or stop the application, or run MockServer as a server or container")
+            .build().toResponse(request, ErrorForm.TEXT);
+    }
 }

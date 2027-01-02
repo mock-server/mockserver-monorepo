@@ -1,0 +1,30 @@
+{
+  "description" : "reading chaos history with a method the endpoint does not allow",
+  "operation" : "GET /mockserver/chaosExperiment/history",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/chaosExperiment/history",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 405,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "PUT is not allowed for /mockserver/chaosExperiment/history: method: this path accepts GET\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+    "json" : {
+      "error" : "PUT is not allowed for /mockserver/chaosExperiment/history: method: this path accepts GET",
+      "message" : "PUT is not allowed for /mockserver/chaosExperiment/history: method: this path accepts GET",
+      "kind" : "METHOD_NOT_ALLOWED",
+      "problems" : [ {
+        "kind" : "ENUM",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "method",
+        "expected" : "GET",
+        "found" : "PUT",
+        "message" : "this path accepts GET"
+      } ],
+      "fix" : "use one of the methods the endpoint allows",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+      "text" : "PUT is not allowed for /mockserver/chaosExperiment/history: method: this path accepts GET\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED"
+    }
+  }
+}

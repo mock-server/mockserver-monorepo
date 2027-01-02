@@ -19,7 +19,7 @@ import java.util.regex.PatternSyntaxException;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
 public class GraphQLMatcher extends BodyMatcher<String> {
-    private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "objectMapper", "paramsValidator", "compiledOperationNamePattern", "astMatcher"};
+    private static final String[] EXCLUDED_FIELDS = {"mockServerLogger", "objectMapper", "paramsValidator", "compiledOperationNamePattern", "astMatcher", "impliedOperationName"};
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final MockServerLogger mockServerLogger;
     private final String query;
@@ -28,6 +28,8 @@ public class GraphQLMatcher extends BodyMatcher<String> {
     private final SelectionSetMatchType selectionSetMatchType;
     private JsonSchemaValidator paramsValidator;
     private Pattern compiledOperationNamePattern;
+    // the name of the only operation in the query: the operation a request that names none runs, so its name
+    private String impliedOperationName;
     private GraphQLAstMatcher astMatcher;
 
     private static final Pattern LITERAL_OPERATION_NAME_PATTERN = Pattern.compile("[a-zA-Z0-9_/.-]+");
@@ -58,6 +60,9 @@ public class GraphQLMatcher extends BodyMatcher<String> {
                     compiledOperationNamePattern = null;
                 }
             }
+        }
+        if (isNotBlank(operationName) && query != null && (selectionSetMatchType == null || selectionSetMatchType == SelectionSetMatchType.NORMALISED_STRING)) {
+            impliedOperationName = onlyOperationName(query);
         }
         if (isNotBlank(variablesSchema)) {
             paramsValidator = new JsonSchemaValidator(mockServerLogger, variablesSchema);
@@ -147,10 +152,11 @@ public class GraphQLMatcher extends BodyMatcher<String> {
 
         if (isNotBlank(operationName)) {
             JsonNode operationNameNode = node.get("operationName");
-            if (operationNameNode == null || operationNameNode.isNull()) {
-                return false;
-            }
-            if (!operationNameMatches(operationNameNode.asText())) {
+            // GraphQL over HTTP: in a JSON body only a null operationName is the same as none; an empty one is a name
+            // (only a GET's empty query parameter means none, and the body is what is matched here)
+            String actualOperationName = operationNameNode == null || operationNameNode.isNull()
+                ? impliedOperationName : operationNameNode.asText();
+            if (actualOperationName == null || !operationNameMatches(actualOperationName)) {
                 return false;
             }
         }
@@ -184,7 +190,7 @@ public class GraphQLMatcher extends BodyMatcher<String> {
         }
         SchemaProblemReport validation;
         try {
-            validation = paramsValidator.report(variablesNode.toString(), SchemaProblems.SHOW_VALUES);
+            validation = paramsValidator.report(variablesNode.toString(), MatchDifference.foundValues(mockServerLogger, context));
         } catch (Throwable throwable) {
             // a validation that fails decides nothing, so it is a non-match even when negated
             MatchIndeterminacy.record();
@@ -215,6 +221,22 @@ public class GraphQLMatcher extends BodyMatcher<String> {
                 actualOperationName, true);
         }
         return false;
+    }
+
+    private static String onlyOperationName(String query) {
+        try {
+            String only = null;
+            int operations = 0;
+            for (graphql.language.Definition<?> definition : graphql.parser.Parser.parse(query).getDefinitions()) {
+                if (definition instanceof graphql.language.OperationDefinition) {
+                    operations++;
+                    only = ((graphql.language.OperationDefinition) definition).getName();
+                }
+            }
+            return operations == 1 ? only : null;
+        } catch (RuntimeException notAQuery) {
+            return null;
+        }
     }
 
     static String normalizeQuery(String query) {

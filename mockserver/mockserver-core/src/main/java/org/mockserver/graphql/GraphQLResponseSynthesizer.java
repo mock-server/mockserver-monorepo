@@ -147,20 +147,26 @@ public class GraphQLResponseSynthesizer {
 
         Map<String, FragmentDefinition> fragments = new HashMap<>();
         OperationDefinition operation = null;
+        int operations = 0;
         for (graphql.language.Definition<?> definition : document.getDefinitions()) {
             if (definition instanceof FragmentDefinition) {
                 FragmentDefinition fd = (FragmentDefinition) definition;
                 fragments.put(fd.getName(), fd);
             } else if (definition instanceof OperationDefinition) {
                 OperationDefinition od = (OperationDefinition) definition;
-                if (operation == null
-                    || (operationName != null && operationName.equals(od.getName()))) {
+                operations++;
+                if (operationName == null ? operation == null : operationName.equals(od.getName())) {
                     operation = od;
                 }
             }
         }
-        if (operation == null) {
+        // the GraphQL specification's GetOperation: a name picks that operation, and no name needs exactly one
+        if (operations == 0) {
             throw new GraphQLSchemaException("GraphQL document contained no operation to execute");
+        } else if (operationName == null && operations > 1) {
+            throw new GraphQLSchemaException("GraphQL document contained " + operations + " operations and the request gave no operationName to pick one");
+        } else if (operation == null) {
+            throw new GraphQLSchemaException("GraphQL document contained no operation named by the request's operationName");
         }
 
         GraphQLObjectType rootType = rootTypeFor(operation.getOperation());
@@ -338,6 +344,8 @@ public class GraphQLResponseSynthesizer {
             try {
                 JsonNode node = OBJECT_MAPPER.readTree(trimmed);
                 JsonNode opNode = node.get("operationName");
+                // GraphQL over HTTP: in a JSON body only a null operationName is the same as none, so an empty one
+                // names no operation (only a GET's empty query parameter means none)
                 if (opNode != null && opNode.isTextual()) {
                     return opNode.asText();
                 }

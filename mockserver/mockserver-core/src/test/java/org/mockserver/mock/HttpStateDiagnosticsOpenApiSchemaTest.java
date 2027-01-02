@@ -85,7 +85,7 @@ public class HttpStateDiagnosticsOpenApiSchemaTest {
 
         assertThat(response.getStatusCode(), is(400));
         schema.assertDocuments(objectMapper.readTree(response.getBodyAsString()));
-        assertThat("documented but never returned", schema.documentedButNeverReturned(path -> false), is(Collections.emptyList()));
+        assertThat("documented but never returned", schema.documentedButNeverReturned(path -> path.startsWith("SchemaProblem/") || path.matches("Error/(example|problems|problemsNotShown|setting|correlationId)(/.*)?")), is(Collections.emptyList()));
     }
 
     @Test

@@ -1,0 +1,29 @@
+{
+  "description" : "retrieving a type that does not exist",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/retrieve?type=FOO",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "invalid \"type\" parameter: ?type: expected one of logs, requests, request_responses, recorded_expectations, active_expectations, metrics, found FOO\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid \"type\" parameter: ?type: expected one of logs, requests, request_responses, recorded_expectations, active_expectations, metrics, found FOO",
+      "message" : "invalid \"type\" parameter: ?type: expected one of logs, requests, request_responses, recorded_expectations, active_expectations, metrics, found FOO",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "ENUM",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "?type",
+        "expected" : "logs, requests, request_responses, recorded_expectations, active_expectations, metrics",
+        "found" : "FOO",
+        "message" : "expected one of logs, requests, request_responses, recorded_expectations, active_expectations, metrics, found FOO"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid \"type\" parameter: ?type: expected one of logs, requests, request_responses, recorded_expectations, active_expectations, metrics, found FOO\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

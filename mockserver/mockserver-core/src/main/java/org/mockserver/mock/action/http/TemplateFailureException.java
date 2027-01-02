@@ -2,6 +2,7 @@ package org.mockserver.mock.action.http;
 
 import org.mockserver.model.HttpTemplate;
 import org.mockserver.templates.engine.TemplateEvaluationException;
+import org.mockserver.templates.engine.javascript.JavaScriptEngineUnavailableException;
 import org.mockserver.templates.engine.javascript.JavaScriptTemplateTimeoutException;
 import org.mockserver.templates.engine.serializer.HttpTemplateOutputDeserializer;
 import org.mockserver.templates.engine.velocity.VelocityTemplateTimeoutException;
@@ -22,10 +23,27 @@ class TemplateFailureException extends RuntimeException {
     static final int MAX_DETAIL_LENGTH = 8192;
 
     private final String detail;
+    private final String summary;
+    private final String fix;
+    private final boolean accessRefused;
 
     TemplateFailureException(HttpTemplate.TemplateType templateType, String templateRole, RuntimeException failure) {
         super(failure.getMessage(), failure);
         this.detail = abbreviate(describe(templateType, templateRole) + " template failed: " + engineMessage(failure), MAX_DETAIL_LENGTH);
+        String timeout = timeoutMessage(failure);
+        int exceeded = timeout == null ? -1 : timeout.indexOf("exceeded");
+        int timeoutFixStart = exceeded < 0 ? -1 : timeout.indexOf("; ", exceeded);
+        if (timeoutFixStart > exceeded) {
+            this.summary = describe(templateType, templateRole) + " template " + timeout.substring(exceeded, timeoutFixStart);
+            this.fix = timeout.substring(timeoutFixStart + 2);
+        } else if (engineUnavailable(failure)) {
+            this.summary = describe(templateType, templateRole) + " template could not run because the GraalJS engine is not on MockServer's classpath";
+            this.fix = JavaScriptEngineUnavailableException.FIX;
+        } else {
+            this.summary = describe(templateType, templateRole) + " template failed" + location(failure);
+            this.fix = null;
+        }
+        this.accessRefused = accessRefused(failure);
     }
 
     /**
@@ -35,6 +53,9 @@ class TemplateFailureException extends RuntimeException {
         super(abbreviate(describe(templateType, templateRole) + " template rendered output that is not a valid " + rendersA
             + (isNotBlank(validationErrors) ? ": " + validationErrors : ""), MAX_DETAIL_LENGTH));
         this.detail = getMessage();
+        this.summary = describe(templateType, templateRole) + " template rendered output that is not a valid " + rendersA;
+        this.fix = null;
+        this.accessRefused = false;
     }
 
     /**
@@ -103,6 +124,71 @@ class TemplateFailureException extends RuntimeException {
      */
     String getDetail() {
         return detail;
+    }
+
+    /**
+     * @return what failed and where in the template, without the engine's message, which can quote the template
+     */
+    String getSummary() {
+        return summary;
+    }
+
+    /**
+     * @return what to change, when the failure says it without quoting the template (a timeout), or null
+     */
+    String getFix() {
+        return fix;
+    }
+
+    /** The message of a template timeout, which MockServer writes and which names the timeout setting, or null. */
+    private static String timeoutMessage(RuntimeException failure) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 10; depth++, cause = cause.getCause()) {
+            if (cause instanceof JavaScriptTemplateTimeoutException || cause instanceof VelocityTemplateTimeoutException) {
+                return cause.getMessage();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return whether the template was refused access to a server file, a class or shared state, which keeps
+     * {@link #getDetail()} as its answer
+     */
+    boolean isAccessRefused() {
+        return accessRefused;
+    }
+
+    private static boolean engineUnavailable(Throwable failure) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 10; depth++, cause = cause.getCause()) {
+            if (cause instanceof JavaScriptEngineUnavailableException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String location(RuntimeException failure) {
+        if (failure instanceof TemplateEvaluationException located && located.getLine() != null) {
+            return " at line " + located.getLine() + (located.getColumn() != null ? ", column " + located.getColumn() : "");
+        }
+        return "";
+    }
+
+    /**
+     * Matches only the refusals the engines write. A TemplateEvaluationException is skipped because its
+     * message quotes the template and the request, so request text cannot select the refusal body.
+     */
+    private static boolean accessRefused(Throwable failure) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 10; depth++, cause = cause.getCause()) {
+            String message = cause instanceof TemplateEvaluationException ? null : cause.getMessage();
+            if (message != null && (message.contains(" while controlPlaneNamespaceMapping is set") || message.startsWith("Found disallowed string"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -74,7 +74,8 @@ public class MountebankImporter {
         try {
             root = OBJECT_MAPPER.readTree(imposterJson);
         } catch (Exception e) {
-            throw new IllegalArgumentException("failed to parse Mountebank imposter JSON: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the Mountebank imposter document is " + (e instanceof com.fasterxml.jackson.core.JsonProcessingException
+                ? org.mockserver.validator.SchemaProblems.notJson((com.fasterxml.jackson.core.JsonProcessingException) e, org.mockserver.validator.SchemaProblems.SHOW_VALUES).getMessage() : "not valid JSON"), e);
         }
 
         List<JsonNode> imposters = new ArrayList<>();

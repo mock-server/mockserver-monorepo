@@ -56,6 +56,10 @@ import static org.mockserver.verify.VerificationTimes.exactly;
  */
 public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationTest extends AbstractMockingIntegrationTestBase {
 
+    // the refusal's own line, then the house format's fix, kind and docs
+    private static final String UNAUTHORIZED_TAIL = "\nfix: send the credentials the control plane is configured to require"
+        + "\nkind: UNAUTHORIZED\ndocs: https://www.mock-server.com/mock_server/errors.html#UNAUTHORIZED";
+
     private static String originalControlPlaneJWTAuthenticationJWKSource;
     private static String originalControlPlaneJWTAuthenticationExpectedAudience;
     private static Map<String, String> originalControlPlaneJWTAuthenticationMatchingClaims;
@@ -186,7 +190,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
                 .respond(response().withBody("some_body")));
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - Expired JWT"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - Expired JWT" + UNAUTHORIZED_TAIL));
     }
 
     @Test
@@ -214,7 +218,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
                 .respond(response().withBody("some_body")));
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT audience rejected: [https://not-mock-server.com]"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT audience rejected: [https://not-mock-server.com]" + UNAUTHORIZED_TAIL));
     }
 
     @Test
@@ -242,7 +246,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
                 .respond(response().withBody("some_body")));
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT name claim has value John Smith, must be John Doe"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT name claim has value John Smith, must be John Doe" + UNAUTHORIZED_TAIL));
     }
 
     @Test
@@ -270,7 +274,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
                 .respond(response().withBody("some_body")));
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT admin claim has value false, must be true"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT admin claim has value false, must be true" + UNAUTHORIZED_TAIL));
     }
 
     @Test
@@ -296,7 +300,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
                 .respond(response().withBody("some_body")));
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT missing required claims: [admin, scope]"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - JWT missing required claims: [admin, scope]" + UNAUTHORIZED_TAIL));
     }
 
     @Test
@@ -309,7 +313,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
                 .respond(response().withBody("some_body")));
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - no authorization header found"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - no authorization header found" + UNAUTHORIZED_TAIL));
     }
 
     @Test
@@ -606,7 +610,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
         AuthenticationException authenticationException = assertThrows(AuthenticationException.class, throwingRunnable);
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - Signed JWT rejected: Another algorithm expected, or no matching key(s) found"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - Signed JWT rejected: Another algorithm expected, or no matching key(s) found" + UNAUTHORIZED_TAIL));
     }
 
     private void httpAPIOperationIsAuthenticated(HttpRequest httpRequest) {
@@ -615,7 +619,7 @@ public class AuthenticatedControlPlaneUsingJWTClientNotAuthenticatedIntegrationT
 
         // then
         assertThat(httpResponse.getStatusCode(), equalTo(401));
-        assertThat(httpResponse.getBodyAsString(), equalTo("Unauthorized for control plane - Signed JWT rejected: Another algorithm expected, or no matching key(s) found"));
+        assertThat(httpResponse.getBodyAsString(), equalTo("Unauthorized for control plane - Signed JWT rejected: Another algorithm expected, or no matching key(s) found" + UNAUTHORIZED_TAIL));
     }
 
 }

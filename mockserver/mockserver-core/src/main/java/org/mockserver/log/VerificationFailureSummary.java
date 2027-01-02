@@ -1,6 +1,7 @@
 package org.mockserver.log;
 
 import org.mockserver.matchers.HttpRequestMatcher;
+import org.mockserver.matchers.HttpRequestPropertiesMatcher;
 import org.mockserver.matchers.HttpResponseMatcher;
 import org.mockserver.matchers.MatchDifference;
 import org.mockserver.matchers.ValidationReportLimitedMatchDifference;
@@ -316,7 +317,11 @@ final class VerificationFailureSummary {
         if (matcher.matches(difference, requestDefinition)) {
             return null;
         }
-        return fieldNames(difference);
+        Map<MatchDifference.Field, List<String>> differences = difference.getAllDifferences();
+        if (matcher instanceof HttpRequestPropertiesMatcher) {
+            differences = ((HttpRequestPropertiesMatcher) matcher).withoutFieldsThatMatch(differences, (HttpRequest) requestDefinition);
+        }
+        return fieldNames(difference, differences);
     }
 
     private static List<String> responseDifferences(HttpResponseMatcher matcher, LogEventRequestAndResponse exchange) {
@@ -349,8 +354,7 @@ final class VerificationFailureSummary {
         return fields;
     }
 
-    private static List<String> fieldNames(MatchDifference difference) {
-        Map<MatchDifference.Field, List<String>> differences = difference.getAllDifferences();
+    private static List<String> fieldNames(MatchDifference difference, Map<MatchDifference.Field, List<String>> differences) {
         List<String> fields = new ArrayList<>();
         for (MatchDifference.Field field : MatchDifference.Field.values()) {
             if (differences.containsKey(field)) {

@@ -20,6 +20,8 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static com.jayway.jsonpath.internal.path.PathCompiler.fail;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.mockserver.character.Character.NEW_LINE;
@@ -56,9 +58,8 @@ public class HttpResponseSerializerSchemaValidationTest {
             new HttpResponseSerializer(new MockServerLogger()).deserialize(requestBytes);
             fail("expected exception");
         } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), containsString("incorrect response json format for:"));
-            assertThat(iae.getMessage(), containsString("schema validation errors:"));
-            assertThat(iae.getMessage(), containsString("1 error:"));
+            assertThat(iae.getMessage(), startsWith(HttpResponseSerializer.INCORRECT_FORMAT + ": "));
+            assertThat(iae.getMessage(), not(containsString("for:")));
             assertThat(iae.getMessage(), containsString("$.extra_field: field is not allowed, the schema does not allow additional properties"));
         }
     }

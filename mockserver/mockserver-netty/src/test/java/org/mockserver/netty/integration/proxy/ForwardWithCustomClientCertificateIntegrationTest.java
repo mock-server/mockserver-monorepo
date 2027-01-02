@@ -26,7 +26,7 @@ import static org.mockserver.socket.tls.PEMToFile.privateKeyFromPEMFile;
 import static org.mockserver.socket.tls.PEMToFile.x509FromPEMFile;
 import static org.mockserver.stop.Stop.stopQuietly;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.startsWith;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.core.Is.is;
 
 /**
@@ -165,7 +165,7 @@ public class ForwardWithCustomClientCertificateIntegrationTest extends AbstractM
         );
         assertThat(untrusted.getStatusCode(), is(HttpStatusCode.BAD_GATEWAY_502.code()));
         assertThat(untrusted.getReasonPhrase(), is(HttpStatusCode.BAD_GATEWAY_502.reasonPhrase()));
-        assertThat(untrusted.getBodyAsString(), startsWith("TLS with the upstream failed: "));
+        assertThat(untrusted.getBodyAsString(), containsString(" matched, but its forward failed: TLS with the upstream failed\n"));
 
         // then - trusted certificate returns response
         assertThat(makeRequest(

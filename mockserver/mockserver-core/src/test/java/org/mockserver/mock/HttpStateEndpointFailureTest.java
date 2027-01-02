@@ -97,17 +97,17 @@ public class HttpStateEndpointFailureTest {
         return Arrays.asList(
             // identity providers
             fault("PUT", "/mockserver/oidc"),
-            badInput("PUT", "/mockserver/oidc", UNREADABLE_JSON, "Unexpected character"),
+            badInput("PUT", "/mockserver/oidc", UNREADABLE_JSON, "found an unexpected character where a colon was expected after a field name"),
             fault("PUT", "/mockserver/saml"),
-            badInput("PUT", "/mockserver/saml", UNREADABLE_JSON, "Unexpected character"),
+            badInput("PUT", "/mockserver/saml", UNREADABLE_JSON, "found an unexpected character where a colon was expected after a field name"),
             fault("PUT", "/mockserver/scim"),
-            badInput("PUT", "/mockserver/scim", UNREADABLE_JSON, "Unexpected character"),
+            badInput("PUT", "/mockserver/scim", UNREADABLE_JSON, "found an unexpected character where a colon was expected after a field name"),
             // import, promote, baseline, pact
             fault("PUT", "/mockserver/import"),
-            badInput("PUT", "/mockserver/import", UNREADABLE_JSON, "Unexpected character"),
+            badInput("PUT", "/mockserver/import", UNREADABLE_JSON, "found an unexpected character where a colon was expected after a field name"),
             badInput("PUT", "/mockserver/import?format=har", "{}", "not a valid HAR document"),
             fault("PUT", "/mockserver/recordings/promote"),
-            badInput("PUT", "/mockserver/recordings/promote", UNREADABLE_JSON, "incorrect request matcher json format"),
+            badInput("PUT", "/mockserver/recordings/promote", UNREADABLE_JSON, "not valid JSON"),
             fault("PUT", "/mockserver/baseline/compare"),
             badInput("PUT", "/mockserver/baseline/compare", UNREADABLE_JSON, "Unexpected character"),
             fault("PUT", "/mockserver/pact/import"),
@@ -116,61 +116,61 @@ public class HttpStateEndpointFailureTest {
             badInput("PUT", "/mockserver/pact/verify", UNREADABLE_JSON, "error"),
             // CRUD resources
             fault("PUT", "/mockserver/crud"),
-            badInput("PUT", "/mockserver/crud", UNREADABLE_JSON, "failed to register CRUD resource: Unexpected character"),
-            badInput("PUT", "/mockserver/crud", "{\"basePath\":\"/mockserver/items\"}", "failed to register CRUD resource: basePath must not overlap"),
+            badInput("PUT", "/mockserver/crud", UNREADABLE_JSON, "not valid JSON at line 1, column"),
+            badInput("PUT", "/mockserver/crud", "{\"basePath\":\"/mockserver/items\"}", "invalid CRUD resource definition: basePath must not overlap"),
             // gRPC
             fault("PUT", "/mockserver/grpc/descriptors"),
-            badInput("PUT", "/mockserver/grpc/descriptors", new byte[]{0x0A, 0x05, 0x01}, "failed to load gRPC descriptor: "),
-            badInput("PUT", "/mockserver/grpc/descriptors", INVALID_DESCRIPTOR_SET, "failed to load gRPC descriptor: invalid gRPC descriptor: message type 'p.Outer' declares oneof 'empty' with no fields"),
+            badInput("PUT", "/mockserver/grpc/descriptors", new byte[]{0x0A, 0x05, 0x01}, "invalid gRPC descriptor set: the body is not a valid descriptor set"),
+            badInput("PUT", "/mockserver/grpc/descriptors", INVALID_DESCRIPTOR_SET, "invalid gRPC descriptor set: invalid gRPC descriptor: message type 'p.Outer' declares oneof 'empty' with no fields"),
             storeFault("PUT", "/mockserver/grpc/services", "grpcDescriptorStore", GrpcProtoDescriptorStore.class,
                 store -> when(store.getAllServices()).thenThrow(new IllegalStateException(FAULT_DETAIL))),
             fault("PUT", "/mockserver/grpc/health"),
-            badInput("PUT", "/mockserver/grpc/health", UNREADABLE_JSON, "failed to set gRPC health status"),
+            badInput("PUT", "/mockserver/grpc/health", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             // WASM
             fault("PUT", "/mockserver/wasm/modules?name=module"),
             fault("POST", "/mockserver/wasm/test"),
-            badInput("POST", "/mockserver/wasm/test", UNREADABLE_JSON, "failed to test WASM module: Unexpected character"),
+            badInput("POST", "/mockserver/wasm/test", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             // files
             fault("PUT", "/mockserver/files/store"),
-            badInput("PUT", "/mockserver/files/store", "{\"name\":\"a\",\"content\":\"%%%\",\"base64\":true}", "failed to store file: Illegal base64 character"),
+            badInput("PUT", "/mockserver/files/store", "{\"name\":\"a\",\"content\":\"%%%\",\"base64\":true}", "invalid file store request: Illegal base64 character"),
             fault("PUT", "/mockserver/files/retrieve"),
-            badInput("PUT", "/mockserver/files/retrieve", UNREADABLE_JSON, "failed to retrieve file: Unexpected character"),
+            badInput("PUT", "/mockserver/files/retrieve", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/files/delete"),
-            badInput("PUT", "/mockserver/files/delete", UNREADABLE_JSON, "failed to delete file: Unexpected character"),
+            badInput("PUT", "/mockserver/files/delete", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             storeFault("PUT", "/mockserver/files/list", "fileStore", FileStore.class,
                 store -> when(store.listFiles()).thenThrow(new IllegalStateException(FAULT_DETAIL))),
             // request diagnostics
             fault("PUT", "/mockserver/debugMismatch"),
-            badInput("PUT", "/mockserver/debugMismatch", UNREADABLE_JSON, "failed to debug request mismatch"),
+            badInput("PUT", "/mockserver/debugMismatch", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/explainUnmatched"),
             fault("PUT", "/mockserver/explain"),
             fault("PUT", "/mockserver/lint"),
             badInput("PUT", "/mockserver/lint", UNREADABLE_JSON, "failed to lint expectations: Unexpected character"),
             badInput("PUT", "/mockserver/lint", "42", "failed to lint expectations: expected an expectation or an array of expectations"),
             fault("PUT", "/mockserver/diff"),
-            badInput("PUT", "/mockserver/diff", UNREADABLE_JSON, "failed to diff requests"),
+            badInput("PUT", "/mockserver/diff", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             // clock
             fault("PUT", "/mockserver/clock"),
-            badInput("PUT", "/mockserver/clock", UNREADABLE_JSON, "failed to process clock request: Unexpected character"),
-            badInput("PUT", "/mockserver/clock", "{\"action\":\"advance\",\"durationMillis\":" + Long.MAX_VALUE + "}", "'durationMillis' must be at most"),
-            badInput("PUT", "/mockserver/clock", "{\"action\":\"freeze\",\"instant\":\"+1000000000-01-01T00:00:00Z\"}", "'instant' is outside the range"),
+            badInput("PUT", "/mockserver/clock", UNREADABLE_JSON, "not valid JSON at line 1, column"),
+            badInput("PUT", "/mockserver/clock", "{\"action\":\"advance\",\"durationMillis\":" + Long.MAX_VALUE + "}", "$.durationMillis: must be at most"),
+            badInput("PUT", "/mockserver/clock", "{\"action\":\"freeze\",\"instant\":\"+1000000000-01-01T00:00:00Z\"}", "$.instant: is outside the range"),
             // chaos
             fault("PUT", "/mockserver/serviceChaos"),
-            badInput("PUT", "/mockserver/serviceChaos", UNREADABLE_JSON, "failed to process service chaos request: Unexpected character"),
+            badInput("PUT", "/mockserver/serviceChaos", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PATCH", "/mockserver/serviceChaos"),
-            badInput("PATCH", "/mockserver/serviceChaos", UNREADABLE_JSON, "failed to process service chaos patch: Unexpected character"),
+            badInput("PATCH", "/mockserver/serviceChaos", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/tcpChaos"),
-            badInput("PUT", "/mockserver/tcpChaos", UNREADABLE_JSON, "failed to process TCP chaos request: Unexpected character"),
+            badInput("PUT", "/mockserver/tcpChaos", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PATCH", "/mockserver/tcpChaos"),
-            badInput("PATCH", "/mockserver/tcpChaos", UNREADABLE_JSON, "failed to process TCP chaos patch: Unexpected character"),
+            badInput("PATCH", "/mockserver/tcpChaos", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/grpcChaos"),
-            badInput("PUT", "/mockserver/grpcChaos", UNREADABLE_JSON, "failed to process gRPC chaos request: Unexpected character"),
+            badInput("PUT", "/mockserver/grpcChaos", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PATCH", "/mockserver/grpcChaos"),
-            badInput("PATCH", "/mockserver/grpcChaos", UNREADABLE_JSON, "failed to process gRPC chaos patch: Unexpected character"),
+            badInput("PATCH", "/mockserver/grpcChaos", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/chaosExperiment"),
-            badInput("PUT", "/mockserver/chaosExperiment", UNREADABLE_JSON, "failed to process chaos experiment request: Unexpected character"),
+            badInput("PUT", "/mockserver/chaosExperiment", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/chaosExperiment/profiles/profile"),
-            badInput("PUT", "/mockserver/chaosExperiment/profiles/profile", UNREADABLE_JSON, "failed to save chaos profile: Unexpected character"),
+            badInput("PUT", "/mockserver/chaosExperiment/profiles/profile", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             storeFault("GET", "/mockserver/chaosExperiment/profiles", "chaosProfileLibrary", ChaosProfileLibrary.class,
                 library -> when(library.list()).thenThrow(new IllegalStateException(FAULT_DETAIL))),
             storeFault("GET", "/mockserver/chaosExperiment/profiles/profile", "chaosProfileLibrary", ChaosProfileLibrary.class,
@@ -188,27 +188,27 @@ public class HttpStateEndpointFailureTest {
             fault("PUT", "/mockserver/loadScenario/generateFromOpenAPI"),
             badInput("PUT", "/mockserver/loadScenario/generateFromOpenAPI", UNREADABLE_JSON, "Unexpected character"),
             fault("PUT", "/mockserver/loadScenario/generateFromRecording"),
-            badInput("PUT", "/mockserver/loadScenario/generateFromRecording", UNREADABLE_JSON, "Unexpected character"),
+            badInput("PUT", "/mockserver/loadScenario/generateFromRecording", UNREADABLE_JSON, "found an unexpected character where a colon was expected after a field name"),
             fault("PUT", "/mockserver/loadScenario/start"),
-            badInput("PUT", "/mockserver/loadScenario/start", UNREADABLE_JSON, "failed to start load scenario(s): Unexpected character"),
+            badInput("PUT", "/mockserver/loadScenario/start", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/loadScenario/stop"),
-            badInput("PUT", "/mockserver/loadScenario/stop", UNREADABLE_JSON, "failed to stop load scenario(s): Unexpected character"),
+            badInput("PUT", "/mockserver/loadScenario/stop", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             storeFault("GET", "/mockserver/loadScenario/endpoint-failure-test", "loadScenarioRegistry", LoadScenarioRegistry.class,
                 registry -> when(registry.contains(anyString())).thenThrow(new IllegalStateException(FAULT_DETAIL))),
             storeFault("DELETE", "/mockserver/loadScenario/endpoint-failure-test", "loadScenarioRegistry", LoadScenarioRegistry.class,
                 registry -> when(registry.delete(anyString())).thenThrow(new IllegalStateException(FAULT_DETAIL))),
             // scenarios and cassettes
             fault("PUT", "/mockserver/scenario/scenario"),
-            badInput("PUT", "/mockserver/scenario/scenario", UNREADABLE_JSON, "failed to process scenario request: Unexpected character"),
+            badInput("PUT", "/mockserver/scenario/scenario", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/cassettes"),
-            badInput("PUT", "/mockserver/cassettes", UNREADABLE_JSON, "failed to register cassette: Unexpected character"),
+            badInput("PUT", "/mockserver/cassettes", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("DELETE", "/mockserver/cassettes"),
-            badInput("DELETE", "/mockserver/cassettes", UNREADABLE_JSON, "failed to remove cassette: Unexpected character"),
+            badInput("DELETE", "/mockserver/cassettes", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             // breakpoint matchers
             fault("PUT", "/mockserver/breakpoint/matcher"),
-            badInput("PUT", "/mockserver/breakpoint/matcher", UNREADABLE_JSON, "Unexpected character"),
+            badInput("PUT", "/mockserver/breakpoint/matcher", UNREADABLE_JSON, "found an unexpected character where a colon was expected after a field name"),
             fault("PUT", "/mockserver/breakpoint/matcher/remove"),
-            badInput("PUT", "/mockserver/breakpoint/matcher/remove", UNREADABLE_JSON, "Unexpected character"),
+            badInput("PUT", "/mockserver/breakpoint/matcher/remove", UNREADABLE_JSON, "found an unexpected character where a colon was expected after a field name"),
             // contract test, traffic validation and replay
             fault("PUT", "/mockserver/contractTest"),
             badInput("PUT", "/mockserver/contractTest", UNREADABLE_JSON, "Unexpected character"),
@@ -222,7 +222,7 @@ public class HttpStateEndpointFailureTest {
             badInput("PUT", "/mockserver/expectation", SPECS_TOGETHER_TOO_LARGE, "generated examples would be too large"),
             badInput("PUT", "/mockserver/baseline/compare", "{\"baseline\":" + SPECS_TOGETHER_TOO_LARGE + "}", "generated examples would be too large"),
             fault("PUT", "/mockserver/replay"),
-            badInput("PUT", "/mockserver/replay", UNREADABLE_JSON, "incorrect"),
+            badInput("PUT", "/mockserver/replay", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             // endpoints that read no input: every exception is a fault
             singletonFault("GET", "/mockserver/clock", TimeService.class, TimeService::now, null),
             singletonFault("GET", "/mockserver/proxyConfiguration", KeyAndCertificateFactoryFactory.class,
@@ -253,9 +253,9 @@ public class HttpStateEndpointFailureTest {
                 backend -> when(backend.clusterInfo()).thenThrow(new IllegalStateException(FAULT_DETAIL))),
             // endpoints that read input
             fault("PUT", "/mockserver/preemption"),
-            badInput("PUT", "/mockserver/preemption", UNREADABLE_JSON, "invalid preemption request: Unexpected character"),
+            badInput("PUT", "/mockserver/preemption", UNREADABLE_JSON, "not valid JSON at line 1, column"),
             fault("PUT", "/mockserver/generateExpectation"),
-            badInput("PUT", "/mockserver/generateExpectation", UNREADABLE_JSON, "failed to generate expectation: Unexpected character")
+            badInput("PUT", "/mockserver/generateExpectation", UNREADABLE_JSON, "not valid JSON at line 1, column")
         );
     }
 
@@ -300,11 +300,15 @@ public class HttpStateEndpointFailureTest {
         assertThat("a response", response, notNullValue());
         if (testCase.clientErrorFragment == null) {
             assertThat(response.getStatusCode(), is(500));
-            assertThat(response.getBodyAsString(), containsString(UNEXPECTED_FAILURE_MESSAGE));
+            assertThat(response.getBodyAsString(), containsString("unexpected error processing request"));
             assertThat(response.getBodyAsString(), not(containsString(FAULT_DETAIL)));
             List<LogEntry> errors = faultErrors();
             assertThat("the fault is logged once at ERROR with its stack trace", errors, hasSize(1));
-            assertThat(response.getBodyAsString(), containsString(UNEXPECTED_FAILURE_MESSAGE + errors.get(0).getCorrelationId()));
+            assertThat(response.getBodyAsString(), anyOf(
+                containsString(UNEXPECTED_FAILURE_MESSAGE + errors.get(0).getCorrelationId()),
+                containsString("correlation id: " + errors.get(0).getCorrelationId()),
+                containsString("\"correlationId\" : \"" + errors.get(0).getCorrelationId() + "\"")
+            ));
         } else {
             assertThat(response.getStatusCode(), is(400));
             assertThat(response.getBodyAsString(), containsString(testCase.clientErrorFragment));

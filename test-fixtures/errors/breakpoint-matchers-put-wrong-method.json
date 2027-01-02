@@ -1,0 +1,30 @@
+{
+  "description" : "registering breakpoint matchers with a method the endpoint does not allow",
+  "operation" : "PUT /mockserver/breakpoint/matchers",
+  "request" : {
+    "method" : "POST",
+    "path" : "/mockserver/breakpoint/matchers",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 405,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "POST is not allowed for /mockserver/breakpoint/matchers: method: this path accepts GET, PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+    "json" : {
+      "error" : "POST is not allowed for /mockserver/breakpoint/matchers: method: this path accepts GET, PUT",
+      "message" : "POST is not allowed for /mockserver/breakpoint/matchers: method: this path accepts GET, PUT",
+      "kind" : "METHOD_NOT_ALLOWED",
+      "problems" : [ {
+        "kind" : "ENUM",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "method",
+        "expected" : "GET, PUT",
+        "found" : "POST",
+        "message" : "this path accepts GET, PUT"
+      } ],
+      "fix" : "use one of the methods the endpoint allows",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+      "text" : "POST is not allowed for /mockserver/breakpoint/matchers: method: this path accepts GET, PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED"
+    }
+  }
+}

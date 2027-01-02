@@ -118,7 +118,8 @@ public class HarImporter {
         try {
             root = OBJECT_MAPPER.readTree(harJson);
         } catch (Exception e) {
-            throw new IllegalArgumentException("failed to parse HAR JSON: " + e.getMessage(), e);
+            throw new IllegalArgumentException("the HAR document is " + (e instanceof com.fasterxml.jackson.core.JsonProcessingException
+                ? org.mockserver.validator.SchemaProblems.notJson((com.fasterxml.jackson.core.JsonProcessingException) e, org.mockserver.validator.SchemaProblems.SHOW_VALUES).getMessage() : "not valid JSON"), e);
         }
 
         JsonNode log = root.path("log");

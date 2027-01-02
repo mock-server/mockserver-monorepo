@@ -1,0 +1,29 @@
+{
+  "description" : "removing a cassette without naming it",
+  "request" : {
+    "method" : "DELETE",
+    "path" : "/mockserver/cassettes",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid cassette request: $.path: is required (query parameter or body field)\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid cassette request: $.path: is required (query parameter or body field)",
+      "message" : "invalid cassette request: $.path: is required (query parameter or body field)",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.path",
+        "pointer" : "/path",
+        "message" : "is required (query parameter or body field)"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid cassette request: $.path: is required (query parameter or body field)\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

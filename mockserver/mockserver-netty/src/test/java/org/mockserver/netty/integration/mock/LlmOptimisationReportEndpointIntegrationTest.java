@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockserver.integration.ClientAndServer.startClientAndServer;
 import static org.mockserver.stop.Stop.stopQuietly;
@@ -92,7 +93,7 @@ public class LlmOptimisationReportEndpointIntegrationTest {
     public void invalidFormatReturnsBadRequestWithWidenedMessage() throws Exception {
         HttpResponse<String> response = get("?format=xml");
         assertThat(response.statusCode(), is(400));
-        assertThat(response.body(), containsString("format must be one of: json, markdown, csv"));
+        assertThat(response.body(), startsWith("invalid optimisation report request: ?format: is not a report format\n  hint: give one of json, markdown, csv, openai-evals, fine-tune or promptfoo"));
     }
 
     @Test

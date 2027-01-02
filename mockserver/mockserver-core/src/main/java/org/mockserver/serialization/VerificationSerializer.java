@@ -1,19 +1,22 @@
 package org.mockserver.serialization;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
-import org.apache.commons.lang3.Strings;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.serialization.model.VerificationDTO;
 import org.mockserver.validator.jsonschema.JsonSchemaVerificationValidator;
 import org.mockserver.verify.Verification;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.slf4j.event.Level;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
-import static org.mockserver.character.Character.NEW_LINE;
-import static org.mockserver.formatting.StringFormatter.formatLogMessage;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 import static org.mockserver.validator.jsonschema.JsonSchemaVerificationValidator.jsonSchemaVerificationValidator;
 
 /**
@@ -21,6 +24,11 @@ import static org.mockserver.validator.jsonschema.JsonSchemaVerificationValidato
  */
 @SuppressWarnings("FieldMayBeFinal")
 public class VerificationSerializer implements Serializer<Verification> {
+
+    /**
+     * The first words of every error for a verification that is not valid.
+     */
+    public static final String INCORRECT_FORMAT = "incorrect verification json format";
     private final MockServerLogger mockServerLogger;
     private ObjectWriter objectWriter = ObjectMapperFactory.createObjectMapper(true, false);
     private ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
@@ -54,15 +62,12 @@ public class VerificationSerializer implements Serializer<Verification> {
 
     public Verification deserialize(String jsonVerification) {
         if (isBlank(jsonVerification)) {
-            throw new IllegalArgumentException(
-                "1 error:" + NEW_LINE +
-                    " - a verification is required but value was \"" + jsonVerification + "\"" + NEW_LINE +
-                    NEW_LINE +
-                    OPEN_API_SPECIFICATION_URL
-            );
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_VERIFICATION, INCORRECT_FORMAT)
+                .problem(SchemaProblem.problem(SchemaProblem.Kind.REQUIRED, "a verification is required, but the body is empty").build())
+                .build());
         } else {
-            String validationErrors = getValidator().isValid(jsonVerification);
-            if (validationErrors.isEmpty()) {
+            SchemaProblemReport report = getValidator().reportWithoutThrowing(jsonVerification, SchemaProblems.SHOW_VALUES);
+            if (report.isValid()) {
                 Verification verification = null;
                 try {
                     VerificationDTO verificationDTO = objectMapper.readValue(jsonVerification, VerificationDTO.class);
@@ -77,11 +82,11 @@ public class VerificationSerializer implements Serializer<Verification> {
                             .setArguments(jsonVerification)
                             .setThrowable(throwable)
                     );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonVerification + "] for Verification", throwable);
+                    throw RejectedBodyProblems.bindingFailure(ErrorKind.INVALID_VERIFICATION, INCORRECT_FORMAT, throwable, jsonVerification);
                 }
                 return verification;
             } else {
-                throw new IllegalArgumentException(Strings.CI.removeEnd(formatLogMessage("incorrect verification json format for:{}schema validation errors:{}", jsonVerification, validationErrors), "\n"));
+                throw new MockServerErrorException(MockServerError.rejected(ErrorKind.INVALID_VERIFICATION, INCORRECT_FORMAT, report.map(RejectedBodyProblems.oneOf(readTreeOrNull(jsonVerification), "httpRequest", "expectationId")), jsonVerification));
             }
         }
     }
@@ -91,4 +96,12 @@ public class VerificationSerializer implements Serializer<Verification> {
         return Verification.class;
     }
 
+
+    private JsonNode readTreeOrNull(String json) {
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception notJson) {
+            return null;
+        }
+    }
 }

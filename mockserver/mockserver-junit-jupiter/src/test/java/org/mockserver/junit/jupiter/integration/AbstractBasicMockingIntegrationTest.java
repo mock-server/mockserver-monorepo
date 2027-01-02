@@ -1584,30 +1584,12 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect expectation json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "    \"httpRequest\" : {" + NEW_LINE +
-            "      \"path\" : \"/path_one\"" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"incorrectField\" : {" + NEW_LINE +
-            "      \"body\" : \"some_body_one\"" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"times\" : {" + NEW_LINE +
-            "      \"remainingTimes\" : 1" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"timeToLive\" : {" + NEW_LINE +
-            "      \"unlimited\" : true" + NEW_LINE +
-            "    }" + NEW_LINE +
-            "  }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  2 errors:\n" +
-            "   - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps\n" +
-            "   - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), is("incorrect expectation json format: 2 errors" + NEW_LINE +
+            " - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps" + NEW_LINE +
+            " - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
+            "fix: correct each problem listed and send the expectation again" + NEW_LINE +
+            "kind: INVALID_EXPECTATION" + NEW_LINE +
+            "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"));
     }
 
     @Test
@@ -1627,22 +1609,10 @@ public abstract class AbstractBasicMockingIntegrationTest extends AbstractMockin
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect request matcher json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "      \"path\" : 500," + NEW_LINE +
-            "      \"method\" : true," + NEW_LINE +
-            "      \"keepAlive\" : \"false\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  3 errors:\n" +
-            "   - $.keepAlive: expected a boolean, found \"false\"\n" +
-            "   - $.method: expected a string, found true\n" +
-            "   - $.path: expected a string, found 500" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), startsWith("incorrect request matcher json format: "));
+        assertThat(httpResponse.getBodyAsString(), containsString("$.path"));
+        assertThat(httpResponse.getBodyAsString(), containsString("kind: INVALID_REQUEST"));
+        assertThat(httpResponse.getBodyAsString(), not(containsString("\"path\" : 500")));
     }
 
     @Test

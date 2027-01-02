@@ -76,7 +76,8 @@ public class HttpStateAsyncApiUnavailableEndpointTest {
             responseWriter.response.getStatusCode(), is(501));
         try {
             JsonNode body = objectMapper.readTree(responseWriter.response.getBodyAsString());
-            return body.get("error").asText();
+            assertThat(body.get("kind").asText(), is("NOT_SUPPORTED"));
+            return body.get("fix").asText();
         } catch (Exception e) {
             throw new AssertionError("501 body was not JSON with an error field: "
                 + responseWriter.response.getBodyAsString(), e);
@@ -85,22 +86,22 @@ public class HttpStateAsyncApiUnavailableEndpointTest {
 
     @Test
     public void loadSpecTellsTheUserHowToEnableTheModule() {
-        assertThat(errorFrom("PUT", "/mockserver/asyncapi"), is(AsyncApiControlPlaneRegistry.NOT_AVAILABLE));
+        assertThat(errorFrom("PUT", "/mockserver/asyncapi"), containsString("org.mock-server:mockserver-async"));
     }
 
     @Test
     public void statusTellsTheUserHowToEnableTheModule() {
-        assertThat(errorFrom("GET", "/mockserver/asyncapi"), is(AsyncApiControlPlaneRegistry.NOT_AVAILABLE));
+        assertThat(errorFrom("GET", "/mockserver/asyncapi"), containsString("org.mock-server:mockserver-async"));
     }
 
     @Test
     public void httpImportTellsTheUserHowToEnableTheModule() {
-        assertThat(errorFrom("PUT", "/mockserver/asyncapi/http"), is(AsyncApiControlPlaneRegistry.NOT_AVAILABLE));
+        assertThat(errorFrom("PUT", "/mockserver/asyncapi/http"), containsString("org.mock-server:mockserver-async"));
     }
 
     @Test
     public void verifyTellsTheUserHowToEnableTheModule() {
-        assertThat(errorFrom("PUT", "/mockserver/asyncapi/verify"), is(AsyncApiControlPlaneRegistry.NOT_AVAILABLE));
+        assertThat(errorFrom("PUT", "/mockserver/asyncapi/verify"), containsString("org.mock-server:mockserver-async"));
     }
 
     /**

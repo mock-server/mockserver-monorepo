@@ -21,6 +21,13 @@ test-fixtures/expectations/
 `test-fixtures/tls/` is separate: the CA and certificates for the client TLS live tests, described in
 [tls/README.md](tls/README.md).
 
+`test-fixtures/errors/` is separate too: bad control-plane requests and the errors MockServer answers them with, for
+client and UI error handling, described in [errors/README.md](errors/README.md).
+
+`test-fixtures/unknown-fields/` holds expectations with fields no model knows, which a client must read and send back
+unchanged so MockServer can name them, described in [unknown-fields/README.md](unknown-fields/README.md). They are not
+valid expectations, so they are kept out of `expectations/`.
+
 ## Layout / flow
 
 ```mermaid

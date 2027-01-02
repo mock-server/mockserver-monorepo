@@ -212,7 +212,7 @@ public class RecordedTrafficReimportHttpStateTest {
 
         // then — a clear 400 rather than a 500 / silent success
         assertThat(importWriter.response.getStatusCode(), is(400));
-        assertThat(importWriter.response.getBodyAsString(), containsString("no persisted recorded requests archive"));
+        assertThat(importWriter.response.getBodyAsString(), containsString("no recorded-requests archive has been persisted"));
     }
 
     @Test

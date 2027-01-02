@@ -1,0 +1,16 @@
+# Control-plane operations whose errors are not yet in the house format; each later unit moves its operations to a
+# fixture in test-fixtures/errors and deletes its line here. ErrorContractTest fails if an operation is in neither.
+# Covered operations whose refusals are not all in the house format yet (unit 2):
+#   PUT /mockserver/expectation: a repeated specKey; an entry with specUrlOrPayload
+PUT /mockserver/baseline/compare
+PUT /mockserver/contractTest
+PUT /mockserver/lint
+PUT /mockserver/loadScenario/generateFromOpenAPI
+PUT /mockserver/openapi
+PUT /mockserver/template/test
+PUT /mockserver/trafficValidate
+# MCP answers in its protocol's own shape: a JSON-RPC error, whose data carries MockServer's error fields, or the
+# Streamable HTTP transport's bare status (errors.html#mcp)
+DELETE /mockserver/mcp
+GET /mockserver/mcp
+POST /mockserver/mcp

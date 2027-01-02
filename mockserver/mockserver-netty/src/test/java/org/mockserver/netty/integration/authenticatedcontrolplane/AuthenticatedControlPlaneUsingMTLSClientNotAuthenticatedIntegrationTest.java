@@ -51,6 +51,10 @@ import static org.mockserver.verify.VerificationTimes.exactly;
  */
 public class AuthenticatedControlPlaneUsingMTLSClientNotAuthenticatedIntegrationTest extends AbstractMockingIntegrationTestBase {
 
+    // the refusal's own line, then the house format's fix, kind and docs
+    private static final String UNAUTHORIZED_TAIL = "\nfix: send the credentials the control plane is configured to require"
+        + "\nkind: UNAUTHORIZED\ndocs: https://www.mock-server.com/mock_server/errors.html#UNAUTHORIZED";
+
     /**
      * The CA the SERVER pins as its control-plane trust anchor.
      */
@@ -423,7 +427,7 @@ public class AuthenticatedControlPlaneUsingMTLSClientNotAuthenticatedIntegration
         AuthenticationException authenticationException = assertThrows(AuthenticationException.class, throwingRunnable);
 
         // then
-        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - control plane request failed authentication no client certificates can be validated by control plane CA"));
+        assertThat(authenticationException.getMessage(), equalTo("Unauthorized for control plane - control plane request failed authentication no client certificates can be validated by control plane CA" + UNAUTHORIZED_TAIL));
     }
 
     private void httpAPIOperationIsAuthenticated(HttpRequest httpRequest) {
@@ -432,7 +436,7 @@ public class AuthenticatedControlPlaneUsingMTLSClientNotAuthenticatedIntegration
 
         // then
         assertThat(httpResponse.getStatusCode(), equalTo(401));
-        assertThat(httpResponse.getBodyAsString(), equalTo("Unauthorized for control plane - control plane request failed authentication no client certificates can be validated by control plane CA"));
+        assertThat(httpResponse.getBodyAsString(), equalTo("Unauthorized for control plane - control plane request failed authentication no client certificates can be validated by control plane CA" + UNAUTHORIZED_TAIL));
     }
 
 }

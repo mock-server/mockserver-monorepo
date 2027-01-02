@@ -260,7 +260,8 @@ public class GrpcIntegrationTest {
         );
 
         assertThat(response, containsString("400"));
-        assertThat(response, containsString("failed to load gRPC descriptor"));
+        assertThat(response, containsString("invalid gRPC descriptor set: the body is not a valid descriptor set"));
+        assertThat(response, containsString("kind: INVALID_REQUEST"));
     }
 
     @Test

@@ -45,24 +45,29 @@ public class PortBindingSerializerTest {
     }
 
     @Test
-    public void deserialize() throws IOException {
-        // given
-        when(objectMapper.readValue(eq("requestBytes"), same(PortBinding.class))).thenReturn(fullPortBinding);
-
+    public void deserialize() {
         // when
-        PortBinding portBinding = portBindingSerializer.deserialize("requestBytes");
+        PortBinding portBinding = portBindingSerializer.deserialize("{\"ports\": [1, 2, 3, 4, 5]}");
 
         // then
-        assertThat( portBinding, is(fullPortBinding));
+        assertThat(portBinding, is(fullPortBinding));
     }
 
     @Test
-    public void deserializeHandleException() throws IOException {
-        // given
-        thrown.expect(RuntimeException.class);
-        thrown.expectMessage("exception while parsing PortBinding for [requestBytes]");
-        // and
-        when(objectMapper.readValue(eq("requestBytes"), same(PortBinding.class))).thenThrow(new RuntimeException("TEST EXCEPTION"));
+    public void deserializeRefusesAnUnknownFieldNamingTheClosest() {
+        // then
+        thrown.expect(org.mockserver.error.MockServerErrorException.class);
+        thrown.expectMessage("did you mean \"ports\"?");
+
+        // when
+        portBindingSerializer.deserialize("{\"port\": [1]}");
+    }
+
+    @Test
+    public void deserializeRefusesABodyThatIsNotJson() {
+        // then
+        thrown.expect(org.mockserver.error.MockServerErrorException.class);
+        thrown.expectMessage(org.hamcrest.Matchers.startsWith("not valid JSON at line 1, column 1"));
 
         // when
         portBindingSerializer.deserialize("requestBytes");

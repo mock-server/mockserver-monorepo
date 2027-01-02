@@ -1,0 +1,29 @@
+{
+  "description" : "registering a breakpoint matcher without phases",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/breakpoint/matcher",
+    "body" : "{\"httpRequest\" : {\"path\" : \"/orders\"}, \"clientId\" : \"c1\"}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid breakpoint matcher: $.phases: is required and must be a non-empty array\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid breakpoint matcher: $.phases: is required and must be a non-empty array",
+      "message" : "invalid breakpoint matcher: $.phases: is required and must be a non-empty array",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.phases",
+        "pointer" : "/phases",
+        "message" : "is required and must be a non-empty array"
+      } ],
+      "fix" : "correct it and send the request again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid breakpoint matcher: $.phases: is required and must be a non-empty array\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

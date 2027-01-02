@@ -22,7 +22,6 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpRequest.request;
-import static org.mockserver.responsewriter.ControlPlaneFailureResponse.UNEXPECTED_FAILURE_MESSAGE;
 
 /**
  * When the JSON body of a caller's error cannot be written, that is a fault in MockServer: the endpoint answers
@@ -47,17 +46,8 @@ public class HttpStateErrorResponseFallbackTest {
     @Test
     public void shouldAnswerAnUnwritableErrorBodyOfEachErrorBuilderAsAFault() throws Exception {
         Object[][] builders = {
-            {"serviceChaosError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
-            {"chaosExperimentError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
-            {"loadScenarioError", new Class<?>[]{ObjectMapper.class, int.class, String.class}, new Object[]{null, 404, "caller error"}},
-            {"tcpChaosError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
-            {"grpcChaosError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
-            {"cassetteError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
-            {"scenarioError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
-            {"generateExpectationError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
-            {"sloError", new Class<?>[]{ObjectMapper.class, int.class, String.class}, new Object[]{null, 400, "caller error"}},
+            {"openApiLoadScenarioError", new Class<?>[]{ObjectMapper.class, String.class}, new Object[]{null, "caller error"}},
             {"buildGenerateExpectationResponse", new Class<?>[]{ObjectMapper.class, List.class, double.class, boolean.class, String.class}, new Object[]{null, Collections.emptyList(), 0.5, true, null}},
-            {"breakpointErrorResponse", new Class<?>[]{HttpRequest.class, ObjectMapper.class, Exception.class}, new Object[]{request(), null, new IllegalArgumentException("caller error")}},
         };
         for (Object[] builder : builders) {
             // given
@@ -83,13 +73,13 @@ public class HttpStateErrorResponseFallbackTest {
     private void assertFault(String reason, HttpResponse response) {
         assertThat(reason, response, notNullValue());
         assertThat(reason, response.getStatusCode(), is(500));
-        assertThat(reason, response.getBodyAsString(), containsString(UNEXPECTED_FAILURE_MESSAGE));
+        assertThat(reason, response.getBodyAsString(), containsString("unexpected error processing request"));
         assertThat(reason, response.getBodyAsString(), not(containsString(FAULT_DETAIL)));
         List<LogEntry> errors = logged.stream()
             .filter(entry -> entry.getLogLevel() == Level.ERROR && entry.getThrowable() != null && FAULT_DETAIL.equals(entry.getThrowable().getMessage()))
             .collect(Collectors.toList());
         assertThat(reason + ": the fault is logged once at ERROR with its stack trace", errors, hasSize(1));
-        assertThat(reason, response.getBodyAsString(), containsString(UNEXPECTED_FAILURE_MESSAGE + errors.get(0).getCorrelationId()));
+        assertThat(reason, response.getBodyAsString(), containsString("\"correlationId\" : \"" + errors.get(0).getCorrelationId() + "\""));
     }
 
     private MockServerLogger capturingLogger() {

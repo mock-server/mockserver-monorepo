@@ -12,6 +12,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.*;
 import org.mockserver.serialization.model.HttpRequestDTO;
 import org.mockserver.serialization.model.StringBodyDTO;
+import org.mockserver.validator.SchemaProblemReport;
 import org.mockserver.validator.jsonschema.JsonSchemaHttpRequestValidator;
 
 import java.io.IOException;
@@ -96,7 +97,7 @@ public class HttpRequestSerializerTest {
     @Test
     public void deserialize() throws IOException {
         // given
-        when(httpRequestValidator.isValid(eq("requestBytes"))).thenReturn("");
+        when(httpRequestValidator.reportWithoutThrowing(eq("requestBytes"), any())).thenReturn(SchemaProblemReport.valid());
         when(objectMapper.readValue(eq("requestBytes"), same(HttpRequestDTO.class))).thenReturn(fullHttpRequestDTO);
 
         // when

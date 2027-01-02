@@ -1,32 +1,29 @@
 package org.mockserver.serialization;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
-import com.google.common.base.Joiner;
-import org.apache.commons.lang3.Strings;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.serialization.model.HttpResponseDTO;
-import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaHttpResponseValidator;
 import org.slf4j.event.Level;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
-import static org.mockserver.character.Character.NEW_LINE;
-import static org.mockserver.formatting.StringFormatter.formatLogMessage;
 import static org.mockserver.validator.jsonschema.JsonSchemaHttpResponseValidator.jsonSchemaHttpResponseValidator;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 
 /**
  * @author jamesdbloom
  */
 @SuppressWarnings("FieldMayBeFinal")
 public class HttpResponseSerializer implements Serializer<HttpResponse> {
+    public static final String INCORRECT_FORMAT = "incorrect response json format";
     private final MockServerLogger mockServerLogger;
     private ObjectWriter objectWriter = ObjectMapperFactory.createObjectMapper(true, false);
     private ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
@@ -89,54 +86,36 @@ public class HttpResponseSerializer implements Serializer<HttpResponse> {
         }
     }
 
-    public HttpResponse deserialize(String jsonHttpResponse) {
-        if (isBlank(jsonHttpResponse)) {
-            throw new IllegalArgumentException(
-                "1 error:" + NEW_LINE +
-                    " - a response is required but value was \"" + jsonHttpResponse + "\"" + NEW_LINE +
-                    NEW_LINE +
-                    OPEN_API_SPECIFICATION_URL
+    public HttpResponse deserialize(String json) {
+        if (isBlank(json)) {
+            throw SerializedEntries.empty(INCORRECT_FORMAT, "a response");
+        }
+        if (json.contains("\"httpResponse\"")) {
+            try {
+                JsonNode jsonNode = objectMapper.readTree(json);
+                if (jsonNode.has("httpResponse")) {
+                    json = jsonNode.get("httpResponse").toString();
+                }
+            } catch (JsonProcessingException notJson) {
+                throw SerializedEntries.notJson(notJson);
+            }
+        }
+        SchemaProblemReport report = getValidator().reportWithoutThrowing(json, SchemaProblems.SHOW_VALUES);
+        if (!report.isValid()) {
+            throw SerializedEntries.rejected(INCORRECT_FORMAT, report, json);
+        }
+        try {
+            HttpResponseDTO dto = objectMapper.readValue(json, HttpResponseDTO.class);
+            return dto != null ? dto.buildObject() : null;
+        } catch (Throwable throwable) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.ERROR)
+                    .setMessageFormat("exception while parsing{}for HttpResponse " + throwable.getMessage())
+                    .setArguments(json)
+                    .setThrowable(throwable)
             );
-        } else {
-            if (jsonHttpResponse.contains("\"httpResponse\"")) {
-                try {
-                    JsonNode jsonNode = objectMapper.readTree(jsonHttpResponse);
-                    if (jsonNode.has("httpResponse")) {
-                        jsonHttpResponse = jsonNode.get("httpResponse").toString();
-                    }
-                } catch (Throwable throwable) {
-                    mockServerLogger.logEvent(
-                        new LogEntry()
-                            .setLogLevel(Level.ERROR)
-                            .setMessageFormat("exception while parsing{}for HttpResponse" + throwable.getMessage())
-                            .setArguments(jsonHttpResponse)
-                            .setThrowable(throwable)
-                    );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonHttpResponse + "] for HttpResponse", throwable);
-                }
-            }
-            String validationErrors = getValidator().isValid(jsonHttpResponse);
-            if (validationErrors.isEmpty()) {
-                HttpResponse httpResponse = null;
-                try {
-                    HttpResponseDTO httpResponseDTO = objectMapper.readValue(jsonHttpResponse, HttpResponseDTO.class);
-                    if (httpResponseDTO != null) {
-                        httpResponse = httpResponseDTO.buildObject();
-                    }
-                } catch (Throwable throwable) {
-                    mockServerLogger.logEvent(
-                        new LogEntry()
-                            .setLogLevel(Level.ERROR)
-                            .setMessageFormat("exception while parsing{}for HttpResponse " + throwable.getMessage())
-                            .setArguments(jsonHttpResponse)
-                            .setThrowable(throwable)
-                    );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonHttpResponse + "] for HttpResponse", throwable);
-                }
-                return httpResponse;
-            } else {
-                throw new IllegalArgumentException(Strings.CI.removeEnd(formatLogMessage("incorrect response json format for:{}schema validation errors:{}", jsonHttpResponse, validationErrors), "\n"));
-            }
+            throw SerializedEntries.unreadable(INCORRECT_FORMAT, throwable, json);
         }
     }
 
@@ -145,33 +124,15 @@ public class HttpResponseSerializer implements Serializer<HttpResponse> {
         return HttpResponse.class;
     }
 
-    public HttpResponse[] deserializeArray(String jsonHttpResponses) {
-        List<HttpResponse> httpResponses = new ArrayList<>();
-        if (isBlank(jsonHttpResponses)) {
-            throw new IllegalArgumentException("1 error:" + NEW_LINE + " - a response or response array is required but value was \"" + jsonHttpResponses + "\"");
-        } else {
-            List<String> jsonResponseList = jsonArraySerializer.splitJSONArray(jsonHttpResponses);
-            if (jsonResponseList.isEmpty()) {
-                throw new IllegalArgumentException("1 error:" + NEW_LINE + " - a response or array of response is required");
-            } else {
-                BoundedValidationErrors validationErrorsList = new BoundedValidationErrors();
-                for (int i = 0; i < jsonResponseList.size(); i++) {
-                    if (validationErrorsList.isFull()) {
-                        validationErrorsList.notChecked(jsonResponseList.size() - i);
-                        break;
-                    }
-                    try {
-                        httpResponses.add(deserialize(jsonResponseList.get(i)));
-                    } catch (IllegalArgumentException iae) {
-                        validationErrorsList.add(iae.getMessage());
-                    }
-                }
-                if (!validationErrorsList.isEmpty()) {
-                    throw new IllegalArgumentException((validationErrorsList.size() > 1 ? "[" : "") + Joiner.on("," + NEW_LINE).join(validationErrorsList) + (validationErrorsList.size() > 1 ? "]" : ""));
-                }
-            }
+    public HttpResponse[] deserializeArray(String json) {
+        if (isBlank(json)) {
+            throw SerializedEntries.empty(INCORRECT_FORMAT, "a response or array of responses");
         }
-        return httpResponses.toArray(new HttpResponse[0]);
+        List<String> entries = SerializedEntries.split(jsonArraySerializer, json);
+        if (entries.isEmpty()) {
+            throw SerializedEntries.emptyArray(INCORRECT_FORMAT, "a response or array of responses");
+        }
+        return SerializedEntries.each(entries, json.trim().startsWith("["), INCORRECT_FORMAT, this::deserialize).toArray(new HttpResponse[0]);
     }
 
 }

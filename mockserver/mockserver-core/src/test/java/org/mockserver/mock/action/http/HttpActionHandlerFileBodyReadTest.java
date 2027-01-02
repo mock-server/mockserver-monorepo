@@ -34,6 +34,8 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -179,7 +181,9 @@ public class HttpActionHandlerFileBodyReadTest {
 
         assertThat(written.thread(), startsWith("MockServer-FileRead"));
         assertThat(written.response().getStatusCode(), is(500));
-        assertThat(written.response().getBodyAsString(), is("Error reading file for response body"));
+        assertThat(written.response().getFirstHeader("x-mockserver-error-kind"), is("INTERNAL_ERROR"));
+        assertThat(written.response().getBodyAsString(), startsWith("expectation file-expectation matched, but its response body file could not be read\n"));
+        assertThat(written.response().getBodyAsString(), not(containsString("missing.json")));
         assertThat(postProcessedEventually(1), is(true));
     }
 
@@ -230,7 +234,7 @@ public class HttpActionHandlerFileBodyReadTest {
     }
 
     private Written respondWith(FileBody fileBody, HttpRequest httpRequest, ChannelHandlerContext ctx, boolean synchronous) throws Exception {
-        Expectation expectation = new Expectation(request(httpRequest.getPath().getValue())).thenRespond(response().withBody(fileBody));
+        Expectation expectation = new Expectation(request(httpRequest.getPath().getValue())).withId("file-expectation").thenRespond(response().withBody(fileBody));
         return dispatch(expectation, httpRequest, ctx, synchronous);
     }
 

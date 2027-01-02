@@ -132,16 +132,21 @@ final class NetworkntSchemaProblems {
         // only MockServer's own schemas label problems, so a user's schema never needs this set
         Set<String> unlabelledLines = null;
         long characters = 0;
-        int formatted = 0;
+        long notKept = 0;
+        // past the limit, the distinct problems are built only to count those left out; null until then
+        List<SchemaProblem> leftOut = null;
+        Map<String, SchemaProblem> leftOutSummaries = null;
         for (int i = 0; i < errors.size(); i++) {
-            if (characters >= maxCharacters) {
-                break;
-            }
             Error error = errors.get(i);
             if (error == CappedErrorsExecutionContext.NOT_KEPT) {
+                notKept++;
                 continue;
             }
-            formatted++;
+            boolean overLimit = characters >= maxCharacters;
+            if (overLimit && leftOut == null) {
+                leftOut = new ArrayList<>();
+                leftOutSummaries = new LinkedHashMap<>();
+            }
             SchemaProblem.Builder built = describe(error, redactor);
             Combinator combinator = combinators[i];
             if (combinator != null) {
@@ -154,8 +159,8 @@ final class NetworkntSchemaProblems {
                     // inside another oneOf or anyOf, the label names which kind of alternative it counts
                     built.branch((combinator.nested ? (combinator.anyOf ? "anyOf " : "oneOf ") : "") + "alternative " + (combinator.index + 1) + (count == null ? "" : " of " + count), combinator.index);
                 }
-                if (combinator.anyOf && (count == null || count > 1) && !anyOfSummaries.containsKey(combinator.key)) {
-                    anyOfSummaries.put(combinator.key, SchemaProblem.problem(Kind.ANY_OF, "must match at least one of " + (count == null ? "its" : String.valueOf(count)) + " alternatives, matched none")
+                if (combinator.anyOf && (count == null || count > 1) && !anyOfSummaries.containsKey(combinator.key) && (!overLimit || !leftOutSummaries.containsKey(combinator.key))) {
+                    (overLimit ? leftOutSummaries : anyOfSummaries).put(combinator.key, SchemaProblem.problem(Kind.ANY_OF, "must match at least one of " + (count == null ? "its" : String.valueOf(count)) + " alternatives, matched none")
                         .keyword("anyOf")
                         .location(location(combinator.instance))
                         .pointer(pointer(combinator.instance))
@@ -168,6 +173,12 @@ final class NetworkntSchemaProblems {
                 problem = ExpectationSchemaHints.apply(problem);
                 labelled = refinement.labelled(error, problem);
             }
+            if (overLimit) {
+                if (lines.add(labelled.line())) {
+                    leftOut.add(labelled);
+                }
+                continue;
+            }
             if (lines.add(labelled.line())) {
                 // a problem found in several alternatives is one line once refined, so its text counts once
                 if (labelled != problem && unlabelledLines == null) {
@@ -179,13 +190,39 @@ final class NetworkntSchemaProblems {
                 problems.add(labelled);
             }
         }
+        List<SchemaProblem> formatted = leftOut == null ? null : new ArrayList<>(problems);
+        problems = withSummaries(problems, anyOfSummaries, mockServerSchema);
+        List<SchemaProblem> refined = refinement.refine(problems);
+        List<SchemaProblem> shown = refined.isEmpty() ? problems : refined;
+        long notFormatted = notKept;
+        if (leftOut != null) {
+            // the problems left out are those the whole list has once merged and refined, less those shown; an error
+            // not kept has no content to merge, so it counts as one
+            List<SchemaProblem> all = new ArrayList<>(formatted);
+            all.addAll(leftOut);
+            Map<String, SchemaProblem> allSummaries = new LinkedHashMap<>(anyOfSummaries);
+            allSummaries.putAll(leftOutSummaries);
+            all = withSummaries(all, allSummaries, mockServerSchema);
+            List<SchemaProblem> allRefined = refinement.refine(all);
+            notFormatted += Math.max(0, distinctLines(allRefined.isEmpty() ? all : allRefined) - distinctLines(shown));
+        }
+        return SchemaProblemReport.of(shown, notFormatted, maxCharacters);
+    }
+
+    private static List<SchemaProblem> withSummaries(List<SchemaProblem> problems, Map<String, SchemaProblem> anyOfSummaries, Class<?> mockServerSchema) {
         if (mockServerSchema == null) {
             problems.addAll(anyOfSummaries.values());
-        } else {
-            problems = ExpectationSchemaHints.withoutObjectWhereStringAlsoFails(problems);
+            return problems;
         }
-        List<SchemaProblem> refined = refinement.refine(problems);
-        return SchemaProblemReport.of(refined.isEmpty() ? problems : refined, errors.size() - formatted, maxCharacters);
+        return ExpectationSchemaHints.withoutObjectWhereStringAlsoFails(problems);
+    }
+
+    private static int distinctLines(List<SchemaProblem> problems) {
+        Set<String> lines = new HashSet<>();
+        for (SchemaProblem problem : problems) {
+            lines.add(problem.line());
+        }
+        return lines.size();
     }
 
     private static SchemaProblem.Builder describe(Error error, UnaryOperator<String> redactor) {

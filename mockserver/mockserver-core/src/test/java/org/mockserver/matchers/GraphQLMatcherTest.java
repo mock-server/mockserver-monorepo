@@ -66,6 +66,41 @@ public class GraphQLMatcherTest {
     }
 
     @Test
+    public void shouldMatchTheOnlyOperationsNameWhenTheRequestNamesNone() {
+        GraphQLMatcher matcher = new GraphQLMatcher(new MockServerLogger(), "query GetUser { user(id: 1) { name } }", "GetUser", null);
+        for (String operationName : new String[]{"", ", \"operationName\": null"}) {
+            assertThat("request " + operationName, matcher.matches(null, "{\"query\": \"query GetUser { user(id: 1) { name } }\"" + operationName + "}"), is(true));
+        }
+        assertThat("a regex matches the implied name", new GraphQLMatcher(new MockServerLogger(), "query GetUser { user(id: 1) { name } }", "Get.*", null)
+            .matches(null, "{\"query\": \"query GetUser { user(id: 1) { name } }\"}"), is(true));
+        assertThat("the implied name must still match", new GraphQLMatcher(new MockServerLogger(), "query GetUser { user(id: 1) { name } }", "ListUsers", null)
+            .matches(null, "{\"query\": \"query GetUser { user(id: 1) { name } }\"}"), is(false));
+    }
+
+    @Test
+    public void shouldTreatAnEmptyOperationNameInAJsonBodyAsAName() {
+        // GraphQL over HTTP: only a GET's empty operationName parameter is the same as none, not a JSON body's
+        assertThat("an empty name is not the only operation's name", new GraphQLMatcher(new MockServerLogger(), "query GetUser { user(id: 1) { name } }", "GetUser", null)
+            .matches(null, "{\"query\": \"query GetUser { user(id: 1) { name } }\", \"operationName\": \"\"}"), is(false));
+        assertThat("a regex that matches the empty name matches it", new GraphQLMatcher(new MockServerLogger(), "{ user(id: 1) { name } }", ".*", null)
+            .matches(null, "{\"query\": \"{ user(id: 1) { name } }\", \"operationName\": \"\"}"), is(true));
+        String several = "query GetUser { user(id: 1) { name } } query ListUsers { users { name } }";
+        assertThat("an empty name picks none of several", new GraphQLMatcher(new MockServerLogger(), several, "GetUser", null)
+            .matches(null, "{\"query\": \"" + several + "\", \"operationName\": \"\"}"), is(false));
+    }
+
+    @Test
+    public void shouldNotImplyAnOperationNameWhenTheDocumentHasSeveralOrOnlyAnAnonymousOne() {
+        String several = "query GetUser { user(id: 1) { name } } query ListUsers { users { name } }";
+        assertThat("several operations and no name picks none", new GraphQLMatcher(new MockServerLogger(), several, "GetUser", null)
+            .matches(null, "{\"query\": \"" + several + "\"}"), is(false));
+        assertThat("a name picks one of several", new GraphQLMatcher(new MockServerLogger(), several, "GetUser", null)
+            .matches(null, "{\"query\": \"" + several + "\", \"operationName\": \"GetUser\"}"), is(true));
+        assertThat("an anonymous operation has no name", new GraphQLMatcher(new MockServerLogger(), "{ user(id: 1) { name } }", ".*", null)
+            .matches(null, "{\"query\": \"{ user(id: 1) { name } }\"}"), is(false));
+    }
+
+    @Test
     public void shouldNotMatchInvalidJson() {
         assertThat("invalid JSON body should not match", new GraphQLMatcher(new MockServerLogger(), "{ user(id: 1) { name } }", null, null).matches(null, "{not valid json"), is(false));
     }

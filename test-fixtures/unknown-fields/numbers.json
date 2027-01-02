@@ -1,0 +1,16 @@
+{
+  "httpRequest": {
+    "path": "/unknown/numbers",
+    "numbers": {
+      "maxSafePlusOne": 9007199254740993,
+      "u64Max": 18446744073709551615,
+      "i64Min": -9223372036854775808,
+      "beyondU64": 123456789012345678901234567890,
+      "longDecimal": 0.1000000000000000055511151231257827,
+      "exponent": 1.5e300
+    }
+  },
+  "httpResponse": {
+    "statusCode": 200
+  }
+}

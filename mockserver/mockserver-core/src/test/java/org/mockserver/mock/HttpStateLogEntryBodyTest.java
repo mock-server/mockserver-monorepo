@@ -186,8 +186,9 @@ public class HttpStateLogEntryBodyTest {
         HttpResponse unknown = get("id=no\"such\\entry<b>&part=request");
         assertThat(unknown.getStatusCode(), is(404));
         JsonNode error = OBJECT_MAPPER.readTree(unknown.getBodyAsString());
-        assertThat("the caller's id is not echoed into the error", error.size(), is(1));
-        assertThat(error.get("error").asText(), containsString("cleared or evicted"));
+        assertThat("the caller's id is not echoed into the error", unknown.getBodyAsString(), not(containsString("such")));
+        assertThat(error.get("kind").asText(), is("NOT_FOUND"));
+        assertThat(error.get("fix").asText(), containsString("cleared or evicted"));
         httpState.getMockServerLog().reset();
         assertThat(get("id=" + id + "&part=request").getStatusCode(), is(404));
     }

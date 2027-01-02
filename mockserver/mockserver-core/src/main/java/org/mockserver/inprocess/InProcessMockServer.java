@@ -6,6 +6,9 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import org.mockserver.authentication.ControlPlaneAuthenticationHandlerFactory;
 import org.mockserver.authentication.DataPlaneAuthenticationGate;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
 import org.mockserver.extension.DataPlaneHooks;
 import org.mockserver.extension.ExtensionRegistry;
 import org.mockserver.llm.analysis.AgentRunVerdict;
@@ -45,7 +48,6 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_TYPE;
 import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
-import static io.netty.handler.codec.http.HttpResponseStatus.NOT_IMPLEMENTED;
 import static io.netty.handler.codec.http.HttpResponseStatus.OK;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -371,12 +373,15 @@ public class InProcessMockServer implements Closeable {
             // warDeployment: control-plane requests are answered before handle() returns, as a servlet needs
             if (!httpState.handle(request, responseWriter, true)) {
                 if (request.getPath() != null && "/_mockserver_callback_websocket".equals(request.getPath().getValue())) {
-                    responseWriter.writeResponse(request, NOT_IMPLEMENTED, "object callbacks need a WebSocket connection, which an in-process MockServer does not have; use a class callback", "text/plain");
+                    responseWriter.writeResponse(request, MockServerError.error(ErrorKind.NOT_SUPPORTED, "object callbacks need a WebSocket connection, which an in-process MockServer does not have")
+                        .fix("use a class callback, or run MockServer as a server or container").build().toResponse(request, ErrorForm.TEXT), true);
                 } else if (request.matches("PUT", PATH_PREFIX + "/status", "/status") ||
                     isNotBlank(configuration.livenessHttpGetPath()) && request.matches("GET", configuration.livenessHttpGetPath())) {
                     responseWriter.writeResponse(request, OK, portBindingSerializer.serialize(portBinding()), "application/json");
                 } else if (request.matches("PUT", PATH_PREFIX + "/bind", "/bind") || request.matches("PUT", PATH_PREFIX + "/stop", "/stop")) {
-                    responseWriter.writeResponse(request, NOT_IMPLEMENTED);
+                    String what = request.matches("PUT", PATH_PREFIX + "/bind", "/bind") ? "binding more ports" : "stopping over the REST API";
+                    responseWriter.writeResponse(request, MockServerError.error(ErrorKind.NOT_SUPPORTED, what + " is not supported by an in-process MockServer, which has no ports")
+                        .fix("stop it with close(), or run MockServer as a server or container").build().toResponse(request, ErrorForm.TEXT), true);
                 } else {
                     dataPlane = true;
                     // authenticate before anything that can match an expectation (and so use up Times or move a

@@ -6,12 +6,15 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpTemplate;
 import org.mockserver.serialization.model.HttpResponseDTO;
 import org.mockserver.templates.engine.TemplateEvaluationException;
+import org.mockserver.templates.engine.javascript.JavaScriptEngineUnavailableException;
+import org.mockserver.templates.engine.javascript.JavaScriptTemplateTimeoutException;
 import org.mockserver.templates.engine.velocity.VelocityTemplateEngine;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.Assert.fail;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.model.HttpRequest.request;
@@ -22,6 +25,54 @@ import static org.mockserver.model.HttpRequest.request;
 public class TemplateFailureExceptionTest {
 
     private final HttpRequest request = request().withPath("/somePath");
+
+    @Test
+    public void shouldSplitATimeoutIntoItsSummaryAndFix() {
+        TemplateFailureException failure = new TemplateFailureException(HttpTemplate.TemplateType.JAVASCRIPT, "response",
+            new JavaScriptTemplateTimeoutException("JavaScript template execution exceeded the configured timeout of 5ms and was stopped; increase it", null));
+
+        assertThat(failure.getSummary(), is("JAVASCRIPT response template exceeded the configured timeout of 5ms and was stopped"));
+        assertThat(failure.getFix(), is("increase it"));
+    }
+
+    @Test
+    public void shouldNotFailOnATimeoutWhoseSeparatorComesBeforeExceeded() {
+        TemplateFailureException failure = new TemplateFailureException(HttpTemplate.TemplateType.JAVASCRIPT, "response",
+            new JavaScriptTemplateTimeoutException("stopped; the template exceeded its time", null));
+
+        assertThat(failure.getSummary(), is("JAVASCRIPT response template failed"));
+        assertThat(failure.getFix(), nullValue());
+    }
+
+    @Test
+    public void shouldNotTreatRequestTextQuotedByTheEngineWrapperAsAnAccessRefusal() {
+        RuntimeException wrapped = TemplateEvaluationException.transformFailure(new IllegalStateException("TypeError: x is not a function"), "return x();",
+            request().withPath("/a is not available while controlPlaneNamespaceMapping is set"), null, null, null, false);
+
+        assertThat(new TemplateFailureException(HttpTemplate.TemplateType.JAVASCRIPT, "response", wrapped).isAccessRefused(), is(false));
+    }
+
+    @Test
+    public void shouldTreatAnEngineRefusalAsAnAccessRefusal() {
+        RuntimeException wrapped = TemplateEvaluationException.transformFailure(new UnsupportedOperationException("$json.read is not available while controlPlaneNamespaceMapping is set, because it reads a server file"), "$json.read('x')",
+            request(), null, null, null, false);
+
+        assertThat(new TemplateFailureException(HttpTemplate.TemplateType.VELOCITY, "response", wrapped).isAccessRefused(), is(true));
+    }
+
+    @Test
+    public void shouldTellTheClientToAddGraalJsWhenTheEngineIsMissing() {
+        TemplateFailureException failure = new TemplateFailureException(HttpTemplate.TemplateType.JAVASCRIPT, "response", new RuntimeException("wrapped", new JavaScriptEngineUnavailableException()));
+
+        assertThat(failure.getSummary(), is("JAVASCRIPT response template could not run because the GraalJS engine is not on MockServer's classpath"));
+        assertThat(failure.getFix(), is("add the org.graalvm.polyglot:js (or js-community) dependency, or use the Velocity or Mustache template engine"));
+        assertThat(failure.isAccessRefused(), is(false));
+    }
+
+    @Test
+    public void shouldNotGiveAFixForAnEngineFailure() {
+        assertThat(new TemplateFailureException(HttpTemplate.TemplateType.JAVASCRIPT, "response", new RuntimeException("TypeError: secret is not a function")).getFix(), nullValue());
+    }
 
     @Test
     public void shouldGiveTemplateLineColumnAndHint() {

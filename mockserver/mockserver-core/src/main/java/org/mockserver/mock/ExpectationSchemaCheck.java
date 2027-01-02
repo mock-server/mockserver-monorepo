@@ -1,5 +1,10 @@
 package org.mockserver.mock;
 
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.file.FileReader;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
@@ -45,11 +50,12 @@ public final class ExpectationSchemaCheck {
      * Thrown for an expectation whose request matcher holds a schema that cannot work; a client error, answered
      * {@code 400}.
      */
-    public static final class InvalidSchemaException extends IllegalArgumentException {
+    public static final class InvalidSchemaException extends MockServerErrorException {
         private static final long serialVersionUID = 1L;
 
-        InvalidSchemaException(String message) {
-            super(message);
+        // its message stays as it was for in-process callers; a response is written from the error
+        InvalidSchemaException(String message, MockServerError error) {
+            super(message, error, ErrorForm.TEXT);
         }
     }
 
@@ -89,11 +95,37 @@ public final class ExpectationSchemaCheck {
         }
         if (!findings.problems.isEmpty()) {
             int count = findings.problems.size() + findings.omittedProblems;
-            throw new InvalidSchemaException("invalid schema in expectation " + id(expectation)
-                + (batchSize > 1 ? ", so none of the " + batchSize + " expectations in this request was saved: " : ", so it was not saved: ")
-                + count + " error" + (count > 1 ? "s" : "") + ":" + list(findings.problems, findings.omittedProblems)
-                + (findings.compileFailed ? NEW_LINE + "a schema that does not compile is checked for other problems once it compiles" : ""));
+            String summary = "invalid schema in expectation " + id(expectation)
+                + (batchSize > 1 ? ", so none of the " + batchSize + " expectations in this request was saved" : ", so it was not saved");
+            MockServerError error = MockServerError.error(ErrorKind.INVALID_EXPECTATION, summary)
+                .problems(findings.located)
+                .problemsNotShown(findings.omittedProblems)
+                .fix(findings.compileFailed ? "correct each schema listed; a schema that does not compile is checked for other problems once it compiles" : "correct each schema listed")
+                .build();
+            throw new InvalidSchemaException(summary + ": " + count + " error" + (count > 1 ? "s" : "") + ":" + list(findings.problems, findings.omittedProblems)
+                + (findings.compileFailed ? NEW_LINE + "a schema that does not compile is checked for other problems once it compiles" : ""), error);
         }
+    }
+
+    /**
+     * A verification's request matcher checked as saving an expectation with it would be: null when it can match a
+     * request, otherwise an {@link ErrorKind#INVALID_REQUEST} error headed {@code summary} listing each schema that
+     * stops it matching, located under {@code field} in the request body, such as {@code httpRequests[1]}. Without
+     * this, a matcher that matches no request would let a {@code never()} or {@code atMost} verification pass.
+     */
+    public static MockServerError.Builder verificationRefusal(RequestDefinition requestDefinition, String field, String summary) {
+        Findings findings = new Findings();
+        checkRequestDefinition(findings, field, requestDefinition, true);
+        if (findings.problems.isEmpty()) {
+            return null;
+        }
+        List<SchemaProblem> located = new ArrayList<>();
+        for (SchemaProblem problem : findings.located) {
+            located.add(problem.toBuilder().pointer(RequestErrors.pointer(problem.getLocation())).build());
+        }
+        return MockServerError.error(ErrorKind.INVALID_REQUEST, summary)
+            .problems(located)
+            .problemsNotShown(findings.omittedProblems);
     }
 
     /**
@@ -116,6 +148,8 @@ public final class ExpectationSchemaCheck {
 
     private static final class Findings {
         private final List<String> problems = new ArrayList<>();
+        // the same problems, each located at the expectation field whose schema it is in
+        private final List<SchemaProblem> located = new ArrayList<>();
         private final List<String> warnings = new ArrayList<>();
         private int omittedProblems;
         private int omittedWarnings;
@@ -126,7 +160,7 @@ public final class ExpectationSchemaCheck {
             List<String> compileProblems = result.getCompileProblems();
             compileFailed |= !compileProblems.isEmpty();
             for (String problem : mustPass ? result.getProblems() : compileProblems) {
-                problem(field + " " + kind + " " + problem);
+                problem(field, kind + " " + problem);
             }
             if (!mustPass) {
                 for (String problem : result.getProblems()) {
@@ -143,14 +177,16 @@ public final class ExpectationSchemaCheck {
             omittedWarnings += result.getOmittedWarnings() + (mustPass ? 0 : Math.max(0, result.getOmittedProblems() - result.getOmittedCompileProblems()));
         }
 
-        void compileProblem(String problem) {
+        void compileProblem(String field, String problem) {
             compileFailed = true;
-            problem(problem);
+            problem(field, problem);
         }
 
-        void problem(String problem) {
+        // field: where in the expectation, such as httpRequest.body; problem: what is wrong with its schema
+        void problem(String field, String problem) {
             if (problems.size() < MAX_REPORTED) {
-                problems.add(escapeControlCharactersForLog(problem));
+                problems.add(escapeControlCharactersForLog(field + " " + problem));
+                located.add(SchemaProblem.problem(SchemaProblem.Kind.SCHEMA_INVALID, problem).location("$." + field).build());
             } else {
                 omittedProblems++;
             }
@@ -281,7 +317,7 @@ public final class ExpectationSchemaCheck {
                 SchemaProblemReport report = XmlSchemaValidator.compileProblems(xmlSchemaBody.getValue(), xmlSchemaBody.getSourceUri());
                 for (SchemaProblem problem : report.getProblems()) {
                     String redacted = withoutQueries(JsonSchemaDefinitionChecker.withoutCredentials(problem.line()));
-                    findings.problem(field + " XML schema is invalid: " + JsonSchemaDefinitionChecker.abbreviate(redacted, MAX_XML_PROBLEM_CHARACTERS));
+                    findings.problem(field, "XML schema is invalid: " + JsonSchemaDefinitionChecker.abbreviate(redacted, MAX_XML_PROBLEM_CHARACTERS));
                 }
                 findings.omittedProblems += (int) Math.min(Integer.MAX_VALUE, report.getErrorCount() - report.getProblems().size());
             }
@@ -349,13 +385,13 @@ public final class ExpectationSchemaCheck {
             if (!schema.usesSchema()) {
                 // matching does not use a schema whose root is not a JSON object: it matches every value, or none when negated
                 if (schema.compileFailed()) {
-                    findings.compileProblem(field + " schema $: the schema cannot be compiled: " + (value.isNot() ? "a negated schema must be a JSON object" : "it is not a JSON object"));
+                    findings.compileProblem(field, "schema $: the schema cannot be compiled: " + (value.isNot() ? "a negated schema must be a JSON object" : "it is not a JSON object"));
                 } else if (value.isNot()) {
-                    String matchesNoValue = field + " schema $: is negated and not a JSON object, so it matches no value";
+                    String matchesNoValue = "schema $: is negated and not a JSON object, so it matches no value";
                     if (mustPass) {
-                        findings.problem(matchesNoValue);
+                        findings.problem(field, matchesNoValue);
                     } else {
-                        findings.warning(matchesNoValue + NOT_REQUIRED);
+                        findings.warning(field + " " + matchesNoValue + NOT_REQUIRED);
                     }
                 } else {
                     findings.warning(field + " schema $: is not a JSON object, so it is not used and matches every value");

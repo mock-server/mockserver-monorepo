@@ -85,7 +85,8 @@ public class ExpectationSpec internal constructor() {
         val ttl = timeToLive.toTimeToLive()
         val expectation = Expectation(request, times, ttl, priority)
         id?.let { expectation.withId(it) }
-        checkNotNull(action) { "an expectation needs an action: respond { }, forward { } or error { }" }(expectation)
+        // with no action MockServer refuses the expectation, in its own words, when it is sent
+        action?.invoke(expectation)
         return expectation
     }
 }

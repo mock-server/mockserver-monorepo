@@ -803,6 +803,8 @@ public class ExampleSpringTestListenerTestWithNamedInstances {
 	</tbody>
 </table>
 
+<p><strong>Exit codes:</strong> <span class="inline_code">run</span>, <span class="inline_code">ui</span>, <span class="inline_code">proxy</span>, <span class="inline_code">openapi</span> and <span class="inline_code">demo</span> keep running once MockServer has started. They exit with <span class="inline_code">1</span> when MockServer cannot start, such as a port already in use or a certificate that cannot be used, and with <span class="inline_code">2</span> for a usage error: an option that does not exist, an option value that is not valid, or no port from any source. A failed start is reported as one error saying what failed, where and how to fix it, as the <a href="/mock_server/errors.html#startup">Errors</a> page describes; set the log level to <span class="inline_code">DEBUG</span> to log its stack trace too.</p>
+
 <h4>Options for <span class="inline_code">proxy</span></h4>
 
 <table class="comparison_table">

@@ -1,0 +1,30 @@
+{
+  "description" : "a tool-call check naming an LLM provider MockServer has no codec for",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/llm/verifyToolCall",
+    "body" : "{\"provider\": \"NOPE\", \"toolName\": \"search\"}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid verifyToolCall request: $.provider: is not a provider MockServer has a codec for, found \"NOPE\"\nfix: give provider as AUTO, to detect it, or one of ANTHROPIC, AZURE_OPENAI, BEDROCK, COHERE, DEEPSEEK, GEMINI, GROQ, MISTRAL, OLLAMA, OPENAI, OPENAI_RESPONSES, OPENROUTER, ORCAROUTER, VOYAGE, XAI\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid verifyToolCall request: $.provider: is not a provider MockServer has a codec for, found \"NOPE\"",
+      "message" : "invalid verifyToolCall request: $.provider: is not a provider MockServer has a codec for, found \"NOPE\"",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "ENUM",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.provider",
+        "pointer" : "/provider",
+        "expected" : "ANTHROPIC, AZURE_OPENAI, BEDROCK, COHERE, DEEPSEEK, GEMINI, GROQ, MISTRAL, OLLAMA, OPENAI, OPENAI_RESPONSES, OPENROUTER, ORCAROUTER, VOYAGE, XAI",
+        "found" : "NOPE",
+        "message" : "is not a provider MockServer has a codec for, found \"NOPE\""
+      } ],
+      "fix" : "give provider as AUTO, to detect it, or one of ANTHROPIC, AZURE_OPENAI, BEDROCK, COHERE, DEEPSEEK, GEMINI, GROQ, MISTRAL, OLLAMA, OPENAI, OPENAI_RESPONSES, OPENROUTER, ORCAROUTER, VOYAGE, XAI",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid verifyToolCall request: $.provider: is not a provider MockServer has a codec for, found \"NOPE\"\nfix: give provider as AUTO, to detect it, or one of ANTHROPIC, AZURE_OPENAI, BEDROCK, COHERE, DEEPSEEK, GEMINI, GROQ, MISTRAL, OLLAMA, OPENAI, OPENAI_RESPONSES, OPENROUTER, ORCAROUTER, VOYAGE, XAI\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

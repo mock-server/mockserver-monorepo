@@ -3,6 +3,7 @@ package org.mockserver.logging;
 import org.junit.Test;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.log.model.LogEntry;
+import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
 import org.slf4j.helpers.LegacyAbstractLogger;
 
@@ -20,7 +21,8 @@ import static org.mockserver.testing.AllocationMeasurement.assumeC1Only;
 /**
  * With {@code logFormat} left at {@code text}, writing a log entry must allocate no more than it did before the JSON
  * format existed: {@link #textPathBeforeJsonFormat} is that path, copied, and the two are measured on the same entry.
- * Checked in the {@code allocation-tests-without-c2} execution.
+ * A line MockServer's level wants but java.util.logging drops allocates nothing. Checked in the
+ * {@code allocation-tests-without-c2} execution.
  */
 public class JsonLogFormatOffCostTest {
 
@@ -53,7 +55,35 @@ public class JsonLogFormatOffCostTest {
         assertThat("bytes per entry now (" + current + ") beyond the text path before the JSON format (" + before + ")", current - before, lessThan(8L));
     }
 
-    private static long current(CountingLogger logger, LogEntry entry, Configuration configuration) {
+    @Test
+    public void shouldAllocateNothingForALineJavaUtilLoggingDrops() {
+        // an instance at DEBUG over a java.util.logging logger at INFO: MockServer wants the line, the JDK logger drops it
+        Configuration configuration = configuration().logLevel("DEBUG");
+        java.util.logging.Logger julLogger = java.util.logging.Logger.getLogger(JsonLogFormatOffCostTest.class.getName() + ".dropped");
+        julLogger.setLevel(java.util.logging.Level.INFO);
+        julLogger.setUseParentHandlers(false);
+        CountingHandler handler = new CountingHandler();
+        julLogger.addHandler(handler);
+        org.slf4j.Logger logger = LoggerFactory.getLogger(julLogger.getName());
+        assertThat("backed by java.util.logging", LogOutputProbe.writesToJavaUtilLogging(logger), is(true));
+        LogEntry entry = new LogEntry()
+            .setType(SERVER_CONFIGURATION)
+            .setLogLevel(Level.DEBUG)
+            .setPort(1080)
+            .setMessageFormat("started on port:{}")
+            .setArguments(1080);
+        for (int warmUp = 0; warmUp < 3; warmUp++) {
+            current(logger, entry, configuration);
+        }
+
+        long bytes = current(logger, entry, configuration);
+
+        assertThat("the line was dropped", handler.published, is(0));
+        assumeC1Only("the bytes of a line java.util.logging drops");
+        assertThat("bytes per dropped line", bytes, is(0L));
+    }
+
+    private static long current(org.slf4j.Logger logger, LogEntry entry, Configuration configuration) {
         long least = Long.MAX_VALUE;
         for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
             long start = allocatedBytes();
@@ -90,6 +120,23 @@ public class JsonLogFormatOffCostTest {
                     logger.info((port != null ? port + " " : "") + message, redacted.getThrowable());
                 }
             }
+        }
+    }
+
+    private static final class CountingHandler extends java.util.logging.Handler {
+        private volatile int published;
+
+        @Override
+        public void publish(java.util.logging.LogRecord record) {
+            published++;
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
         }
     }
 

@@ -1,0 +1,32 @@
+{
+  "description" : "testing WASM without a module",
+  "configuration" : {
+    "wasmEnabled" : true
+  },
+  "request" : {
+    "method" : "POST",
+    "path" : "/mockserver/wasm/test",
+    "body" : "{\"input\" : \"x\"}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid WASM test request: $.module: is required\n  hint: give the module as base64-encoded WASM bytes, or name a loaded module in moduleName\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid WASM test request: $.module: is required",
+      "message" : "invalid WASM test request: $.module: is required",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.module",
+        "pointer" : "/module",
+        "message" : "is required",
+        "hint" : "give the module as base64-encoded WASM bytes, or name a loaded module in moduleName"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid WASM test request: $.module: is required\n  hint: give the module as base64-encoded WASM bytes, or name a loaded module in moduleName\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

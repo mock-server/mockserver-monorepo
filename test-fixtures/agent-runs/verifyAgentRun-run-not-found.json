@@ -1,0 +1,45 @@
+{
+  "description": "no recorded request carries the run value",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyAgentRun",
+    "body": {
+      "provider": "AUTO",
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-99"
+      },
+      "maxToolCalls": 4
+    }
+  },
+  "response": {
+    "status": 406,
+    "json": {
+      "result": "FAIL",
+      "passed": false,
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-99"
+      },
+      "summary": "no requests were recorded for the run",
+      "text": "FAIL: no requests were recorded for the run\n- no requests were recorded for the run (expected requests carrying header x-eval-run, found 0 requests). Fix: Check the agent sends header x-eval-run with this value on every model call, and that the log was not cleared before the check",
+      "observed": {
+        "modelCalls": 0,
+        "toolCallCount": 0,
+        "toolCalls": []
+      },
+      "problems": [
+        {
+          "kind": "RUN_NOT_FOUND",
+          "location": "$.run",
+          "expected": "requests carrying header x-eval-run",
+          "found": "0 requests",
+          "message": "no requests were recorded for the run",
+          "hint": "Check the agent sends header x-eval-run with this value on every model call, and that the log was not cleared before the check"
+        }
+      ]
+    }
+  }
+}

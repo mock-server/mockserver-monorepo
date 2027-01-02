@@ -1,0 +1,30 @@
+{
+  "description" : "binding a value that is not a port number",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/bind",
+    "body" : "{\"ports\" : [99999]}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "the ports could not be bound: $.ports[0]: is not a port number, found 99999\n  hint: give port numbers from 1 to 65535, or 0 for any free port\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "the ports could not be bound: $.ports[0]: is not a port number, found 99999",
+      "message" : "the ports could not be bound: $.ports[0]: is not a port number, found 99999",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "RANGE",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.ports[0]",
+        "pointer" : "/ports/0",
+        "expected" : "0 to 65535",
+        "found" : "99999",
+        "message" : "is not a port number, found 99999",
+        "hint" : "give port numbers from 1 to 65535, or 0 for any free port"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "the ports could not be bound: $.ports[0]: is not a port number, found 99999\n  hint: give port numbers from 1 to 65535, or 0 for any free port\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

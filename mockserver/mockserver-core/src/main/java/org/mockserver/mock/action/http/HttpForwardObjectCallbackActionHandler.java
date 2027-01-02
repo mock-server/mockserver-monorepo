@@ -22,7 +22,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.apache.commons.lang3.BooleanUtils.isTrue;
 import static org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry.WEB_SOCKET_CORRELATION_ID_HEADER_NAME;
-import static org.mockserver.model.HttpResponse.badGatewayResponse;
 import static org.slf4j.event.Level.*;
 
 /**
@@ -95,13 +94,13 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                                     new LogEntry()
                                         .setLogLevel(WARN)
                                         .setHttpRequest(request)
-                                        .setMessageFormat("returning{}because client " + clientId + " response callback threw an exception")
-                                        .setArguments(badGatewayResponse())
+                                        .setCorrelationId(request.getLogCorrelationId())
+                                        .setMessageFormat("returning 502 because client " + clientId + " response callback threw an exception")
                                         .setThrowable(throwable)
                                 );
                             }
                             actionHandler.markGenerated(responseWriter);
-                            actionHandler.writeForwardActionResponse(badGatewayFuture(request), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
+                            actionHandler.writeForwardActionResponse(answeredWith(request, CallbackFailure.callbackThrew(httpObjectCallback, request)), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
                         }
                     } else if (exception != null) {
                         actionHandler.handleExceptionDuringForwardingRequest(httpObjectCallback, request, responseWriter, exception);
@@ -119,13 +118,13 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                     new LogEntry()
                         .setLogLevel(WARN)
                         .setHttpRequest(request)
-                        .setMessageFormat("returning{}because client " + clientId + " request callback throw an exception")
-                        .setArguments(badGatewayResponse())
+                        .setCorrelationId(request.getLogCorrelationId())
+                        .setMessageFormat("returning 502 because client " + clientId + " request callback threw an exception")
                         .setThrowable(throwable)
                 );
             }
             actionHandler.markGenerated(responseWriter);
-            actionHandler.writeForwardActionResponse(badGatewayFuture(request), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
+            actionHandler.writeForwardActionResponse(answeredWith(request, CallbackFailure.callbackThrew(httpObjectCallback, request)), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
         }
     }
 
@@ -190,13 +189,24 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
             }
 
             @Override
+            public void clientFailed(String message, HttpResponse clientError) {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
+                webSocketClientRegistry.unregisterForwardCallbackHandler(webSocketCorrelationId);
+                logClientFailed(request, clientId, message);
+                actionHandler.markGenerated(responseWriter);
+                actionHandler.writeForwardActionResponse(answeredWith(request, CallbackFailure.clientFailed(httpObjectCallback, request)), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
+            }
+
+            @Override
             public void clientGone() {
                 if (!answered.compareAndSet(false, true)) {
                     return;
                 }
                 logClientGone(request, clientId);
                 actionHandler.markGenerated(responseWriter);
-                actionHandler.writeForwardActionResponse(badGatewayFuture(request), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
+                actionHandler.writeForwardActionResponse(answeredWith(request, CallbackFailure.clientDisconnected(httpObjectCallback, request)), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
             }
         });
         if (!webSocketClientRegistry.sendClientMessage(clientId, request.clone().withHeader(WEB_SOCKET_CORRELATION_ID_HEADER_NAME, webSocketCorrelationId), null)) {
@@ -205,15 +215,15 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                     new LogEntry()
                         .setLogLevel(WARN)
                         .setHttpRequest(request)
-                        .setMessageFormat("returning{}because client " + clientId + " has closed web socket connection")
-                        .setArguments(badGatewayResponse())
+                        .setCorrelationId(request.getLogCorrelationId())
+                        .setMessageFormat("returning 502 because client " + clientId + " is not connected")
                 );
             }
             // The client disconnected before it could handle the forwarded request: the forward callback
             // registered above will never fire, so unregister it to avoid a registry leak before responding.
             webSocketClientRegistry.unregisterForwardCallbackHandler(webSocketCorrelationId);
             actionHandler.markGenerated(responseWriter);
-            actionHandler.writeForwardActionResponse(badGatewayFuture(request), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
+            actionHandler.writeForwardActionResponse(answeredWith(request, CallbackFailure.clientNotConnected(httpObjectCallback, request)), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
         } else if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
             mockServerLogger.logEvent(
                 new LogEntry()
@@ -264,7 +274,18 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                         }
                         logClientGone(request, clientId);
                         actionHandler.markGenerated(responseWriter);
-                        httpResponseCompletableFuture.complete(badGatewayResponse());
+                        httpResponseCompletableFuture.complete(CallbackFailure.clientDisconnected(httpObjectCallback, request));
+                    }
+
+                    @Override
+                    public void clientFailed(String message, HttpResponse clientError) {
+                        if (!answered.compareAndSet(false, true)) {
+                            return;
+                        }
+                        webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
+                        logClientFailed(request, clientId, message);
+                        actionHandler.markGenerated(responseWriter);
+                        httpResponseCompletableFuture.complete(CallbackFailure.clientFailed(httpObjectCallback, request));
                     }
                 }, httpResponseCompletableFuture);
                 // send websocket message to override response
@@ -274,8 +295,8 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                             new LogEntry()
                                 .setLogLevel(WARN)
                                 .setHttpRequest(request)
-                                .setMessageFormat("returning{}because client " + clientId + " has closed web socket connection")
-                                .setArguments(badGatewayResponse())
+                                .setCorrelationId(request.getLogCorrelationId())
+                                .setMessageFormat("returning 502 because client " + clientId + " is not connected")
                         );
                     }
                     // The client disconnected before it could override the response: the response callback
@@ -285,7 +306,7 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
                     // thread until maxFutureTimeoutInMillis on a future that can never be completed.
                     webSocketClientRegistry.unregisterResponseCallbackHandler(webSocketCorrelationId);
                     actionHandler.markGenerated(responseWriter);
-                    actionHandler.writeForwardActionResponse(badGatewayFuture(request), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
+                    actionHandler.writeForwardActionResponse(answeredWith(request, CallbackFailure.clientNotConnected(httpObjectCallback, request)), responseWriter, request, httpObjectCallback, synchronous, expectationPostProcessor);
                     return;
                 } else if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(TRACE)) {
                     mockServerLogger.logEvent(
@@ -312,9 +333,22 @@ public class HttpForwardObjectCallbackActionHandler extends HttpForwardAction {
             mockServerLogger.logEvent(
                 new LogEntry()
                     .setLogLevel(WARN)
+                    .setCorrelationId(request.getLogCorrelationId())
                     .setHttpRequest(request)
-                    .setMessageFormat("returning{}because client " + clientId + " closed its web socket connection before replying")
-                    .setArguments(badGatewayResponse())
+                    .setMessageFormat("returning 502 because client " + clientId + " closed its web socket connection before replying")
+            );
+        }
+    }
+
+    private void logClientFailed(HttpRequest request, String clientId, String message) {
+        if (mockServerLogger != null && mockServerLogger.isEnabledForInstance(WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(WARN)
+                    .setCorrelationId(request.getLogCorrelationId())
+                    .setHttpRequest(request)
+                    .setMessageFormat("returning 502 because client " + clientId + " forward callback failed with:{}")
+                    .setArguments(message)
             );
         }
     }

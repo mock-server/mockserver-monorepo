@@ -1,0 +1,86 @@
+{
+  "description": "Checks whose optional fields are set to an empty or zero value. A client must send each body exactly as written: an empty list, {}, 0, 0.0 and \"\" are values the caller set, and the server decides what they mean (STRICT with expectedTools [] means no tool calls; maxToolCalls 0 and maxCostUsd 0 are limits). Only a field the caller did not set is left out, as the -unset cases show. Compare numbers by value, so 0 and 0.0 are equal. The server has no boolean field in these checks.",
+  "cases": [
+    {
+      "name": "verifyAgentRun-empty-values",
+      "check": "verifyAgentRun",
+      "body": {
+        "provider": "",
+        "run": {"source": "", "name": "", "value": ""},
+        "order": "STRICT",
+        "expectedTools": [],
+        "maxToolCalls": 0,
+        "maxCostUsd": 0,
+        "path": "",
+        "model": ""
+      }
+    },
+    {
+      "name": "verifyAgentRun-zero-tool",
+      "check": "verifyAgentRun",
+      "body": {
+        "order": "",
+        "expectedTools": [{"name": "", "arguments": {}, "minCalls": 0, "maxCalls": 0}],
+        "maxCostUsd": 0.0
+      }
+    },
+    {
+      "name": "verifyAgentRun-unset",
+      "check": "verifyAgentRun",
+      "body": {}
+    },
+    {
+      "name": "verifyToolCall-empty-values",
+      "check": "verifyToolCall",
+      "body": {
+        "provider": "",
+        "toolName": "",
+        "argumentsRegex": "",
+        "atLeast": 0,
+        "atMost": 0,
+        "path": "",
+        "run": {"source": "", "name": "", "value": ""}
+      }
+    },
+    {
+      "name": "verifyCostBudget-empty-values",
+      "check": "verifyCostBudget",
+      "body": {
+        "provider": "",
+        "maxCostUsd": 0,
+        "model": "",
+        "path": "",
+        "run": {"source": "", "name": "", "value": ""}
+      }
+    },
+    {
+      "name": "verifyCostBudget-unset",
+      "check": "verifyCostBudget",
+      "body": {}
+    },
+    {
+      "name": "verifyStructuredOutput-empty-values",
+      "check": "verifyStructuredOutput",
+      "body": {
+        "provider": "",
+        "schema": {},
+        "path": "",
+        "run": {"source": "", "name": "", "value": ""}
+      }
+    },
+    {
+      "name": "explainAgentRun-empty-values",
+      "check": "explainAgentRun",
+      "body": {
+        "provider": "",
+        "path": "",
+        "run": {"source": "", "name": "", "value": ""}
+      }
+    },
+    {
+      "name": "explainAgentRun-unset",
+      "check": "explainAgentRun",
+      "body": {}
+    }
+  ]
+}

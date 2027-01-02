@@ -250,8 +250,12 @@ public abstract class HttpForwardAction {
     }
 
     HttpForwardActionResult badGatewayFuture(HttpRequest httpRequest) {
+        return answeredWith(httpRequest, badGatewayResponse());
+    }
+
+    HttpForwardActionResult answeredWith(HttpRequest httpRequest, HttpResponse response) {
         CompletableFuture<HttpResponse> future = new CompletableFuture<>();
-        future.complete(badGatewayResponse());
+        future.complete(response);
         return new HttpForwardActionResult(httpRequest, future, null);
     }
 }

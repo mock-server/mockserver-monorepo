@@ -32,6 +32,7 @@ import org.mockserver.templates.engine.TemplateEngine;
 import org.mockserver.templates.engine.TemplateEvaluationException;
 import org.mockserver.templates.engine.TemplateFunctions;
 import org.mockserver.templates.engine.TemplateRenderScope;
+import org.mockserver.templates.engine.TemplateSyntaxProblem;
 import org.mockserver.templates.engine.TemplateWarning;
 import org.mockserver.templates.engine.helpers.RegexTemplateHelper;
 import org.mockserver.templates.engine.helpers.RequestBodyExtractionHelper;
@@ -436,7 +437,23 @@ public class VelocityTemplateEngine implements TemplateEngine {
 
     private VelocityEngine buildVelocityEngine(String templateRepositoryName, boolean disallowClassLoading, boolean namespaceIsolation) {
         VelocityEngine velocityEngine;
+        Properties velocityProperties = velocityProperties(templateRepositoryName, disallowClassLoading, namespaceIsolation);
+        if (!disallowClassLoading && mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
+            mockServerLogger.logEvent(
+                new LogEntry()
+                    .setLogLevel(Level.WARN)
+                    .setMessageFormat("Velocity template class loading is enabled (mockserver.velocityDisallowClassLoading=false). Templates can instantiate arbitrary Java classes — only use Velocity templates from trusted sources, or set mockserver.velocityDisallowClassLoading=true.")
+            );
+        }
+        velocityEngine = new VelocityEngine();
+        velocityEngine.setApplicationAttribute(RegexTimeoutUberspector.TIMEOUT_ATTRIBUTE, (LongSupplier) configuration::regexMatchingTimeoutMillis);
+        velocityEngine.init(velocityProperties);
 
+        return velocityEngine;
+    }
+
+    // the properties every engine is built with; a syntax check parses with the same directives and parser settings
+    private static Properties velocityProperties(String templateRepositoryName, boolean disallowClassLoading, boolean namespaceIsolation) {
         // See: https://velocity.apache.org/engine/2.0/configuration.html
         Properties velocityProperties = new Properties();
         velocityProperties.put(RuntimeConstants.RUNTIME_LOG_REFERENCE_LOG_INVALID, "true");
@@ -491,18 +508,49 @@ public class VelocityTemplateEngine implements TemplateEngine {
             ? (namespaceIsolation ? NamespaceIsolationUberspector.class.getName() : SecureUberspector.class.getName())
             : UberspectImpl.class.getName();
         velocityProperties.put(RuntimeConstants.UBERSPECT_CLASSNAME, baseUberspector + "," + RegexTimeoutUberspector.class.getName());
-        if (!disallowClassLoading && mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
-            mockServerLogger.logEvent(
-                new LogEntry()
-                    .setLogLevel(Level.WARN)
-                    .setMessageFormat("Velocity template class loading is enabled (mockserver.velocityDisallowClassLoading=false). Templates can instantiate arbitrary Java classes — only use Velocity templates from trusted sources, or set mockserver.velocityDisallowClassLoading=true.")
-            );
-        }
-        velocityEngine = new VelocityEngine();
-        velocityEngine.setApplicationAttribute(RegexTimeoutUberspector.TIMEOUT_ATTRIBUTE, (LongSupplier) configuration::regexMatchingTimeoutMillis);
-        velocityEngine.init(velocityProperties);
+        return velocityProperties;
+    }
 
-        return velocityEngine;
+    /**
+     * Where {@code template} fails to parse, as a serving engine parses it, or null when it parses or could not be
+     * checked. The template is only parsed, never rendered, so nothing in it runs and nothing it names is read.
+     */
+    public static TemplateSyntaxProblem syntaxProblem(String template) {
+        if (template == null || template.length() > TemplateSyntaxProblem.MAX_CHECKED_CHARACTERS) {
+            return null;
+        }
+        Template shell = new Template();
+        shell.setName("VelocityResponseTemplate");
+        shell.setRuntimeServices(SyntaxCheck.RUNTIME);
+        try {
+            SyntaxCheck.RUNTIME.parse(new java.io.StringReader(template), shell);
+            return null;
+        } catch (org.apache.velocity.runtime.parser.ParseException parseException) {
+            org.apache.velocity.runtime.parser.Token next = parseException.currentToken != null ? parseException.currentToken.next : null;
+            return next != null ? new TemplateSyntaxProblem(next.beginLine, next.beginColumn) : TemplateSyntaxProblem.UNLOCATED;
+        } catch (org.apache.velocity.exception.TemplateInitException | ParseErrorException located) {
+            ExtendedParseException extended = (ExtendedParseException) located;
+            return new TemplateSyntaxProblem(extended.getLineNumber(), extended.getColumnNumber());
+        } catch (org.apache.velocity.runtime.parser.TokenMgrError lexical) {
+            return TemplateSyntaxProblem.fromMessage(lexical.getMessage());
+        } catch (RuntimeException | StackOverflowError notChecked) {
+            return null;
+        }
+    }
+
+    // a runtime that only parses: the serving engines' directives and parser settings, no class loading, and inline
+    // macros kept to the template that defines them so checking many templates leaves nothing behind
+    private static final class SyntaxCheck {
+        private static final org.apache.velocity.runtime.RuntimeInstance RUNTIME = build();
+
+        private static org.apache.velocity.runtime.RuntimeInstance build() {
+            Properties properties = velocityProperties("mockserver-velocity-syntax-check", true, false);
+            properties.put(RuntimeConstants.VM_PERM_INLINE_LOCAL, "true");
+            org.apache.velocity.runtime.RuntimeInstance runtime = new org.apache.velocity.runtime.RuntimeInstance();
+            runtime.setApplicationAttribute(RegexTimeoutUberspector.TIMEOUT_ATTRIBUTE, (LongSupplier) org.mockserver.configuration.ConfigurationProperties::regexMatchingTimeoutMillis);
+            runtime.init(properties);
+            return runtime;
+        }
     }
 
     private ToolManager buildToolManager(VelocityEngine velocityEngine, boolean namespaceIsolation) {

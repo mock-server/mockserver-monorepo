@@ -5,8 +5,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.google.common.base.Joiner;
-import org.apache.commons.lang3.Strings;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.Credentials;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
@@ -15,6 +19,9 @@ import org.mockserver.openapi.examples.GeneratedExampleTooLargeException;
 import org.mockserver.openapi.examples.GenerationBudget;
 import org.mockserver.serialization.model.ExpectationDTO;
 import org.mockserver.validator.BoundedValidationErrors;
+import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblemReport;
+import org.mockserver.validator.SchemaProblems;
 import org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator;
 import org.slf4j.event.Level;
 
@@ -30,9 +37,7 @@ import java.util.function.BiFunction;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.mockserver.character.Character.NEW_LINE;
-import static org.mockserver.formatting.StringFormatter.formatLogMessage;
 import static org.mockserver.validator.jsonschema.JsonSchemaExpectationValidator.jsonSchemaExpectationValidator;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 import static org.slf4j.event.Level.DEBUG;
 import static org.slf4j.event.Level.INFO;
 
@@ -41,6 +46,11 @@ import static org.slf4j.event.Level.INFO;
  */
 @SuppressWarnings("FieldMayBeFinal")
 public class ExpectationSerializer implements Serializer<Expectation> {
+
+    /**
+     * The first words of every error for an expectation that is not valid.
+     */
+    public static final String INCORRECT_FORMAT = "incorrect expectation json format";
     private final MockServerLogger mockServerLogger;
     private ObjectWriter objectWriter;
     private ObjectWriter openTargetObjectWriter;
@@ -183,15 +193,12 @@ public class ExpectationSerializer implements Serializer<Expectation> {
 
     public Expectation deserialize(String jsonExpectation) {
         if (isBlank(jsonExpectation)) {
-            throw new IllegalArgumentException(
-                "1 error:" + NEW_LINE
-                    + " - an expectation is required but value was \"" + jsonExpectation + "\"" + NEW_LINE +
-                    NEW_LINE +
-                    OPEN_API_SPECIFICATION_URL
-            );
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_EXPECTATION, INCORRECT_FORMAT)
+                .problem(SchemaProblem.problem(SchemaProblem.Kind.REQUIRED, "an expectation is required, but the body is empty").build())
+                .build());
         } else {
-            String validationErrors = getValidator().isValid(jsonExpectation);
-            if (validationErrors.isEmpty()) {
+            SchemaProblemReport report = getValidator().reportWithoutThrowing(jsonExpectation, SchemaProblems.SHOW_VALUES);
+            if (report.isValid()) {
                 Expectation expectation = null;
                 try {
                     ExpectationDTO expectationDTO = objectMapper.readValue(jsonExpectation, ExpectationDTO.class);
@@ -206,22 +213,43 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                             .setArguments(jsonExpectation)
                             .setThrowable(throwable)
                     );
-                    throw new IllegalArgumentException("exception while parsing [" + jsonExpectation + "] for Expectation" + rootCauseMessage(throwable), throwable);
+                    throw RejectedBodyProblems.bindingFailure(ErrorKind.INVALID_EXPECTATION, INCORRECT_FORMAT, throwable, jsonExpectation);
                 }
                 return expectation;
             } else {
-                throw new IllegalArgumentException(Strings.CI.removeEnd(formatLogMessage("incorrect expectation json format for:{}schema validation errors:{}", jsonExpectation, validationErrors), "\n"));
+                throw new MockServerErrorException(MockServerError.rejected(ErrorKind.INVALID_EXPECTATION, INCORRECT_FORMAT, report, jsonExpectation));
             }
         }
     }
 
-    // the innermost message says what is wrong, for example why a date-time matcher value is not valid
-    private static String rootCauseMessage(Throwable throwable) {
+    // the innermost message says what is wrong, for example why a date-time matcher value is not valid; a library's
+    // message, which can name its classes, is left out
+    // as trim() would find it, without copying, as this runs for every expectation body
+    private static char firstNonWhitespace(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) > ' ') {
+                return text.charAt(i);
+            }
+        }
+        return 0;
+    }
+
+    static String rootCauseMessage(Throwable throwable) {
         Throwable root = throwable;
         while (root.getCause() != null && root.getCause() != root) {
             root = root.getCause();
         }
-        return isBlank(root.getMessage()) ? "" : " because " + root.getMessage();
+        return isBlank(root.getMessage()) || root instanceof JsonProcessingException || !(root instanceof IllegalArgumentException) ? "" : ", because " + root.getMessage();
+    }
+
+    // a problem of entry i of an array, located in the array: $.httpRequest becomes $[i].httpRequest
+    private static SchemaProblem locatedInArray(SchemaProblem problem, int i) {
+        String location = problem.getLocation();
+        String pointer = problem.getPointer();
+        return problem.toBuilder()
+            .location(location == null ? "$[" + i + "]" : location.startsWith("$") ? "$[" + i + "]" + location.substring(1) : location)
+            .pointer(pointer == null ? "/" + i : pointer.startsWith("/") || pointer.isEmpty() ? "/" + i + pointer : pointer)
+            .build();
     }
 
     @Override
@@ -309,16 +337,33 @@ public class ExpectationSerializer implements Serializer<Expectation> {
         GenerationBudget sharedImportTotal = importTotal;
         boolean importTotalExceeded = false;
         if (isBlank(jsonExpectations)) {
-            throw new IllegalArgumentException("1 error:" + NEW_LINE + " - an expectation or expectation array is required but value was \"" + jsonExpectations + "\"");
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_EXPECTATION, INCORRECT_FORMAT)
+                .problem(SchemaProblem.problem(SchemaProblem.Kind.REQUIRED, "an expectation or expectation array is required, but the body is empty").build())
+                .build());
         } else {
             BoundedValidationErrors.Budget validationErrorsBudget = new BoundedValidationErrors.Budget();
             BoundedValidationErrors validationErrorsList = new BoundedValidationErrors(validationErrorsBudget);
-            List<JsonNode> jsonExpectationList = jsonArraySerializer.splitJSONArrayToJSONNodes(jsonExpectations);
+            // each entry's problems, located in the whole body, while every entry that fails has them
+            List<SchemaProblem> problems = new ArrayList<>();
+            long problemsNotShown = 0;
+            boolean allStructured = true;
+            int entriesNotChecked = 0;
+            List<JsonNode> jsonExpectationList;
+            try {
+                jsonExpectationList = jsonArraySerializer.splitJSONArrayToJSONNodes(jsonExpectations);
+            } catch (IllegalArgumentException notJson) {
+                if (notJson.getCause() instanceof JsonProcessingException) {
+                    throw new MockServerErrorException(MockServerError.malformedJson((JsonProcessingException) notJson.getCause()));
+                }
+                throw notJson;
+            }
+            boolean array = firstNonWhitespace(jsonExpectations) == '[';
             if (!jsonExpectationList.isEmpty()) {
                 for (int i = 0; i < jsonExpectationList.size(); i++) {
                     if (validationErrorsList.isFull()) {
                         // the request already fails, so the remaining entries are only counted
                         validationErrorsList.notChecked(jsonExpectationList.size() - i);
+                        entriesNotChecked = jsonExpectationList.size() - i;
                         break;
                     }
                     String jsonExpectation = JsonPrettyPrinter.prettyPrint(jsonExpectationList.get(i));
@@ -361,6 +406,15 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                         if (invalidEntryHandler != null) {
                             invalidEntryHandler.accept(describeEntry(jsonExpectationList.get(i), i, jsonExpectationList.size()), validationErrorsBudget.keep(iae.getMessage()));
                         } else {
+                            if (allStructured && iae instanceof MockServerErrorException && ((MockServerErrorException) iae).getError().getKind() == ErrorKind.INVALID_EXPECTATION) {
+                                MockServerError entryError = ((MockServerErrorException) iae).getError();
+                                for (SchemaProblem problem : entryError.getProblems()) {
+                                    problems.add(array ? locatedInArray(problem, i) : problem);
+                                }
+                                problemsNotShown += entryError.getProblemsNotShown();
+                            } else {
+                                allStructured = false;
+                            }
                             validationErrorsList.add(iae.getMessage());
                             if (iae instanceof GeneratedExampleTooLargeException tooLarge && tooLarge.isImportTotalExceeded()) {
                                 importTotalExceeded = true;
@@ -369,6 +423,16 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                     }
                 }
                 if (!validationErrorsList.isEmpty()) {
+                    if (allStructured) {
+                        MockServerError.Builder error = MockServerError.error(ErrorKind.INVALID_EXPECTATION, INCORRECT_FORMAT)
+                            .problems(problems)
+                            .problemsNotShown(problemsNotShown)
+                            .credentials(Credentials.in(jsonExpectations));
+                        if (entriesNotChecked > 0) {
+                            error.fix(ErrorKind.INVALID_EXPECTATION.fix(problems.size() + problemsNotShown) + "; " + validationErrorsList.notCheckedText());
+                        }
+                        throw new MockServerErrorException(error.build());
+                    }
                     if (validationErrorsList.size() > 1) {
                         throw new IllegalArgumentException(("[" + NEW_LINE + Joiner.on("," + NEW_LINE + NEW_LINE).join(validationErrorsList)).replaceAll(NEW_LINE, NEW_LINE + "  ") + NEW_LINE + "]");
                     } else {
@@ -376,7 +440,9 @@ public class ExpectationSerializer implements Serializer<Expectation> {
                     }
                 }
             } else if (!allowEmpty) {
-                throw new IllegalArgumentException("1 error:" + NEW_LINE + " - an expectation or array of expectations is required");
+                throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_EXPECTATION, INCORRECT_FORMAT)
+                    .problem(SchemaProblem.problem(SchemaProblem.Kind.REQUIRED, "an expectation or array of expectations is required, but the array is empty").build())
+                    .build());
             }
         }
         return expectations.toArray(new Expectation[0]);

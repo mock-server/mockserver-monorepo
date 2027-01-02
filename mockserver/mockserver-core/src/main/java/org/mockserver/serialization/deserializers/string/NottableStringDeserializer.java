@@ -71,7 +71,7 @@ public class NottableStringDeserializer extends StdDeserializer<NottableString> 
                     schemaType = ctxt.readValue(jsonParser, String.class);
                 } else if (Operator.forFieldName(fieldName) != null) {
                     if (dateTimeOperator != null) {
-                        throw new IllegalArgumentException("a date-time matcher has only one of before, after or equalToDateTime");
+                        throw new IllegalArgumentException("a dateTime matcher has only one of before, after or equalToDateTime");
                     }
                     dateTimeOperator = Operator.forFieldName(fieldName);
                     jsonParser.nextToken();
@@ -97,11 +97,11 @@ public class NottableStringDeserializer extends StdDeserializer<NottableString> 
             NottableString result = null;
             if (dateTimeOperator != null) {
                 if (schema != null || value != null || Boolean.TRUE.equals(optional)) {
-                    throw new IllegalArgumentException("a date-time matcher cannot also have value, schema or optional");
+                    throw new IllegalArgumentException("a dateTime matcher cannot also have value, schema or optional");
                 }
                 result = NottableDateTimeString.dateTime(dateTimeOperator, expected, actualFormat, truncateExpected, truncateActual, applyTruncationLast, zone, not);
             } else if (actualFormat != null || truncateExpected != null || truncateActual != null || applyTruncationLast != null || zone != null) {
-                throw new IllegalArgumentException("actualFormat, truncateExpected, truncateActual, applyTruncationLast and zone need one of before, after or equalToDateTime");
+                throw new IllegalArgumentException("a dateTime matcher's actualFormat, truncateExpected, truncateActual, applyTruncationLast and zone need one of before, after or equalToDateTime");
             } else if (schema != null) {
                 result = schemaString(schema.toPrettyString(), not);
             } else if (Boolean.TRUE.equals(optional)) {

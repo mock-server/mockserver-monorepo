@@ -16,7 +16,7 @@ import org.mockserver.testing.integration.mock.AbstractMockingIntegrationTestBas
 import javax.net.ssl.SSLException;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.startsWith;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.configuration.ConfigurationProperties.forwardProxyClientCertificatesByHost;
 import static org.mockserver.model.Header.header;
@@ -206,7 +206,7 @@ public class ForwardWithCustomClientCertificateByHostIntegrationTest extends Abs
         );
         assertThat(rejected.getStatusCode(), is(HttpStatusCode.BAD_GATEWAY_502.code()));
         assertThat(rejected.getReasonPhrase(), is(HttpStatusCode.BAD_GATEWAY_502.reasonPhrase()));
-        assertThat(rejected.getBodyAsString(), startsWith("TLS with the upstream failed: "));
+        assertThat(rejected.getBodyAsString(), containsString(" matched, but its forward failed: TLS with the upstream failed\n"));
     }
 
 }

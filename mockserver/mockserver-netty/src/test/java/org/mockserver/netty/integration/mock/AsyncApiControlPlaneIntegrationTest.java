@@ -180,19 +180,141 @@ public class AsyncApiControlPlaneIntegrationTest {
 
         // then - 400 Bad Request from the control-plane endpoint
         assertThat(verify.statusCode, is(400));
-        assertThat(verify.body, containsString("must not be empty"));
+        assertThat(verify.body, containsString("the body is empty"));
     }
 
     @Test
-    public void shouldAnswerAnUnparseableSpecWithAJsonErrorThatKeepsTheParserMessage() throws Exception {
-        // when - a YAML document the parser rejects with a multi-line message
+    public void shouldAnswerAnUnparseableSpecWithWhereWhyAndTheLine() throws Exception {
+        // when - a YAML document the parser rejects
         HttpResult put = send("PUT", "/mockserver/asyncapi", "garbage: [");
 
-        // then - the 400 body is valid JSON (the message's newlines are escaped, not raw)
+        // then - the message says where, the hint says why, and the excerpt quotes the line with a caret
         assertThat(put.statusCode, is(400));
-        String error = MAPPER.readTree(put.body).get("error").asText();
-        assertThat(error, startsWith("failed to load AsyncAPI spec: "));
-        assertThat(error, containsString("garbage: ["));
+        JsonNode error = MAPPER.readTree(put.body);
+        assertThat(error.get("message").asText(), is("the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 1, column 11"));
+        assertThat(error.get("problems").get(0).get("hint").asText(),
+            is("while parsing a flow node, expected the node content, but found '<stream end>'; correct the document there and send it again"));
+        assertThat(error.get("excerpt").asText(), is("garbage: [\n          ^"));
+        assertThat(error.get("text").asText(), is("the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 1, column 11\n" +
+            "  hint: while parsing a flow node, expected the node content, but found '<stream end>'; correct the document there and send it again\n" +
+            "excerpt:\n" +
+            "    garbage: [\n" +
+            "              ^\n" +
+            "kind: INVALID_REQUEST\n" +
+            "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"));
+    }
+
+    @Test
+    public void shouldAnswerAnUnparseableSpecInPlainTextWithTheLine() {
+        // when
+        HttpResult put = send("PUT", "/mockserver/asyncapi", "asyncapi: 3.0.0\ninfo: {title: x [\n", "text/plain");
+
+        // then - the position is the parser's, and the line is the one it names
+        assertThat(put.statusCode, is(400));
+        assertThat(put.body, startsWith("the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 2, column 17\n" +
+            "  hint: while parsing a flow mapping, expected ',' or '}', but got [; correct the document there and send it again\n" +
+            "excerpt:\n" +
+            "    info: {title: x [\n" +
+            "                    ^\n"));
+    }
+
+    @Test
+    public void shouldQuoteNoLineThatMayHoldACredential() throws Exception {
+        for (String line : new String[]{
+            "info: {title: x, password: hunter2-secret, auth: Bearer abc.123-xyz, [",
+            "info: {title: x, host: \"amqp://app:Sup3rS3cret@rabbit:5672\" [",
+            "info: {title: x, pass_word: [Sup3rS3cret] [",
+        }) {
+            // when - the line the parser stopped on holds a credential
+            HttpResult json = send("PUT", "/mockserver/asyncapi", "asyncapi: 3.0.0\n" + line + "\n");
+            HttpResult text = send("PUT", "/mockserver/asyncapi", "asyncapi: 3.0.0\n" + line + "\n", "text/plain");
+
+            // then - the position and the explanation stay, the line is left out and the hint says why
+            assertThat(line, json.statusCode, is(400));
+            JsonNode error = MAPPER.readTree(json.body);
+            assertThat(line, error.get("message").asText(), startsWith("the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 2, column "));
+            assertThat(line, error.get("problems").get(0).get("hint").asText(), endsWith("; the line is not shown because it may hold a credential"));
+            assertThat(line, error.has("excerpt"), is(false));
+            for (String body : new String[]{json.body, text.body}) {
+                assertThat(line, body, not(containsString("hunter2")));
+                assertThat(line, body, not(containsString("abc.123-xyz")));
+                assertThat(line, body, not(containsString("Sup3rS3cret")));
+                assertThat(line, body, not(containsString("excerpt:")));
+            }
+        }
+    }
+
+    @Test
+    public void shouldAnswerADocumentWithAVeryLongQuotedStringWithA400() throws Exception {
+        for (int length : new int[]{4_000, 8_000, 100_000}) {
+            // when - a quoted string of thousands of characters on the line where parsing stopped
+            String json = "{\"asyncapi\": \"3.0.0\", \"description\": \"" + "q".repeat(length) + "\" \"info\": {}}";
+            String yaml = "asyncapi: 3.0.0\ninfo: {description: \"" + "\\\"".repeat(length / 2) + "\" title: x [\n";
+
+            for (String document : new String[]{json, yaml}) {
+                HttpResult put = send("PUT", "/mockserver/asyncapi", document);
+
+                // then - a 400 with its position and a bounded line, never a 500
+                assertThat(length + " characters", put.statusCode, is(400));
+                JsonNode error = MAPPER.readTree(put.body);
+                assertThat(length + " characters", error.get("message").asText(), containsString("it is not valid JSON or YAML at line "));
+                assertThat(length + " characters", error.get("excerpt").asText().length(), lessThan(300));
+            }
+        }
+    }
+
+    @Test
+    public void shouldQuoteOnlyThePartOfALongLineAroundTheCaret() throws Exception {
+        // when - a line of about 400 characters with a stray '}' in the middle of a flow sequence
+        HttpResult put = send("PUT", "/mockserver/asyncapi", "k: [" + "a, ".repeat(100) + "}" + " more".repeat(20));
+
+        // then - the excerpt keeps 120 characters around the caret, marked where the line was cut, and the caret is
+        // still under the '}'
+        assertThat(put.statusCode, is(400));
+        String[] excerpt = MAPPER.readTree(put.body).get("excerpt").asText().split("\n");
+        assertThat(excerpt.length, is(2));
+        assertThat(excerpt[0], startsWith("... "));
+        assertThat(excerpt[0], endsWith(" ..."));
+        assertThat(excerpt[0].length(), is(128));
+        assertThat(excerpt[0].charAt(excerpt[1].indexOf('^')), is('}'));
+    }
+
+    @Test
+    public void shouldQuoteTheLineOfASpecSentInAWrapper() throws Exception {
+        // when - the document is the text of the wrapper's "spec" field, so positions are within that text
+        HttpResult put = send("PUT", "/mockserver/asyncapi", "{\"spec\": \"asyncapi: 3.0.0\\ngarbage: [\"}");
+
+        // then
+        assertThat(put.statusCode, is(400));
+        JsonNode error = MAPPER.readTree(put.body);
+        assertThat(error.get("message").asText(), is("the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 2, column 11"));
+        assertThat(error.get("excerpt").asText(), is("garbage: [\n          ^"));
+    }
+
+    @Test
+    public void shouldExplainAnUnparseableJsonSpec() throws Exception {
+        // when - a JSON document that ends too soon
+        HttpResult put = send("PUT", "/mockserver/asyncapi", "{\"asyncapi\": \"3.0.0\", \"info\": ");
+
+        // then - the explanation is MockServer's description of where JSON reading stopped
+        assertThat(put.statusCode, is(400));
+        JsonNode error = MAPPER.readTree(put.body);
+        assertThat(error.get("message").asText(), is("the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 1, column 30"));
+        assertThat(error.get("problems").get(0).get("hint").asText(), is("it ends before it is complete; correct the document there and send it again"));
+        // the document as parsed, without its trailing space, with the caret at the position the parser gives
+        assertThat(error.get("excerpt").asText(), is("{\"asyncapi\": \"3.0.0\", \"info\":\n" + " ".repeat(29) + "^"));
+    }
+
+    @Test
+    public void shouldAnswerAnUnparseableSpecSentForHttpExpectationsTheSameWay() throws Exception {
+        // when
+        HttpResult put = send("PUT", "/mockserver/asyncapi/http", "garbage: [");
+
+        // then
+        assertThat(put.statusCode, is(400));
+        JsonNode error = MAPPER.readTree(put.body);
+        assertThat(error.get("message").asText(), is("the AsyncAPI document could not be imported as HTTP expectations: it is not valid JSON or YAML at line 1, column 11"));
+        assertThat(error.get("excerpt").asText(), is("garbage: [\n          ^"));
     }
 
     @Test
@@ -206,7 +328,7 @@ public class AsyncApiControlPlaneIntegrationTest {
         // then - refused with a JSON error naming the field and where it belongs
         assertThat(verify.statusCode, is(400));
         String error = MAPPER.readTree(verify.body).get("error").asText();
-        assertThat(error, containsString("'atMost'"));
+        assertThat(error, containsString("$.atMost"));
         assertThat(error, containsString("\"count\""));
     }
 
@@ -222,7 +344,7 @@ public class AsyncApiControlPlaneIntegrationTest {
 
         assertThat(put.statusCode, is(400));
         String error = MAPPER.readTree(put.body).get("error").asText();
-        assertThat(error, containsString("'kafkaSecurity.saslJaasConfig' cannot be set over the control plane"));
+        assertThat(error, containsString("$.kafkaSecurity.saslJaasConfig: cannot be set over the control plane"));
         assertThat(error, containsString("mockserver.asyncKafkaSaslJaasConfig"));
         assertThat(MAPPER.readTree(send("GET", "/mockserver/asyncapi", null).body).get("loaded").asBoolean(), is(false));
     }
@@ -238,7 +360,7 @@ public class AsyncApiControlPlaneIntegrationTest {
 
         assertThat(put.statusCode, is(400));
         String error = MAPPER.readTree(put.body).get("error").asText();
-        assertThat(error, containsString("'mqttSecurity.sslProperties' cannot set com.ibm.ssl.trustStore over the control plane"));
+        assertThat(error, startsWith("the broker configuration was refused: $.mqttSecurity.sslProperties: cannot set com.ibm.ssl.trustStore over the control plane"));
         assertThat(error, containsString("mockserver.asyncMqttSslTruststoreLocation"));
         assertThat(error, not(containsString("/etc/passwd")));
         assertThat(MAPPER.readTree(send("GET", "/mockserver/asyncapi", null).body).get("loaded").asBoolean(), is(false));
@@ -262,12 +384,19 @@ public class AsyncApiControlPlaneIntegrationTest {
      * to EOF without needing to interpret {@code Content-Length} / chunked framing.
      */
     private HttpResult send(String method, String path, String body) {
+        return send(method, path, body, null);
+    }
+
+    private HttpResult send(String method, String path, String body, String accept) {
         try (Socket socket = new Socket("localhost", mockServer.getLocalPort())) {
             socket.setSoTimeout(10000);
             StringBuilder request = new StringBuilder();
             request.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
             request.append("Host: localhost:").append(mockServer.getLocalPort()).append("\r\n");
             request.append("Connection: close\r\n");
+            if (accept != null) {
+                request.append("Accept: ").append(accept).append("\r\n");
+            }
             byte[] bodyBytes = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
             if (body != null) {
                 request.append("Content-Type: application/json\r\n");

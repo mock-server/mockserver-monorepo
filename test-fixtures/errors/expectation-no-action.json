@@ -1,0 +1,30 @@
+{
+  "description" : "an expectation with no action",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/expectation",
+    "body" : "{\"httpRequest\": {\"path\": \"/orders\"}}"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "incorrect expectation json format: $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps\nfix: correct it and send the expectation again\nkind: INVALID_EXPECTATION\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+    "json" : {
+      "error" : "incorrect expectation json format: $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps",
+      "message" : "incorrect expectation json format: $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps",
+      "kind" : "INVALID_EXPECTATION",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "keyword" : "anyOf",
+        "location" : "$",
+        "pointer" : "",
+        "expected" : "httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses, steps",
+        "message" : "the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps"
+      } ],
+      "fix" : "correct it and send the expectation again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+      "text" : "incorrect expectation json format: $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps\nfix: correct it and send the expectation again\nkind: INVALID_EXPECTATION\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"
+    }
+  }
+}

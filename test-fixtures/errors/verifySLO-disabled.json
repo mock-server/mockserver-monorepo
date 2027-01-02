@@ -1,0 +1,26 @@
+{
+  "description" : "verifying SLOs while SLO tracking is off",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/verifySLO",
+    "body" : "{\"criteria\" : []}"
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 403,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "SLO tracking is not enabled\nfix: set sloTrackingEnabled to true, as -Dmockserver.sloTrackingEnabled=true, the MOCKSERVER_SLO_TRACKING_ENABLED environment variable or PUT /mockserver/configuration, then try again\nsetting: sloTrackingEnabled=false\nkind: FEATURE_DISABLED\ndocs: https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED",
+    "json" : {
+      "error" : "SLO tracking is not enabled",
+      "message" : "SLO tracking is not enabled",
+      "kind" : "FEATURE_DISABLED",
+      "fix" : "set sloTrackingEnabled to true, as -Dmockserver.sloTrackingEnabled=true, the MOCKSERVER_SLO_TRACKING_ENABLED environment variable or PUT /mockserver/configuration, then try again",
+      "setting" : {
+        "name" : "sloTrackingEnabled",
+        "value" : "false"
+      },
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED",
+      "text" : "SLO tracking is not enabled\nfix: set sloTrackingEnabled to true, as -Dmockserver.sloTrackingEnabled=true, the MOCKSERVER_SLO_TRACKING_ENABLED environment variable or PUT /mockserver/configuration, then try again\nsetting: sloTrackingEnabled=false\nkind: FEATURE_DISABLED\ndocs: https://www.mock-server.com/mock_server/errors.html#FEATURE_DISABLED"
+    }
+  }
+}

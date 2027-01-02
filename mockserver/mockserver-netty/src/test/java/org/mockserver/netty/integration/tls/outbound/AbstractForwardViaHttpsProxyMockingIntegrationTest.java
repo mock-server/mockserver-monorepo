@@ -17,8 +17,8 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
-import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.matchers.Times.once;
@@ -357,7 +357,7 @@ public abstract class AbstractForwardViaHttpsProxyMockingIntegrationTest extends
         );
         assertThat(untrusted.getStatusCode(), is(BAD_GATEWAY_502.code()));
         assertThat(untrusted.getReasonPhrase(), is(BAD_GATEWAY_502.reasonPhrase()));
-        assertThat(untrusted.getBodyAsString(), anyOf(nullValue(), startsWith("TLS with the upstream failed: ")));
+        assertThat(untrusted.getBodyAsString(), anyOf(nullValue(), containsString("TLS with the upstream failed\nfix: the MockServer log has the failure under this correlation id\n")));
 
         // then - valid certificate returns response
         assertThat(makeRequest(

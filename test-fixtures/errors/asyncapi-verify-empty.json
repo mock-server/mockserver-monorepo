@@ -1,0 +1,27 @@
+{
+  "description" : "verifying async messages with no body",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/asyncapi/verify",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "invalid AsyncAPI verification request: the body is empty\n  hint: send the messages to verify, as the REST API specification describes\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "invalid AsyncAPI verification request: the body is empty",
+      "message" : "invalid AsyncAPI verification request: the body is empty",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "the body is empty",
+        "hint" : "send the messages to verify, as the REST API specification describes"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "invalid AsyncAPI verification request: the body is empty\n  hint: send the messages to verify, as the REST API specification describes\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

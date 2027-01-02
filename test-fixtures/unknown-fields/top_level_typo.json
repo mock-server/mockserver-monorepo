@@ -1,0 +1,9 @@
+{
+  "httpRequst": {
+    "path": "/typo"
+  },
+  "httpResponse": {
+    "statusCode": 200,
+    "body": "never returned"
+  }
+}

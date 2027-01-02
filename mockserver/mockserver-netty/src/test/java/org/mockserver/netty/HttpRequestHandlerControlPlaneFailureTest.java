@@ -185,7 +185,7 @@ public class HttpRequestHandlerControlPlaneFailureTest {
 
         // then
         assertThat(response.getStatusCode(), is(400));
-        assertThat(response.getBodyAsString(), is("Invalid configuration JSON"));
+        assertThat(response.getBodyAsString(), startsWith("not valid JSON at line 1"));
     }
 
     private void givenAddingAnExpectationThrows(Supplier<Throwable> fault) {

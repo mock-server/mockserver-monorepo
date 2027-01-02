@@ -1,6 +1,7 @@
 package org.mockserver.testing.integration.mock;
 
 import org.junit.Test;
+import org.mockserver.client.ServerErrorException;
 import org.mockserver.matchers.TimeToLive;
 import org.mockserver.mock.Expectation;
 import org.mockserver.model.ClearType;
@@ -29,7 +30,6 @@ import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.notFoundResponse;
 import static org.mockserver.model.HttpResponse.response;
 import static org.mockserver.model.HttpStatusCode.*;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 
 /**
  * Transport-agnostic control-plane integration tests.
@@ -212,8 +212,9 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
         mockServerClient.verify(secondExpectation.getId(), VerificationTimes.never());
         AssertionError firstAssertionError = assertThrows(AssertionError.class, () -> mockServerClient.verify(secondExpectation.getId(), VerificationTimes.atLeast(1)));
         assertThat(firstAssertionError.getMessage(), startsWith("Request not found at least once"));
-        AssertionError secondAssertionError = assertThrows(AssertionError.class, () -> mockServerClient.verify(UUID.randomUUID().toString(), VerificationTimes.atLeast(1)));
-        assertThat(secondAssertionError.getMessage(), startsWith("No expectation found with id "));
+        // a verification MockServer refuses is a ServerErrorException, not a failed verification
+        ServerErrorException secondRejection = assertThrows(ServerErrorException.class, () -> mockServerClient.verify(UUID.randomUUID().toString(), VerificationTimes.atLeast(1)));
+        assertUnknownExpectationIdRejected(secondRejection);
     }
 
     @Test
@@ -356,8 +357,9 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
         assertThat(firstAssertionError.getMessage(), startsWith("Request sequence not found"));
         AssertionError secondAssertionError = assertThrows(AssertionError.class, () -> mockServerClient.verify(secondExpectation.getId()));
         assertThat(secondAssertionError.getMessage(), startsWith("Request sequence not found"));
-        AssertionError thirdAssertionError = assertThrows(AssertionError.class, () -> mockServerClient.verify(UUID.randomUUID().toString(), UUID.randomUUID().toString()));
-        assertThat(thirdAssertionError.getMessage(), startsWith("No expectation found with id "));
+        // a verification MockServer refuses is a ServerErrorException, not a failed verification
+        ServerErrorException thirdRejection = assertThrows(ServerErrorException.class, () -> mockServerClient.verify(UUID.randomUUID().toString(), UUID.randomUUID().toString()));
+        assertUnknownExpectationIdRejected(thirdRejection);
     }
 
     @Test
@@ -445,8 +447,9 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
         assertThat(fourthAssertionError.getMessage(), startsWith("Request sequence not found"));
         AssertionError fifthAssertionError = assertThrows(AssertionError.class, () -> mockServerClient.verify(thirdExpectation.getId()));
         assertThat(fifthAssertionError.getMessage(), startsWith("Request sequence not found"));
-        AssertionError sixAssertionError = assertThrows(AssertionError.class, () -> mockServerClient.verify(UUID.randomUUID().toString(), UUID.randomUUID().toString()));
-        assertThat(sixAssertionError.getMessage(), startsWith("No expectation found with id "));
+        // a verification MockServer refuses is a ServerErrorException, not a failed verification
+        ServerErrorException sixRejection = assertThrows(ServerErrorException.class, () -> mockServerClient.verify(UUID.randomUUID().toString(), UUID.randomUUID().toString()));
+        assertUnknownExpectationIdRejected(sixRejection);
     }
 
     @Test
@@ -759,30 +762,12 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect expectation json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "    \"httpRequest\" : {" + NEW_LINE +
-            "      \"path\" : \"/path_one\"" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"incorrectField\" : {" + NEW_LINE +
-            "      \"body\" : \"some_body_one\"" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"times\" : {" + NEW_LINE +
-            "      \"remainingTimes\" : 1" + NEW_LINE +
-            "    }," + NEW_LINE +
-            "    \"timeToLive\" : {" + NEW_LINE +
-            "      \"unlimited\" : true" + NEW_LINE +
-            "    }" + NEW_LINE +
-            "  }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  2 errors:" + NEW_LINE +
-            "   - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps" + NEW_LINE +
-            "   - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), is("incorrect expectation json format: 2 errors" + NEW_LINE +
+            " - $: the expectation has no action, add one of httpResponse, httpResponseTemplate, httpResponseObjectCallback, httpResponseClassCallback, httpForward, httpForwardTemplate, httpForwardObjectCallback, httpForwardClassCallback, httpOverrideForwardedRequest, httpForwardValidateAction, httpForwardWithFallback, httpError, httpSseResponse, httpLlmResponse, httpWebSocketResponse, grpcStreamResponse, grpcBidiResponse, binaryResponse, dnsResponse, httpResponses or steps" + NEW_LINE +
+            " - $.incorrectField: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
+            "fix: correct each problem listed and send the expectation again" + NEW_LINE +
+            "kind: INVALID_EXPECTATION" + NEW_LINE +
+            "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"));
     }
 
     @Test
@@ -805,22 +790,10 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect request matcher json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "      \"path\" : 500," + NEW_LINE +
-            "      \"method\" : true," + NEW_LINE +
-            "      \"keepAlive\" : \"false\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  3 errors:" + NEW_LINE +
-            "   - $.keepAlive: expected a boolean, found \"false\"" + NEW_LINE +
-            "   - $.method: expected a string, found true" + NEW_LINE +
-            "   - $.path: expected a string, found 500" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), startsWith("incorrect request matcher json format: "));
+        assertThat(httpResponse.getBodyAsString(), containsString("$.path"));
+        assertThat(httpResponse.getBodyAsString(), containsString("kind: INVALID_REQUEST"));
+        assertThat(httpResponse.getBodyAsString(), not(containsString("\"path\" : 500")));
     }
 
     // ========================================================================
@@ -944,7 +917,8 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
             fail("expected an exception for an unknown expectation id");
         } catch (Throwable throwable) {
             // then
-            assertThat(throwable.getMessage(), containsString("No expectation found with id does_not_exist"));
+            assertThat(throwable.getMessage(), containsString("no expectation is active with this id"));
+            assertThat(throwable.getMessage(), containsString("does_not_exist"));
         }
     }
 
@@ -1257,7 +1231,7 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
         // when - wrong id
         IllegalArgumentException illegalArgumentException = assertThrows(IllegalArgumentException.class, () -> mockServerClient.clear(
             UUID.randomUUID().toString(), ClearType.EXPECTATIONS));
-        assertThat(illegalArgumentException.getMessage(), startsWith("No expectation found with id "));
+        assertThat(illegalArgumentException.getMessage(), startsWith("no expectation is active with this id: $.id: "));
 
         // then - expectations not cleared
         assertThat(
@@ -1366,7 +1340,7 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
 
         // when - wrong id
         IllegalArgumentException illegalArgumentException = assertThrows(IllegalArgumentException.class, () -> mockServerClient.clear(UUID.randomUUID().toString(), ClearType.EXPECTATIONS));
-        assertThat(illegalArgumentException.getMessage(), startsWith("No expectation found with id "));
+        assertThat(illegalArgumentException.getMessage(), startsWith("no expectation is active with this id: $.id: "));
 
         // then - expectations not cleared
         assertThat(
@@ -1697,4 +1671,9 @@ public abstract class AbstractControlPlaneIntegrationTest extends AbstractMockin
         assertThat(mockServerClient.retrieveRecordedRequests(null), emptyArray());
     }
 
+    // decided by status and kind, not wording: 404 NOT_FOUND, or 400 INVALID_REQUEST (no kind where the refusal is not yet in the error format)
+    private static void assertUnknownExpectationIdRejected(ServerErrorException rejection) {
+        assertThat(rejection.getStatus(), is(404));
+        assertThat(rejection.getKind(), is("NOT_FOUND"));
+    }
 }

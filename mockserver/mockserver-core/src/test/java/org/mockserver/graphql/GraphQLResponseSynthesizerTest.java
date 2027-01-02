@@ -198,6 +198,53 @@ public class GraphQLResponseSynthesizerTest {
     }
 
     @Test
+    public void shouldRefuseADocumentOfSeveralOperationsThatNamesNone() {
+        String schema = "type Query { a: String b: Int }";
+        for (String body : new String[]{
+            "{\"query\":\"query A { a } query B { b }\"}",
+            "{\"query\":\"query A { a } query B { b }\",\"operationName\":null}"}) {
+            try {
+                new GraphQLResponseSynthesizer(schema).synthesizeResponse(body);
+                fail("expected no operation to be picked for " + body);
+            } catch (GraphQLSchemaException expected) {
+                assertThat(expected.getMessage(), is("GraphQL document contained 2 operations and the request gave no operationName to pick one"));
+            }
+        }
+    }
+
+    @Test
+    public void shouldRefuseAnOperationNameNoOperationHas() {
+        try {
+            new GraphQLResponseSynthesizer("type Query { a: String b: Int }").synthesizeResponse("{\"query\":\"query A { a } query B { b }\",\"operationName\":\"C\"}");
+            fail("expected no operation to be picked");
+        } catch (GraphQLSchemaException expected) {
+            assertThat(expected.getMessage(), is("GraphQL document contained no operation named by the request's operationName"));
+        }
+    }
+
+    @Test
+    public void shouldRunTheOnlyOperationWhenTheRequestNamesNone() throws Exception {
+        for (String body : new String[]{
+            "{\"query\":\"query A { a }\"}",
+            "{\"query\":\"query A { a }\",\"operationName\":null}"}) {
+            assertTrue(body, synthesize("type Query { a: String }", body).get("data").has("a"));
+        }
+    }
+
+    @Test
+    public void shouldTreatAnEmptyOperationNameInAJsonBodyAsAName() {
+        // GraphQL over HTTP: only a GET's empty operationName parameter is the same as none, not a JSON body's
+        for (String query : new String[]{"query A { a }", "query A { a } query B { b }"}) {
+            try {
+                new GraphQLResponseSynthesizer("type Query { a: String b: Int }").synthesizeResponse("{\"query\":\"" + query + "\",\"operationName\":\"\"}");
+                fail("expected no operation to be picked for " + query);
+            } catch (GraphQLSchemaException expected) {
+                assertThat(expected.getMessage(), is("GraphQL document contained no operation named by the request's operationName"));
+            }
+        }
+    }
+
+    @Test
     public void shouldSynthesizeFromIntrospectionJson() throws Exception {
         // Build an introspection JSON result from an SDL schema, then feed the JSON back in.
         String sdl = "type Query { hello: String count: Int }";

@@ -11,7 +11,12 @@ import org.slf4j.event.Level;
 
 import javax.annotation.Nullable;
 import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import java.util.logging.LogManager;
 
@@ -129,6 +134,8 @@ public class MockServerLogger {
     private final Configuration configuration;
     private final Logger logger;
     private HttpState httpStateHandler;
+    // the limiters that have logged through this logger, created on the first failure; weak, so a discarded handler's limiter goes
+    private Set<RepeatedFailureLog> repeatedFailureLogs;
 
     @VisibleForTesting
     public MockServerLogger() {
@@ -198,6 +205,30 @@ public class MockServerLogger {
     public MockServerLogger setHttpStateHandler(HttpState httpStateHandler) {
         this.httpStateHandler = httpStateHandler;
         return this;
+    }
+
+    synchronized void trackRepeatedFailures(RepeatedFailureLog repeatedFailureLog) {
+        if (repeatedFailureLogs == null) {
+            repeatedFailureLogs = Collections.newSetFromMap(new WeakHashMap<>());
+        }
+        repeatedFailureLogs.add(repeatedFailureLog);
+    }
+
+    /**
+     * For a reset and a log clear: every {@link RepeatedFailureLog} that logged through this logger logs the
+     * count of the failures it left out and forgets them, so the same failure afterwards is logged again.
+     */
+    public void logRepeatedFailureCountsAndForget() {
+        List<RepeatedFailureLog> tracked;
+        synchronized (this) {
+            if (repeatedFailureLogs == null) {
+                return;
+            }
+            tracked = new ArrayList<>(repeatedFailureLogs);
+        }
+        for (RepeatedFailureLog repeatedFailureLog : tracked) {
+            repeatedFailureLog.logAllCountsAndForget();
+        }
     }
 
     public static void setGlobalLogEventListener(Consumer<LogEntry> listener) {

@@ -18,7 +18,7 @@ info:
     MockServer also supports AI integration via MCP (Model Context Protocol), enabling AI agents and LLM-powered tools to programmatically create expectations, verify requests, and manage mock server state.
 
 
-    Errors: a request MockServer cannot accept (JSON it cannot read, an expectation or request matcher that fails schema validation, an invalid parameter, or an operation this deployment does not support) is answered 400 with a plain-text message describing the problem. An unexpected failure inside MockServer is answered 500 with a generic message naming a correlation id (plain text, or the `error` field of a JSON body on endpoints that answer errors in JSON); the details, including the stack trace, are in the MockServer log under that correlation id.
+    Errors: every control-plane error has the same shape: a first line saying what was wrong, then each problem with where it is, then how to fix it, the error's kind and a link to its explanation. It is plain text, or an Error JSON document when the endpoint answers in JSON or the request sends Accept: application/json (Accept: text/plain asks for text). Match on kind, not on the wording, which can change. A request MockServer cannot accept is answered 400 (or 404 for an id or name that names nothing, 403 for a feature that is off, 413 for too much), an unknown setting in PUT /mockserver/configuration is answered 400 with the closest setting's name, and a /mockserver/ path that no operation has is answered 404, or 405 with an Allow header for a method the path does not have, unless an expectation matches it. An unexpected failure inside MockServer is answered 500 with a generic message naming a correlation id; the details, including the stack trace, are in the MockServer log under that correlation id.
   license:
     url: 'https://github.com/mock-server/mockserver-monorepo/blob/master/LICENSE.md'
     name: Apache 2.0
@@ -113,14 +113,32 @@ paths:
             key uses (including those of a negated key, which every other key matches), in one of several anyOf branches or a conditional branch, a path schema with path parameters, a
             path parameter of an expectation with no path, or a value schema with "nullable": true at its root, which
             a blank value matches. A negated value schema that is not a JSON object is refused as not compiling. The
-            text/plain body starts "invalid schema in expectation <id>, so it was not saved", or "so none of the <n>
-            expectations in this request was saved" for several, and lists each problem with where it is, such as
-            "httpRequest.body JSON schema $.type: ...". A header, cookie or parameter schema whose mistake the
+            message starts "invalid schema in expectation <id>, so it was not saved", or "so none of the <n>
+            expectations in this request was saved" for several, and each problem gives where it is, such as
+            "$.httpRequest.body: JSON schema $.type: ...". A header, cookie or parameter schema whose mistake the
             expectation's own JSON schema already finds, such as an unknown type or a pattern that is not a regular
             expression, gets the "incorrect expectation json format" 400 instead.
             Any other schema mistake (an unknown keyword, a value the meta-schema rejects that matching ignores, an
             unsupported $schema draft, or a broken type or $ref only some requests reach) is saved, and a WARN is
-            logged
+            logged. An action that can never work is refused too, so none of the expectations is saved: an inline
+            Velocity, Mustache or JavaScript template that does not parse, or an httpOverrideForwardedRequest
+            requestModifier path regex that does not compile. The message starts "the expectation was not saved,
+            because it can never work as written", or "none of the <n> expectations was saved, because <m> can never
+            work as written", and each problem gives its location and pointer, such as
+            "/httpResponseTemplate/template", and the line and column where the template fails to parse, never the
+            template itself. What might work later is saved with a lint warning instead (x-mockserver-lint-warnings):
+            a callback class that is not on the classpath, a JavaScript template without GraalJS, or a value that
+            reads as a regex but does not compile, which is still matched as plain text.
+            The body is an Error: its kind is INVALID_EXPECTATION, or MALFORMED_JSON for a body that is not
+            JSON, and it never repeats the request
+          content:
+            text/plain:
+              schema:
+                type: string
+                description: 'the Error text form: its message on the first line, then each problem, the fix, the kind and the docs link'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
           description: >-
             the caller is bound to namespaces by controlPlaneNamespaceMapping and an expectation is in, or
@@ -236,6 +254,10 @@ paths:
                             - PATH_TEMPLATE_WITHOUT_PATH_PARAMETERS
                             - METHOD_TYPO
                             - HEADER_NAME_TYPO
+                            - REGEX_INVALID
+                            - CALLBACK_CLASS_NOT_FOUND
+                            - CALLBACK_CLASS_WRONG_TYPE
+                            - TEMPLATE_ENGINE_UNAVAILABLE
                             - STRICT_JSON_BODY_WITH_ARRAYS
                         severity:
                           type: string
@@ -756,14 +778,39 @@ paths:
         '202':
           description: matching request has been received specified number of times
         '400':
-          description: incorrect request format
+          description: >-
+            incorrect request format; the body is an Error whose kind is INVALID_VERIFICATION, or MALFORMED_JSON for a
+            body that is not JSON
+          content:
+            text/plain:
+              schema:
+                type: string
+                description: 'the Error text form'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: the verification names an expectationId that no active expectation has; the body is an Error whose kind is NOT_FOUND
+          content:
+            text/plain:
+              schema:
+                type: string
+                description: 'the Error text form'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '406':
-          description: request has not been received specified numbers of times
+          description: >-
+            request has not been received specified numbers of times; the body is an Error whose kind is VERIFICATION_FAILED and whose text is the verification report, with
+            the credentials of recorded requests always masked
           content:
             text/plain:
               schema:
                 type: string
                 description: 'JUnit expected:<...> but was:<...> format'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -786,14 +833,39 @@ paths:
         '202':
           description: request sequence has been received in specified order
         '400':
-          description: incorrect request format
+          description: >-
+            incorrect request format; the body is an Error whose kind is INVALID_VERIFICATION, or MALFORMED_JSON for a
+            body that is not JSON
+          content:
+            text/plain:
+              schema:
+                type: string
+                description: 'the Error text form'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: the sequence names an expectationId that no active expectation has; the body is an Error whose kind is NOT_FOUND
+          content:
+            text/plain:
+              schema:
+                type: string
+                description: 'the Error text form'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '406':
-          description: request sequence has not been received in specified order
+          description: >-
+            request sequence has not been received in specified order; the body is an Error whose kind is VERIFICATION_FAILED and whose text is the verification report, with
+            the credentials of recorded requests always masked
           content:
             text/plain:
               schema:
                 type: string
                 description: 'JUnit expected:<...> but was:<...> format'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -912,7 +984,17 @@ paths:
                 type: object
                 description: JSON object containing all configuration properties and their current values after the update
         '400':
-          description: incorrect request format
+          description: >-
+            a setting that does not exist (kind UNKNOWN_SETTING, naming the closest setting), a value of the wrong type or range
+            (kind INVALID_SETTING), or a body that is not JSON (kind MALFORMED_JSON); nothing in the body is applied
+          content:
+            text/plain:
+              schema:
+                type: string
+                description: 'the Error text form'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -944,10 +1026,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -1261,10 +1340,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -1312,10 +1388,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -1348,10 +1421,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -1399,10 +1469,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -1436,10 +1503,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -1488,10 +1552,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -2025,10 +2086,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '501':
           description: AsyncAPI messaging module is not available on the classpath
       requestBody:
@@ -2084,10 +2142,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '406':
           description: verification failed
           content:
@@ -2246,10 +2301,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '403':
           description: WASM support is disabled (enable with wasmEnabled=true)
           content:
@@ -2261,19 +2313,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '413':
           description: the inline 'module' is larger than the per-module size limit, or too large or complex to check
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '503':
           description: >-
             another module is being checked, every WASM worker is busy, or other checks hold the heap set aside
@@ -2281,10 +2327,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -2395,10 +2438,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -2523,10 +2563,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -2599,10 +2636,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -2646,10 +2680,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -2702,46 +2733,31 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '403':
           description: replay blocked by SSRF policy (target is a private/loopback/metadata address)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '413':
           description: request body exceeds maximum replay size
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '501':
           description: replay not available (no HTTP client wired)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '502':
           description: upstream connection failed or upstream response body exceeds maximum size
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -2822,10 +2838,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/breakpoint/matchers:
     get:
       tags:
@@ -2917,10 +2930,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      id:
+                        type: string
+                        description: the id the request named, as in earlier releases
   /mockserver/breakpoint/matcher/clear:
     put:
       tags:
@@ -3021,10 +3037,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
     get:
       tags:
         - chaos
@@ -3113,10 +3126,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -3182,6 +3192,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExplainUnmatchedResult'
+        '503':
+          description: the event log did not answer within maxFutureTimeoutInMillis; the body is an Error whose kind is TIMED_OUT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -3250,19 +3266,39 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      correlationId:
+                        type: string
+                        description: the correlationId the request named, when it named one, as in earlier releases
+                      timestamp:
+                        type: string
+                        format: date-time
+                        description: when the error was answered, as in earlier releases
         '404':
           description: no request is recorded with this correlationId (never received, cleared or evicted)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      correlationId:
+                        type: string
+                        description: the correlationId the request named, when it named one, as in earlier releases
+                      timestamp:
+                        type: string
+                        format: date-time
+                        description: when the error was answered, as in earlier releases
+        '503':
+          description: the event log did not answer within maxFutureTimeoutInMillis; the body is an Error whose kind is TIMED_OUT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -3452,15 +3488,17 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-                  correlationId:
-                    type: string
-                  timestamp:
-                    type: string
-                    format: date-time
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      correlationId:
+                        type: string
+                        description: the id the error is logged under, as in earlier releases
+                      timestamp:
+                        type: string
+                        format: date-time
+                        description: when the error was answered, as in earlier releases
       requestBody:
         content:
           application/json:
@@ -3534,10 +3572,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -3795,10 +3830,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -3861,10 +3893,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
     delete:
       tags:
         - loadgen
@@ -3887,10 +3916,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/loadScenario/{name}:
     parameters:
       - name: name
@@ -3916,10 +3942,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
     delete:
       tags:
         - loadgen
@@ -3944,10 +3967,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/loadScenario/{name}/report:
     parameters:
       - name: name
@@ -3993,10 +4013,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/loadScenario/generateFromOpenAPI:
     put:
       tags:
@@ -4138,10 +4155,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '409':
           description: >-
             no recorded requests to convert - the request is well-formed, there is simply no recorded
@@ -4149,10 +4163,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -4234,28 +4245,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '403':
           description: load generation not enabled (set loadGenerationEnabled=true)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '404':
           description: one of the named scenarios is not registered
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -4312,10 +4314,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         required: false
         content:
@@ -4366,19 +4365,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '403':
           description: SLO tracking is disabled (sloTrackingEnabled=false)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -4425,10 +4418,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -4498,10 +4488,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   '/mockserver/chaosExperiment/profiles/{name}':
     put:
       tags:
@@ -4538,10 +4525,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -4580,10 +4564,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
     delete:
       tags:
         - chaos
@@ -4650,19 +4631,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '404':
           description: no chaos profile with the given name
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/contractTest:
     put:
       tags:
@@ -4864,10 +4839,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/http3status:
     get:
       tags:
@@ -4957,10 +4929,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/chaosExperiment/history:
     get:
       tags:
@@ -4988,10 +4957,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
   /mockserver/recordings/promote:
     put:
       tags:
@@ -5439,10 +5405,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '406':
           description: the run failed a check or the evidence was incomplete; the body is the verdict, with result FAIL or INCONCLUSIVE and the problems found
           content:
@@ -5454,19 +5417,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '503':
           description: the check could not be scheduled because the server is stopping; try again
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -5589,10 +5546,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '406':
           description: the tool was not called as expected (FAIL), or the evidence cannot prove it was (INCONCLUSIVE)
           content:
@@ -5604,19 +5558,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '503':
           description: the check could not be scheduled because the server is stopping; try again
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -5701,10 +5649,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '406':
           description: over budget (FAIL), or a call could not be priced or the log is incomplete (INCONCLUSIVE); see budgetCheckAuthoritative
           content:
@@ -5716,19 +5661,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '503':
           description: the check could not be scheduled because the server is stopping; try again
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -5807,10 +5746,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '406':
           description: an output does not conform (FAIL), or no reply had output or a reply was not recorded whole (INCONCLUSIVE)
           content:
@@ -5822,19 +5758,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '503':
           description: the check could not be scheduled because the server is stopping; try again
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -5915,28 +5845,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '429':
           description: too many agent run checks are running at once; try again shortly
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
         '503':
           description: the event log could not be read within maxFutureTimeoutInMillis, or the server is stopping; try again
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/Error'
       requestBody:
         content:
           application/json:
@@ -9725,6 +9646,102 @@ components:
         hint:
           type: string
           description: what to change
+    Error:
+      description: >-
+        a MockServer error, as JSON when the request sends Accept: application/json; without that header an
+        endpoint answers in its usual content type, which for these errors is text/plain holding the text field. Test
+        kind, never the wording. See https://www.mock-server.com/mock_server/errors.html
+      type: object
+      required:
+        - error
+        - message
+        - kind
+        - docs
+        - text
+      properties:
+        error:
+          type: string
+          description: the same as message, for callers that read an error field; read message instead
+        message:
+          type: string
+          maxLength: 500
+          description: >-
+            one line saying what is wrong, and where when there is one problem; the text form always starts with it
+        kind:
+          type: string
+          description: >-
+            what went wrong; a kind is never renamed or removed once released, and new kinds may be added, so treat
+            one you do not know by its HTTP status
+          enum:
+            - MALFORMED_JSON
+            - INVALID_EXPECTATION
+            - INVALID_VERIFICATION
+            - INVALID_REQUEST
+            - UNKNOWN_SETTING
+            - INVALID_SETTING
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - FEATURE_DISABLED
+            - NOT_FOUND
+            - UNKNOWN_ENDPOINT
+            - METHOD_NOT_ALLOWED
+            - VERIFICATION_FAILED
+            - CONFLICT
+            - TOO_LARGE
+            - TOO_MANY_REQUESTS
+            - NO_MATCH
+            - INTERNAL_ERROR
+            - TEMPLATE_FAILED
+            - NOT_SUPPORTED
+            - UPSTREAM_FAILED
+            - CALLBACK_FAILED
+            - TIMED_OUT
+            - UNAVAILABLE
+            - PORT_IN_USE
+        problems:
+          type: array
+          maxItems: 25
+          description: >-
+            each problem found, at most 25; a problem's kind may gain new values, so read one you do not know as
+            OTHER. For an array of expectations a location starts with the entry's index, such as $[1].httpRequest
+          items:
+            $ref: '#/components/schemas/SchemaProblem'
+        problemsNotShown:
+          type: integer
+          description: how many more problems were found than are listed; absent when none were left out
+        fix:
+          type: string
+          description: what to do next; absent when a problem gives a hint instead
+        example:
+          type: string
+          maxLength: 2048
+          description: a corrected request that would work
+        excerpt:
+          type: string
+          description: >-
+            for a document sent inline that could not be parsed, the line where reading stopped and, on a second line,
+            a caret under the position; a long line is cut to the part around the caret. Nothing in the line is masked:
+            when the line or the lines before it may hold a credential, it is left out and the hint says so. A document
+            MockServer read from a file or fetched is never quoted
+        setting:
+          type: object
+          description: the configuration property that governs the error; a credential's value is never shown
+          properties:
+            name:
+              type: string
+            value:
+              type: string
+        docs:
+          type: string
+          description: the errors page anchor that explains kind
+        correlationId:
+          type: string
+          description: the id to look up in the MockServer log, for a fault in MockServer
+        text:
+          type: string
+          description: >-
+            the whole plain-text form: the message, each problem, the fix, the kind and the docs link, at most 32 KB;
+            for a failed verification, the verification report
     AnyOfBranchComparison:
       description: >-
         for an anyOf request matcher that does not match the request, which branch came closest and how each

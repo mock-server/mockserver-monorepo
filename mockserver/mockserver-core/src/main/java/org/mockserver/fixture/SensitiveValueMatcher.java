@@ -100,14 +100,18 @@ public final class SensitiveValueMatcher {
             return false;
         }
         if (useAutomaton(text)) {
-            return automaton.containsAny(text);
-        }
-        for (String value : values) {
-            if (text.contains(value)) {
+            if (automaton.containsAny(text)) {
                 return true;
             }
+        } else {
+            for (String value : values) {
+                if (text.contains(value)) {
+                    return true;
+                }
+            }
         }
-        return false;
+        EscapedView view = mayHoldEscapes(text) ? EscapedView.of(text) : null;
+        return view != null && automaton().containsAny(view.text);
     }
 
     /**
@@ -118,10 +122,183 @@ public final class SensitiveValueMatcher {
         if (values.isEmpty() || text == null) {
             return text;
         }
-        if (useAutomaton(text)) {
-            return automaton.scrub(text);
+        String scrubbed = useAutomaton(text) ? automaton.scrub(text) : scrubValueByValue(text, values);
+        return mayHoldEscapes(scrubbed) ? scrubEscaped(scrubbed) : scrubbed;
+    }
+
+    /**
+     * Whether {@code text} may spell a value with escapes the writer chose rather than MockServer: a JSON {@code \/} or
+     * backslash-u escape, or an XML numeric character reference.
+     */
+    private static boolean mayHoldEscapes(String text) {
+        for (int i = 0; i + 1 < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\') {
+                char next = text.charAt(i + 1);
+                if (next == '/' || next == 'u') {
+                    return true;
+                }
+                i++;
+            } else if (c == '&' && text.charAt(i + 1) == '#') {
+                return true;
+            }
         }
-        return scrubValueByValue(text, values);
+        return false;
+    }
+
+    /**
+     * {@code text} with each stretch that spells a value once its JSON string escapes and XML character references are
+     * read replaced by the placeholder, the escapes included.
+     */
+    private String scrubEscaped(String text) {
+        EscapedView view = EscapedView.of(text);
+        Automaton.Stretches covered = view == null ? null : automaton().stretches(view.text);
+        if (covered == null) {
+            return text;
+        }
+        int[] starts = new int[covered.count];
+        int[] ends = new int[covered.count];
+        int count = 0;
+        for (int i = 0; i < covered.count; i++) {
+            int start = view.from[covered.starts[i]];
+            int end = view.to[covered.ends[i] - 1];
+            if (count > 0 && start < ends[count - 1]) {
+                ends[count - 1] = Math.max(ends[count - 1], end);
+            } else {
+                starts[count] = start;
+                ends[count] = end;
+                count++;
+            }
+        }
+        return replace(text, starts, ends, count);
+    }
+
+    /**
+     * A text with its JSON string escapes ({@code \/}, {@code \"}, {@code \\}, {@code \n} and the like, and
+     * backslash-u escapes with four hex digits in either case, surrogate pairs included) and XML references ({@code &#233;}, {@code &#xE9;} and
+     * the five named ones) read, and for each character of it the stretch {@code [from, to)} of the original it came from.
+     */
+    static final class EscapedView {
+        private final String text;
+        private final int[] from;
+        private final int[] to;
+
+        private EscapedView(String text, int[] from, int[] to) {
+            this.text = text;
+            this.from = from;
+            this.to = to;
+        }
+
+        /**
+         * The view of {@code original}, or {@code null} when it has no escape to read.
+         */
+        static EscapedView of(String original) {
+            int length = original.length();
+            StringBuilder text = new StringBuilder(length);
+            int[] from = new int[length];
+            int[] to = new int[length];
+            boolean read = false;
+            int i = 0;
+            while (i < length) {
+                int end = escapeEnd(original, i);
+                if (end < 0) {
+                    from[text.length()] = i;
+                    to[text.length()] = i + 1;
+                    text.append(original.charAt(i));
+                    i++;
+                } else {
+                    read = true;
+                    int codePoint = escapedCodePoint(original, i, end);
+                    for (char c : Character.toChars(codePoint)) {
+                        from[text.length()] = i;
+                        to[text.length()] = end;
+                        text.append(c);
+                    }
+                    i = end;
+                }
+            }
+            return read ? new EscapedView(text.toString(), from, to) : null;
+        }
+
+        /**
+         * The end of the escape at {@code at}, or -1 if none starts there.
+         */
+        private static int escapeEnd(String text, int at) {
+            char c = text.charAt(at);
+            if (c == '\\' && at + 1 < text.length()) {
+                char next = text.charAt(at + 1);
+                if (next == 'u') {
+                    return at + 6 <= text.length() && isHex(text, at + 2, at + 6) ? at + 6 : -1;
+                }
+                return "/\"\\bfnrt".indexOf(next) >= 0 ? at + 2 : -1;
+            }
+            if (c == '&') {
+                int semicolon = text.indexOf(';', at + 1);
+                if (semicolon > at + 1 && semicolon - at <= 10 && referencedCodePoint(text.substring(at + 1, semicolon)) >= 0) {
+                    return semicolon + 1;
+                }
+            }
+            return -1;
+        }
+
+        private static int escapedCodePoint(String text, int at, int end) {
+            if (text.charAt(at) == '&') {
+                return referencedCodePoint(text.substring(at + 1, end - 1));
+            }
+            char next = text.charAt(at + 1);
+            switch (next) {
+                case 'u':
+                    return Integer.parseInt(text.substring(at + 2, end), 16);
+                case 'b':
+                    return '\b';
+                case 'f':
+                    return '\f';
+                case 'n':
+                    return '\n';
+                case 'r':
+                    return '\r';
+                case 't':
+                    return '\t';
+                default:
+                    return next;
+            }
+        }
+
+        private static int referencedCodePoint(String name) {
+            switch (name) {
+                case "amp":
+                    return '&';
+                case "lt":
+                    return '<';
+                case "gt":
+                    return '>';
+                case "quot":
+                    return '"';
+                case "apos":
+                    return '\'';
+                default:
+                    break;
+            }
+            if (name.length() < 2 || name.charAt(0) != '#') {
+                return -1;
+            }
+            boolean hex = name.charAt(1) == 'x' || name.charAt(1) == 'X';
+            String digits = name.substring(hex ? 2 : 1);
+            if (digits.isEmpty() || (hex ? !isHex(digits, 0, digits.length()) : !digits.chars().allMatch(Character::isDigit))) {
+                return -1;
+            }
+            int codePoint = Integer.parseInt(digits, hex ? 16 : 10);
+            return Character.isValidCodePoint(codePoint) ? codePoint : -1;
+        }
+
+        private static boolean isHex(String text, int from, int to) {
+            for (int i = from; i < to; i++) {
+                if (Character.digit(text.charAt(i), 16) < 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     /**
@@ -330,6 +507,26 @@ public final class SensitiveValueMatcher {
          * same instance when nothing matched.
          */
         String scrub(String text) {
+            Stretches covered = stretches(text);
+            return covered == null ? text : replace(text, covered.starts, covered.ends, covered.count);
+        }
+
+        static final class Stretches {
+            final int[] starts;
+            final int[] ends;
+            final int count;
+
+            private Stretches(int[] starts, int[] ends, int count) {
+                this.starts = starts;
+                this.ends = ends;
+                this.count = count;
+            }
+        }
+
+        /**
+         * The ordered, non-overlapping stretches of {@code text} covered by a value, or {@code null} when none is.
+         */
+        Stretches stretches(String text) {
             // covered stretches as [start, end) pairs, merged while they overlap; ends only grow
             int[] starts = null;
             int[] ends = null;
@@ -357,7 +554,7 @@ public final class SensitiveValueMatcher {
                     count++;
                 }
             }
-            return count == 0 ? text : replace(text, starts, ends, count);
+            return count == 0 ? null : new Stretches(starts, ends, count);
         }
 
         private int step(int node, char c) {

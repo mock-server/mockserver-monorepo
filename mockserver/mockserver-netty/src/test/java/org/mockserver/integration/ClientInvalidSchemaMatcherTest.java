@@ -53,8 +53,10 @@ public class ClientInvalidSchemaMatcherTest {
             .build(), HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode(), is(400));
-        assertThat(response.body(), is("invalid schema in expectation bad, so it was not saved: 1 error:\n"
-            + " - httpRequest.body JSON schema $.allOf[0].$ref: \"#/definitions/id\" does not resolve to anything in the schema, so matching is undecided for every request"));
+        assertThat(response.body(), is("invalid schema in expectation bad, so it was not saved: $.httpRequest.body: JSON schema $.allOf[0].$ref: \"#/definitions/id\" does not resolve to anything in the schema, so matching is undecided for every request\n"
+            + "fix: correct each schema listed\n"
+            + "kind: INVALID_EXPECTATION\n"
+            + "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"));
         assertThat(clientAndServer.retrieveActiveExpectations(null), emptyArray());
     }
 
@@ -64,7 +66,7 @@ public class ClientInvalidSchemaMatcherTest {
             .when(request("/bad").withBody(xmlSchema("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"id\" type=\"xs:nope\"/></xs:schema>")))
             .respond(response("never")));
 
-        assertThat(refused.getMessage(), allOf(containsString("invalid schema in expectation"), containsString("httpRequest.body XML schema is invalid: line 1, column"), containsString("xs:nope")));
+        assertThat(refused.getMessage(), allOf(containsString("invalid schema in expectation"), containsString("$.httpRequest.body: XML schema is invalid: line 1, column"), containsString("xs:nope")));
         assertThat(clientAndServer.retrieveActiveExpectations(null), emptyArray());
     }
 

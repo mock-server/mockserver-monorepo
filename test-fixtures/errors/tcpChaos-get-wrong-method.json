@@ -1,0 +1,30 @@
+{
+  "description" : "reading TCP chaos with a method the endpoint does not allow",
+  "operation" : "GET /mockserver/tcpChaos",
+  "request" : {
+    "method" : "DELETE",
+    "path" : "/mockserver/tcpChaos",
+    "body" : ""
+  },
+  "response" : {
+    "status" : 405,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "DELETE is not allowed for /mockserver/tcpChaos: method: this path accepts GET, PATCH, PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+    "json" : {
+      "error" : "DELETE is not allowed for /mockserver/tcpChaos: method: this path accepts GET, PATCH, PUT",
+      "message" : "DELETE is not allowed for /mockserver/tcpChaos: method: this path accepts GET, PATCH, PUT",
+      "kind" : "METHOD_NOT_ALLOWED",
+      "problems" : [ {
+        "kind" : "ENUM",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "method",
+        "expected" : "GET, PATCH, PUT",
+        "found" : "DELETE",
+        "message" : "this path accepts GET, PATCH, PUT"
+      } ],
+      "fix" : "use one of the methods the endpoint allows",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED",
+      "text" : "DELETE is not allowed for /mockserver/tcpChaos: method: this path accepts GET, PATCH, PUT\nfix: use one of the methods the endpoint allows\nkind: METHOD_NOT_ALLOWED\ndocs: https://www.mock-server.com/mock_server/errors.html#METHOD_NOT_ALLOWED"
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "description": "the run's answer has no price",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyStructuredOutput",
+    "body": {
+      "provider": "OPENAI",
+      "schema": {
+        "type": "object",
+        "required": [
+          "price"
+        ]
+      },
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  },
+  "response": {
+    "status": 406,
+    "json": {
+      "result": "FAIL",
+      "passed": false,
+      "summary": "1 of 1 outputs do not conform to the schema",
+      "text": "FAIL: 1 of 1 outputs do not conform to the schema\n- model call 3's output does not conform: 1 error:\n - $.price: required field is missing (expected output conforming to the schema, found model call 3's output). Fix: Check the agent's prompt or response_format asks for this schema",
+      "provider": "OPENAI",
+      "checked": 1,
+      "conforming": 0,
+      "nonConforming": 1,
+      "skippedNoOutput": 2,
+      "allConform": false,
+      "results": [
+        {
+          "path": "/v1/chat/completions",
+          "conforms": false,
+          "error": "1 error:\n - $.price: required field is missing"
+        }
+      ],
+      "problems": [
+        {
+          "kind": "NOT_CONFORMING",
+          "location": "$.schema",
+          "expected": "output conforming to the schema",
+          "found": "model call 3's output",
+          "message": "model call 3's output does not conform: 1 error:\n - $.price: required field is missing",
+          "hint": "Check the agent's prompt or response_format asks for this schema"
+        }
+      ],
+      "run": {
+        "source": "header",
+        "name": "x-eval-run",
+        "value": "paris-3"
+      }
+    }
+  }
+}

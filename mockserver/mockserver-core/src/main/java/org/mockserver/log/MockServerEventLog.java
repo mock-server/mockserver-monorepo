@@ -5,12 +5,14 @@ import com.lmax.disruptor.dsl.Disruptor;
 import com.lmax.disruptor.dsl.ProducerType;
 import org.mockserver.collections.CircularConcurrentLinkedDeque;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.MismatchMask;
 import org.mockserver.filters.TransportHeaderFilter;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.log.model.LogEntryMessages;
 import org.mockserver.log.model.RequestAndExpectationId;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.HttpRequestMatcher;
+import org.mockserver.matchers.HttpRequestPropertiesMatcher;
 import org.mockserver.matchers.HttpResponseMatcher;
 import org.mockserver.matchers.MatchDifference;
 import org.mockserver.matchers.MatchDifferenceFormatter;
@@ -58,6 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -262,6 +265,8 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
     // The authoritative count lives on the deque (eventLog.getEvictedCount()); this is only the
     // "have we told the user yet" latch, and it is reset alongside the deque's counter on clear.
     private final AtomicBoolean evictedLogEntryWarned = new AtomicBoolean(false);
+    // the failure reports verifications have built; a waiting verification builds one however many events it sees
+    private final LongAdder verificationReportsBuilt = new LongAdder();
     // The deque's eviction count already added to mock_server_evicted_log_entries, so the counter
     // advances by the entries evicted since, stays monotonic across reset/clear (which zero the deque's
     // count), and costs the non-evicting hot path one volatile read.
@@ -1276,9 +1281,16 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         }
     }
 
+    /**
+     * @throws org.mockserver.matchers.UnusableMatcherException when {@code requestDefinition} cannot be built into a
+     *                                                          matcher; it is built on the calling thread, so the
+     *                                                          caller hears of it and nothing is cleared
+     */
     public void clear(RequestDefinition requestDefinition) {
         CompletableFuture<String> future = new CompletableFuture<>();
         final boolean markAsDeletedOnly = mockServerLogger.isEnabledForInstance(Level.INFO);
+        final boolean clearEverything = RequestMatchers.isUnfiltered(requestDefinition);
+        final HttpRequestMatcher requestMatcher = clearEverything ? null : matcherBuilder.transformsToMatcher(requestDefinition);
         publishControl(new LogEntry()
             .setType(RUNNABLE)
             .setConsumer(() -> {
@@ -1296,8 +1308,6 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 // the filter) and matched fail-fast (single-arg matches => context == null => no
                 // MatchDifference allocation) exactly as before.
                 // an empty HTTP filter too: a request one would not match, such as a DNS query, must be cleared
-                final boolean clearEverything = RequestMatchers.isUnfiltered(requestDefinition);
-                HttpRequestMatcher requestMatcher = clearEverything ? null : matcherBuilder.transformsToMatcher(requestDefinition);
                 List<LogEntry> removed = markAsDeletedOnly ? Collections.emptyList() : new ArrayList<>();
                 // Only the single Disruptor handler thread mutates eventLog (add via processLogEntry,
                 // removeItem/eviction here), and this consumer runs on that same thread, so there is no
@@ -1371,7 +1381,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     public void retrieveMessageLogEntries(RequestDefinition requestDefinition, Consumer<List<LogEntry>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             notDeletedPredicate,
             (Stream<LogEntry> logEventStream) -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
         );
@@ -1379,7 +1389,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     public void retrieveMessageLogEntriesIncludingDeleted(RequestDefinition requestDefinition, Consumer<List<LogEntry>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             allPredicate,
             (Stream<LogEntry> logEventStream) -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
         );
@@ -1387,7 +1397,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     public void retrieveRequestLogEntries(RequestDefinition requestDefinition, Consumer<List<LogEntry>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             recordedRequestPredicate(requestDefinition, requestLogPredicate),
             (Stream<LogEntry> logEventStream) -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
         );
@@ -1457,13 +1467,9 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         }
     }
 
-    private void retrieveAllRecordedRequests(boolean matchingExpectationsOnly, Consumer<List<VerificationFailureSummary.RecordedRequest>> listConsumer) {
-        retrieveAllRecordedRequests(matchingExpectationsOnly, logEntryToRequest, listConsumer);
-    }
-
     /**
-     * @param toRequests {@link LogEntry#getHttpRequests()} for the requests as received, which a sequence must match
-     *                   on, as redaction masks what a step may match; else the redacted copies a failure shows
+     * @param toRequests {@link LogEntry#getHttpRequests()} for the requests as received, which matching needs, as
+     *                   redaction masks what a matcher may match; a failure shows copies masked for display
      */
     private void retrieveAllRecordedRequests(boolean matchingExpectationsOnly, Function<LogEntry, RequestDefinition[]> toRequests, Consumer<List<VerificationFailureSummary.RecordedRequest>> listConsumer) {
         Function<LogEntry, Stream<VerificationFailureSummary.RecordedRequest>> toRecordedRequests = logEntry -> {
@@ -1528,7 +1534,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     public void retrieveRequests(RequestDefinition requestDefinition, Consumer<List<RequestDefinition>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             recordedRequestPredicate(requestDefinition, requestLogPredicate),
             logEntryToRequest,
             logEventStream -> listConsumer.accept(
@@ -1570,7 +1576,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     public void retrieveRequestResponseMessageLogEntries(RequestDefinition requestDefinition, Consumer<List<LogEntry>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             requestResponseLogPredicate,
             (Stream<LogEntry> logEventStream) -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
         );
@@ -1598,7 +1604,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     private void retrieveRequestResponses(RequestDefinition requestDefinition, Predicate<LogEntry> logEntryPredicate, Function<LogEntry, LogEventRequestAndResponse> logEntryMapper, Consumer<List<LogEventRequestAndResponse>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             logEntryPredicate,
             logEntryMapper,
             logEventStream -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
@@ -1607,7 +1613,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     public void retrieveRecordedExpectationLogEntries(RequestDefinition requestDefinition, Consumer<List<LogEntry>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             recordedExpectationLogPredicate,
             (Stream<LogEntry> logEventStream) -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
         );
@@ -1615,7 +1621,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
 
     public void retrieveRecordedExpectations(RequestDefinition requestDefinition, Consumer<List<Expectation>> listConsumer) {
         retrieveLogEntries(
-            requestDefinition,
+            callerFilterMatcher(requestDefinition),
             recordedExpectationLogPredicate,
             logEntryToRecordedExpectation,
             logEventStream -> listConsumer.accept(logEventStream.filter(Objects::nonNull).collect(Collectors.toList()))
@@ -1636,6 +1642,44 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
      */
     private HttpRequestMatcher filterMatcher(RequestDefinition requestDefinition) {
         return RequestMatchers.isUnfiltered(requestDefinition) ? null : matcherBuilder.transformsToMatcher(requestDefinition);
+    }
+
+    /**
+     * As {@link #filterMatcher(RequestDefinition)}, but for a read the caller asked for, so it is built on the calling
+     * thread: a filter that cannot be built, such as one holding a schema that does not compile, then reaches the
+     * caller as an {@link org.mockserver.matchers.UnusableMatcherException}, where on the event thread it would be lost.
+     */
+    private HttpRequestMatcher callerFilterMatcher(RequestDefinition requestDefinition) {
+        return filterMatcher(requestDefinition);
+    }
+
+    /**
+     * Builds a verification's request matcher on the calling thread. A verification builds it on the event thread,
+     * where one that cannot be built counts as matching nothing, so it would fail as if the check had been made.
+     * The matcher is cached, so the verification's own build reuses it.
+     *
+     * @throws org.mockserver.matchers.UnusableMatcherException when {@code requestDefinition} cannot be built into a matcher
+     */
+    public void requireUsableMatcher(RequestDefinition requestDefinition) {
+        if (requestDefinition != null) {
+            filterMatcher(requestDefinition);
+        }
+    }
+
+    private void retrieveLogEntries(HttpRequestMatcher httpRequestMatcher, Predicate<LogEntry> logEntryPredicate, Consumer<Stream<LogEntry>> consumer) {
+        querySnapshot(false, snapshot -> consumer.accept(snapshot
+            .stream()
+            // cheap predicate before the expensive request matcher — see #2359
+            .filter(logEntryPredicate)
+            .filter(logItem -> logItem.matches(httpRequestMatcher))));
+    }
+
+    private <T> void retrieveLogEntries(HttpRequestMatcher httpRequestMatcher, Predicate<LogEntry> logEntryPredicate, Function<LogEntry, T> logEntryMapper, Consumer<Stream<T>> consumer) {
+        querySnapshot(false, snapshot -> consumer.accept(snapshot
+            .stream()
+            .filter(logEntryPredicate)
+            .filter(logItem -> logItem.matches(httpRequestMatcher))
+            .map(logEntryMapper)));
     }
 
     private void retrieveLogEntries(RequestDefinition requestDefinition, Predicate<LogEntry> logEntryPredicate, Consumer<Stream<LogEntry>> consumer) {
@@ -1877,12 +1921,18 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             try {
                 final int totalMatchedCount = httpRequests.size() + additionalRemoteMatchCount;
                 if (!verification.getTimes().matches(totalMatchedCount)) {
+                    if (!logResult) {
+                        resultConsumer.accept(NOT_YET_VERIFIED);
+                        return;
+                    }
+                    verificationReportsBuilt.increment();
                     final int matchedCount = totalMatchedCount;
                     boolean matchByExpectationId = verification.getExpectationId() != null;
-                    countOtherDisposition(verification, logCorrelationId, logResult && !matchByExpectationId, otherDispositionCount -> retrieveAllRecordedRequests(matchByExpectationId, recordedRequests -> {
-                        final List<RequestDefinition> allRequests = recordedRequests.stream().map(VerificationFailureSummary.RecordedRequest::request).collect(Collectors.toList());
+                    countOtherDisposition(verification, logCorrelationId, logResult && !matchByExpectationId, otherDispositionCount -> retrieveAllRecordedRequests(matchByExpectationId, LogEntry::getHttpRequests, recordedRequests -> {
+                        final List<RequestDefinition> loggedRequests = recordedRequests.stream().map(VerificationFailureSummary.RecordedRequest::request).collect(Collectors.toList());
+                        final List<RequestDefinition> allRequests = redactedRequestsForDisplay(loggedRequests);
                         String failureMessage;
-                        String serializedRequestToBeVerified = requestDefinitionSerializer.serialize(true, verification.getHttpRequest());
+                        String serializedRequestToBeVerified = requestDefinitionSerializer.serialize(true, expectedForDisplay(verification.getHttpRequest()));
                         Integer maximumNumberOfRequestToReturnInVerificationFailure = verification.getMaximumNumberOfRequestToReturnInVerificationFailure() != null ? verification.getMaximumNumberOfRequestToReturnInVerificationFailure() : configuration.maximumNumberOfRequestToReturnInVerificationFailure();
                         if (allRequests.size() < maximumNumberOfRequestToReturnInVerificationFailure) {
                             String serializedAllRequestInLog = allRequests.size() == 1 ? requestDefinitionSerializer.serialize(true, allRequests.get(0)) : requestDefinitionSerializer.serialize(true, allRequests);
@@ -1891,7 +1941,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                             failureMessage = countMismatch("Request", verification.getTimes(), matchedCount) + ", expected:<" + serializedRequestToBeVerified + "> but was found " + matchedCount + " time" + (matchedCount == 1 ? "" : "s") + " among " + allRequests.size() + " total requests";
                         }
                         if (configuration.detailedVerificationFailures() && !allRequests.isEmpty() && verification.getHttpRequest() instanceof HttpRequest) {
-                            String diffSummary = buildClosestMatchDiff((HttpRequest) verification.getHttpRequest(), allRequests);
+                            String diffSummary = buildClosestMatchDiff((HttpRequest) verification.getHttpRequest(), loggedRequests);
                             if (isNotBlank(diffSummary)) {
                                 failureMessage += diffSummary;
                             }
@@ -1901,7 +1951,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                         if (logResult && configuration.detailedVerificationFailures() && verification.getHttpRequest() instanceof HttpRequest) {
                             failureMessage += buildVerificationSummary(verification, matchedCount, additionalRemoteMatchCount, otherDispositionCount, recordedRequests, verificationStartedAtMillis);
                         }
-                        final Object received = allRequests.size() == 1 ? allRequests.get(0) : allRequests;
+                        final Object received = loggedRequests.size() == 1 ? loggedRequests.get(0) : loggedRequests;
                         if (logResult && mockServerLogger.isEnabledForInstance(Level.INFO)) {
                             LogEntry logEntry = new LogEntry()
                                 .setType(VERIFICATION_FAILED)
@@ -2109,11 +2159,16 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                     .collect(Collectors.toList());
                 int matchedCount = matchingPairs.size();
                 if (!verification.getTimes().matches(matchedCount)) {
+                    if (!logResult) {
+                        resultConsumer.accept(NOT_YET_VERIFIED);
+                        return;
+                    }
+                    verificationReportsBuilt.increment();
                     // matched above on the raw pairs; the returned failure message is built from redacted copies,
                     // while the logged entry keeps the raw pairs (redacted when it is rendered, not retained twice)
                     List<LogEventRequestAndResponse> recordedPairs = redactedForDisplay(allPairs);
                     HttpResponseSerializer httpResponseSerializer = new HttpResponseSerializer(mockServerLogger);
-                    String serializedResponseToBeVerified = httpResponseSerializer.serialize(verification.getHttpResponse());
+                    String serializedResponseToBeVerified = httpResponseSerializer.serialize(LogEntry.errorBodyRedactor(configuration).redactResponseObject(verification.getHttpResponse()));
                     Integer maximumNumberOfRequestToReturnInVerificationFailure = verification.getMaximumNumberOfRequestToReturnInVerificationFailure() != null ? verification.getMaximumNumberOfRequestToReturnInVerificationFailure() : configuration.maximumNumberOfRequestToReturnInVerificationFailure();
                     String failureMessage;
                     if (recordedPairs.size() < maximumNumberOfRequestToReturnInVerificationFailure) {
@@ -2133,8 +2188,8 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                     // changes the pass/fail result (already inside the failed branch) and is gated
                     // identically to the request-side closest-match diff (which does NOT gate on INFO, so
                     // the diff reaches the returned failure message regardless of log level).
-                    if (configuration.detailedVerificationFailures() && !recordedPairs.isEmpty()) {
-                        List<HttpResponse> recordedResponses = recordedPairs.stream()
+                    if (configuration.detailedVerificationFailures() && !allPairs.isEmpty()) {
+                        List<HttpResponse> recordedResponses = allPairs.stream()
                             .map(LogEventRequestAndResponse::getHttpResponse)
                             .filter(Objects::nonNull)
                             // bound the work like the request side — a huge recorded log should not blow
@@ -2217,6 +2272,12 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             }
         });
     }
+
+    /**
+     * What an evaluation that does not log its result answers for a failure: the eventual-verification harness only
+     * tests it for blank, and the failure report is built once, by the final logged evaluation.
+     */
+    private static final String NOT_YET_VERIFIED = "not yet verified";
 
     /**
      * Runs one verification evaluation against the current event log, invoking its consumer once with
@@ -2330,6 +2391,10 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         // A passing event may have arrived between the first evaluation and the listener registration.
         // Re-run once more now so we don't miss it while waiting for the next (coalesced) notification.
         listener.updated(this);
+    }
+
+    long verificationReportsBuiltForTesting() {
+        return verificationReportsBuilt.sum();
     }
 
     public Future<String> verify(VerificationSequence verification) {
@@ -2553,23 +2618,21 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         }
     }
 
+    /**
+     * Recorded requests as a verification failure shows them: copies with every credential masked, whatever
+     * {@code redactSecretsInLog} says, made before the report is built so no shortening or encoding can expose one.
+     * Matching saw the raw requests, so the result is unchanged.
+     */
     private List<RequestDefinition> redactedRequestsForDisplay(List<RequestDefinition> requests) {
-        org.mockserver.fixture.FixtureRedactor redactor = LogEntry.eventLogRedactor(configuration);
-        if (redactor == null) {
-            return requests;
-        }
+        org.mockserver.fixture.FixtureRedactor redactor = LogEntry.errorBodyRedactor(configuration);
         return requests.stream().map(request -> request == null ? null : redactor.redactRequestDefinition(request)).collect(Collectors.toList());
     }
 
     /**
-     * Recorded pairs as a verification failure may show them: redacted copies when {@code redactSecretsInLog}
-     * is on, as the request side shows requests; the same list, unchanged, when it is off.
+     * Recorded pairs as a verification failure shows them, masked as {@link #redactedRequestsForDisplay} masks requests.
      */
     private List<LogEventRequestAndResponse> redactedForDisplay(List<LogEventRequestAndResponse> pairs) {
-        org.mockserver.fixture.FixtureRedactor redactor = LogEntry.eventLogRedactor(configuration);
-        if (redactor == null) {
-            return pairs;
-        }
+        org.mockserver.fixture.FixtureRedactor redactor = LogEntry.errorBodyRedactor(configuration);
         return pairs.stream()
             .map(pair -> new LogEventRequestAndResponse()
                 .withTimestamp(pair.getTimestamp())
@@ -2578,11 +2641,51 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             .collect(Collectors.toList());
     }
 
+    /**
+     * The caller's own verification as a failure shows it: masked as recorded requests are, as it often names the
+     * credential it expects. Matching uses it as written.
+     */
+    private RequestDefinition expectedForDisplay(RequestDefinition expected) {
+        return expected == null ? null : LogEntry.errorBodyRedactor(configuration).redactRequestDefinition(expected);
+    }
+
+    /**
+     * The printed closest-match diff for {@code fields}: the lines of {@code differences}, the real match of the raw
+     * verification with the raw closest request, so every reason, problem and count is that match's; only where a
+     * value is printed is a credential hidden, whatever its length.
+     */
+    private String shownRequestDiff(Set<MatchDifference.Field> fields, Map<MatchDifference.Field, List<String>> differences, HttpRequest verificationRequest, HttpRequest closest) {
+        return formattedDiff(fields, differences, MismatchMask.forRequests(configuration, verificationRequest, closest));
+    }
+
+    /**
+     * As {@link #shownRequestDiff}, for a response verification.
+     */
+    private String shownResponseDiff(Set<MatchDifference.Field> fields, Map<MatchDifference.Field, List<String>> differences, RequestDefinition diffRequest, HttpResponse verificationResponse, HttpResponse closest) {
+        return formattedDiff(fields, differences, MismatchMask.forResponses(configuration, verificationResponse, closest, diffRequest));
+    }
+
+    private static String formattedDiff(Set<MatchDifference.Field> fields, Map<MatchDifference.Field, List<String>> differences, MismatchMask mask) {
+        Map<MatchDifference.Field, List<String>> lines = MatchDifference.shown(differences, mask);
+        Map<MatchDifference.Field, List<String>> shown = new EnumMap<>(MatchDifference.Field.class);
+        for (MatchDifference.Field field : fields) {
+            boolean body = field == MatchDifference.Field.BODY || field == MatchDifference.Field.BINARY_BODY;
+            if (body && mask.bodyUnchecked()) {
+                shown.put(field, Collections.singletonList("differs (not shown, as it could not be checked for credentials)"));
+            } else {
+                List<String> fieldLines = lines.get(field);
+                shown.put(field, fieldLines == null || fieldLines.isEmpty() ? Collections.singletonList("differs (values masked)") : fieldLines);
+            }
+        }
+        return MatchDifferenceFormatter.formatDifferences(shown);
+    }
+
     private String buildClosestMatchDiff(HttpRequest verificationRequest, List<RequestDefinition> allRequests) {
         try {
             HttpRequestMatcher verificationMatcher = matcherBuilder.transformsToMatcher(verificationRequest);
             int closestMatchFailures = Integer.MAX_VALUE;
             Map<MatchDifference.Field, List<String>> closestDifferences = null;
+            HttpRequest closest = null;
             int totalFields = MatchDifference.Field.values().length;
             BoundedValidationErrors.Budget validationText = new BoundedValidationErrors.Budget();
 
@@ -2590,12 +2693,13 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 if (receivedRequest instanceof HttpRequest) {
                     HttpRequest received = (HttpRequest) receivedRequest;
                     MatchDifference matchDifference = new ValidationReportLimitedMatchDifference(true, received, validationText);
-                    verificationMatcher.matches(matchDifference, received);
-                    Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
+                    // a field records its failed attempts even when it then matches, so a match has no differences
+                    Map<MatchDifference.Field, List<String>> differences = verificationMatcher.matches(matchDifference, received) ? Collections.emptyMap() : matchDifference.getAllDifferences();
                     int failures = differences.size();
                     if (failures < closestMatchFailures) {
                         closestMatchFailures = failures;
                         closestDifferences = differences;
+                        closest = received;
                         if (failures == 0) {
                             break;
                         }
@@ -2603,8 +2707,11 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 }
             }
 
+            if (closestDifferences != null && !closestDifferences.isEmpty() && verificationMatcher instanceof HttpRequestPropertiesMatcher) {
+                closestDifferences = ((HttpRequestPropertiesMatcher) verificationMatcher).withoutFieldsThatMatch(closestDifferences, closest);
+            }
             if (closestDifferences != null && !closestDifferences.isEmpty()) {
-                return MatchDifferenceFormatter.formatDifferences(closestDifferences);
+                return shownRequestDiff(closestDifferences.keySet(), closestDifferences, verificationRequest, closest);
             }
         } catch (Exception e) {
             if (mockServerLogger.isEnabledForInstance(Level.TRACE)) {
@@ -2670,6 +2777,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                 : request();
             int closestMatchFailures = Integer.MAX_VALUE;
             Map<MatchDifference.Field, List<String>> closestDifferences = null;
+            HttpResponse closest = null;
             BoundedValidationErrors.Budget validationText = new BoundedValidationErrors.Budget();
 
             for (HttpResponse recordedResponse : recordedResponses) {
@@ -2679,12 +2787,12 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
                     continue;
                 }
                 MatchDifference matchDifference = new ValidationReportLimitedMatchDifference(true, diffRequest, validationText);
-                verificationMatcher.matches(matchDifference, recordedResponse);
-                Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
+                Map<MatchDifference.Field, List<String>> differences = verificationMatcher.matches(matchDifference, recordedResponse) ? Collections.emptyMap() : matchDifference.getAllDifferences();
                 int failures = differences.size();
                 if (failures < closestMatchFailures) {
                     closestMatchFailures = failures;
                     closestDifferences = differences;
+                    closest = recordedResponse;
                     if (failures == 0) {
                         break;
                     }
@@ -2692,7 +2800,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
             }
 
             if (closestDifferences != null && !closestDifferences.isEmpty()) {
-                return MatchDifferenceFormatter.formatDifferences(closestDifferences);
+                return shownResponseDiff(closestDifferences.keySet(), closestDifferences, diffRequest, verificationResponse, closest);
             }
         } catch (Exception e) {
             if (mockServerLogger.isEnabledForInstance(Level.TRACE)) {
@@ -2727,9 +2835,13 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
      *                         entry redacts them when rendered
      */
     private String verificationSequenceFailureMessage(VerificationSequence verificationSequence, String logCorrelationId, boolean logResult, List<RequestDefinition> receivedRequests, RequestDefinition unmatchedStepRequest) {
+        if (!logResult) {
+            return NOT_YET_VERIFIED;
+        }
+        verificationReportsBuilt.increment();
         final List<RequestDefinition> allRequests = redactedRequestsForDisplay(receivedRequests);
         String failureMessage;
-        String serializedRequestToBeVerified = requestDefinitionSerializer.serialize(true, verificationSequence.getHttpRequests());
+        String serializedRequestToBeVerified = requestDefinitionSerializer.serialize(true, verificationSequence.getHttpRequests().stream().map(this::expectedForDisplay).collect(Collectors.toList()));
         Integer maximumNumberOfRequestToReturnInVerificationFailure = verificationSequence.getMaximumNumberOfRequestToReturnInVerificationFailure() != null ? verificationSequence.getMaximumNumberOfRequestToReturnInVerificationFailure() : configuration.maximumNumberOfRequestToReturnInVerificationFailure();
         if (allRequests.size() < maximumNumberOfRequestToReturnInVerificationFailure) {
             String serializedAllRequestInLog = allRequests.size() == 1 ? requestDefinitionSerializer.serialize(true, allRequests.get(0)) : requestDefinitionSerializer.serialize(true, allRequests);
@@ -2743,7 +2855,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         // which fields (method/path/headers/body/...) differ from the closest actual request. This is
         // diagnostic only — it never changes the pass/fail outcome (already inside the failed branch).
         if (configuration.detailedVerificationFailures() && unmatchedStepRequest instanceof HttpRequest && !allRequests.isEmpty()) {
-            String diffSummary = buildClosestMatchDiff((HttpRequest) unmatchedStepRequest, allRequests);
+            String diffSummary = buildClosestMatchDiff((HttpRequest) unmatchedStepRequest, receivedRequests);
             if (isNotBlank(diffSummary)) {
                 failureMessage += diffSummary;
             }
@@ -2768,13 +2880,19 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
      * @param rawRecordedResponses the same responses as recorded, for the logged entry, which redacts them when rendered
      */
     private String verificationResponseSequenceFailureMessage(VerificationSequence verificationSequence, String logCorrelationId, boolean logResult, List<HttpResponse> recordedResponses, List<HttpResponse> rawRecordedResponses, RequestDefinition unmatchedStepRequest, HttpResponse unmatchedStepResponse) {
+        if (!logResult) {
+            return NOT_YET_VERIFIED;
+        }
+        verificationReportsBuilt.increment();
         // for a response-aware sequence the meaningful "expected" and "actual" are the RESPONSES,
         // not the requests — serialize the expected response sequence and the recorded responses
         HttpResponseSerializer httpResponseSerializer = new HttpResponseSerializer(mockServerLogger);
         List<HttpResponse> expectedResponses = verificationSequence.getHttpResponses();
-        String serializedExpectedResponses = expectedResponses.size() == 1
-            ? httpResponseSerializer.serialize(expectedResponses.get(0))
-            : httpResponseSerializer.serialize(expectedResponses);
+        org.mockserver.fixture.FixtureRedactor redactor = LogEntry.errorBodyRedactor(configuration);
+        List<HttpResponse> displayedExpectedResponses = expectedResponses.stream().map(response -> response == null ? null : redactor.redactResponseObject(response)).collect(Collectors.toList());
+        String serializedExpectedResponses = displayedExpectedResponses.size() == 1
+            ? httpResponseSerializer.serialize(displayedExpectedResponses.get(0))
+            : httpResponseSerializer.serialize(displayedExpectedResponses);
         Integer maximumNumberOfRequestToReturnInVerificationFailure = verificationSequence.getMaximumNumberOfRequestToReturnInVerificationFailure() != null ? verificationSequence.getMaximumNumberOfRequestToReturnInVerificationFailure() : configuration.maximumNumberOfRequestToReturnInVerificationFailure();
         String failureMessage;
         if (recordedResponses.size() < maximumNumberOfRequestToReturnInVerificationFailure) {
@@ -2789,7 +2907,7 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
         // detailed failures are enabled and the failed step constrains the response, append a field-level
         // closest-response diff for that step against the recorded responses. Diagnostic only.
         if (configuration.detailedVerificationFailures() && unmatchedStepResponse != null && !recordedResponses.isEmpty()) {
-            List<HttpResponse> nonNullRecordedResponses = recordedResponses.stream()
+            List<HttpResponse> nonNullRecordedResponses = rawRecordedResponses.stream()
                 .filter(Objects::nonNull)
                 .limit(maximumNumberOfRequestToReturnInVerificationFailure)
                 .collect(Collectors.toList());

@@ -385,6 +385,31 @@ public class FixtureRedactorTest {
     }
 
     @Test
+    public void shouldRedactAFormBodyFieldByField() {
+        Expectation expectation = Expectation.when(
+            request().withMethod("POST").withPath("/login").withHeader("Content-Type", "application/x-www-form-urlencoded")
+                .withBody(new StringBody("username=bob&api_key=sk-secret-1234&next=%2Fhome", MediaType.APPLICATION_FORM_URLENCODED))
+        ).thenRespond(response().withStatusCode(200));
+
+        String body = requestOf(bodyRedactor.redact(new Expectation[]{expectation})[0]).getBodyAsString();
+
+        assertThat(body, is("username=bob&api_key=" + REDACTED_PLACEHOLDER + "&next=%2Fhome"));
+    }
+
+    @Test
+    public void shouldFailClosedOnAFormBodyThatCannotBeDecodedOrHidesAField() {
+        for (String form : new String[]{"username=bob&api_key=%zz", "username=bob&note=%22api_key%22%3A%22sk-secret%22"}) {
+            Expectation expectation = Expectation.when(
+                request().withMethod("POST").withPath("/login").withBody(new StringBody(form, MediaType.APPLICATION_FORM_URLENCODED))
+            ).thenRespond(response().withStatusCode(200));
+
+            String body = requestOf(bodyRedactor.redact(new Expectation[]{expectation})[0]).getBodyAsString();
+
+            assertThat(form, body, is(FixtureRedactor.UNPARSEABLE_BODY_PLACEHOLDER));
+        }
+    }
+
+    @Test
     public void shouldFailClosedOnUnparseableBodyWhenBodyRedactionConfigured() {
         // a body that is neither a JSON document nor an SSE stream, but for which
         // field redaction is configured, is replaced wholesale (fail closed) so a

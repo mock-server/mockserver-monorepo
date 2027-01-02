@@ -49,7 +49,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.core.StringStartsWith.startsWith;
 import static org.mockserver.character.Character.NEW_LINE;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -59,7 +61,6 @@ import static org.mockserver.model.HttpStatusCode.OK_200;
 import static org.mockserver.model.JsonSchemaBody.jsonSchema;
 import static org.mockserver.model.StringBody.exact;
 import static org.mockserver.test.Assert.assertContains;
-import static org.mockserver.validator.jsonschema.JsonSchemaValidator.OPEN_API_SPECIFICATION_URL;
 import static org.mockserver.verify.Verification.verification;
 import static org.mockserver.verify.VerificationSequence.verificationSequence;
 import static org.mockserver.verify.VerificationTimes.atLeast;
@@ -1249,22 +1250,10 @@ public abstract class AbstractProxyIntegrationTest {
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect request matcher json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "      \"path\" : 500," + NEW_LINE +
-            "      \"method\" : true," + NEW_LINE +
-            "      \"keepAlive\" : \"false\"" + NEW_LINE +
-            "    }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  3 errors:\n" +
-            "   - $.keepAlive: expected a boolean, found \"false\"\n" +
-            "   - $.method: expected a string, found true\n" +
-            "   - $.path: expected a string, found 500" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), startsWith("incorrect request matcher json format: "));
+        assertThat(httpResponse.getBodyAsString(), containsString("$.path"));
+        assertThat(httpResponse.getBodyAsString(), containsString("kind: INVALID_REQUEST"));
+        assertThat(httpResponse.getBodyAsString(), not(containsString("\"path\" : 500")));
     }
 
     @Test
@@ -1285,21 +1274,10 @@ public abstract class AbstractProxyIntegrationTest {
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect verification json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "      \"httpRequest\": {" + NEW_LINE +
-            "          \"path\": \"/simple\"" + NEW_LINE +
-            "      }, " + NEW_LINE +
-            "      \"times\": 1" + NEW_LINE +
-            "  }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  1 error:\n" +
-            "   - $.times: expected an object, found 1" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), is("incorrect verification json format: $.times: expected an object, found 1" + NEW_LINE +
+            "fix: correct it and send the verification again" + NEW_LINE +
+            "kind: INVALID_VERIFICATION" + NEW_LINE +
+            "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_VERIFICATION"));
     }
 
     @Test
@@ -1322,22 +1300,9 @@ public abstract class AbstractProxyIntegrationTest {
 
         // then
         assertThat(httpResponse.getStatusCode(), is(400));
-        assertThat(httpResponse.getBodyAsString(), is("incorrect verification sequence json format for:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  {" + NEW_LINE +
-            "      \"httpRequest\": {" + NEW_LINE +
-            "          \"path\": false" + NEW_LINE +
-            "      }," + NEW_LINE +
-            "      \"httpRequest\": {" + NEW_LINE +
-            "          \"path\": 10" + NEW_LINE +
-            "      }" + NEW_LINE +
-            "  }" + NEW_LINE +
-            "" + NEW_LINE +
-            " schema validation errors:" + NEW_LINE +
-            "" + NEW_LINE +
-            "  1 error:\n" +
-            "   - $.httpRequest: field is not allowed, the schema does not allow additional properties; did you mean \"httpRequests\"?" + NEW_LINE +
-            "  " + NEW_LINE +
-            "  " + OPEN_API_SPECIFICATION_URL.replaceAll(NEW_LINE, NEW_LINE + "  ")));
+        assertThat(httpResponse.getBodyAsString(), is("incorrect verification sequence json format: $.httpRequest: field is not allowed, the schema does not allow additional properties" + NEW_LINE +
+            "  hint: did you mean \"httpRequests\"?" + NEW_LINE +
+            "kind: INVALID_VERIFICATION" + NEW_LINE +
+            "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_VERIFICATION"));
     }
 }

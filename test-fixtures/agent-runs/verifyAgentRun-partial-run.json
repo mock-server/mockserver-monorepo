@@ -1,0 +1,34 @@
+{
+  "description": "a run without its name and value is an invalid check",
+  "request": {
+    "method": "PUT",
+    "path": "/mockserver/llm/verifyAgentRun",
+    "body": {
+      "provider": "AUTO",
+      "run": {
+        "source": "header"
+      },
+      "maxToolCalls": 4
+    }
+  },
+  "response": {
+    "status": 400,
+    "json": {
+      "error": "invalid verifyAgentRun request: $.run.name: is required and must be a non-blank string",
+      "message": "invalid verifyAgentRun request: $.run.name: is required and must be a non-blank string",
+      "kind": "INVALID_REQUEST",
+      "problems": [
+        {
+          "kind": "REQUIRED",
+          "schemaType": "JSON_SCHEMA",
+          "location": "$.run.name",
+          "pointer": "/run/name",
+          "message": "is required and must be a non-blank string"
+        }
+      ],
+      "fix": "correct it and send the request again",
+      "docs": "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text": "invalid verifyAgentRun request: $.run.name: is required and must be a non-blank string\nfix: correct it and send the request again\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

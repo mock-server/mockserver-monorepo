@@ -28,11 +28,24 @@ public class MatcherBuilder {
         this.requestMatcherLRUCache = new LRUCache<>(mockServerLogger, 250, MINUTES.toMillis(10));
     }
 
+    /**
+     * @throws UnusableMatcherException when {@code requestDefinition} cannot be built into a matcher, such as when it
+     *                                  holds a schema that does not compile
+     */
     public HttpRequestMatcher transformsToMatcher(RequestDefinition requestDefinition) {
         HttpRequestMatcher httpRequestMatcher = requestMatcherLRUCache.get(requestDefinition);
         if (httpRequestMatcher == null) {
-            httpRequestMatcher = newMatcher(requestDefinition);
-            httpRequestMatcher.update(requestDefinition);
+            try {
+                httpRequestMatcher = newMatcher(requestDefinition);
+                httpRequestMatcher.update(requestDefinition);
+            } catch (UnusableMatcherException | org.mockserver.error.MockServerErrorException alreadyDescribed) {
+                throw alreadyDescribed;
+            } catch (IllegalArgumentException unusable) {
+                throw new UnusableMatcherException(requestDefinition, unusable);
+            } catch (com.networknt.schema.SchemaException uncompilable) {
+                // the library's text can name its classes, so the caller is told only what failed
+                throw new UnusableMatcherException(requestDefinition, "the JSON schema cannot be compiled", uncompilable);
+            }
             requestMatcherLRUCache.put(requestDefinition, httpRequestMatcher);
         }
         return httpRequestMatcher;

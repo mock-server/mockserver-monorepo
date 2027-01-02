@@ -1,0 +1,28 @@
+{
+  "description" : "reading a log entry body without its id",
+  "request" : {
+    "method" : "GET",
+    "path" : "/mockserver/logEntryBody?part=request",
+    "body" : ""
+  },
+  "legacyJsonFields" : [ "error" ],
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "the log entry body cannot be returned: ?id: is required\n  hint: give the log entry's id\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+    "json" : {
+      "error" : "the log entry body cannot be returned: ?id: is required",
+      "message" : "the log entry body cannot be returned: ?id: is required",
+      "kind" : "INVALID_REQUEST",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "?id",
+        "message" : "is required",
+        "hint" : "give the log entry's id"
+      } ],
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST",
+      "text" : "the log entry body cannot be returned: ?id: is required\n  hint: give the log entry's id\nkind: INVALID_REQUEST\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_REQUEST"
+    }
+  }
+}

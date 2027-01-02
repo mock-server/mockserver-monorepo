@@ -4,6 +4,11 @@ import com.google.common.annotations.VisibleForTesting;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
 import org.mockserver.collections.CircularPriorityQueue;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MismatchMask;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.llm.IsolationSource;
@@ -29,6 +34,7 @@ import org.mockserver.state.Versioned;
 import org.mockserver.time.EpochService;
 import org.mockserver.uuid.UUIDService;
 import org.mockserver.validator.SchemaProblem;
+import org.mockserver.validator.SchemaProblems;
 import org.slf4j.event.Level;
 
 import java.util.*;
@@ -473,6 +479,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             validateSteps(expectation);
             validateRespondBeforeBody(expectation);
             ExpectationSchemaCheck.check(mockServerLogger, expectation);
+            ExpectationCompileCheck.check(expectation);
             prepareStructuredOutput(expectation);
             final String expectationId = expectation.getId();
             // CONCURRENCY (issue #2579): register this id as an in-flight add BEFORE any
@@ -765,9 +772,13 @@ public class RequestMatchers extends MockServerMatcherNotifier {
 
     private static void refuseOverQuota(String namespace, long taken, int adding, int quota) {
         if (taken + adding > quota) {
-            throw new IllegalArgumentException("namespace \"" + namespace + "\" has " + taken + " of its " + quota + " place" + (quota == 1 ? "" : "s")
-                + " taken and adding " + adding + " more would pass maxExpectationsPerNamespace"
-                + ", clear some of its expectations or raise maxExpectationsPerNamespace");
+            throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_REQUEST, "the namespace has no room for these expectations")
+                .problem(SchemaProblem.problem(SchemaProblem.Kind.RANGE,
+                        SchemaProblems.quote(namespace) + " has " + taken + " of its " + quota + " place" + (quota == 1 ? "" : "s") + " taken and adding " + adding + " more would pass maxExpectationsPerNamespace")
+                    .location("namespace").found(namespace).build())
+                .setting("maxExpectationsPerNamespace", String.valueOf(quota))
+                .fix("clear some of its expectations or raise maxExpectationsPerNamespace")
+                .build());
         }
     }
 
@@ -886,6 +897,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                         try {
                             validateSteps(expectation);
                             ExpectationSchemaCheck.check(mockServerLogger, expectation);
+                            ExpectationCompileCheck.check(expectation);
                             if (existing != null) {
                                 if (existing.getExpectation() != null) {
                                     // propagate created time from previous entry to avoid re-ordering on update
@@ -2692,7 +2704,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                 if (retired != null) {
                     return retired;
                 }
-                throw new IllegalArgumentException("No expectation found with id " + id);
+                throw RequestErrors.noExpectationWithId(id);
             })
             .filter(Objects::nonNull);
     }
@@ -2990,6 +3002,30 @@ public class RequestMatchers extends MockServerMatcherNotifier {
      * {@link #isTruncated()} is true when only the first {@link #getExpectationsChecked()}
      * expectations, in serving order, were checked, so a closer one may exist further on.
      */
+    /**
+     * {@code hint} as a response may show it: each differing field's lines are those of the real match, with every
+     * credential of the request and of the closest expectation's request hidden where a value is printed, whatever its
+     * length (see {@link MismatchMask}), so each reason, schema problem and count is the real match's.
+     */
+    public ClosestMatchHint masked(HttpRequest request, ClosestMatchHint hint) {
+        if (hint == null || hint.getDifferences() == null || hint.getDifferences().isEmpty()) {
+            return hint;
+        }
+        Expectation expectation = storedExpectation(hint.getExpectationId());
+        MismatchMask mask = MismatchMask.forRequests(configuration, expectation != null ? expectation.getHttpRequest() : null, request);
+        Map<MatchDifference.Field, List<String>> lines = MatchDifference.shown(hint.getDifferences(), mask);
+        Map<MatchDifference.Field, List<String>> shown = new EnumMap<>(MatchDifference.Field.class);
+        for (Map.Entry<MatchDifference.Field, List<String>> entry : lines.entrySet()) {
+            MatchDifference.Field field = entry.getKey();
+            if ((field == MatchDifference.Field.BODY || field == MatchDifference.Field.BINARY_BODY) && mask.bodyUnchecked()) {
+                shown.put(field, Collections.singletonList("differs (not shown, as it could not be checked for credentials)"));
+            } else {
+                shown.put(field, entry.getValue() == null || entry.getValue().isEmpty() ? Collections.singletonList("differs (values masked)") : entry.getValue());
+            }
+        }
+        return new ClosestMatchHint(hint.getExpectationId(), shown, hint.getExpectationsChecked(), hint.isTruncated());
+    }
+
     public static final class ClosestMatchHint {
         // each field's position in HttpRequestPropertiesMatcher's check order; a field it does not check ranks first
         private static final int[] CHECK_ORDER = new int[MatchDifference.Field.values().length];
@@ -3131,7 +3167,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             closestMatchMemoHits.increment();
             return entry.rescanEverything
                 ? scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), null, listEveryError)
-                : entry.replay(httpRequest, listEveryError);
+                : entry.replay(httpRequest, listEveryError, failFast);
         }
         ClosestMatchRecorder recorder = new ClosestMatchRecorder();
         ClosestMatchHint hint = scanForClosestMatch(httpRequest, httpRequestMatchers.toSortedList(), recorder, listEveryError);
@@ -3171,7 +3207,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     private ClosestMatchHint scanForClosestMatch(HttpRequest httpRequest, List<HttpRequestMatcher> sortedMatchers, ClosestMatchRecorder recorder, boolean listEveryError) {
         int size = sortedMatchers.size();
         int limit = Math.min(size, closestMatchMaxEvaluations);
-        ClosestMatchState state = new ClosestMatchState();
+        ClosestMatchState state = ClosestMatchState.forCandidates(limit, configuration.matchersFailFast(), listEveryError);
         // shared by the candidates' contexts for its limit on validation text; they write no match log entries
         NotMatchedLogBudget validationText = limit > 0 ? NotMatchedLogBudget.forScan(-1) : null;
         for (int position = 0; position < limit; position++) {
@@ -3189,7 +3225,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         if (recorder != null) {
             recorder.limit(limit, limit < size);
         }
-        return state.toHint(limit, limit < size);
+        return state.toHint(httpRequest, limit, limit < size);
     }
 
     /**
@@ -3220,7 +3256,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         }
         Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
         if (httpRequestMatcher.getExpectation() != null) {
-            state.offer(ClosestMatchHint.closeness(differences), differences, httpRequestMatcher.getExpectation().getId());
+            state.offer(ClosestMatchHint.closeness(differences), differences, httpRequestMatcher.getExpectation().getId(), httpRequestMatcher);
         }
         return differences;
     }
@@ -3276,12 +3312,20 @@ public class RequestMatchers extends MockServerMatcherNotifier {
     }
 
     /** The running minimum of the closest-match scan: a strictly lower closeness replaces the current best. */
-    private static final class ClosestMatchState {
-        private int closestMatchFailures = Integer.MAX_VALUE;
-        private Map<MatchDifference.Field, List<String>> closestDifferences;
-        private String closestExpectationId;
+    private static class ClosestMatchState {
+        int closestMatchFailures = Integer.MAX_VALUE;
+        Map<MatchDifference.Field, List<String>> closestDifferences;
+        String closestExpectationId;
 
-        private void offer(int failures, Map<MatchDifference.Field, List<String>> differences, String expectationId) {
+        /**
+         * A state for {@code candidates} matchers: one that breaks ties when fail-fast can leave several tied, since
+         * each stops at its first difference; the plain state otherwise, which is all a single candidate needs.
+         */
+        static ClosestMatchState forCandidates(int candidates, boolean failFast, boolean listEveryError) {
+            return candidates > 1 && failFast ? new TieBreakingClosestMatchState(listEveryError) : new ClosestMatchState();
+        }
+
+        void offer(int failures, Map<MatchDifference.Field, List<String>> differences, String expectationId) {
             if (failures < closestMatchFailures) {
                 closestMatchFailures = failures;
                 closestDifferences = differences;
@@ -3289,8 +3333,87 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             }
         }
 
-        private ClosestMatchHint toHint(int expectationsChecked, boolean truncated) {
+        void offer(int failures, Map<MatchDifference.Field, List<String>> differences, String expectationId, HttpRequestMatcher httpRequestMatcher) {
+            offer(failures, differences, expectationId);
+        }
+
+        ClosestMatchHint toHint(HttpRequest httpRequest, int expectationsChecked, boolean truncated) {
             return closestDifferences == null ? null : new ClosestMatchHint(closestExpectationId, closestDifferences, expectationsChecked, truncated);
+        }
+    }
+
+    /**
+     * Under fail-fast every expectation that passed the method and path records only the first field it failed, so
+     * several can tie; the tie goes to the one with the fewest differing fields once every field is checked, and then
+     * to the first in serving order. At most {@link #MAX_TIED} are checked again, and only when there is a tie.
+     */
+    private static final class TieBreakingClosestMatchState extends ClosestMatchState {
+        private static final int MAX_TIED = 8;
+
+        private final boolean listEveryError;
+        private HttpRequestMatcher closestMatcher;
+        private HttpRequestMatcher[] tied;
+        private int tiedCount;
+
+        private TieBreakingClosestMatchState(boolean listEveryError) {
+            this.listEveryError = listEveryError;
+        }
+
+        /** A memo replay's reused non-match has no matcher to re-check, so it ends any tie it replaces. */
+        @Override
+        void offer(int failures, Map<MatchDifference.Field, List<String>> differences, String expectationId) {
+            if (failures < closestMatchFailures) {
+                closestMatcher = null;
+                tiedCount = 0;
+            }
+            super.offer(failures, differences, expectationId);
+        }
+
+        @Override
+        void offer(int failures, Map<MatchDifference.Field, List<String>> differences, String expectationId, HttpRequestMatcher httpRequestMatcher) {
+            if (failures < closestMatchFailures) {
+                offer(failures, differences, expectationId);
+                closestMatcher = httpRequestMatcher;
+            } else if (failures == closestMatchFailures && httpRequestMatcher != null && closestMatcher != null && tiedCount < MAX_TIED) {
+                if (tied == null) {
+                    tied = new HttpRequestMatcher[MAX_TIED];
+                }
+                tied[tiedCount++] = httpRequestMatcher;
+            }
+        }
+
+        @Override
+        ClosestMatchHint toHint(HttpRequest httpRequest, int expectationsChecked, boolean truncated) {
+            if (tiedCount == 0 || closestMatcher == null || closestDifferences == null) {
+                return super.toHint(httpRequest, expectationsChecked, truncated);
+            }
+            MatchDifference.Field field = new ClosestMatchHint(null, closestDifferences).getField();
+            if (field == null || field == MatchDifference.Field.METHOD || field == MatchDifference.Field.PATH) {
+                return super.toHint(httpRequest, expectationsChecked, truncated);
+            }
+            NotMatchedLogBudget validationText = NotMatchedLogBudget.forScan(-1);
+            String bestId = closestExpectationId;
+            Map<MatchDifference.Field, List<String>> bestDifferences = everyDifference(closestMatcher, httpRequest, validationText);
+            if (bestDifferences == null) {
+                return super.toHint(httpRequest, expectationsChecked, truncated);
+            }
+            for (int i = 0; i < tiedCount; i++) {
+                Map<MatchDifference.Field, List<String>> differences = everyDifference(tied[i], httpRequest, validationText);
+                if (differences != null && differences.size() < bestDifferences.size()) {
+                    bestDifferences = differences;
+                    bestId = tied[i].getExpectation().getId();
+                }
+            }
+            return new ClosestMatchHint(bestId, bestDifferences, expectationsChecked, truncated);
+        }
+
+        private Map<MatchDifference.Field, List<String>> everyDifference(HttpRequestMatcher httpRequestMatcher, HttpRequest httpRequest, NotMatchedLogBudget validationText) {
+            MatchDifference matchDifference = closestMatchDifference(httpRequest, validationText, listEveryError).collectAllDifferences();
+            if (httpRequestMatcher.matches(matchDifference, httpRequest)) {
+                return null;
+            }
+            Map<MatchDifference.Field, List<String>> differences = matchDifference.getAllDifferences();
+            return differences.isEmpty() ? null : differences;
         }
     }
 
@@ -3362,8 +3485,8 @@ public class RequestMatchers extends MockServerMatcherNotifier {
         }
 
         /** The scan, in the original serving order, over the kept reusable non-matches and the re-evaluated matchers. */
-        private ClosestMatchHint replay(HttpRequest httpRequest, boolean listEveryError) {
-            ClosestMatchState state = new ClosestMatchState();
+        private ClosestMatchHint replay(HttpRequest httpRequest, boolean listEveryError, boolean failFast) {
+            ClosestMatchState state = ClosestMatchState.forCandidates(recheckMatchers.length, failFast, listEveryError);
             NotMatchedLogBudget validationText = recheckMatchers.length > 0 ? NotMatchedLogBudget.forScan(-1) : null;
             int reusable = 0;
             for (int recheck = 0; recheck < recheckMatchers.length; recheck++) {
@@ -3377,7 +3500,7 @@ public class RequestMatchers extends MockServerMatcherNotifier {
                 state.offer(reusableFailures[reusable], reusableDifferences.get(reusable), reusableExpectationIds[reusable]);
                 reusable++;
             }
-            return state.toHint(expectationsChecked, truncated);
+            return state.toHint(httpRequest, expectationsChecked, truncated);
         }
     }
 

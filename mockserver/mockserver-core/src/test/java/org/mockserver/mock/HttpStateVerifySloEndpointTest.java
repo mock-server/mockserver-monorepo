@@ -147,7 +147,7 @@ public class HttpStateVerifySloEndpointTest {
         HttpResponse response = handle(criteria("LESS_THAN", 500));
         assertThat(response.getStatusCode(), is(403));
         JsonNode body = objectMapper.readTree(response.getBodyAsString());
-        assertThat(body.get("error").asText(), containsString("SLO tracking not enabled"));
+        assertThat(body.get("error").asText(), containsString("SLO tracking is not enabled"));
     }
 
     @Test

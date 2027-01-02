@@ -1265,7 +1265,10 @@ public abstract class AbstractExtendedNettyMockingIntegrationTest extends Abstra
 
             // then
             assertThat(response.getStatusCode(), is(400));
-            assertThat(response.getBodyAsString(), containsString("Exception while binding MockServer to port " + newPort));
+            // the port the caller sent, located in the request and given as what was found
+            assertThat(response.getBodyAsString(), containsString("the ports could not be bound: $.ports[0]: "));
+            assertThat(response.getBodyAsString(), containsString(", found " + newPort));
+            assertThat(response.getBodyAsString(), containsString("kind: INVALID_REQUEST"));
 
         } finally {
             if (server != null) {

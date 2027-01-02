@@ -34,6 +34,8 @@ import org.mockserver.async.subscribe.RecordedMessage;
 import org.mockserver.async.validation.AsyncApiSchemaValidator;
 import org.mockserver.configuration.AsyncMqttSsl;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.configuration.ConfigurationProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1281,7 +1283,7 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
                     : sslField != null ? kafkaSslFieldStartupOnly(sslField) : null;
                 if (reason != null) {
                     LOG.warn("Refused PUT /mockserver/asyncapi: {}", reason);
-                    throw new IllegalArgumentException(reason);
+                    throw brokerConfigRefused(reason);
                 }
             });
             config.kafkaBootstrapServers = textOrNull(node, "kafkaBootstrapServers");
@@ -1691,12 +1693,17 @@ public class AsyncApiControlPlaneImpl implements AsyncApiControlPlane {
             }
             if (reason != null) {
                 LOG.warn("Refused PUT /mockserver/asyncapi: {}", reason);
-                throw new IllegalArgumentException(reason);
+                throw brokerConfigRefused(reason);
             }
         });
     }
 
-    private static Map<String, String> startupMqttSslProperties(Configuration startup) {
+    // refused in the house form, so a reason that names a client property such as com.ibm.ssl.trustStore is shown as written
+    private static MockServerErrorException brokerConfigRefused(String reason) {
+        return new MockServerErrorException(RequestErrors.described("the broker configuration was refused", reason));
+    }
+
+        private static Map<String, String> startupMqttSslProperties(Configuration startup) {
         Map<String, String> properties = new LinkedHashMap<>();
         putIfNotBlank(properties, "com.ibm.ssl.keyStore", startup.asyncMqttSslKeystoreLocation());
         putIfNotBlank(properties, "com.ibm.ssl.keyStorePassword", startup.asyncMqttSslKeystorePassword());

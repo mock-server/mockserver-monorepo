@@ -16,10 +16,12 @@ import java.io.InterruptedIOException;
 import java.io.UnsupportedEncodingException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 import static org.mockserver.formatting.StringFormatter.escapeControlCharactersForLog;
@@ -228,6 +230,8 @@ public final class XmlSchemaProblems {
         private final boolean schemaDocument;
         private final BooleanSupplier stop;
         private final Map<String, SchemaProblem> problems = new LinkedHashMap<>();
+        // the lines of the problems counted but not kept, so one repeated is counted once
+        private final Set<String> notShownLines = new HashSet<>();
         private long notShown;
         private int errorsRead;
         private boolean fatal;
@@ -374,7 +378,9 @@ public final class XmlSchemaProblems {
                 problems.put(line, problem);
                 return line;
             }
-            notShown++;
+            if (notShownLines.add(line)) {
+                notShown++;
+            }
             return null;
         }
     }

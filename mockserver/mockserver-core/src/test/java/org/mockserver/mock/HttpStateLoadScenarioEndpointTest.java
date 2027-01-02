@@ -295,7 +295,7 @@ public class HttpStateLoadScenarioEndpointTest {
         put(scenarioJson("disabled-start"));
         HttpResponse response = start("{ \"name\": \"disabled-start\" }");
         assertThat(response.getStatusCode(), is(403));
-        assertThat(body(response).get("error").asText(), containsString("load generation not enabled"));
+        assertThat(body(response).get("error").asText(), containsString("load generation is not enabled"));
     }
 
     @Test

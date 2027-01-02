@@ -37,6 +37,7 @@ import java.nio.channels.DatagramChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -46,7 +47,9 @@ import java.util.stream.Stream;
 import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.core.Is.is;
 import static org.hamcrest.core.IsNull.nullValue;
@@ -570,19 +573,52 @@ public class MainTest {
         }
     }
 
-    /**
-     * A validation / usage error (here, a non-numeric server port) is NOT a startup failure and must
-     * keep its documented exit code of 0 — the fix for a failed START must not change the exit code of
-     * the usage-error path (the {@code catch (IllegalArgumentException)} branch of
-     * {@link Main.RunCommand#run()}).
-     */
+    // a usage error, not a failed start: exit code 2, as for an option that does not exist
     @Test
-    public void shouldExitZeroForInvalidServerPortUsageError() {
-        // when — an invalid (non-numeric) port is a usage error, handled and printed without a startup attempt
+    public void shouldExitTwoForInvalidServerPortUsageError() {
         Main.main("-serverPort", "A");
 
-        // then — usage errors are exit code 0 (unchanged documented behaviour)
-        assertThat("Main.lastExitCode after a usage/validation error", Main.lastExitCode, is(0));
+        assertThat("Main.lastExitCode after a usage/validation error", Main.lastExitCode, is(2));
+    }
+
+    @Test
+    public void shouldExitTwoForAPortOutOfRange() {
+        for (String[] arguments : new String[][]{{"-p", "65536"}, {"-p", "70000"}, {"-p", "1080,99999"}, {"-serverPort", "123456"}, {"run", "-p", "1080", "--proxy-to", "localhost:65536"}}) {
+            Main.lastExitCode = -1;
+
+            Main.main(arguments);
+
+            assertThat("Main.lastExitCode for " + Arrays.toString(arguments), Main.lastExitCode, is(2));
+        }
+    }
+
+    @Test
+    public void shouldNameTheRangeOfAPortOutOfRange() {
+        assertThat(Main.validateArguments("1080,65536", null, null, null), contains("serverPort value \"1080,65536\" is invalid, each port must be from 0 to 65535 (0 picks a free port)"));
+        assertThat(Main.validateArguments("0,65535", "65535", null, null), is(empty()));
+        assertThat(Main.validateArguments("1080", "0", null, null), contains("proxyRemotePort value \"0\" is invalid, the port must be from 1 to 65535"));
+        assertThat(Main.validateArguments("99999999999", null, null, null), contains("serverPort value \"99999999999\" is invalid, each port must be from 0 to 65535 (0 picks a free port)"));
+    }
+
+    @Test
+    public void shouldPrintOneMessageWithTheFixWhenThePortIsInUse() {
+        RuntimeException bindFailed = new RuntimeException("Exception while binding MockServer to port 1080", new java.net.BindException("Address already in use"));
+
+        String printed = printedToSystemErr(() -> Main.logStartupFailure(bindFailed, true));
+
+        assertThat(printed, containsString("MockServer could not start: port 1080 is already in use"));
+        assertThat(printed, containsString("fix: stop the application using port 1080"));
+        assertThat(printed, containsString("kind: PORT_IN_USE"));
+        assertThat("no stack trace unless DEBUG", printed, not(containsString("\tat ")));
+    }
+
+    @Test
+    public void shouldNotQuoteACredentialArgumentInAParseError() {
+        String shown = Main.withoutCredentials("Unknown option: '-Dmockserver.proxyAuthenticationPassword=s3cr3t-Value'",
+            new String[]{"-Dmockserver.proxyAuthenticationPassword=s3cr3t-Value", "-p", "1080"});
+
+        assertThat(shown, not(containsString("s3cr3t-Value")));
+        assertThat(shown, containsString("mockserver.proxyAuthenticationPassword="));
     }
 
     @Test
@@ -650,14 +686,15 @@ public class MainTest {
     }
 
     @Test
-    public void shouldPrintTheStackTraceOfAnyOtherHttp3StartFailure() {
+    public void shouldPrintOneMessageWithoutAStackTraceForAnyOtherHttp3StartFailure() {
         Http3StartupException unexplained = new Http3StartupException(8443, new IllegalStateException("could not build the TLS context"));
 
         String printed = printedToSystemErr(() -> Main.logStartupFailure(unexplained, true));
 
-        assertThat(printed, containsString("exception while starting: HTTP/3 is enabled (http3Port=8443) but its server could not start on UDP port 8443, so MockServer cannot start:"
+        assertThat(printed, containsString("MockServer could not start: HTTP/3 is enabled (http3Port=8443) but its server could not start on UDP port 8443, so MockServer cannot start:"
             + " fix the underlying error or remove http3Port to run without HTTP/3 (underlying error: IllegalStateException: could not build the TLS context)"));
-        assertThat(printed, containsString("\tat "));
+        assertThat(printed, containsString("-l DEBUG"));
+        assertThat("no stack trace unless DEBUG", printed, not(containsString("\tat ")));
     }
 
     @Test
@@ -716,14 +753,14 @@ public class MainTest {
     }
 
     @Test
-    public void shouldPrintTheStackTraceOfAnyOtherDnsStartFailure() {
+    public void shouldPrintOneMessageWithoutAStackTraceForAnyOtherDnsStartFailure() {
         DnsStartupException unexplained = DnsStartupException.serverCouldNotStart(5353, new IllegalStateException("the event loop is shut down"));
 
         String printed = printedToSystemErr(() -> Main.logStartupFailure(unexplained, true));
 
-        assertThat(printed, containsString("exception while starting: DNS mocking is enabled (dnsEnabled=true, dnsPort=5353) but its server could not start on UDP port 5353, so MockServer cannot start:"
+        assertThat(printed, containsString("MockServer could not start: DNS mocking is enabled (dnsEnabled=true, dnsPort=5353) but its server could not start on UDP port 5353, so MockServer cannot start:"
             + " fix the underlying error or set dnsEnabled=false to run without DNS mocking (underlying error: IllegalStateException: the event loop is shut down)"));
-        assertThat(printed, containsString("\tat "));
+        assertThat("no stack trace unless DEBUG", printed, not(containsString("\tat ")));
     }
 
     private static String printedToSystemErr(Runnable action) {

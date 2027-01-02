@@ -24,6 +24,7 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.Assert.assertThrows;
 import static org.mockserver.configuration.Configuration.configuration;
@@ -455,7 +456,7 @@ public class HttpStateNamespaceBindingTest {
 
         for (String id : List.of("search-1", "global-1", "does-not-exist")) {
             IllegalArgumentException refused = assertThrows(id, IllegalArgumentException.class, () -> handle(put("/mockserver/clear").withBody("{\"id\":\"" + id + "\"}")));
-            assertThat(refused.getMessage(), is("No expectation found with id " + id));
+            assertThat(refused.getMessage(), startsWith("no expectation is active with this id"));
         }
 
         assertThat(storedNamespaces().keySet(), containsInAnyOrder("payments-1", "search-1", "global-1"));
@@ -500,7 +501,7 @@ public class HttpStateNamespaceBindingTest {
         for (String id : List.of("search-1", "global-1", "does-not-exist")) {
             IllegalArgumentException refused = assertThrows(id, IllegalArgumentException.class,
                 () -> handle(put("/mockserver/retrieve").withQueryStringParameter("type", "active_expectations").withBody("{\"id\":\"" + id + "\"}")));
-            assertThat(refused.getMessage(), is("No expectation found with id " + id));
+            assertThat(refused.getMessage(), startsWith("no expectation is active with this id"));
         }
         assertThat(handle(put("/mockserver/retrieve").withQueryStringParameter("type", "active_expectations").withBody("{\"id\":\"payments-1\"}")).getBodyAsString(), containsString("payments-1"));
     }

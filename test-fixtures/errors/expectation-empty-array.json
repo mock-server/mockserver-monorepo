@@ -1,0 +1,26 @@
+{
+  "description" : "an empty array of expectations",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/expectation",
+    "body" : "[]"
+  },
+  "response" : {
+    "status" : 400,
+    "contentTypeWithoutAccept" : "text/plain; charset=utf-8",
+    "text" : "incorrect expectation json format: an expectation or array of expectations is required, but the array is empty\nfix: correct it and send the expectation again\nkind: INVALID_EXPECTATION\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+    "json" : {
+      "error" : "incorrect expectation json format: an expectation or array of expectations is required, but the array is empty",
+      "message" : "incorrect expectation json format: an expectation or array of expectations is required, but the array is empty",
+      "kind" : "INVALID_EXPECTATION",
+      "problems" : [ {
+        "kind" : "REQUIRED",
+        "schemaType" : "JSON_SCHEMA",
+        "message" : "an expectation or array of expectations is required, but the array is empty"
+      } ],
+      "fix" : "correct it and send the expectation again",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+      "text" : "incorrect expectation json format: an expectation or array of expectations is required, but the array is empty\nfix: correct it and send the expectation again\nkind: INVALID_EXPECTATION\ndocs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION"
+    }
+  }
+}

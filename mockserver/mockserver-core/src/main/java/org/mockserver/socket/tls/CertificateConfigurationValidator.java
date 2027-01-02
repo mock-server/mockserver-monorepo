@@ -41,14 +41,14 @@ public class CertificateConfigurationValidator {
         }
 
         if (hasPrivateKey && !hasCertificate) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "Both 'privateKeyPath' and 'x509CertificatePath' must be configured together."
                     + " You set 'privateKeyPath' to '" + privateKeyPath + "'"
                     + " but 'x509CertificatePath' is not set."
             );
         }
         if (!hasPrivateKey) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "Both 'privateKeyPath' and 'x509CertificatePath' must be configured together."
                     + " You set 'x509CertificatePath' to '" + x509CertificatePath + "'"
                     + " but 'privateKeyPath' is not set."
@@ -59,7 +59,7 @@ public class CertificateConfigurationValidator {
         try {
             privateKey = PEMToFile.privateKeyFromPEMFile(privateKeyPath);
         } catch (Exception e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The file '" + privateKeyPath + "' is not a valid PEM-encoded private key."
                     + " Ensure the file contains a '-----BEGIN PRIVATE KEY-----' or '-----BEGIN RSA PRIVATE KEY-----' block.",
                 e
@@ -70,14 +70,14 @@ public class CertificateConfigurationValidator {
         try {
             certificateChain = PEMToFile.x509ChainFromPEMFile(x509CertificatePath);
         } catch (Exception e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The file '" + x509CertificatePath + "' is not a valid PEM-encoded certificate."
                     + " Ensure the file contains a '-----BEGIN CERTIFICATE-----' block.",
                 e
             );
         }
         if (certificateChain.isEmpty()) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The file '" + x509CertificatePath + "' does not contain any valid PEM-encoded certificates."
             );
         }
@@ -87,13 +87,13 @@ public class CertificateConfigurationValidator {
         try {
             leafCert.checkValidity(new Date());
         } catch (CertificateExpiredException e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The certificate at '" + x509CertificatePath + "' expired on " + leafCert.getNotAfter().toInstant() + "."
                     + " Replace it with a valid certificate.",
                 e
             );
         } catch (CertificateNotYetValidException e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The certificate at '" + x509CertificatePath + "' is not yet valid until " + leafCert.getNotBefore().toInstant() + "."
                     + " Replace it with a valid certificate.",
                 e
@@ -124,7 +124,7 @@ public class CertificateConfigurationValidator {
         String keyAlgorithm = privateKey.getAlgorithm();
         String sigAlgorithm = signatureAlgorithmForKey(keyAlgorithm);
         if (sigAlgorithm == null) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The private key at '" + privateKeyPath + "' uses the unsupported key algorithm '" + keyAlgorithm + "'."
                     + " MockServer can validate RSA, EC, DSA and Ed25519/Ed448 private keys."
             );
@@ -138,7 +138,7 @@ public class CertificateConfigurationValidator {
             signature.update(challenge);
             signed = signature.sign();
         } catch (NoSuchAlgorithmException | InvalidKeyException | SignatureException e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The private key at '" + privateKeyPath + "' (algorithm '" + keyAlgorithm + "') could not be used with the signature algorithm '" + sigAlgorithm + "'"
                     + " (the certificate at '" + x509CertificatePath + "' reports signature algorithm '" + certificate.getSigAlgName() + "')."
                     + " This is not a mismatch between the key and the certificate - usually the running JVM's security providers cannot apply that algorithm, though a malformed key file would also land here.",
@@ -160,11 +160,11 @@ public class CertificateConfigurationValidator {
         }
     }
 
-    private static RuntimeException keyDoesNotMatchCertificate(String privateKeyPath, String x509CertificatePath, Exception cause) {
+    private static CertificateConfigurationException keyDoesNotMatchCertificate(String privateKeyPath, String x509CertificatePath, Exception cause) {
         String message = "The private key at '" + privateKeyPath + "' does not match the certificate at '" + x509CertificatePath + "'."
             + " The public key fingerprints differ."
             + " Regenerate the key pair or check that the files correspond to each other.";
-        return cause == null ? new RuntimeException(message) : new RuntimeException(message, cause);
+        return cause == null ? new CertificateConfigurationException(message) : new CertificateConfigurationException(message, cause);
     }
 
     static String signatureAlgorithmForKey(String keyAlgorithm) {
@@ -197,7 +197,7 @@ public class CertificateConfigurationValidator {
         try {
             PEMToFile.x509FromPEMFile(caCertPath);
         } catch (Exception e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The CA certificate file '" + caCertPath + "' is not a valid PEM-encoded X.509 certificate."
                     + " Check that the file path is correct and that it is not swapped with the private key.",
                 e
@@ -209,7 +209,7 @@ public class CertificateConfigurationValidator {
         try {
             PEMToFile.privateKeyFromPEMFile(caKeyPath);
         } catch (Exception e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The CA private key file '" + caKeyPath + "' is not a valid PEM-encoded private key."
                     + " Ensure the file contains a '-----BEGIN PRIVATE KEY-----' or '-----BEGIN RSA PRIVATE KEY-----' block.",
                 e
@@ -222,7 +222,7 @@ public class CertificateConfigurationValidator {
             X509Certificate caCert = PEMToFile.x509FromPEMFile(caCertPath);
             leafCert.verify(caCert.getPublicKey());
         } catch (Exception e) {
-            throw new RuntimeException(
+            throw new CertificateConfigurationException(
                 "The certificate at '" + x509CertificatePath + "' was not signed by the CA certificate at '" + caCertPath + "'."
                     + " Verify the certificate chain or update 'certificateAuthorityCertificate'.",
                 e

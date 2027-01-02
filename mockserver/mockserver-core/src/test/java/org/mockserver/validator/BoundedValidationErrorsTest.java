@@ -138,22 +138,21 @@ public class BoundedValidationErrorsTest {
     }
 
     @Test
-    public void shouldStopCheckingRequestsOnceTheirErrorsReachTheLimit() {
-        ConfigurationProperties.maxJsonSchemaErrorCharacters(1);
+    public void shouldStopCheckingRequestsOnceTheirProblemsReachTheLimit() {
+        org.mockserver.error.MockServerErrorException failure = assertThrows(org.mockserver.error.MockServerErrorException.class, () ->
+            new HttpRequestSerializer(mockServerLogger).deserializeArray(invalidEntries(100, "{\"method\":1}")));
 
-        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () ->
-            new HttpRequestSerializer(mockServerLogger).deserializeArray(invalidEntries(30, "{\"method\":1}")));
-
-        assertThat(failure.getMessage(), endsWith("29 more entries not checked, " + RAISE + "1 to show more]"));
+        assertThat(failure.getError().getProblems().size(), lessThan(26));
+        assertThat(failure.getError().getFix(), containsString("entries were not checked"));
     }
 
     @Test
     public void shouldReportEveryInvalidEntryUnderTheLimit() {
-        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () ->
+        org.mockserver.error.MockServerErrorException failure = assertThrows(org.mockserver.error.MockServerErrorException.class, () ->
             new HttpRequestSerializer(mockServerLogger).deserializeArray(invalidEntries(3, "{\"method\":1}")));
 
-        List<String> parts = Arrays.asList(failure.getMessage().split("incorrect request json format for"));
-        assertThat(parts.size(), is(4));
+        assertThat(failure.getMessage(), containsString("$[0].method"));
+        assertThat(failure.getMessage(), containsString("$[2].method"));
         assertThat(failure.getMessage().contains("not checked"), is(false));
     }
 
@@ -162,11 +161,16 @@ public class BoundedValidationErrorsTest {
         ConfigurationProperties.maxJsonSchemaErrorCharacters(LIMIT);
         List<String> skipped = new ArrayList<>();
 
+        String entry = "{\"httpRequest\":{\"body\":1},\"httpResponse\":{}}";
+        String wholeReport = assertThrows(IllegalArgumentException.class, () -> new ExpectationSerializer(mockServerLogger).deserialize(entry)).getMessage();
+
         new ExpectationSerializer(mockServerLogger).deserializeArrayDroppingInvalidEntries(
-            invalidEntries(200, "{\"httpRequest\":{\"body\":1},\"httpResponse\":{}}"), (entry, expectations) -> expectations, (entry, errors) -> skipped.add(errors));
+            invalidEntries(200, entry), (json, expectations) -> expectations, (json, errors) -> skipped.add(errors));
 
         assertThat(skipped.size(), is(200));
-        assertThat(characters(skipped.subList(0, 1)), greaterThan(1_000L));
+        // the first entry's report is kept whole, down to the last body type it names
+        assertThat(skipped.get(0), is(wholeReport));
+        assertThat(wholeReport, containsString("ALL_OF"));
         assertThat(characters(skipped), lessThan(2L * LIMIT + 200 * 300L));
         assertThat(skipped.get(199), endsWith(" not shown, " + RAISE + LIMIT + " to show more"));
     }

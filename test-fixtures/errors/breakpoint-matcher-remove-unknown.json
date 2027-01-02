@@ -1,0 +1,31 @@
+{
+  "description" : "removing a breakpoint matcher that was never registered",
+  "request" : {
+    "method" : "PUT",
+    "path" : "/mockserver/breakpoint/matcher/remove",
+    "body" : "{\"id\" : \"nope\"}"
+  },
+  "legacyJsonFields" : [ "error", "id" ],
+  "response" : {
+    "status" : 404,
+    "contentTypeWithoutAccept" : "application/json; charset=utf-8",
+    "text" : "no breakpoint matcher is registered with this id: $.id: \"nope\" names nothing that exists\nfix: list the registered matchers with GET /mockserver/breakpoint/matchers\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+    "json" : {
+      "error" : "no breakpoint matcher is registered with this id: $.id: \"nope\" names nothing that exists",
+      "message" : "no breakpoint matcher is registered with this id: $.id: \"nope\" names nothing that exists",
+      "kind" : "NOT_FOUND",
+      "problems" : [ {
+        "kind" : "OTHER",
+        "schemaType" : "JSON_SCHEMA",
+        "location" : "$.id",
+        "pointer" : "/id",
+        "found" : "nope",
+        "message" : "\"nope\" names nothing that exists"
+      } ],
+      "fix" : "list the registered matchers with GET /mockserver/breakpoint/matchers",
+      "docs" : "https://www.mock-server.com/mock_server/errors.html#NOT_FOUND",
+      "id" : "nope",
+      "text" : "no breakpoint matcher is registered with this id: $.id: \"nope\" names nothing that exists\nfix: list the registered matchers with GET /mockserver/breakpoint/matchers\nkind: NOT_FOUND\ndocs: https://www.mock-server.com/mock_server/errors.html#NOT_FOUND"
+    }
+  }
+}

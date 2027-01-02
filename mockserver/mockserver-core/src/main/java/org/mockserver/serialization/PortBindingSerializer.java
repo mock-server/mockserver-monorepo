@@ -2,6 +2,8 @@ package org.mockserver.serialization;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.RequestErrors;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.PortBinding;
@@ -12,9 +14,9 @@ import org.slf4j.event.Level;
  */
 @SuppressWarnings("FieldMayBeFinal")
 public class PortBindingSerializer implements Serializer<PortBinding> {
+    private static final ObjectMapper READER = ObjectMapperFactory.createObjectMapper();
     private final MockServerLogger mockServerLogger;
     private ObjectWriter objectWriter = ObjectMapperFactory.createObjectMapper(true, false);
-    private ObjectMapper objectMapper = ObjectMapperFactory.createObjectMapper();
 
     public PortBindingSerializer(MockServerLogger mockServerLogger) {
         this.mockServerLogger = mockServerLogger;
@@ -36,22 +38,10 @@ public class PortBindingSerializer implements Serializer<PortBinding> {
     }
 
     public PortBinding deserialize(String jsonPortBinding) {
-        PortBinding portBinding = null;
-        if (jsonPortBinding != null && !jsonPortBinding.isEmpty()) {
-            try {
-                portBinding = objectMapper.readValue(jsonPortBinding, PortBinding.class);
-            } catch (Throwable throwable) {
-                mockServerLogger.logEvent(
-                    new LogEntry()
-                        .setLogLevel(Level.ERROR)
-                        .setMessageFormat("exception while parsing{}for PortBinding " + throwable.getMessage())
-                        .setArguments(jsonPortBinding)
-                        .setThrowable(throwable)
-                );
-                throw new  IllegalArgumentException("exception while parsing PortBinding for [" + jsonPortBinding + "]", throwable);
-            }
+        if (jsonPortBinding == null || jsonPortBinding.isEmpty()) {
+            return null;
         }
-        return portBinding;
+        return RequestErrors.read(READER, jsonPortBinding, PortBinding.class, ErrorKind.INVALID_REQUEST, ErrorKind.INVALID_REQUEST, "invalid port binding");
     }
 
     @Override

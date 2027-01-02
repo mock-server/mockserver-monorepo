@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.core.Is.is;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.log.model.LogEntry.LogMessageType.EXPECTATION_MATCHED;
@@ -306,7 +307,19 @@ public class HttpStateExplainRequestTest {
 
         HttpResponse missing = httpState.explain(request("/mockserver/explain").withMethod("PUT"));
         assertThat(missing.getStatusCode(), is(400));
-        assertThat(missing.getBodyAsString(), containsString("requires a correlationId"));
+        assertThat(missing.getBodyAsString(), containsString("the request to explain is not named"));
+    }
+
+    @Test
+    public void shouldKeepTheFieldsEarlierReleasesSentInItsErrors() throws Exception {
+        JsonNode unknown = objectMapper.readTree(httpState.explain(request("/mockserver/explain").withMethod("PUT").withQueryStringParameter("correlationId", "never-seen")).getBodyAsString());
+        assertThat(unknown.path("correlationId").asText(), is("never-seen"));
+        java.time.Instant.parse(unknown.path("timestamp").asText());
+
+        JsonNode missing = objectMapper.readTree(httpState.explain(request("/mockserver/explain").withMethod("PUT")).getBodyAsString());
+        java.time.Instant.parse(missing.path("timestamp").asText());
+        assertThat(missing.has("correlationId"), is(false));
+        assertThat(missing.path("text").asText(), not(containsString("timestamp")));
     }
 
     @Test

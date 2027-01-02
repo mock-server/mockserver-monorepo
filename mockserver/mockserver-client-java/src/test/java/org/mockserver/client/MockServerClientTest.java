@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import static io.netty.handler.codec.http.HttpHeaderNames.ACCEPT;
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_TYPE;
 import static io.netty.handler.codec.http.HttpHeaderNames.HOST;
 import static io.netty.handler.codec.http.HttpResponseStatus.BAD_REQUEST;
@@ -252,6 +253,7 @@ public class MockServerClientTest {
         verify(mockHttpClient, atLeastOnce()).sendRequest(
             request()
                 .withHeader(CONTENT_TYPE.toString(), APPLICATION_JSON_UTF_8.toString())
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withPath("/mockserver/expectation")
@@ -324,6 +326,7 @@ public class MockServerClientTest {
         verify(mockHttpClient, atLeastOnce()).sendRequest(
             request()
                 .withHeader(CONTENT_TYPE.toString(), APPLICATION_JSON_UTF_8.toString())
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withPath("/mockserver/expectation")
@@ -823,6 +826,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withPath("/mockserver/stop"),
@@ -840,6 +844,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withPath("/mockserver/stop"),
@@ -864,6 +869,7 @@ public class MockServerClientTest {
         verify(mockHttpClient, new AtLeast(1))
             .sendRequest(
                 request()
+                    .withHeader(ACCEPT.toString(), "application/json")
                     .withHeader(HOST.toString(), "localhost:" + 1090)
                     .withMethod("PUT")
                     .withPath("/mockserver/status"),
@@ -887,6 +893,7 @@ public class MockServerClientTest {
         assertThat(hasStarted, is(false));
         verify(mockHttpClient, atLeastOnce()).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withPath("/mockserver/status"),
@@ -904,6 +911,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withPath("/mockserver/reset"),
@@ -927,6 +935,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -952,6 +961,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -972,6 +982,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1017,6 +1028,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1038,6 +1050,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1068,6 +1081,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1096,6 +1110,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1119,6 +1134,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1140,6 +1156,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1174,6 +1191,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1203,6 +1221,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1238,6 +1257,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1265,6 +1285,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1300,6 +1321,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1375,6 +1397,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1403,6 +1426,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1438,6 +1462,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1465,6 +1490,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1497,6 +1523,7 @@ public class MockServerClientTest {
             verify(mockVerificationSequenceSerializer).serialize(new VerificationSequence().withRequests(httpRequest));
             verify(mockHttpClient).sendRequest(
                 request()
+                    .withHeader(ACCEPT.toString(), "application/json")
                     .withHeader(HOST.toString(), "localhost:" + 1090)
                     .withMethod("PUT")
                     .withContentType(APPLICATION_JSON_UTF_8)
@@ -1528,6 +1555,7 @@ public class MockServerClientTest {
             verify(mockVerificationSequenceSerializer).serialize(new VerificationSequence().withRequests(httpRequest, httpRequest));
             verify(mockHttpClient).sendRequest(
                 request()
+                    .withHeader(ACCEPT.toString(), "application/json")
                     .withHeader(HOST.toString(), "localhost:" + 1090)
                     .withMethod("PUT")
                     .withContentType(APPLICATION_JSON_UTF_8)
@@ -1562,6 +1590,7 @@ public class MockServerClientTest {
         verify(mockVerificationSequenceSerializer).serialize(new VerificationSequence().withRequests(httpRequest));
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1594,6 +1623,7 @@ public class MockServerClientTest {
         verify(mockVerificationSerializer).serialize(verification().withRequest(httpRequest).withTimes(once()));
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1623,6 +1653,7 @@ public class MockServerClientTest {
             verify(mockVerificationSerializer).serialize(verification().withRequest(httpRequest).withTimes(atLeast(1)));
             verify(mockHttpClient).sendRequest(
                 request()
+                    .withHeader(ACCEPT.toString(), "application/json")
                     .withHeader(HOST.toString(), "localhost:" + 1090)
                     .withMethod("PUT")
                     .withContentType(APPLICATION_JSON_UTF_8)
@@ -1781,9 +1812,10 @@ public class MockServerClientTest {
             .thenThrow(new RuntimeException("connection refused"));
         when(mockVerificationSerializer.serialize(any(Verification.class))).thenReturn("verification_json");
 
-        AssertionError assertionError = assertThrows(AssertionError.class, () -> mockServerClient.verifyNever(request().withPath("/should_not_be_called"), java.time.Duration.ofMillis(250)));
+        // a connection failure is thrown as itself, not as a failed verification
+        RuntimeException connectionFailure = assertThrows(RuntimeException.class, () -> mockServerClient.verifyNever(request().withPath("/should_not_be_called"), java.time.Duration.ofMillis(250)));
 
-        assertThat(assertionError.getMessage(), containsString("connection refused"));
+        assertThat(connectionFailure.getMessage(), is("connection refused"));
     }
 
     @Test
@@ -1900,6 +1932,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1919,6 +1952,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1938,6 +1972,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1957,6 +1992,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -1976,6 +2012,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("GET")
                 .withPath("/mockserver/clock"),
@@ -2040,6 +2077,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("PUT")
                 .withContentType(APPLICATION_JSON_UTF_8)
@@ -2059,6 +2097,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("GET")
                 .withPath("/mockserver/serviceChaos"),
@@ -2109,7 +2148,7 @@ public class MockServerClientTest {
         ClientException clientException = assertThrows(ClientException.class, () -> mockServerClient.loadScenario(sampleLoadScenario()));
 
         // then
-        assertThat(clientException.getMessage(), containsString("while registering load scenario"));
+        assertThat(clientException.getMessage(), is("a load scenario named 'smoke' is already registered"));
     }
 
     @Test
@@ -2120,6 +2159,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("GET")
                 .withPath("/mockserver/loadScenario"),
@@ -2201,7 +2241,7 @@ public class MockServerClientTest {
         ClientException clientException = assertThrows(ClientException.class, () -> mockServerClient.startLoadScenarios("ghost"));
 
         // then
-        assertThat(clientException.getMessage(), containsString("while starting load scenarios"));
+        assertThat(clientException.getMessage(), is("no load scenario registered with name 'ghost'"));
     }
 
     @Test
@@ -2324,8 +2364,7 @@ public class MockServerClientTest {
         ClientException clientException = assertThrows(ClientException.class, () -> mockServerClient.generateLoadScenarioFromOpenAPI("{\"name\":\"x\"}"));
 
         // then
-        assertThat(clientException.getMessage(), containsString("boom"));
-        assertThat(clientException.getMessage(), containsString("/mockserver/loadScenario/generateFromOpenAPI"));
+        assertThat(clientException.getMessage(), is("boom"));
     }
 
     @Test
@@ -2379,8 +2418,7 @@ public class MockServerClientTest {
         ClientException clientException = assertThrows(ClientException.class, () -> mockServerClient.generateLoadScenarioFromRecording("{\"name\":\"x\"}"));
 
         // then
-        assertThat(clientException.getMessage(), containsString("boom"));
-        assertThat(clientException.getMessage(), containsString("/mockserver/loadScenario/generateFromRecording"));
+        assertThat(clientException.getMessage(), is("boom"));
     }
 
     // -------------------------------------------------------------------
@@ -2408,6 +2446,7 @@ public class MockServerClientTest {
         // then
         verify(mockHttpClient).sendRequest(
             request()
+                .withHeader(ACCEPT.toString(), "application/json")
                 .withHeader(HOST.toString(), "localhost:" + 1090)
                 .withMethod("GET")
                 .withPath("/mockserver/asyncapi"),
@@ -3044,7 +3083,7 @@ public class MockServerClientTest {
     }
 
     @Test
-    public void shouldSurface403AsIllegalStateWhenSloTrackingDisabled() {
+    public void shouldSurface403AsServerErrorWhenSloTrackingDisabled() {
         // given - the server returns 403 when sloTrackingEnabled=false. This used to be a 400, which
         // it shared with malformed criteria, so a caller could not tell a typo in its criteria from a
         // server with the feature switched off.
@@ -3052,10 +3091,11 @@ public class MockServerClientTest {
             .thenReturn(response().withStatusCode(FORBIDDEN.code()).withBody("{\"error\":\"SLO tracking not enabled (set sloTrackingEnabled=true)\"}"));
 
         // when
-        IllegalStateException exception = assertThrows(IllegalStateException.class, () -> mockServerClient.verifySLO(sampleSloCriteria()));
+        ServerErrorException exception = assertThrows(ServerErrorException.class, () -> mockServerClient.verifySLO(sampleSloCriteria()));
 
         // then
-        assertThat(exception.getMessage(), containsString("sloTrackingEnabled=true"));
+        assertThat(exception.getMessage(), is("SLO tracking not enabled (set sloTrackingEnabled=true)"));
+        assertThat(exception.getStatus(), is(FORBIDDEN.code()));
     }
 
     @Test
@@ -3110,8 +3150,7 @@ public class MockServerClientTest {
         ClientException clientException = assertThrows(ClientException.class, () -> mockServerClient.startChaosExperiment(SAMPLE_EXPERIMENT_JSON));
 
         // then
-        assertThat(clientException.getMessage(), containsString("forbidden while starting chaos experiment"));
-        assertThat(clientException.getMessage(), containsString("Forbidden for control plane"));
+        assertThat(clientException.getMessage(), is("Forbidden for control plane"));
     }
 
     @Test

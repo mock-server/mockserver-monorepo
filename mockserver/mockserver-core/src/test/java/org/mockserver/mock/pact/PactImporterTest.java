@@ -301,7 +301,7 @@ public class PactImporterTest {
             importer.importExpectations("{ not json");
             fail("expected IllegalArgumentException");
         } catch (IllegalArgumentException e) {
-            assertTrue(e.getMessage().toLowerCase().contains("parse"));
+            assertTrue(e.getMessage(), e.getMessage().contains("not valid JSON"));
         }
     }
 

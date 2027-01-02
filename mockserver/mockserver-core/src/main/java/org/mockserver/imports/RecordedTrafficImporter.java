@@ -130,7 +130,7 @@ public class RecordedTrafficImporter {
         // (e.g. a HAR/Postman document or garbage sent with ?format=recording). Fail loudly.
         if (pairs.isEmpty() && nonBlankLineCount > 0) {
             throw new IllegalArgumentException(
-                "not a recorded-traffic NDJSON archive — none of the " + nonBlankLineCount + " non-blank line(s) could be parsed as an HttpRequestAndHttpResponse");
+                "not a recorded-traffic NDJSON archive — none of the " + nonBlankLineCount + " non-blank line(s) could be read as a recorded request and response");
         }
         if (skippedLineCount > 0 && mockServerLogger != null && mockServerLogger.isEnabledForInstance(Level.WARN)) {
             mockServerLogger.logEvent(

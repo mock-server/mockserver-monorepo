@@ -6,6 +6,11 @@ import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import org.junit.Test;
+import org.mockserver.error.ErrorForm;
+import org.mockserver.error.ErrorKind;
+import org.mockserver.error.MockServerError;
+import org.mockserver.error.MockServerErrorException;
+import org.mockserver.error.MockServerFaultException;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.HttpRequest;
@@ -109,6 +114,41 @@ public class ControlPlaneFailureResponseTest {
         assertThat(captured.response.getBodyAsString(), is(UNEXPECTED_FAILURE_MESSAGE + "some-id"));
         assertThat(captured.errors(), hasSize(1));
         assertThat(captured.errors().get(0).getThrowable(), sameInstance(fault));
+    }
+
+    @Test
+    public void shouldAnswerAClientMistakeInItsEndpointsFormUnlessTheRequestAsksForTheOther() {
+        // given
+        MockServerError error = MockServerError.error(ErrorKind.NOT_FOUND, "no expectation with id x").build();
+
+        // when
+        Captured json = write(requestWithCorrelationId("some-id"), new MockServerErrorException(error, ErrorForm.JSON));
+        Captured text = write(requestWithCorrelationId("some-id").withHeader("Accept", "text/plain"), new MockServerErrorException(error, ErrorForm.JSON));
+
+        // then
+        assertThat(json.response.getStatusCode(), is(404));
+        assertThat(json.response.getFirstHeader("content-type"), is("application/json; charset=utf-8"));
+        assertThat(json.response.getBodyAsString(), is(error.json()));
+        assertThat(text.response.getFirstHeader("content-type"), is("text/plain; charset=utf-8"));
+        assertThat(text.response.getBodyAsString(), is(error.text()));
+    }
+
+    @Test
+    public void shouldAnswerAFaultWithItsErrorAndTheCorrelationIdAndLogItsStackTraceOnce() {
+        // given
+        MockServerFaultException fault = new MockServerFaultException(MockServerError.error(ErrorKind.UPSTREAM_FAILED, "the upstream did not answer").build(), new IllegalStateException("internal detail of the fault"));
+
+        // when
+        Captured captured = write(requestWithCorrelationId("some-id"), fault);
+
+        // then
+        assertThat(captured.response.getStatusCode(), is(502));
+        assertThat(captured.response.getBodyAsString(), startsWith("the upstream did not answer\n"));
+        assertThat(captured.response.getBodyAsString(), containsString("\ncorrelation id: some-id\nkind: UPSTREAM_FAILED\n"));
+        assertThat(captured.response.getBodyAsString(), not(containsString("internal detail")));
+        assertThat(captured.errors(), hasSize(1));
+        assertThat(captured.errors().get(0).getThrowable(), sameInstance(fault));
+        assertThat(captured.errors().get(0).getCorrelationId(), is("some-id"));
     }
 
     private static HttpRequest requestWithCorrelationId(String correlationId) {
