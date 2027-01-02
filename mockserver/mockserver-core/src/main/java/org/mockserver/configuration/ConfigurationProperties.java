@@ -8389,6 +8389,14 @@ public class ConfigurationProperties {
         return lower.endsWith("key") && !NON_SENSITIVE_KEY_SUFFIXED_NAMES.contains(lower);
     }
 
+    /**
+     * The words {@link #isSensitivePropertyName} looks for inside a name, so a reader that must match them
+     * differently, such as the quoted line of a document that could not be parsed, still uses this one list.
+     */
+    public static Set<String> sensitiveNameSubstrings() {
+        return Collections.unmodifiableSet(SENSITIVE_SUBSTRINGS);
+    }
+
     /** Lower-cased and {@code mockserver.}-stripped, so "mockserver.llmApiKey" matches "apikey". */
     private static String normalisePropertyName(String name) {
         String lower = name.toLowerCase(Locale.ROOT);
