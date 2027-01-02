@@ -42,8 +42,7 @@ func (u unknownFields) appendTo(object []byte) []byte {
 	}
 	written := map[string]bool{}
 	forEachMember(object, func(key, _ []byte) { written[keyName(key)] = true })
-	out := make([]byte, 0, len(object)+len(u)+1)
-	out = append(out, object[:len(object)-1]...)
+	out := append([]byte(nil), object[:len(object)-1]...)
 	first := len(written) == 0
 	forEachMember([]byte("{"+string(u)+"}"), func(key, value []byte) {
 		if wasWritten(written, keyName(key)) {
