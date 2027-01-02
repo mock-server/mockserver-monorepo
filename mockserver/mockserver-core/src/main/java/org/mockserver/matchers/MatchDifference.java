@@ -648,20 +648,26 @@ public class MatchDifference {
         }
         Map<Field, List<String>> result = new java.util.EnumMap<>(Field.class);
         for (Map.Entry<Field, List<String>> entry : differences.entrySet()) {
-            Field field = entry.getKey();
-            List<LazyMessage> messages = new ArrayList<>(entry.getValue().size());
-            if (entry.getValue() instanceof LazyStringList) {
-                for (LazyMessage message : ((LazyStringList) entry.getValue()).backing) {
-                    messages.add(message.shown(field, shown));
-                }
-            } else {
-                for (String difference : entry.getValue()) {
-                    messages.add(new LazyMessage(shown.text(field, difference)));
-                }
-            }
-            result.put(field, new LazyStringList(messages));
+            result.put(entry.getKey(), shown(entry.getKey(), entry.getValue(), shown));
         }
         return result;
+    }
+
+    /**
+     * As {@link #shown(Map, ShownValues)}, for the differences of one field.
+     */
+    public static List<String> shown(Field field, List<String> differences, ShownValues shown) {
+        List<LazyMessage> messages = new ArrayList<>(differences.size());
+        if (differences instanceof LazyStringList) {
+            for (LazyMessage message : ((LazyStringList) differences).backing) {
+                messages.add(message.shown(field, shown));
+            }
+        } else {
+            for (String difference : differences) {
+                messages.add(new LazyMessage(shown.text(field, difference)));
+            }
+        }
+        return new LazyStringList(messages);
     }
 
     /**

@@ -4306,7 +4306,9 @@ public class HttpActionHandler {
             // the number of expectations checked when the capped scan stopped early, else 0
             int truncatedAt = closestMatchHint != null && closestMatchHint.isTruncated() ? closestMatchHint.getExpectationsChecked() : 0;
             if (wantDebugDiffLog) {
-                logClosestMatchDiff(request, closestDiff, truncatedAt);
+                // the event log shows the real match's diff, through the mask when redactSecretsInLog is on
+                org.mockserver.mock.RequestMatchers.ClosestMatchHint logged = maskedForLog(request, closestMatchHint);
+                logClosestMatchDiff(request, logged == null ? null : logged.getDifferences(), truncatedAt);
             }
             if (wantVerboseDiagnostic) {
                 // the response goes to whoever sent the request, so the real match's diff is shown with its credentials hidden
@@ -4385,11 +4387,23 @@ public class HttpActionHandler {
         try {
             return closestMatchHint == null ? null : httpStateHandler.getRequestMatchers().masked(request, closestMatchHint);
         } catch (RuntimeException unmaskable) {
-            // still says which fields differ, with none of their values
-            java.util.Map<org.mockserver.matchers.MatchDifference.Field, java.util.List<String>> fields = new java.util.EnumMap<>(org.mockserver.matchers.MatchDifference.Field.class);
-            closestMatchHint.getDifferences().keySet().forEach(field -> fields.put(field, java.util.Collections.singletonList("differs (values masked)")));
-            return new org.mockserver.mock.RequestMatchers.ClosestMatchHint(closestMatchHint.getExpectationId(), fields, closestMatchHint.getExpectationsChecked(), closestMatchHint.isTruncated());
+            return fieldsOnly(closestMatchHint);
         }
+    }
+
+    private org.mockserver.mock.RequestMatchers.ClosestMatchHint maskedForLog(HttpRequest request, org.mockserver.mock.RequestMatchers.ClosestMatchHint closestMatchHint) {
+        try {
+            return closestMatchHint == null ? null : httpStateHandler.getRequestMatchers().maskedForLog(request, closestMatchHint);
+        } catch (RuntimeException unmaskable) {
+            return fieldsOnly(closestMatchHint);
+        }
+    }
+
+    // still says which fields differ, with none of their values
+    private static org.mockserver.mock.RequestMatchers.ClosestMatchHint fieldsOnly(org.mockserver.mock.RequestMatchers.ClosestMatchHint closestMatchHint) {
+        java.util.Map<org.mockserver.matchers.MatchDifference.Field, java.util.List<String>> fields = new java.util.EnumMap<>(org.mockserver.matchers.MatchDifference.Field.class);
+        closestMatchHint.getDifferences().keySet().forEach(field -> fields.put(field, java.util.Collections.singletonList(org.mockserver.error.MismatchMask.VALUES_MASKED)));
+        return new org.mockserver.mock.RequestMatchers.ClosestMatchHint(closestMatchHint.getExpectationId(), fields, closestMatchHint.getExpectationsChecked(), closestMatchHint.isTruncated());
     }
 
     private void attachMismatchDiagnostic(HttpResponse response, java.util.Map<org.mockserver.matchers.MatchDifference.Field, java.util.List<String>> closestDiff, java.util.Map<String, java.util.List<SchemaProblem>> schemaProblems, int truncatedAt) {

@@ -108,6 +108,7 @@ public class HttpActionHandlerClosestMatchHintTest {
         RequestMatchers requestMatchers = mock(RequestMatchers.class);
         when(mockHttpStateHandler.getRequestMatchers()).thenReturn(requestMatchers);
         when(requestMatchers.masked(any(), any())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(requestMatchers.maskedForLog(any(), any())).thenAnswer(invocation -> invocation.getArgument(1));
         actionHandler = new HttpActionHandler(configuration, null, mockHttpStateHandler, null, null);
 
         openMocks(this);

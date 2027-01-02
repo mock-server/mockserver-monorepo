@@ -9,6 +9,7 @@ import org.mockserver.codec.ExpandedParameterDecoder;
 import org.mockserver.codec.JsonSchemaBodyDecoder;
 import org.mockserver.codec.PathParametersDecoder;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.MismatchMask;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.mock.Expectation;
@@ -327,7 +328,8 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             // the matching gate in failFast). Null when not logging at INFO.
             boolean logBecause = !controlPlaneMatcher && (context == null || context.mayWriteNotMatchedEntry()) && mockServerLogger.isEnabledForInstance(Level.INFO);
             StringBuilder becauseBuilder = logBecause ? new StringBuilder() : null;
-            boolean overallMatch = matches(compiled, context, request, becauseBuilder);
+            boolean maskBecause = logBecause && LogEntry.redactsSecrets(configuration);
+            boolean overallMatch = matches(compiled, context, request, becauseBuilder, maskBecause);
             if (!controlPlaneMatcher && (context == null || !context.isSuppressMatchResultLogging())) {
                 if (overallMatch) {
                     logMatched(request);
@@ -404,7 +406,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
         }
     }
 
-    private boolean matches(Compiled compiled, MatchDifference context, HttpRequest request, StringBuilder becauseBuilder) {
+    private boolean matches(Compiled compiled, MatchDifference context, HttpRequest request, StringBuilder becauseBuilder, boolean maskBecause) {
         if (isActive()) {
             final HttpRequest httpRequest = compiled.httpRequest;
             if (request == httpRequest) {
@@ -418,7 +420,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                 MatchDifferenceCount matchDifferenceCount = new MatchDifferenceCount(request);
                 if (request != null) {
                     boolean methodMatches = StringUtils.isBlank(request.getMethod().getValue()) || matches(METHOD, context, compiled.methodMatcher, request.getMethod());
-                    if (failFast(compiled, compiled.methodMatcher, context, matchDifferenceCount, becauseBuilder, methodMatches, METHOD)) {
+                    if (failFast(compiled, compiled.methodMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, methodMatches, METHOD)) {
                         if (context != null) {
                             context.decidedByMethodOrPath();
                         }
@@ -449,7 +451,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                             }
                         }
                     }
-                    if (failFast(compiled, compiled.pathMatcher, context, matchDifferenceCount, becauseBuilder, pathMatches, PATH)) {
+                    if (failFast(compiled, compiled.pathMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, pathMatches, PATH)) {
                         if (context != null) {
                             context.decidedByMethodOrPath();
                         }
@@ -461,23 +463,23 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                     ClientIpMatcher clientIpMatcher = compiled.clientIpMatcher;
                     if (clientIpMatcher != null) {
                         boolean clientIpMatches = matches(CLIENT_IP, context, clientIpMatcher, request);
-                        if (failFast(compiled, clientIpMatcher, context, matchDifferenceCount, becauseBuilder, clientIpMatches, CLIENT_IP)) {
+                        if (failFast(compiled, clientIpMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, clientIpMatches, CLIENT_IP)) {
                             return false;
                         }
                     }
 
                     boolean bodyMatches = bodyMatches(compiled, context, request);
-                    if (failFast(compiled, compiled.bodyMatcher, context, matchDifferenceCount, becauseBuilder, bodyMatches, BODY)) {
+                    if (failFast(compiled, compiled.bodyMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, bodyMatches, BODY)) {
                         return false;
                     }
 
                     boolean headersMatch = matches(HEADERS, context, compiled.headerMatcher, compiled.splitsHeaders ? expandedParameterDecoder.splitHeaders(httpRequest.getHeaders(), request.getHeaders()) : request.getHeaders());
-                    if (failFast(compiled, compiled.headerMatcher, context, matchDifferenceCount, becauseBuilder, headersMatch, HEADERS)) {
+                    if (failFast(compiled, compiled.headerMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, headersMatch, HEADERS)) {
                         return false;
                     }
 
                     boolean cookiesMatch = matches(COOKIES, context, compiled.cookieMatcher, compiled.splitsCookies ? expandedParameterDecoder.splitCookies(httpRequest.getCookies(), request.getCookies()) : request.getCookies());
-                    if (failFast(compiled, compiled.cookieMatcher, context, matchDifferenceCount, becauseBuilder, cookiesMatch, COOKIES)) {
+                    if (failFast(compiled, compiled.cookieMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, cookiesMatch, COOKIES)) {
                         return false;
                     }
 
@@ -506,7 +508,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                         }
                         pathParametersMatches = matches(PATH_PARAMETERS, context, pathParameterMatcher, pathParameters);
                     }
-                    if (failFast(compiled, compiled.pathParameterMatcher, context, matchDifferenceCount, becauseBuilder, pathParametersMatches, PATH_PARAMETERS)) {
+                    if (failFast(compiled, compiled.pathParameterMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, pathParametersMatches, PATH_PARAMETERS)) {
                         return false;
                     }
 
@@ -522,32 +524,32 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
                         // a recorded request is read both as a data-plane match reads it and, as before, as received
                         queryStringParametersMatches = matches(QUERY_PARAMETERS, context, compiled.queryStringParameterMatcher, request.getQueryStringParameters());
                     }
-                    if (failFast(compiled, compiled.queryStringParameterMatcher, context, matchDifferenceCount, becauseBuilder, queryStringParametersMatches, QUERY_PARAMETERS)) {
+                    if (failFast(compiled, compiled.queryStringParameterMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, queryStringParametersMatches, QUERY_PARAMETERS)) {
                         return false;
                     }
 
                     boolean keepAliveMatches = matches(KEEP_ALIVE, context, compiled.keepAliveMatcher, request.isKeepAlive());
-                    if (failFast(compiled, compiled.keepAliveMatcher, context, matchDifferenceCount, becauseBuilder, keepAliveMatches, KEEP_ALIVE)) {
+                    if (failFast(compiled, compiled.keepAliveMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, keepAliveMatches, KEEP_ALIVE)) {
                         return false;
                     }
 
                     boolean sslMatches = matches(SECURE, context, compiled.sslMatcher, request.isSecure());
-                    if (failFast(compiled, compiled.sslMatcher, context, matchDifferenceCount, becauseBuilder, sslMatches, SECURE)) {
+                    if (failFast(compiled, compiled.sslMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, sslMatches, SECURE)) {
                         return false;
                     }
 
                     boolean protocolMatches = matches(PROTOCOL, context, compiled.protocolMatcher, request.getProtocol() != null ? request.getProtocol().getNottableName() : null);
-                    if (failFast(compiled, compiled.protocolMatcher, context, matchDifferenceCount, becauseBuilder, protocolMatches, PROTOCOL)) {
+                    if (failFast(compiled, compiled.protocolMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, protocolMatches, PROTOCOL)) {
                         return false;
                     }
 
                     boolean clientCertificateMatches = matches(CLIENT_CERTIFICATE, context, compiled.clientCertificateMatcher, request.getClientCertificateChain());
-                    if (failFast(compiled, compiled.clientCertificateMatcher, context, matchDifferenceCount, becauseBuilder, clientCertificateMatches, CLIENT_CERTIFICATE)) {
+                    if (failFast(compiled, compiled.clientCertificateMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, clientCertificateMatches, CLIENT_CERTIFICATE)) {
                         return false;
                     }
 
                     boolean jwtMatches = matches(JWT, context, compiled.jwtMatcher, compiled.jwtMatcher == null ? null : request.getFirstHeader(compiled.jwtMatcher.getHeaderName()));
-                    if (failFast(compiled, compiled.jwtMatcher, context, matchDifferenceCount, becauseBuilder, jwtMatches, JWT)) {
+                    if (failFast(compiled, compiled.jwtMatcher, context, matchDifferenceCount, becauseBuilder, maskBecause, jwtMatches, JWT)) {
                         return false;
                     }
 
@@ -616,7 +618,7 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
         }
     }
 
-    private boolean failFast(Compiled compiled, Matcher<?> matcher, MatchDifference context, MatchDifferenceCount matchDifferenceCount, StringBuilder becauseBuilder, boolean fieldMatches, MatchDifference.Field fieldName) {
+    private boolean failFast(Compiled compiled, Matcher<?> matcher, MatchDifference context, MatchDifferenceCount matchDifferenceCount, StringBuilder becauseBuilder, boolean maskBecause, boolean fieldMatches, MatchDifference.Field fieldName) {
         // The human-readable "because" message is only ever consumed when INFO
         // logging is on, so matches(...) allocates becauseBuilder only then (and
         // never for a control-plane matcher); a null builder is the single source
@@ -633,10 +635,11 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             becauseBuilder
                 .append(NEW_LINE)
                 .append(fieldName.getName()).append(fieldMatches ? MATCHED : DID_NOT_MATCH);
-            if (context != null && context.getDifferences(fieldName) != null && !context.getDifferences(fieldName).isEmpty()) {
+            List<String> differences = context != null ? context.getDifferences(fieldName) : null;
+            if (differences != null && !differences.isEmpty()) {
                 becauseBuilder
                     .append(COLON_NEW_LINES)
-                    .append(Joiner.on(NEW_LINE).join(context.getDifferences(fieldName)));
+                    .append(Joiner.on(NEW_LINE).join(maskBecause ? shownInLog(compiled, matchDifferenceCount, fieldName, differences) : differences));
             }
             if (!fieldMatches) {
                 List<String> hints = generateHintsForField(compiled, fieldName, matchDifferenceCount.getHttpRequest());
@@ -693,6 +696,17 @@ public class HttpRequestPropertiesMatcher extends AbstractHttpRequestMatcher {
             return matchDifferenceCount.getFailures() != 0;
         }
         return false;
+    }
+
+    // with redactSecretsInLog on, a field's differences as the did-not-match entry shows them: through one mask per
+    // evaluation, made at the first difference to show
+    private List<String> shownInLog(Compiled compiled, MatchDifferenceCount matchDifferenceCount, MatchDifference.Field field, List<String> differences) {
+        MismatchMask mask = (MismatchMask) matchDifferenceCount.getLogMask();
+        if (mask == null) {
+            mask = MismatchMask.forRequests(configuration, compiled.httpRequest, matchDifferenceCount.getHttpRequest());
+            matchDifferenceCount.setLogMask(mask);
+        }
+        return mask.lines(field, differences);
     }
 
     private List<String> generateHintsForField(Compiled compiled, MatchDifference.Field fieldName, HttpRequest request) {

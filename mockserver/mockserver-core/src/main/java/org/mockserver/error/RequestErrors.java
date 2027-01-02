@@ -437,7 +437,21 @@ public final class RequestErrors {
                 best = candidate;
             }
         }
-        return best;
+        return best != null || lower.length() < 3 ? best : onlyCandidateStartingWith(lower, candidates);
+    }
+
+    // a name cut short, such as "tool" for "toolName", when just one candidate starts with it
+    private static String onlyCandidateStartingWith(String lower, Collection<String> candidates) {
+        String only = null;
+        for (String candidate : candidates) {
+            if (candidate.toLowerCase(Locale.ROOT).startsWith(lower)) {
+                if (only != null) {
+                    return null;
+                }
+                only = candidate;
+            }
+        }
+        return only;
     }
 
     /**

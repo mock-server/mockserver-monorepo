@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.error.MismatchMask;
 import org.mockserver.fixture.SensitiveValueMatcher;
 import org.mockserver.matchers.AnyOfRequestMatcher;
 import org.mockserver.matchers.HttpRequestMatcher;
@@ -21,6 +22,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Re-evaluates a stored request against the current expectations, on demand, for the explain endpoints. Read-only:
@@ -36,16 +38,17 @@ final class RequestMatchExplainer {
 
     /**
      * Compares {@code request} with one expectation field by field: the per-expectation node that
-     * {@code explainUnmatched} returns. Differences and hints quoting the request are scrubbed by {@code sensitiveValues}.
+     * {@code explainUnmatched} returns. When {@code redactSecretsInLog} is on under {@code configuration}, the real
+     * match's differences, schema problems and hints are shown through a {@link MismatchMask}.
      */
-    static ObjectNode compareFields(ObjectMapper objectMapper, HttpRequestMatcher matcher, Expectation expectation, HttpRequest request, SensitiveValueMatcher sensitiveValues) {
-        return compareFields(objectMapper, matcher, expectation, request, sensitiveValues, new BoundedValidationErrors.Budget());
+    static ObjectNode compareFields(ObjectMapper objectMapper, HttpRequestMatcher matcher, Expectation expectation, HttpRequest request, Configuration configuration) {
+        return compareFields(objectMapper, matcher, expectation, request, configuration, new BoundedValidationErrors.Budget());
     }
 
     /**
      * @param validationReports the budget for validator reports that every comparison of one diagnostic shares
      */
-    static ObjectNode compareFields(ObjectMapper objectMapper, HttpRequestMatcher matcher, Expectation expectation, HttpRequest request, SensitiveValueMatcher sensitiveValues, BoundedValidationErrors.Budget validationReports) {
+    static ObjectNode compareFields(ObjectMapper objectMapper, HttpRequestMatcher matcher, Expectation expectation, HttpRequest request, Configuration configuration, BoundedValidationErrors.Budget validationReports) {
         HttpRequest clonedRequest = request.clone();
         // collectAllDifferences: callers rank by differingFieldCount, which is only meaningful if every
         // differing field is counted; fail-fast would leave every mismatched expectation on a count of 1
@@ -65,29 +68,46 @@ final class RequestMatchExplainer {
         result.put("differingFieldCount", failures);
 
         if (!matches && !allDifferences.isEmpty()) {
-            ObjectNode differences = objectMapper.createObjectNode();
-            for (Map.Entry<MatchDifference.Field, List<String>> diffEntry : allDifferences.entrySet()) {
-                ArrayNode fieldDiffs = differences.putArray(diffEntry.getKey().getName());
-                for (String diff : diffEntry.getValue()) {
-                    fieldDiffs.add(sensitiveValues.scrub(diff));
-                }
-            }
-            result.set("differences", differences);
-            SchemaProblemJson.addTo(objectMapper, result, schemaProblemsByField(matchDifference, allDifferences.keySet()), sensitiveValues::scrub);
-
-            Map<MatchDifference.Field, String> hints = MismatchRemediation.allHints(allDifferences, matchDifference::getSchemaProblems);
-            if (!hints.isEmpty()) {
-                ObjectNode remediationNode = objectMapper.createObjectNode();
-                for (Map.Entry<MatchDifference.Field, String> hintEntry : hints.entrySet()) {
-                    remediationNode.put(hintEntry.getKey().getName(), sensitiveValues.scrub(hintEntry.getValue()));
-                }
-                result.set("remediation", remediationNode);
-            }
+            addDifferences(objectMapper, result, matchDifference, MismatchMask.forLog(configuration, expectation.getHttpRequest(), clonedRequest), true);
         }
         if (!matches) {
             addAnyOfBranches(objectMapper, result, matcher, clonedRequest, validationReports);
         }
         return result;
+    }
+
+    /**
+     * Adds a failed match's {@code differences}, {@code schemaProblems} and, when asked, {@code remediation} to
+     * {@code result}: as the match recorded them, or through {@code mask} when it is not null.
+     */
+    static void addDifferences(ObjectMapper objectMapper, ObjectNode result, MatchDifference matchDifference, MismatchMask mask, boolean remediation) {
+        Map<MatchDifference.Field, List<String>> allDifferences = matchDifference.getAllDifferences();
+        MatchDifference shown = matchDifference;
+        if (mask != null) {
+            shown = new MatchDifference(true, null);
+            shown.addDifferences(mask.lines(allDifferences));
+            allDifferences = shown.getAllDifferences();
+        }
+        ObjectNode differences = objectMapper.createObjectNode();
+        for (Map.Entry<MatchDifference.Field, List<String>> diffEntry : allDifferences.entrySet()) {
+            ArrayNode fieldDiffs = differences.putArray(diffEntry.getKey().getName());
+            for (String diff : diffEntry.getValue()) {
+                fieldDiffs.add(diff);
+            }
+        }
+        result.set("differences", differences);
+        SchemaProblemJson.addTo(objectMapper, result, schemaProblemsByField(shown, allDifferences.keySet()), UnaryOperator.identity());
+
+        if (remediation) {
+            Map<MatchDifference.Field, String> hints = MismatchRemediation.allHints(allDifferences, shown::getSchemaProblems);
+            if (!hints.isEmpty()) {
+                ObjectNode remediationNode = objectMapper.createObjectNode();
+                for (Map.Entry<MatchDifference.Field, String> hintEntry : hints.entrySet()) {
+                    remediationNode.put(hintEntry.getKey().getName(), hintEntry.getValue());
+                }
+                result.set("remediation", remediationNode);
+            }
+        }
     }
 
     /**
@@ -193,7 +213,7 @@ final class RequestMatchExplainer {
                 reason = "INACTIVE";
                 explanation = "it is no longer active: its Times are used up or its time to live has expired";
             } else {
-                node = compareFields(objectMapper, matcher, expectation, request, sensitiveValues, validationReports);
+                node = compareFields(objectMapper, matcher, expectation, request, configuration, validationReports);
                 if (!node.path("matches").asBoolean()) {
                     List<String> differingFields = fieldNames(node);
                     if (differingFields.isEmpty() && expectation.getHttpRequest() != null && expectation.getHttpRequest().isNot()) {

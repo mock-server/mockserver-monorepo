@@ -1296,7 +1296,32 @@ public class FixtureRedactor {
             return true;
         }
         // a JSON unicode escape can spell a field name, and a lenient reader decodes it in a key
-        return body.contains("\\u") && containsSensitiveBodyFieldName(withJsonUnicodeEscapesDecoded(body));
+        if (body.contains("\\u") && containsSensitiveBodyFieldName(withJsonUnicodeEscapesDecoded(body))) {
+            return true;
+        }
+        // so can a percent-encoded one, as a form or URL reader decodes it, once or twice
+        if (sensitiveBodyFields.isEmpty() || body.indexOf('%') < 0) {
+            return false;
+        }
+        String decoded = withPercentEscapesDecoded(body);
+        return containsSensitiveBodyFieldName(decoded) || decoded.indexOf('%') >= 0 && containsSensitiveBodyFieldName(withPercentEscapesDecoded(decoded));
+    }
+
+    /** {@code text} with each {@code %HH} escape written as the character with that code, in one pass. */
+    private static String withPercentEscapesDecoded(String text) {
+        StringBuilder decoded = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            int high = c == '%' && i + 2 < text.length() ? Character.digit(text.charAt(i + 1), 16) : -1;
+            int low = high >= 0 ? Character.digit(text.charAt(i + 2), 16) : -1;
+            if (low >= 0) {
+                decoded.append((char) (high * 16 + low));
+                i += 2;
+            } else {
+                decoded.append(c);
+            }
+        }
+        return decoded.toString();
     }
 
     private boolean containsSensitiveBodyFieldName(String body) {

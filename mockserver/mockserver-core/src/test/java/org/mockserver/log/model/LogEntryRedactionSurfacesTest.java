@@ -360,6 +360,16 @@ public class LogEntryRedactionSurfacesTest {
      * EXPECTATION_NOT_MATCHED entries logged, checking their raw "because" does quote every credential.
      */
     private static List<LogEntry> logMismatches(HttpState httpState) throws Exception {
+        List<LogEntry> mismatches = logMismatchesOnly(httpState);
+        StringBuilder rawBecause = new StringBuilder();
+        mismatches.forEach(entry -> rawBecause.append(entry.getBecause()));
+        for (String secret : MISMATCH_SECRETS) {
+            assertThat("the raw because should quote " + secret + " for this test to prove anything", rawBecause.toString(), containsString(secret));
+        }
+        return mismatches;
+    }
+
+    private static List<LogEntry> logMismatchesOnly(HttpState httpState) throws Exception {
         httpState.add(new Expectation(request(PATH).withHeader("Authorization", "Bearer expected")).thenRespond(response("a")));
         httpState.add(new Expectation(request(PATH).withCookie("session", "expected")).thenRespond(response("b")));
         httpState.add(new Expectation(request(PATH).withQueryStringParameter("key", "expected")).thenRespond(response("c")));
@@ -373,12 +383,24 @@ public class LogEntryRedactionSurfacesTest {
             }
         }
         assertThat("at least one mismatch per expectation", mismatches.size(), greaterThanOrEqualTo(3));
-        StringBuilder rawBecause = new StringBuilder();
-        mismatches.forEach(entry -> rawBecause.append(entry.getBecause()));
-        for (String secret : MISMATCH_SECRETS) {
-            assertThat("the raw because should quote " + secret + " for this test to prove anything", rawBecause.toString(), containsString(secret));
-        }
         return mismatches;
+    }
+
+    /**
+     * Fails on a because written empty or unmasked, which a check for absent secrets alone would pass; the closest
+     * expectation entry has no because, so one per expectation is required.
+     */
+    private static void assertStoredBecauseIsMasked(List<LogEntry> mismatches) {
+        StringBuilder stored = new StringBuilder();
+        int withBecause = 0;
+        for (LogEntry mismatch : mismatches) {
+            if (mismatch.getBecause() != null && !mismatch.getBecause().trim().isEmpty()) {
+                withBecause++;
+                stored.append(mismatch.getBecause());
+            }
+        }
+        assertThat("a because for each expectation", withBecause, greaterThanOrEqualTo(3));
+        assertThat("the stored because should mask each credential", stored.toString(), containsString(FixtureRedactor.REDACTED_PLACEHOLDER));
     }
 
     private static void assertNoMismatchSecrets(String surface, String output) {
@@ -390,9 +412,11 @@ public class LogEntryRedactionSurfacesTest {
 
     @Test
     public void shouldRedactTheMismatchBecauseOnEverySurface() throws Exception {
-        Configuration configuration = redactingInstance().logLevel("INFO");
+        // logged before redaction is on, so the stored because quotes each credential and only rendering can mask it
+        Configuration configuration = redactingInstance().logLevel("INFO").redactSecretsInLog(false);
         HttpState httpState = newHttpState(configuration);
         List<LogEntry> mismatches = logMismatches(httpState);
+        configuration.redactSecretsInLog(true);
 
         for (LogEntry mismatch : mismatches) {
             assertNoMismatchSecrets("because", "because:" + mismatch.getBecause(configuration));
@@ -411,9 +435,36 @@ public class LogEntryRedactionSurfacesTest {
     }
 
     @Test
-    public void shouldRedactTheMismatchBecauseUnderStaticRedaction() throws Exception {
+    public void shouldMaskTheMismatchBecauseWhenItIsWritten() throws Exception {
+        Configuration configuration = redactingInstance().logLevel("INFO");
+        List<LogEntry> mismatches = logMismatchesOnly(newHttpState(configuration));
+        assertStoredBecauseIsMasked(mismatches);
+
+        for (LogEntry mismatch : mismatches) {
+            assertNoMismatchSecrets("stored because", "because:" + mismatch.getBecause());
+            assertNoMismatchSecrets("because", "because:" + mismatch.getBecause(configuration));
+            assertNoMismatchSecrets("message", mismatch.getMessage(configuration));
+            assertNoMismatchSecrets("stdout", stdout(mismatch, redactingInstance().logLevel("INFO").compactLogFormat(false)));
+        }
+    }
+
+    @Test
+    public void shouldMaskTheMismatchBecauseWhenItIsWrittenUnderStaticRedaction() throws Exception {
         enableStaticRedaction();
+        List<LogEntry> mismatches = logMismatchesOnly(newHttpState(configuration().logLevel("INFO")));
+        assertStoredBecauseIsMasked(mismatches);
+
+        for (LogEntry mismatch : mismatches) {
+            assertNoMismatchSecrets("stored because", "because:" + mismatch.getBecause());
+            assertNoMismatchSecrets("message", mismatch.getMessage());
+            assertNoMismatchSecrets("log_entries JSON", new LogEntrySerializer(new MockServerLogger()).serialize(mismatch));
+        }
+    }
+
+    @Test
+    public void shouldRedactTheMismatchBecauseUnderStaticRedaction() throws Exception {
         List<LogEntry> mismatches = logMismatches(newHttpState(configuration().logLevel("INFO")));
+        enableStaticRedaction();
 
         for (LogEntry mismatch : mismatches) {
             assertNoMismatchSecrets("because", "because:" + mismatch.getBecause(null));

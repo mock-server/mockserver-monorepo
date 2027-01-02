@@ -1859,6 +1859,13 @@ public class LogEntry implements EventTranslator<LogEntry> {
     }
 
     /**
+     * True when {@code redactSecretsInLog} is on under {@code configuration} (the static store when {@code null}).
+     */
+    public static boolean redactsSecrets(org.mockserver.configuration.Configuration configuration) {
+        return redactionKey(configuration) != null;
+    }
+
+    /**
      * The found-value redactor for a problem about {@code request}, under {@code configuration} (the static store
      * when {@code null}): when {@code redactSecretsInLog} is on it hides a value holding one of the request's
      * credentials, picked by header, cookie, query and body-field name, before the value is escaped to be shown.

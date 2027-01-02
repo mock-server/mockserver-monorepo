@@ -114,6 +114,14 @@ public class RequestErrorsTest {
     }
 
     @Test
+    public void shouldSuggestTheOnlyNameAShortenedNameStartsWith() {
+        assertThat(RequestErrors.closest("tool", Arrays.asList("provider", "toolName", "atLeast")), is("toolName"));
+        assertThat(RequestErrors.closest("TOOL", Arrays.asList("provider", "toolName", "atLeast")), is("toolName"));
+        assertThat(RequestErrors.closest("tool", Arrays.asList("toolName", "toolArguments")), nullValue());
+        assertThat(RequestErrors.closest("at", Arrays.asList("provider", "atLeast")), nullValue());
+    }
+
+    @Test
     public void shouldNameTheSettingThatTurnsAFeatureOn() {
         MockServerError error = RequestErrors.featureDisabled("WASM support is disabled", "wasmEnabled", "false");
 

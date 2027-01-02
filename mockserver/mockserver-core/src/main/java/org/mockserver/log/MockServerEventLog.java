@@ -2666,16 +2666,9 @@ public class MockServerEventLog extends MockServerEventLogNotifier {
     }
 
     private static String formattedDiff(Set<MatchDifference.Field> fields, Map<MatchDifference.Field, List<String>> differences, MismatchMask mask) {
-        Map<MatchDifference.Field, List<String>> lines = MatchDifference.shown(differences, mask);
         Map<MatchDifference.Field, List<String>> shown = new EnumMap<>(MatchDifference.Field.class);
         for (MatchDifference.Field field : fields) {
-            boolean body = field == MatchDifference.Field.BODY || field == MatchDifference.Field.BINARY_BODY;
-            if (body && mask.bodyUnchecked()) {
-                shown.put(field, Collections.singletonList("differs (not shown, as it could not be checked for credentials)"));
-            } else {
-                List<String> fieldLines = lines.get(field);
-                shown.put(field, fieldLines == null || fieldLines.isEmpty() ? Collections.singletonList("differs (values masked)") : fieldLines);
-            }
+            shown.put(field, mask.lines(field, differences == null ? null : differences.get(field)));
         }
         return MatchDifferenceFormatter.formatDifferences(shown);
     }

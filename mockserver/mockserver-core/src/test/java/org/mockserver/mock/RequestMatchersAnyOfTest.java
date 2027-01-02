@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.Test;
 import org.mockserver.closurecallback.websocketregistry.WebSocketClientRegistry;
-import org.mockserver.fixture.SensitiveValueMatcher;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.HttpRequestMatcher;
 import org.mockserver.matchers.TimeToLive;
@@ -15,7 +14,6 @@ import org.mockserver.model.RequestDefinition;
 import org.mockserver.scheduler.Scheduler;
 import org.mockserver.serialization.ObjectMapperFactory;
 
-import java.util.Collections;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -96,7 +94,7 @@ public class RequestMatchersAnyOfTest {
         HttpRequestMatcher matcher = matchers.sortedRequestMatchers().get(0);
         HttpRequest received = request().withMethod("GET").withPath("/orders").withHeader("X-Tenant", "c");
 
-        ObjectNode comparison = RequestMatchExplainer.compareFields(objectMapper, matcher, anyOf, received, SensitiveValueMatcher.of(Collections.emptyList()));
+        ObjectNode comparison = RequestMatchExplainer.compareFields(objectMapper, matcher, anyOf, received, configuration());
 
         assertThat(comparison.path("matches").asBoolean(), is(false));
         assertThat("the top-level differences are the closest branch's", comparison.path("differingFieldCount").asInt(), is(1));
@@ -115,14 +113,14 @@ public class RequestMatchersAnyOfTest {
         matchers.add(anyOf, API);
         HttpRequestMatcher matcher = matchers.sortedRequestMatchers().get(0);
 
-        ObjectNode matched = RequestMatchExplainer.compareFields(objectMapper, matcher, anyOf, request().withPath("/b"), SensitiveValueMatcher.of(Collections.emptyList()));
+        ObjectNode matched = RequestMatchExplainer.compareFields(objectMapper, matcher, anyOf, request().withPath("/b"), configuration());
         assertThat(matched.path("matches").asBoolean(), is(true));
         assertThat(matched.has("anyOf"), is(false));
 
         RequestMatchers plain = newMatchers(Integer.MAX_VALUE);
         Expectation literal = expectation(request().withPath("/a"), "plain", 0).withId("plain");
         plain.add(literal, API);
-        ObjectNode unmatched = RequestMatchExplainer.compareFields(objectMapper, plain.sortedRequestMatchers().get(0), literal, request().withPath("/b"), SensitiveValueMatcher.of(Collections.emptyList()));
+        ObjectNode unmatched = RequestMatchExplainer.compareFields(objectMapper, plain.sortedRequestMatchers().get(0), literal, request().withPath("/b"), configuration());
         assertThat(unmatched.has("anyOf"), is(false));
         assertThat(unmatched.path("differences"), is(notNullValue()));
     }

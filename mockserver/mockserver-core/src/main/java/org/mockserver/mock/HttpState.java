@@ -64,7 +64,6 @@ import org.mockserver.state.StateBackendFactory;
 import org.mockserver.time.TimeService;
 import org.mockserver.uuid.UUIDService;
 import org.mockserver.validator.SchemaProblem;
-import org.mockserver.validator.SchemaProblemJson;
 import org.mockserver.verify.Verification;
 import org.mockserver.verify.VerificationSequence;
 import org.mockserver.verify.VerificationTimes;
@@ -91,7 +90,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -1580,16 +1578,9 @@ public class HttpState {
                     matchResult.put("matchedFieldCount", matchedFields);
                     matchResult.put("totalFieldCount", totalFields);
 
-                    com.fasterxml.jackson.databind.node.ObjectNode differences = objectMapper.createObjectNode();
-                    for (java.util.Map.Entry<MatchDifference.Field, List<String>> diffEntry : allDifferences.entrySet()) {
-                        com.fasterxml.jackson.databind.node.ArrayNode fieldDiffs = differences.putArray(diffEntry.getKey().getName());
-                        for (String diff : diffEntry.getValue()) {
-                            fieldDiffs.add(diff);
-                        }
-                    }
-                    matchResult.set("differences", differences);
-                    // the request is the caller's own, so nothing is scrubbed
-                    SchemaProblemJson.addTo(objectMapper, matchResult, RequestMatchExplainer.schemaProblemsByField(matchDifference, allDifferences.keySet()), UnaryOperator.identity());
+                    // shown as the event log shows a mismatch: with redactSecretsInLog on, through the mask
+                    RequestMatchExplainer.addDifferences(objectMapper, matchResult, matchDifference,
+                        org.mockserver.error.MismatchMask.forLog(configuration, expectation == null ? null : expectation.getHttpRequest(), clonedRequest), false);
                     RequestMatchExplainer.addAnyOfBranches(objectMapper, matchResult, matcher, clonedRequest, validationReports);
 
                     if (failures < closestMatchFailures && expectation != null) {
@@ -1712,13 +1703,13 @@ public class HttpState {
                         }
                         HttpRequest unmatchedRequest = (HttpRequest) requestDef;
                         explained.add(unmatchedRequest);
-                        // the differences quote the recorded request's values: scrub its credentials when redactSecretsInLog is on
+                        // a suggested fix never copies a value the event log redacts
                         org.mockserver.fixture.FixtureRedactor redactor = LogEntry.eventLogRedactor(configuration);
                         org.mockserver.fixture.SensitiveValueMatcher sensitiveValues = org.mockserver.fixture.SensitiveValueMatcher.of(redactor == null ? null : redactor.sensitiveValues(new RequestDefinition[]{unmatchedRequest}, null));
                         com.fasterxml.jackson.databind.node.ObjectNode requestNode = objectMapper.createObjectNode();
                         requestNode.put("timestamp", entry.getTimestamp());
                         requestNode.put("method", unmatchedRequest.getMethod() != null ? unmatchedRequest.getMethod().getValue() : "");
-                        requestNode.put("path", unmatchedRequest.getPath() != null ? unmatchedRequest.getPath().getValue() : "");
+                        requestNode.put("path", org.mockserver.error.MismatchMask.pathForLog(configuration, activeExpectations(), unmatchedRequest.getPath() != null ? unmatchedRequest.getPath().getValue() : ""));
 
                         // compute per-expectation diffs, ranked by closeness
                         List<HttpRequestMatcher> matchers = requestMatchers.retrieveRequestMatchers(null);
@@ -1739,7 +1730,7 @@ public class HttpState {
                             if (expectation == null || !expectation.isActive()) {
                                 continue;
                             }
-                            com.fasterxml.jackson.databind.node.ObjectNode expResult = RequestMatchExplainer.compareFields(objectMapper, matcher, expectation, unmatchedRequest, sensitiveValues, validationReports);
+                            com.fasterxml.jackson.databind.node.ObjectNode expResult = RequestMatchExplainer.compareFields(objectMapper, matcher, expectation, unmatchedRequest, configuration, validationReports);
                             totalEvaluations++;
                             expResults.add(expResult);
                             expectationsByResult.put(expResult, expectation);
@@ -1755,7 +1746,8 @@ public class HttpState {
                         int fixesSuggested = 0;
                         for (com.fasterxml.jackson.databind.node.ObjectNode expResult : expResults) {
                             if (fixSuggester != null && fixesSuggested < EXPLAIN_UNMATCHED_FIXES_PER_REQUEST && !expResult.path("matches").asBoolean()) {
-                                expResult.set("suggestedFix", fixSuggester.suggest(expectationsByResult.get(expResult), unmatchedRequest, ExpectationFixSuggester.differingFields(expResult), sensitiveValues));
+                                Expectation closeExpectation = expectationsByResult.get(expResult);
+                                expResult.set("suggestedFix", fixSuggester.suggest(closeExpectation, unmatchedRequest, ExpectationFixSuggester.differingFields(expResult), fixSensitiveValues(closeExpectation, unmatchedRequest, sensitiveValues)));
                                 fixesSuggested++;
                             }
                             closestExpectations.add(expResult);
@@ -1790,6 +1782,26 @@ public class HttpState {
         } catch (Exception e) {
             return explainFailure(request, e);
         }
+    }
+
+    // the expectations a mismatch summary is explained against, read only when redactSecretsInLog needs them
+    private Iterable<Expectation> activeExpectations() {
+        return () -> requestMatchers.sortedRequestMatchers().stream().map(HttpRequestMatcher::getExpectation).iterator();
+    }
+
+    // the values a suggested fix must not copy: with redactSecretsInLog on, also every value the mismatch's mask hides,
+    // in each spelling it hides it in
+    private org.mockserver.fixture.SensitiveValueMatcher fixSensitiveValues(Expectation expectation, HttpRequest request, org.mockserver.fixture.SensitiveValueMatcher sensitiveValues) {
+        org.mockserver.error.MismatchMask mask = org.mockserver.error.MismatchMask.forLog(configuration, expectation.getHttpRequest(), request);
+        if (mask == null) {
+            return sensitiveValues;
+        }
+        List<String> values = new ArrayList<>(LogEntry.eventLogRedactor(configuration).sensitiveValues(new RequestDefinition[]{request}, null));
+        values.addAll(mask.values());
+        // nor a mask, which would not match what the client sends
+        values.add(org.mockserver.fixture.FixtureRedactor.REDACTED_PLACEHOLDER);
+        values.add(org.mockserver.error.MismatchMask.MASKED_TEXT);
+        return org.mockserver.fixture.SensitiveValueMatcher.of(values);
     }
 
     static final int EXPLAIN_REQUEST_EVALUATION_BUDGET = 500;
@@ -1975,7 +1987,7 @@ public class HttpState {
             com.fasterxml.jackson.databind.node.ObjectNode requestNode = resultNode.putObject("request");
             requestNode.put("timestamp", requestEntry.getTimestamp());
             requestNode.put("method", recordedRequest.getMethod() != null ? recordedRequest.getMethod().getValue() : "");
-            requestNode.put("path", recordedRequest.getPath() != null ? recordedRequest.getPath().getValue() : "");
+            requestNode.put("path", org.mockserver.error.MismatchMask.pathForLog(configuration, activeExpectations(), recordedRequest.getPath() != null ? recordedRequest.getPath().getValue() : ""));
             if (bodyTruncated) {
                 requestNode.put("bodyTruncated", true);
                 requestNode.put("bodyTruncatedNote", "the event log kept only the first maxLoggedBodyBytes of this body, so body matching is re-checked against that truncated copy");

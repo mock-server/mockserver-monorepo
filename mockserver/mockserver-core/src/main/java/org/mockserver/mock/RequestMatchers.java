@@ -3012,18 +3012,24 @@ public class RequestMatchers extends MockServerMatcherNotifier {
             return hint;
         }
         Expectation expectation = storedExpectation(hint.getExpectationId());
-        MismatchMask mask = MismatchMask.forRequests(configuration, expectation != null ? expectation.getHttpRequest() : null, request);
-        Map<MatchDifference.Field, List<String>> lines = MatchDifference.shown(hint.getDifferences(), mask);
-        Map<MatchDifference.Field, List<String>> shown = new EnumMap<>(MatchDifference.Field.class);
-        for (Map.Entry<MatchDifference.Field, List<String>> entry : lines.entrySet()) {
-            MatchDifference.Field field = entry.getKey();
-            if ((field == MatchDifference.Field.BODY || field == MatchDifference.Field.BINARY_BODY) && mask.bodyUnchecked()) {
-                shown.put(field, Collections.singletonList("differs (not shown, as it could not be checked for credentials)"));
-            } else {
-                shown.put(field, entry.getValue() == null || entry.getValue().isEmpty() ? Collections.singletonList("differs (values masked)") : entry.getValue());
-            }
+        return masked(hint, MismatchMask.forRequests(configuration, expectation != null ? expectation.getHttpRequest() : null, request));
+    }
+
+    /**
+     * {@code hint} as the event log may show it: masked as {@link #masked(HttpRequest, ClosestMatchHint)} masks it when
+     * {@code redactSecretsInLog} is on, else as it is.
+     */
+    public ClosestMatchHint maskedForLog(HttpRequest request, ClosestMatchHint hint) {
+        if (hint == null || hint.getDifferences() == null || hint.getDifferences().isEmpty()) {
+            return hint;
         }
-        return new ClosestMatchHint(hint.getExpectationId(), shown, hint.getExpectationsChecked(), hint.isTruncated());
+        Expectation expectation = storedExpectation(hint.getExpectationId());
+        MismatchMask mask = MismatchMask.forLog(configuration, expectation != null ? expectation.getHttpRequest() : null, request);
+        return mask == null ? hint : masked(hint, mask);
+    }
+
+    private static ClosestMatchHint masked(ClosestMatchHint hint, MismatchMask mask) {
+        return new ClosestMatchHint(hint.getExpectationId(), mask.lines(hint.getDifferences()), hint.getExpectationsChecked(), hint.isTruncated());
     }
 
     public static final class ClosestMatchHint {

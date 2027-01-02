@@ -282,7 +282,7 @@ public class ExpectationFixSuggesterTest {
     }
 
     private ObjectNode suggest(Expectation expectation, HttpRequest recorded, SensitiveValueMatcher sensitiveValues) {
-        ObjectNode comparison = RequestMatchExplainer.compareFields(objectMapper, matcherBuilder.transformsToMatcher(expectation), expectation, recorded, SensitiveValueMatcher.of(null));
+        ObjectNode comparison = RequestMatchExplainer.compareFields(objectMapper, matcherBuilder.transformsToMatcher(expectation), expectation, recorded, configuration());
         Set<MatchDifference.Field> differingFields = ExpectationFixSuggester.differingFields(comparison);
         assertThat("the fixture must not already match", comparison.path("matches").asBoolean(), is(false));
         assertThat(differingFields, not(empty()));

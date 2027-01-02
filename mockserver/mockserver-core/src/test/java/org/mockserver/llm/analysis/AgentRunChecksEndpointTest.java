@@ -323,6 +323,18 @@ public class AgentRunChecksEndpointTest {
         assertThat(problem.path("hint").asText(), is("did you mean 'toolName'?"));
     }
 
+    @Test
+    public void shouldSuggestTheFieldAShortenedFieldName() throws Exception {
+        start();
+
+        HttpResponse response = put("verifyToolCall", "{\"provider\":\"OPENAI\",\"tool\":\"search\"}");
+
+        assertThat(response.getBodyAsString(), response.getStatusCode(), is(400));
+        JsonNode problem = json(response).path("problems").path(0);
+        assertThat(problem.path("location").asText(), is("$.tool"));
+        assertThat(problem.path("message").asText(), startsWith("unknown field 'tool': did you mean 'toolName'?"));
+    }
+
     // --- the checks MCP offers too ---
 
     @Test

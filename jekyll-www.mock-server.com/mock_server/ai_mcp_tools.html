@@ -820,7 +820,7 @@ keywords: "mcp tools, mockserver mcp tools, create_expectation, verify_request, 
 
 <p><strong>Note:</strong> This functionality is also available as a REST API endpoint (<code>PUT /mockserver/explain?correlationId=&lt;id&gt;</code>).</p>
 
-<p><strong>Redaction:</strong> values quoted from the recorded request, such as an <code>Authorization</code> header in a field difference, are masked when <code>redactSecretsInLog</code> is enabled, exactly as in the event log. Enable it if your assistant should not see credentials from your traffic.</p>
+<p><strong>Redaction:</strong> values quoted from the recorded request and the expectation, such as an <code>Authorization</code> header or a <code>fixtureBodyRedactFields</code> field of a JSON, XML or form body in a field difference, are masked when <code>redactSecretsInLog</code> is enabled, exactly as in the event log; see <a href="/mock_server/configuration_properties.html#button_configuration_redact_secrets_in_log">redactSecretsInLog</a>. Enable it if your assistant should not see credentials from your traffic.</p>
 
 <table>
     <thead>
