@@ -3,6 +3,7 @@ package org.mockserver.serialization.serializers.body;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -42,7 +43,8 @@ public class JsonBodySerializer extends StdSerializer<JsonBody> {
         boolean contentTypeNonDefault = jsonBody.getContentType() != null && !jsonBody.getContentType().equals(JsonBody.DEFAULT_JSON_CONTENT_TYPE.toString());
         boolean matchTypeNonDefault = jsonBody.getMatchType() != JsonBody.DEFAULT_MATCH_TYPE;
         boolean matchNumbersAsStringsNonDefault = jsonBody.isMatchNumbersAsStrings();
-        JsonNode jsonNode = OBJECT_MAPPER.readTree(jsonBody.getValue());
+        JsonNode jsonNode = JsonBodySerializer.readTreeOrNull(jsonBody.getValue());
+        boolean notJson = jsonNode == null;
         // the original wire bytes cannot be reconstructed from the serialised JSON value when they differ
         // from the canonical serialisation of the parsed tree (e.g. recorded requests with original spacing) -
         // in that case emit them explicitly so getBodyAsRawBytes()/getBodyAsOriginalRawBytes() round-trip exactly.
@@ -50,9 +52,10 @@ public class JsonBodySerializer extends StdSerializer<JsonBody> {
         // matcher/expectation serialisation and diagnostic mismatch logs stay clean (see #2374); the expensive
         // canonical re-serialisation + comparison is only computed when the attribute is set and rawBytes is present
         boolean rawBytesNonDefault = Boolean.TRUE.equals(provider.getAttribute("emitRawBytes"))
+            && !notJson
             && jsonBody.getRawBytes() != null
             && !Arrays.equals(jsonBody.getRawBytes(), OBJECT_MAPPER.writeValueAsBytes(jsonNode));
-        if (serialiseDefaultValues || notNonDefault || optionalNonDefault || contentTypeNonDefault || matchTypeNonDefault || matchNumbersAsStringsNonDefault || rawBytesNonDefault) {
+        if (serialiseDefaultValues || notNonDefault || optionalNonDefault || contentTypeNonDefault || matchTypeNonDefault || matchNumbersAsStringsNonDefault || rawBytesNonDefault || notJson) {
             jgen.writeStartObject();
             if (notNonDefault) {
                 jgen.writeBooleanField("not", jsonBody.getNot());
@@ -64,7 +67,10 @@ public class JsonBodySerializer extends StdSerializer<JsonBody> {
                 jgen.writeStringField("contentType", jsonBody.getContentType());
             }
             jgen.writeStringField("type", jsonBody.getType().name());
-            if (jsonNode.isValueNode()) {
+            if (notJson) {
+                // a JSON body may hold text that is not JSON; a string "json" field is read back as that text
+                jgen.writeStringField("json", jsonBody.getValue());
+            } else if (jsonNode.isValueNode()) {
                 jgen.writeFieldName("json");
                 writeScalar(jsonBody.getValue(), jsonNode, jgen);
             } else {
@@ -86,6 +92,17 @@ public class JsonBodySerializer extends StdSerializer<JsonBody> {
             } else {
                 jgen.writeObject(jsonNode);
             }
+        }
+    }
+
+    /**
+     * @return the parsed JSON, or {@code null} for text that is not JSON, which a JSON body may still hold
+     */
+    static JsonNode readTreeOrNull(String json) {
+        try {
+            return OBJECT_MAPPER.readTree(json);
+        } catch (JsonProcessingException notJson) {
+            return null;
         }
     }
 

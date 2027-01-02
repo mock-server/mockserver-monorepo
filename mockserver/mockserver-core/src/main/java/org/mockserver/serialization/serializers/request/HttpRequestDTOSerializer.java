@@ -26,10 +26,10 @@ public class HttpRequestDTOSerializer extends StdSerializer<HttpRequestDTO> {
         if (httpRequest.getNot() != null && httpRequest.getNot()) {
             jgen.writeBooleanField("not", httpRequest.getNot());
         }
-        if (httpRequest.getMethod() != null && isNotBlank(httpRequest.getMethod().getValue())) {
+        if (httpRequest.getMethod() != null && (isNotBlank(httpRequest.getMethod().getValue()) || httpRequest.getMethod().isNot())) {
             jgen.writeObjectField("method", httpRequest.getMethod());
         }
-        if (httpRequest.getPath() != null && isNotBlank(httpRequest.getPath().getValue())) {
+        if (httpRequest.getPath() != null && (isNotBlank(httpRequest.getPath().getValue()) || httpRequest.getPath().isNot())) {
             jgen.writeObjectField("path", httpRequest.getPath());
         }
         if (httpRequest.getPathParameters() != null && !httpRequest.getPathParameters().isEmpty()) {

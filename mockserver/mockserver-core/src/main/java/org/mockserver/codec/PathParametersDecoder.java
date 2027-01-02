@@ -21,17 +21,25 @@ public class PathParametersDecoder {
 
     private static final Pattern PATH_VARIABLE_NAME_PATTERN = Pattern.compile("\\{[.;]?([^*]+)\\*?}");
 
+    /**
+     * @return the names of the path parameters a path matcher such as {@code /pets/{petId}} declares, in order
+     */
+    public static List<String> pathParameterNames(NottableString path) {
+        List<String> names = new ArrayList<>();
+        for (String matcherPathPart : path.getValue().split("/")) {
+            Matcher pathParameterName = PATH_VARIABLE_NAME_PATTERN.matcher(matcherPathPart);
+            if (pathParameterName.matches()) {
+                names.add(pathParameterName.group(1));
+            }
+        }
+        return names;
+    }
+
     public String validatePath(HttpRequest matcher) {
         String error = "";
         if (matcher.getPath() != null) {
             if (matcher.getPathParameters() != null && !matcher.getPathParameters().isEmpty()) {
-                List<String> actualParameterNames = new ArrayList<>();
-                for (String matcherPathPart : matcher.getPath().getValue().split("/")) {
-                    Matcher pathParameterName = PATH_VARIABLE_NAME_PATTERN.matcher(matcherPathPart);
-                    if (pathParameterName.matches()) {
-                        actualParameterNames.add(pathParameterName.group(1));
-                    }
-                }
+                List<String> actualParameterNames = pathParameterNames(matcher.getPath());
                 List<String> expectedParameterNames = matcher.getPathParameters().keySet().stream().map(NottableString::getValue).collect(Collectors.toList());
                 if (!expectedParameterNames.equals(actualParameterNames)) {
                     error = "path parameters specified " + expectedParameterNames + " but found " + actualParameterNames + " in path matcher";

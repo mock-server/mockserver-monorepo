@@ -1,9 +1,11 @@
 package org.mockserver.serialization.deserializers.body;
 
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonStreamContext;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import org.mockserver.log.model.LogEntry;
@@ -11,6 +13,7 @@ import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.MatchType;
 import org.mockserver.model.*;
 import org.mockserver.serialization.ObjectMapperFactory;
+import org.mockserver.serialization.deserializers.collections.NothingToMatchOn;
 import org.mockserver.serialization.model.*;
 
 import java.io.IOException;
@@ -24,6 +27,8 @@ import java.util.Map;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.serialization.ObjectMapperFactory.buildObjectMapperWithoutRemovingEmptyValues;
+import static org.mockserver.serialization.deserializers.collections.KeysToMultiValuesDeserializer.NESTED_REQUEST_MATCHER;
+import static org.mockserver.serialization.deserializers.collections.KeysToMultiValuesDeserializer.VALUELESS_VALUES;
 import static org.slf4j.event.Level.DEBUG;
 
 /**
@@ -67,6 +72,7 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
 
     @Override
     public BodyDTO deserialize(JsonParser jsonParser, DeserializationContext ctxt) throws IOException {
+        JsonStreamContext bodyContext = jsonParser.getParsingContext();
         BodyDTO result = null;
         JsonToken currentToken = jsonParser.getCurrentToken();
         String valueJsonValue = "";
@@ -178,7 +184,10 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
                         if (fieldNameToType.containsKey(fieldName)) {
                             type = fieldNameToType.get(fieldName);
                         }
-                        if (Map.class.isAssignableFrom(entry.getValue().getClass()) ||
+                        if (entry.getValue() == null && key.equalsIgnoreCase("json")) {
+                            // a JSON null body, as it is written
+                            valueJsonValue = "null";
+                        } else if (Map.class.isAssignableFrom(entry.getValue().getClass()) ||
                             containsIgnoreCase(key, "json", "jsonSchema") && !String.class.isAssignableFrom(entry.getValue().getClass())) {
                             valueJsonValue = jsonBodyObjectWriter.writeValueAsString(entry.getValue());
                         } else {
@@ -380,7 +389,7 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
                         }
                     }
                     if (key.equalsIgnoreCase("parameters")) {
-                        parameters = objectMapper.readValue(objectWriter.writeValueAsString(entry.getValue()), Parameters.class);
+                        parameters = readParameters(entry.getValue(), ctxt, bodyContext);
                     }
                     if (key.equalsIgnoreCase("filenames")) {
                         type = Body.Type.MULTIPART;
@@ -537,5 +546,17 @@ public class BodyDTODeserializer extends StdDeserializer<BodyDTO> {
             }
         }
         return false;
+    }
+
+    // read with the request matcher's context, so a value with nothing to match on is judged as a query parameter's is
+    private static Parameters readParameters(Object parameters, DeserializationContext ctxt, JsonStreamContext bodyContext) throws IOException {
+        ObjectReader reader = objectMapper.readerFor(Parameters.class)
+            .withAttribute(NothingToMatchOn.LOCATION_PREFIX, NothingToMatchOn.location(bodyContext, ctxt) + ".parameters");
+        for (String attribute : new String[]{VALUELESS_VALUES, NESTED_REQUEST_MATCHER}) {
+            if (ctxt.getAttribute(attribute) != null) {
+                reader = reader.withAttribute(attribute, ctxt.getAttribute(attribute));
+            }
+        }
+        return reader.readValue(objectWriter.writeValueAsString(parameters));
     }
 }

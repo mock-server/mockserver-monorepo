@@ -1,6 +1,7 @@
 package org.mockserver.serialization.model;
 
 import org.mockserver.model.*;
+import org.mockserver.serialization.deserializers.string.NottableStringDeserializer;
 
 import java.util.List;
 
@@ -98,6 +99,10 @@ public class HttpRequestDTO extends RequestDefinitionDTO implements DTO<HttpRequ
     }
 
     public HttpRequestDTO setPath(NottableString path) {
+        if (path == null) {
+            // a path object with nothing to match on, such as {"not": true}, reads as null, which fails every request
+            throw new IllegalArgumentException("path" + NottableStringDeserializer.NEEDS_A_VALUE);
+        }
         this.path = path;
         return this;
     }

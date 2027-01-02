@@ -1,0 +1,5424 @@
+{
+ "description": "Each shape with a value that has nothing to match on, beside what the released 9.4.1 jar did with it. put: the PUT /mockserver/expectation status. probes: 200 matched, 404 not matched, 500 server error, hang: no complete response, 400: refused when saved. The probe requests are listed under probes. A shape whose id starts with nested. has the value inside an anyOf member, an if, then or else, or under an enclosing not.",
+ "probes": {
+  "none": {},
+  "Xy": {
+   "headers": [
+    [
+     "X",
+     "y"
+    ]
+   ]
+  },
+  "Xz": {
+   "headers": [
+    [
+     "X",
+     "z"
+    ]
+   ]
+  },
+  "Xyy": {
+   "headers": [
+    [
+     "X",
+     "y"
+    ],
+    [
+     "X",
+     "y"
+    ]
+   ]
+  },
+  "Oy": {
+   "headers": [
+    [
+     "O",
+     "y"
+    ]
+   ]
+  },
+  "qy": {
+   "query": [
+    [
+     "q",
+     "y"
+    ]
+   ]
+  },
+  "qz": {
+   "query": [
+    [
+     "q",
+     "z"
+    ]
+   ]
+  },
+  "qyy": {
+   "query": [
+    [
+     "q",
+     "y"
+    ],
+    [
+     "q",
+     "y"
+    ]
+   ]
+  },
+  "oy": {
+   "query": [
+    [
+     "o",
+     "y"
+    ]
+   ]
+  },
+  "cy": {
+   "cookies": [
+    [
+     "c",
+     "y"
+    ]
+   ]
+  },
+  "cz": {
+   "cookies": [
+    [
+     "c",
+     "z"
+    ]
+   ]
+  },
+  "py": {
+   "method": "POST",
+   "form": [
+    [
+     "p",
+     "y"
+    ]
+   ]
+  },
+  "pz": {
+   "method": "POST",
+   "form": [
+    [
+     "p",
+     "z"
+    ]
+   ]
+  },
+  "post": {
+   "method": "POST"
+  },
+  "ay": {
+   "path": "/a/y"
+  },
+  "az": {
+   "path": "/a/z"
+  },
+  "b": {
+   "path": "/b"
+  },
+  "del": {
+   "method": "DELETE"
+  },
+  "c": {
+   "path": "/c"
+  }
+ },
+ "shapes": [
+  {
+   "id": "headers.map._X.one.not",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.one.empty",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.one.blank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.one.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.one.style",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.after_y.not",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.after_y.empty",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      "y",
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.after_y.blank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      "y",
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.after_y.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      "y",
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map._X.after_y.style",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": [
+      "y",
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.map.?X.one.not",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.one.empty",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.one.blank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.one.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.one.style",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.after_y.not",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.after_y.empty",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      "y",
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.after_y.blank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      "y",
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.after_y.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      "y",
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.?X.after_y.style",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "?X": [
+      "y",
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 404,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.one.not",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.one.empty",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.one.blank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.one.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.one.style",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.after_y.not",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.after_y.empty",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      "y",
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.after_y.blank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      "y",
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.after_y.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      "y",
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.map.!X.after_y.style",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "!X": [
+      "y",
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.matching_key._X.one",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "X": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.matching_key._X.after_y",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "X": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 200,
+     "Xz": 500,
+     "Xyy": 200,
+     "Oy": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 200,
+     "Xz": 404,
+     "Xyy": 200,
+     "Oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.matching_key.?X.one",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "?X": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.matching_key.?X.after_y",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "?X": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 200,
+     "Xz": 500,
+     "Xyy": 200,
+     "Oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 200,
+     "Xz": 404,
+     "Xyy": 200,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.matching_key.!X.one",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "!X": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "headers.matching_key.!X.after_y",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "!X": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "headers.values_object.X",
+   "httpRequest": {
+    "path": "/a",
+    "headers": {
+     "X": {
+      "values": [
+       {
+        "not": true
+       }
+      ]
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.list.X",
+   "httpRequest": {
+    "path": "/a",
+    "headers": [
+     {
+      "name": "X",
+      "values": [
+       {
+        "not": true
+       }
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "headers.list.?X",
+   "httpRequest": {
+    "path": "/a",
+    "headers": [
+     {
+      "name": "?X",
+      "values": [
+       {
+        "not": true
+       }
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "Xz": 404,
+     "Xyy": 404,
+     "Oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "headers.list.name_not",
+   "httpRequest": {
+    "path": "/a",
+    "headers": [
+     {
+      "name": {
+       "not": true
+      },
+      "values": [
+       "y"
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, then answered every probe with a 500; it is now refused with a 400 that names the entry"
+  },
+  {
+   "id": "headers.list.name_empty",
+   "httpRequest": {
+    "path": "/a",
+    "headers": [
+     {
+      "name": {},
+      "values": [
+       "y"
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "Xyy",
+    "Oy"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Xz": 500,
+     "Xyy": 500,
+     "Oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "Xy": 400,
+     "Xz": 400,
+     "Xyy": 400,
+     "Oy": 400
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, then answered every probe with a 500; it is now refused with a 400 that names the entry"
+  },
+  {
+   "id": "queryStringParameters.map._q.one.not",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.one.empty",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.one.blank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.one.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.one.style",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.after_y.not",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.after_y.empty",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      "y",
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.after_y.blank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      "y",
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.after_y.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      "y",
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map._q.after_y.style",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": [
+      "y",
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.map.?q.one.not",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.one.empty",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.one.blank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.one.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.one.style",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.after_y.not",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.after_y.empty",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      "y",
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.after_y.blank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      "y",
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.after_y.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      "y",
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.?q.after_y.style",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "?q": [
+      "y",
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 404,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.one.not",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.one.empty",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.one.blank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.one.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.one.style",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.after_y.not",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.after_y.empty",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      "y",
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.after_y.blank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      "y",
+      {
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.after_y.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      "y",
+      {
+       "not": true,
+       "value": ""
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.map.!q.after_y.style",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "!q": [
+      "y",
+      {
+       "parameterStyle": "SIMPLE"
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.matching_key._q.one",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "q": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.matching_key._q.after_y",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "q": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 200,
+     "qz": 500,
+     "qyy": 200,
+     "oy": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 200,
+     "qz": 404,
+     "qyy": 200,
+     "oy": 404
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.matching_key.?q.one",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "?q": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.matching_key.?q.after_y",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "?q": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 200,
+     "qz": 500,
+     "qyy": 200,
+     "oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 200,
+     "qz": 404,
+     "qyy": 200,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.matching_key.!q.one",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "!q": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "queryStringParameters.matching_key.!q.after_y",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "keyMatchStyle": "MATCHING_KEY",
+     "!q": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "queryStringParameters.values_object.q",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": {
+     "q": {
+      "values": [
+       {
+        "not": true
+       }
+      ]
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.list.q",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": [
+     {
+      "name": "q",
+      "values": [
+       {
+        "not": true
+       }
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "queryStringParameters.list.?q",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": [
+     {
+      "name": "?q",
+      "values": [
+       {
+        "not": true
+       }
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 404,
+     "qz": 404,
+     "qyy": 404,
+     "oy": 200
+    }
+   },
+   "why": "the value with nothing to match on now matches no value, as \"!\" does: a request 9.4.1 answered with a 500 is not matched where the value is compared, and is matched where an optional or negated name keeps it from being compared"
+  },
+  {
+   "id": "queryStringParameters.list.name_not",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": [
+     {
+      "name": {
+       "not": true
+      },
+      "values": [
+       "y"
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "none": 500,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, then answered every probe with a 500; it is now refused with a 400 that names the entry"
+  },
+  {
+   "id": "queryStringParameters.list.name_empty",
+   "httpRequest": {
+    "path": "/a",
+    "queryStringParameters": [
+     {
+      "name": {},
+      "values": [
+       "y"
+      ]
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "qz",
+    "qyy",
+    "oy"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "none": 500,
+     "qy": 500,
+     "qz": 500,
+     "qyy": 500,
+     "oy": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "qy": 400,
+     "qz": 400,
+     "qyy": 400,
+     "oy": 400
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, then answered every probe with a 500; it is now refused with a 400 that names the entry"
+  },
+  {
+   "id": "pathParameters.in_path.id.not",
+   "httpRequest": {
+    "path": "/a/{id}",
+    "pathParameters": {
+     "id": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "ay",
+    "az",
+    "b",
+    "none"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "ay": 500,
+     "az": 500,
+     "b": 404,
+     "none": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "ay": 400,
+     "az": 400,
+     "b": 400,
+     "none": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "pathParameters.in_path.id.empty",
+   "httpRequest": {
+    "path": "/a/{id}",
+    "pathParameters": {
+     "id": [
+      {}
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "ay",
+    "az",
+    "b",
+    "none"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "ay": 500,
+     "az": 500,
+     "b": 404,
+     "none": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "ay": 400,
+     "az": 400,
+     "b": 400,
+     "none": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "pathParameters.in_path.id.after_y",
+   "httpRequest": {
+    "path": "/a/{id}",
+    "pathParameters": {
+     "id": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "ay",
+    "az",
+    "b",
+    "none"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "ay": 500,
+     "az": 404,
+     "b": 404,
+     "none": 404
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "ay": 400,
+     "az": 400,
+     "b": 400,
+     "none": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "pathParameters.not_in_path.zz",
+   "httpRequest": {
+    "path": "/a",
+    "pathParameters": {
+     "zz": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "qy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "b": 404,
+     "qy": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "b": 404,
+     "qy": 404
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "pathParameters.not_in_path.?zz",
+   "httpRequest": {
+    "path": "/a",
+    "pathParameters": {
+     "?zz": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "qy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 404,
+     "qy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 404,
+     "qy": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "pathParameters.not_in_path.!zz",
+   "httpRequest": {
+    "path": "/a",
+    "pathParameters": {
+     "!zz": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "qy"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 404,
+     "qy": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 404,
+     "qy": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "cookies.map.c.not",
+   "httpRequest": {
+    "path": "/a",
+    "cookies": {
+     "c": {
+      "not": true
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "cy",
+    "cz"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "cookies.map.c.empty",
+   "httpRequest": {
+    "path": "/a",
+    "cookies": {
+     "c": {}
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "cy",
+    "cz"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "cookies.map.c.notblank",
+   "httpRequest": {
+    "path": "/a",
+    "cookies": {
+     "c": {
+      "not": true,
+      "value": ""
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "cy",
+    "cz"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "cookies.map.?c.not",
+   "httpRequest": {
+    "path": "/a",
+    "cookies": {
+     "?c": {
+      "not": true
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "cy",
+    "cz"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "cookies.list.value_not",
+   "httpRequest": {
+    "path": "/a",
+    "cookies": [
+     {
+      "name": "c",
+      "value": {
+       "not": true
+      }
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "cy",
+    "cz"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "cy": 200,
+     "cz": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "cookies.list.name_not",
+   "httpRequest": {
+    "path": "/a",
+    "cookies": [
+     {
+      "name": {
+       "not": true
+      },
+      "value": "y"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "cy",
+    "cz"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "none": 500,
+     "cy": 500,
+     "cz": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "cy": 400,
+     "cz": 400
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, then answered every probe with a 500; it is now refused with a 400 that names the entry"
+  },
+  {
+   "id": "body.parameters.p",
+   "httpRequest": {
+    "path": "/a",
+    "body": {
+     "type": "PARAMETERS",
+     "parameters": {
+      "p": [
+       {
+        "not": true
+       }
+      ]
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "py",
+    "pz",
+    "post"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "py": 500,
+     "pz": 500,
+     "post": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "py": 400,
+     "pz": 400,
+     "post": 400
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, then answered every probe with a 500; it is now refused with a 400 that names the entry"
+  },
+  {
+   "id": "body.parameters.?p",
+   "httpRequest": {
+    "path": "/a",
+    "body": {
+     "type": "PARAMETERS",
+     "parameters": {
+      "?p": [
+       {
+        "not": true
+       }
+      ]
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "py",
+    "pz",
+    "post"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "py": 500,
+     "pz": 500,
+     "post": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "py": 404,
+     "pz": 404,
+     "post": 200
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, and answered every probe with a 500; a form parameter is now judged as a query parameter is, so the optional name keeps it, and a request without p matches"
+  },
+  {
+   "id": "body.parameters.p_after_y",
+   "httpRequest": {
+    "path": "/a",
+    "body": {
+     "type": "PARAMETERS",
+     "parameters": {
+      "p": [
+       "y",
+       {
+        "not": true
+       }
+      ]
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "py",
+    "pz",
+    "post"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "py": 500,
+     "pz": 500,
+     "post": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "py": 400,
+     "pz": 400,
+     "post": 400
+    }
+   },
+   "why": "9.4.1 answered the save with a 500 but kept the expectation, then answered every probe with a 500; it is now refused with a 400 that names the entry"
+  },
+  {
+   "id": "method.not",
+   "httpRequest": {
+    "method": {
+     "not": true
+    },
+    "path": "/a"
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "post",
+    "del"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "post": 200,
+     "del": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "post": 200,
+     "del": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "method.empty",
+   "httpRequest": {
+    "method": {},
+    "path": "/a"
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "post",
+    "del"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "post": 200,
+     "del": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "post": 200,
+     "del": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "method.notblank",
+   "httpRequest": {
+    "method": {
+     "not": true,
+     "value": ""
+    },
+    "path": "/a"
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "post",
+    "del"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "post": 200,
+     "del": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "post": 200,
+     "del": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "method.bang",
+   "httpRequest": {
+    "method": "!",
+    "path": "/a"
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "post",
+    "del"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "post": 404,
+     "del": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "post": 404,
+     "del": 404
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "path.not",
+   "httpRequest": {
+    "path": {
+     "not": true
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "ay"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "b": 500,
+     "ay": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "b": 400,
+     "ay": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "path.empty",
+   "httpRequest": {
+    "path": {}
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "ay"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "b": 500,
+     "ay": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "b": 400,
+     "ay": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "path.notblank",
+   "httpRequest": {
+    "path": {
+     "not": true,
+     "value": ""
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "ay"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "b": 500,
+     "ay": 500
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400,
+     "b": 400,
+     "ay": 400
+    }
+   },
+   "why": "refused, as no request can match it: the value is compared for every request; 9.4.1 saved it, then matched no request and answered a 500 wherever it compared the value"
+  },
+  {
+   "id": "path.optional",
+   "httpRequest": {
+    "path": {
+     "optional": true
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "ay"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 200,
+     "ay": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 200,
+     "ay": 200
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "path.bang",
+   "httpRequest": {
+    "path": "!"
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b",
+    "ay"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "b": 404,
+     "ay": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "b": 404,
+     "ay": 404
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "response.headers.X.not",
+   "httpRequest": {
+    "path": "/a"
+   },
+   "httpResponse": {
+    "headers": {
+     "X": [
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "probes": [
+    "none"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": "hang"
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400
+    }
+   },
+   "why": "refused: 9.4.1 saved it, then sent only a status line and never finished the response"
+  },
+  {
+   "id": "response.headers.X.after_y",
+   "httpRequest": {
+    "path": "/a"
+   },
+   "httpResponse": {
+    "headers": {
+     "X": [
+      "y",
+      {
+       "not": true
+      }
+     ]
+    }
+   },
+   "probes": [
+    "none"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": "hang"
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400
+    }
+   },
+   "why": "refused: 9.4.1 saved it, then sent only a status line and never finished the response"
+  },
+  {
+   "id": "response.cookies.c.not",
+   "httpRequest": {
+    "path": "/a"
+   },
+   "httpResponse": {
+    "cookies": {
+     "c": {
+      "not": true
+     }
+    }
+   },
+   "probes": [
+    "none"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": "hang"
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400
+    }
+   },
+   "why": "refused: 9.4.1 saved it, then sent only a status line and never finished the response"
+  },
+  {
+   "id": "response.cookies.c.empty",
+   "httpRequest": {
+    "path": "/a"
+   },
+   "httpResponse": {
+    "cookies": {
+     "c": {}
+    }
+   },
+   "probes": [
+    "none"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": "hang"
+    }
+   },
+   "ours": {
+    "put": 400,
+    "probes": {
+     "none": 400
+    }
+   },
+   "why": "refused: 9.4.1 saved it, then sent only a status line and never finished the response"
+  },
+  {
+   "id": "nested.anyOf.member.header.X.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "headers": {
+       "X": [
+        {
+         "not": true
+        }
+       ]
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.header.X.empty",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "headers": {
+       "X": [
+        {}
+       ]
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.header.?X.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "headers": {
+       "?X": [
+        {
+         "not": true
+        }
+       ]
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.header.X.after_y",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "headers": {
+       "X": [
+        "y",
+        {
+         "not": true
+        }
+       ]
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Xz",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 500,
+     "Xz": 404,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Xz": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.query.q.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "queryStringParameters": {
+       "q": [
+        {
+         "not": true
+        }
+       ]
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "qy": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.pathParameters.in_path.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a/{id}",
+      "pathParameters": {
+       "id": [
+        {
+         "not": true
+        }
+       ]
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "ay",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "ay": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "ay": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.path.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": {
+       "not": true
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "b": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.list.name_not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "headers": [
+       {
+        "name": {
+         "not": true
+        },
+        "values": [
+         "y"
+        ]
+       }
+      ]
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 500,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches; 9.4.1 answered its save with a 500 but kept it"
+  },
+  {
+   "id": "nested.anyOf.member.body.parameters.p.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "body": {
+       "type": "PARAMETERS",
+       "parameters": {
+        "p": [
+         {
+          "not": true
+         }
+        ]
+       }
+      }
+     },
+     {
+      "path": "/b"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "py",
+    "post",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "py": 500,
+     "post": 404,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "py": 404,
+     "post": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.only_member.header.X.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "path": "/a",
+      "headers": {
+       "X": [
+        {
+         "not": true
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "b": 404
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.not.anyOf.member.header.X.not",
+   "httpRequest": {
+    "not": true,
+    "anyOf": [
+     {
+      "path": "/a",
+      "headers": {
+       "X": [
+        {
+         "not": true
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 200,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.member.not.header.X.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "not": true,
+      "path": "/a",
+      "headers": {
+       "X": [
+        {
+         "not": true
+        }
+       ]
+      }
+     },
+     {
+      "path": "/c"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b",
+    "c"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 500,
+     "c": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 200,
+     "b": 200,
+     "c": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.if.header.X.not",
+   "httpRequest": {
+    "if": {
+     "path": "/a",
+     "headers": {
+      "X": [
+       {
+        "not": true
+       }
+      ]
+     }
+    },
+    "then": {
+     "path": "/a"
+    },
+    "else": {
+     "path": "/a"
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "Xy": 200,
+     "b": 404
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.then.header.X.not",
+   "httpRequest": {
+    "if": {
+     "path": "/a"
+    },
+    "then": {
+     "headers": {
+      "X": [
+       {
+        "not": true
+       }
+      ]
+     }
+    },
+    "else": {
+     "path": "/b"
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.else.query.q.not",
+   "httpRequest": {
+    "if": {
+     "path": "/a"
+    },
+    "then": {
+     "path": "/a"
+    },
+    "else": {
+     "queryStringParameters": {
+      "q": [
+       {
+        "not": true
+       }
+      ]
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "qy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 200,
+     "b": 404
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "qy": 200,
+     "b": 404
+    }
+   },
+   "why": ""
+  },
+  {
+   "id": "nested.else.path.not",
+   "httpRequest": {
+    "if": {
+     "path": "/a"
+    },
+    "then": {
+     "path": "/a"
+    },
+    "else": {
+     "path": {
+      "not": true
+     }
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 500
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 200,
+     "b": 404
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.anyOf.member.header.X.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "path": "/a",
+        "headers": {
+         "X": [
+          {
+           "not": true
+          }
+         ]
+        }
+       },
+       {
+        "path": "/b"
+       }
+      ]
+     },
+     {
+      "path": "/c"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b",
+    "c"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200,
+     "c": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "b": 200,
+     "c": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.anyOf.then.header.X.not",
+   "httpRequest": {
+    "anyOf": [
+     {
+      "if": {
+       "path": "/a"
+      },
+      "then": {
+       "headers": {
+        "X": [
+         {
+          "not": true
+         }
+        ]
+       }
+      },
+      "else": {
+       "path": "/b"
+      }
+     },
+     {
+      "path": "/c"
+     }
+    ]
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "b",
+    "c"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "b": 200,
+     "c": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "b": 200,
+     "c": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  },
+  {
+   "id": "nested.then.anyOf.member.header.X.not",
+   "httpRequest": {
+    "if": {
+     "path": "/a"
+    },
+    "then": {
+     "anyOf": [
+      {
+       "headers": {
+        "X": [
+         {
+          "not": true
+         }
+        ]
+       }
+      },
+      {
+       "headers": {
+        "O": [
+         "y"
+        ]
+       }
+      }
+     ]
+    },
+    "else": {
+     "path": "/b"
+    }
+   },
+   "httpResponse": null,
+   "probes": [
+    "none",
+    "Xy",
+    "Oy",
+    "b"
+   ],
+   "v941": {
+    "put": 201,
+    "probes": {
+     "none": 500,
+     "Xy": 500,
+     "Oy": 500,
+     "b": 200
+    }
+   },
+   "ours": {
+    "put": 201,
+    "probes": {
+     "none": 404,
+     "Xy": 404,
+     "Oy": 200,
+     "b": 200
+    }
+   },
+   "why": "inside a nested request matcher nothing is refused: the value is kept as \"!\", which matches no value (a name is kept as a schema no name can match), so the branch holding it never matches, and a request 9.4.1 answered with a 500 now gets the answer of the other branches"
+  }
+ ]
+}

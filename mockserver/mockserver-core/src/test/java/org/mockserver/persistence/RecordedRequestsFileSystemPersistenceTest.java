@@ -35,9 +35,12 @@ import static org.hamcrest.Matchers.lessThan;
 import static org.mockserver.configuration.Configuration.configuration;
 import static org.mockserver.log.model.LogEntry.LogMessageType.FORWARDED_REQUEST;
 import static org.mockserver.model.BinaryBody.binary;
+import static org.mockserver.model.Header.header;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 import static org.mockserver.model.JsonBody.json;
+import static org.mockserver.model.NottableSchemaString.schemaString;
+import static org.mockserver.model.NottableString.string;
 import static org.mockserver.model.XmlBody.xml;
 
 public class RecordedRequestsFileSystemPersistenceTest {
@@ -271,8 +274,8 @@ public class RecordedRequestsFileSystemPersistenceTest {
 
     @Test
     public void shouldWriteNothingForAnExchangeWhoseSerialisationFailsPartWay() throws Exception {
-        // given — the response body is not valid JSON, so serialisation throws AFTER the request half
-        // has already been serialised
+        // given — a response header schema that is not valid JSON, so serialisation throws AFTER the
+        // request half has already been serialised
         File persistedFile = File.createTempFile("persistedRecordedRequestsPartialFailure", ".ndjson");
         persistedFile.deleteOnExit();
         Configuration configuration = capturingTo(persistedFile);
@@ -284,7 +287,7 @@ public class RecordedRequestsFileSystemPersistenceTest {
             persistence.append(new LogEntry()
                 .setType(FORWARDED_REQUEST)
                 .setHttpRequest(request("/api/failing").withBody("request-half-" + "x".repeat(20_000)))
-                .setHttpResponse(response().withBody(json("{\"unterminated\": ", MediaType.APPLICATION_JSON))));
+                .setHttpResponse(response().withHeader(header(string("X"), schemaString("{\"unterminated\": ")))));
             persistence.append(new LogEntry()
                 .setType(FORWARDED_REQUEST)
                 .setHttpRequest(request("/api/after-failure"))

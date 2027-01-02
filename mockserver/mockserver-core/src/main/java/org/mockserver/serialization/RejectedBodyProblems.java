@@ -15,6 +15,7 @@ import org.mockserver.error.ErrorKind;
 import org.mockserver.error.MockServerError;
 import org.mockserver.error.MockServerErrorException;
 import org.mockserver.error.MockServerFaultException;
+import org.mockserver.serialization.deserializers.collections.NothingToMatchOn;
 import org.mockserver.validator.SchemaProblem;
 
 import java.util.ArrayDeque;
@@ -62,6 +63,10 @@ final class RejectedBodyProblems {
      * cannot make.
      */
     static SchemaProblem bindingProblem(Throwable throwable, boolean showReason) {
+        SchemaProblem refused = refusedProblem(throwable);
+        if (refused != null) {
+            return refused;
+        }
         for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof InputCoercionException) {
                 SchemaProblem problem = outOfRange((InputCoercionException) cause);
@@ -94,6 +99,18 @@ final class RejectedBodyProblems {
         }
         if (root instanceof JsonProcessingException && !invalidDefinition) {
             return SchemaProblem.problem(SchemaProblem.Kind.OTHER, "it could not be read").build();
+        }
+        return null;
+    }
+
+    /**
+     * The located problem of a matcher refused as it was read, such as one with nothing to match on; null for any other.
+     */
+    static SchemaProblem refusedProblem(Throwable throwable) {
+        for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof NothingToMatchOn.RefusedException) {
+                return ((NothingToMatchOn.RefusedException) cause).getProblem();
+            }
         }
         return null;
     }

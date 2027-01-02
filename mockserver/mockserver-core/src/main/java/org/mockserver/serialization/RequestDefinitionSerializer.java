@@ -204,8 +204,9 @@ public class RequestDefinitionSerializer implements Serializer<RequestDefinition
                             .setArguments(jsonRequestDefinition)
                             .setThrowable(throwable)
                     );
+                    SchemaProblem refused = RejectedBodyProblems.refusedProblem(throwable);
                     throw new MockServerErrorException(MockServerError.error(ErrorKind.INVALID_REQUEST, INCORRECT_FORMAT)
-                        .problem(SchemaProblem.problem(SchemaProblem.Kind.OTHER, "it could not be read" + ExpectationSerializer.rootCauseMessage(throwable)).build())
+                        .problem(refused != null ? refused : SchemaProblem.problem(SchemaProblem.Kind.OTHER, "it could not be read" + ExpectationSerializer.rootCauseMessage(throwable)).build())
                         .build());
                 }
                 return requestDefinition;

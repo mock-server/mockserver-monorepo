@@ -39,10 +39,18 @@ public class HttpRequestToJavaSerializer implements ToJavaSerializer<HttpRequest
             if (isNotBlank(request.getMethod().getValue())) {
                 appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output);
                 output.append(".withMethod(\"").appendEscaped(request.getMethod().getValue()).append("\")");
+            } else if (request.getMethod().isNot()) {
+                // "!" matches none, where a method left out matches any
+                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output);
+                output.append(".withMethod(not(\"\"))");
             }
             if (isNotBlank(request.getPath().getValue())) {
                 appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output);
                 output.append(".withPath(\"").appendEscaped(request.getPath().getValue()).append("\")");
+            } else if (request.getPath().isNot()) {
+                // "!" matches none, where a path left out matches any
+                appendNewLineAndIndent((numberOfSpacesToIndent + 1) * INDENT_SIZE, output);
+                output.append(".withPath(not(\"\"))");
             }
             outputHeaders(numberOfSpacesToIndent + 1, output, request.getHeaderList());
             outputCookies(numberOfSpacesToIndent + 1, output, request.getCookieList());

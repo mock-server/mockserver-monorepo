@@ -26,10 +26,10 @@ public class HttpRequestSerializer extends StdSerializer<HttpRequest> {
         if (httpRequest.getNot() != null && httpRequest.getNot()) {
             jgen.writeBooleanField("not", httpRequest.getNot());
         }
-        if (httpRequest.getMethod() != null && !httpRequest.getMethod().isBlank()) {
+        if (httpRequest.getMethod() != null && (!httpRequest.getMethod().isBlank() || httpRequest.getMethod().isNot())) {
             jgen.writeObjectField("method", httpRequest.getMethod());
         }
-        if (httpRequest.getPath() != null && !httpRequest.getPath().isBlank()) {
+        if (httpRequest.getPath() != null && (!httpRequest.getPath().isBlank() || httpRequest.getPath().isNot())) {
             jgen.writeObjectField("path", httpRequest.getPath());
         }
         if (httpRequest.getPathParameters() != null && !httpRequest.getPathParameters().isEmpty()) {

@@ -1,11 +1,11 @@
 package org.mockserver.serialization.deserializers.collections;
 
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonStreamContext;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.JsonTokenId;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import org.mockserver.model.Cookies;
 import org.mockserver.model.NottableString;
 
@@ -27,15 +27,15 @@ public class CookiesDeserializer extends StdDeserializer<Cookies> {
     @Override
     public Cookies deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
         if (p.isExpectedStartArrayToken()) {
-            return deserializeArray(p, ctxt, ctxt.getNodeFactory());
+            return deserializeArray(p, ctxt, p.getParsingContext());
         } else if (p.isExpectedStartObjectToken()) {
-            return deserializeObject(p, ctxt, ctxt.getNodeFactory());
+            return deserializeObject(p, ctxt, p.getParsingContext());
         } else {
             return (Cookies) ctxt.handleUnexpectedToken(Cookies.class, p);
         }
     }
 
-    private Cookies deserializeObject(JsonParser jsonParser, DeserializationContext ctxt, JsonNodeFactory nodeFactory) throws IOException {
+    private Cookies deserializeObject(JsonParser jsonParser, DeserializationContext ctxt, JsonStreamContext collection) throws IOException {
         Cookies cookies = new Cookies();
         NottableString key = string("");
         while (true) {
@@ -48,7 +48,7 @@ public class CookiesDeserializer extends StdDeserializer<Cookies> {
                     cookies.withEntry(key, ctxt.readValue(jsonParser, NottableString.class));
                     break;
                 case JsonTokenId.ID_START_OBJECT:
-                    cookies.withEntry(key, ctxt.readValue(jsonParser, NottableString.class));
+                    cookies.withEntry(key, requireValueOutsideRequestMatcher(key, ctxt.readValue(jsonParser, NottableString.class), ctxt, collection));
                     break;
                 case JsonTokenId.ID_END_OBJECT:
                     return cookies;
@@ -58,11 +58,20 @@ public class CookiesDeserializer extends StdDeserializer<Cookies> {
         }
     }
 
-    private Cookies deserializeArray(JsonParser jsonParser, DeserializationContext ctxt, JsonNodeFactory nodeFactory) throws IOException {
+    // a request matcher cookie with nothing to match on matches any value; a cookie to send needs one
+    private static NottableString requireValueOutsideRequestMatcher(NottableString key, NottableString value, DeserializationContext ctxt, JsonStreamContext collection) {
+        if (value == null && ctxt.getAttribute(KeysToMultiValuesDeserializer.VALUELESS_VALUES) == null) {
+            throw NothingToMatchOn.refused(NothingToMatchOn.location(collection, ctxt) + NothingToMatchOn.key(key), "cookie \"" + key.getValue() + "\" value", "");
+        }
+        return value;
+    }
+
+    private Cookies deserializeArray(JsonParser jsonParser, DeserializationContext ctxt, JsonStreamContext collection) throws IOException {
         Cookies headers = new Cookies();
         NottableString key = null;
         NottableString value = null;
         String fieldName = null;
+        int entry = 0;
         while (true) {
             JsonToken t = jsonParser.nextToken();
             switch (t.id()) {
@@ -82,6 +91,7 @@ public class CookiesDeserializer extends StdDeserializer<Cookies> {
                     } else {
                         key = null;
                         value = null;
+                        entry++;
                     }
                     break;
                 case JsonTokenId.ID_FIELD_NAME:
@@ -95,7 +105,8 @@ public class CookiesDeserializer extends StdDeserializer<Cookies> {
                     }
                     break;
                 case JsonTokenId.ID_END_OBJECT:
-                    headers.withEntry(key, value);
+                    key = KeysToMultiValuesDeserializer.nameOrRefuse(key, "cookie " + entry + " name", collection, entry - 1, ctxt);
+                    headers.withEntry(key, requireValueOutsideRequestMatcher(key, value, ctxt, collection));
                     // reset so the NEXT item's START_OBJECT is recognised as a new item rather
                     // than as an object-form value for this item's last field name
                     fieldName = null;

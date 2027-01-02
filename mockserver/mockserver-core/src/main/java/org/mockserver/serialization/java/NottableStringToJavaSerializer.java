@@ -3,6 +3,7 @@ package org.mockserver.serialization.java;
 import org.apache.commons.text.StringEscapeUtils;
 import org.mockserver.model.NottableDateTimeString;
 import org.mockserver.model.NottableOptionalString;
+import org.mockserver.model.NottableSchemaString;
 import org.mockserver.model.NottableString;
 
 /**
@@ -13,6 +14,8 @@ public class NottableStringToJavaSerializer {
     public static String serialize(NottableString nottableString, boolean alwaysNottableString) {
         if (nottableString instanceof NottableDateTimeString) {
             return serializeDateTime((NottableDateTimeString) nottableString);
+        } else if (nottableString instanceof NottableSchemaString) {
+            return "NottableSchemaString.schemaString(\"" + StringEscapeUtils.escapeJava(nottableString.getValue()) + "\", " + nottableString.isNot() + ", " + nottableString.isOptional() + ")";
         } else if (nottableString.isOptional()) {
             // as below, the single-argument factory would re-read a leading marker character
             return startsWithMarkerCharacter(nottableString)

@@ -66,6 +66,8 @@ public class NottableSchemaString extends NottableMatcherString {
     private final JsonSchemaValidator jsonSchemaValidator;
     // why the schema could not be compiled: saving an expectation that holds it is refused, and matching with it is undecided
     private final RuntimeException compileFailure;
+    // matching reads it only on a header, query, path or cookie name, where a request without that name still matches
+    private final boolean optional;
 
     private static JsonNode convertToJsonNode(@Nonnull final String value, final String type, final String format) throws IOException {
         if ("null".equalsIgnoreCase(value)) {
@@ -123,16 +125,21 @@ public class NottableSchemaString extends NottableMatcherString {
         return new NottableSchemaString(value);
     }
 
+    public static NottableSchemaString schemaString(String value, Boolean not, Boolean optional) {
+        return new NottableSchemaString(value, not, Boolean.TRUE.equals(optional), null, null);
+    }
+
     public static NottableSchemaString notSchema(String value) {
         return new NottableSchemaString(value, Boolean.TRUE);
     }
 
     private NottableSchemaString(String schema, Boolean not) {
-        this(schema, not, null, null);
+        this(schema, not, false, null, null);
     }
 
-    private NottableSchemaString(String schema, Boolean not, ParameterStyle parameterStyle, String schemaType) {
+    private NottableSchemaString(String schema, Boolean not, boolean optional, ParameterStyle parameterStyle, String schemaType) {
         super(schema, not, parameterStyle, schemaType);
+        this.optional = optional;
         if (isNotBlank(schema)) {
             schemaJsonNode = getSchemaJsonNode(getValue());
             type = singleType(schemaJsonNode);
@@ -156,11 +163,17 @@ public class NottableSchemaString extends NottableMatcherString {
 
     @Override
     NottableString copyWith(ParameterStyle parameterStyle, String schemaType) {
-        return new NottableSchemaString(getValue(), isNot(), parameterStyle, schemaType);
+        return new NottableSchemaString(getValue(), isNot(), optional, parameterStyle, schemaType);
+    }
+
+    @Override
+    public boolean isOptional() {
+        return optional;
     }
 
     private NottableSchemaString(String schema) {
         super(schema);
+        optional = false;
         if (isNotBlank(schema)) {
             schemaJsonNode = getSchemaJsonNode(getValue());
             type = singleType(schemaJsonNode);

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
 import org.mockserver.model.NottableDateTimeString;
+import org.mockserver.model.NottableMatcherString;
 import org.mockserver.model.NottableSchemaString;
 import org.mockserver.model.NottableString;
 import org.mockserver.serialization.ObjectMapperFactory;
@@ -57,6 +58,10 @@ public class NottableStringSerializer extends StdSerializer<NottableString> {
      * uses this to decide when the whole collection must fall back to the array form.
      */
     public static boolean isAmbiguousAsPlainString(NottableString nottableString) {
+        if (nottableString instanceof NottableMatcherString) {
+            // a schema or date-time matcher has no plain-string form: written as one it reads back as a literal name
+            return true;
+        }
         if (nottableString.isBlank()) {
             // a blank/null value serialises to "" and has no marker to misread; it also cannot be
             // expressed in the object form, whose deserialiser ignores a blank `value`

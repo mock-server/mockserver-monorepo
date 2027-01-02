@@ -39,7 +39,7 @@ public class CookiesSerializer extends StdSerializer<Cookies> {
                 jgen.writeFieldName("name");
                 jgen.writeObject(cookie.getName());
                 jgen.writeFieldName("value");
-                jgen.writeObject(cookie.getValue());
+                writeValue(cookie, jgen);
                 jgen.writeEndObject();
             }
             jgen.writeEndArray();
@@ -48,9 +48,20 @@ public class CookiesSerializer extends StdSerializer<Cookies> {
 
         jgen.writeStartObject();
         for (Cookie cookie : collection.getEntries()) {
-            jgen.writeObjectField(serialiseNottableString(cookie.getName()), cookie.getValue());
+            jgen.writeFieldName(serialiseNottableString(cookie.getName()));
+            writeValue(cookie, jgen);
         }
         jgen.writeEndObject();
+    }
+
+    // a value object with nothing to match on, such as {"not": true}, reads as null and matches any value, as "" does;
+    // written as null it could not be read back
+    private static void writeValue(Cookie cookie, JsonGenerator jgen) throws IOException {
+        if (cookie.getValue() == null) {
+            jgen.writeString("");
+        } else {
+            jgen.writeObject(cookie.getValue());
+        }
     }
 
 }

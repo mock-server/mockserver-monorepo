@@ -5,9 +5,13 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import org.mockserver.codec.PathParametersDecoder;
 import org.mockserver.log.model.LogEntry;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.model.*;
+import org.mockserver.serialization.deserializers.collections.KeysToMultiValuesDeserializer;
+import org.mockserver.serialization.deserializers.collections.NothingToMatchOn;
+import org.mockserver.serialization.deserializers.collections.KeysToMultiValuesDeserializer.ValuelessValue;
 import org.mockserver.serialization.model.AnyOfRequestDefinitionDTO;
 import org.mockserver.serialization.model.BinaryRequestDefinitionDTO;
 import org.mockserver.serialization.model.BodyDTO;
@@ -25,6 +29,8 @@ import java.util.List;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 import static org.mockserver.log.model.LogEntry.LogMessageType.EXCEPTION;
 import static org.mockserver.model.NottableString.string;
+import static org.mockserver.serialization.deserializers.collections.KeysToMultiValuesDeserializer.NESTED_REQUEST_MATCHER;
+import static org.mockserver.serialization.deserializers.collections.KeysToMultiValuesDeserializer.VALUELESS_VALUES;
 import static org.slf4j.event.Level.ERROR;
 
 public class RequestDefinitionDTODeserializer extends StdDeserializer<RequestDefinitionDTO> {
@@ -37,6 +43,48 @@ public class RequestDefinitionDTODeserializer extends StdDeserializer<RequestDef
 
     @Override
     public RequestDefinitionDTO deserialize(JsonParser jsonParser, DeserializationContext ctxt) throws IOException {
+        Object enclosing = ctxt.getAttribute(VALUELESS_VALUES);
+        Object enclosingNested = ctxt.getAttribute(NESTED_REQUEST_MATCHER);
+        // inside an anyOf member, an if, then or else, another branch or an enclosing not can still match
+        boolean nested = enclosing != null;
+        List<ValuelessValue> valueless = new ArrayList<>();
+        ctxt.setAttribute(VALUELESS_VALUES, valueless);
+        ctxt.setAttribute(NESTED_REQUEST_MATCHER, nested ? Boolean.TRUE : null);
+        try {
+            RequestDefinitionDTO requestDefinition = deserializeRequestDefinition(jsonParser, ctxt, nested);
+            if (requestDefinition instanceof HttpRequestDTO) {
+                refuseWhatCanNeverMatch(valueless, (HttpRequestDTO) requestDefinition, nested);
+            }
+            return requestDefinition;
+        } finally {
+            ctxt.setAttribute(VALUELESS_VALUES, enclosing);
+            ctxt.setAttribute(NESTED_REQUEST_MATCHER, enclosingNested);
+        }
+    }
+
+    /**
+     * A value with nothing to match on matches no value, so it is refused where the request must carry a value for it:
+     * a header, query or body parameter whose name is neither optional nor negated, unless MATCHING_KEY lets another
+     * value match, and a path parameter the path declares, unless the request definition is nested in another.
+     * Elsewhere a request can still match, as it did in 9.4.1.
+     */
+    private static void refuseWhatCanNeverMatch(List<ValuelessValue> valueless, HttpRequestDTO request, boolean nested) {
+        for (ValuelessValue value : valueless) {
+            boolean isPathParameter = value.entries() == request.getPathParameters();
+            boolean isInBody = value.entries() != request.getHeaders() && value.entries() != request.getQueryStringParameters() && !isPathParameter;
+            boolean negated = Boolean.TRUE.equals(request.getNot()) || isInBody && request.getBody() != null && Boolean.TRUE.equals(request.getBody().getNot());
+            boolean required = !value.key().isOptional() && !value.key().isNot()
+                && (!isPathParameter || PathParametersDecoder.pathParameterNames(request.getPath()).contains(value.key().getValue()));
+            String where = (value.entries() instanceof Headers ? "header" : isPathParameter ? "path parameter" : isInBody ? "body parameter" : "query parameter")
+                + " \"" + value.key().getValue() + "\" value " + value.index();
+            if (!nested && required && !negated && (value.entries().getKeyMatchStyle() != KeyMatchStyle.MATCHING_KEY || !value.anotherValue())) {
+                throw NothingToMatchOn.refused(value.location(), where, ", as no request could match it");
+            }
+            KeysToMultiValuesDeserializer.warnMatchesNoValue(value.location());
+        }
+    }
+
+    private RequestDefinitionDTO deserializeRequestDefinition(JsonParser jsonParser, DeserializationContext ctxt, boolean nested) throws IOException {
         if (jsonParser.getCurrentToken() == JsonToken.START_OBJECT) {
             Boolean not = null;
             NottableString method = string("");
@@ -87,6 +135,14 @@ public class RequestDefinitionDTODeserializer extends StdDeserializer<RequestDef
                         case "path": {
                             jsonParser.nextToken();
                             path = ctxt.readValue(jsonParser, NottableString.class);
+                            if (path == null && jsonParser.currentToken() != JsonToken.VALUE_NULL) {
+                                String location = NothingToMatchOn.location(jsonParser.getParsingContext(), ctxt) + ".path";
+                                if (!nested) {
+                                    throw NothingToMatchOn.refused(location, "path", "");
+                                }
+                                path = NottableString.not("");
+                                KeysToMultiValuesDeserializer.warnMatchesNoValue(location);
+                            }
                             break;
                         }
                         case "pathParameters": {

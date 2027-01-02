@@ -26,6 +26,12 @@ public class NottableStringDeserializer extends StdDeserializer<NottableString> 
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Said of a matcher object with nothing to match on, such as {@code {"not": true}}, which reads as {@code null}
+     * and, where a value is required, fails every request it is matched against.
+     */
+    public static final String NEEDS_A_VALUE = " needs a non-empty value, a schema, or one of before, after or equalToDateTime";
+
     private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.createObjectMapper();
 
     public NottableStringDeserializer() {
@@ -103,7 +109,7 @@ public class NottableStringDeserializer extends StdDeserializer<NottableString> 
             } else if (actualFormat != null || truncateExpected != null || truncateActual != null || applyTruncationLast != null || zone != null) {
                 throw new IllegalArgumentException("a dateTime matcher's actualFormat, truncateExpected, truncateActual, applyTruncationLast and zone need one of before, after or equalToDateTime");
             } else if (schema != null) {
-                result = schemaString(schema.toPrettyString(), not);
+                result = schemaString(schema.toPrettyString(), not, optional);
             } else if (Boolean.TRUE.equals(optional)) {
                 result = optional(value, not);
             } else if (isNotBlank(value)) {

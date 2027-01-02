@@ -2,7 +2,7 @@ package org.mockserver.serialization.java;
 
 import com.google.common.base.Strings;
 import org.mockserver.model.Cookie;
-import org.mockserver.model.NottableDateTimeString;
+import org.mockserver.model.NottableMatcherString;
 
 import java.util.Arrays;
 import java.util.List;
@@ -16,9 +16,11 @@ import static org.mockserver.serialization.java.ExpectationToJavaSerializer.INDE
 public class CookieToJavaSerializer implements MultiValueToJavaSerializer<Cookie> {
     @Override
     public String serialize(int numberOfSpacesToIndent, Cookie cookie) {
+        // a cookie value with nothing to match on matches any value, as "" does, which is how its JSON is written
+        boolean anyValue = cookie.getValue() == null;
         return NEW_LINE + Strings.padStart("", numberOfSpacesToIndent * INDENT_SIZE, ' ') + "new Cookie(" +
-            NottableStringToJavaSerializer.serialize(cookie.getName(), cookie.getValue() instanceof NottableDateTimeString) + ", " +
-            NottableStringToJavaSerializer.serialize(cookie.getValue(), false) + ")";
+            NottableStringToJavaSerializer.serialize(cookie.getName(), anyValue || cookie.getValue() instanceof NottableMatcherString) + ", " +
+            (anyValue ? "string(\"\")" : NottableStringToJavaSerializer.serialize(cookie.getValue(), false)) + ")";
     }
 
     @Override

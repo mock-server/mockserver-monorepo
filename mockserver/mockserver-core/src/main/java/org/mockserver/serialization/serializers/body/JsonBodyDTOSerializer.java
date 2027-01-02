@@ -39,7 +39,8 @@ public class JsonBodyDTOSerializer extends StdSerializer<JsonBodyDTO> {
         boolean contentTypeNonDefault = jsonBodyDTO.getContentType() != null && !jsonBodyDTO.getContentType().equals(JsonBody.DEFAULT_JSON_CONTENT_TYPE.toString());
         boolean matchTypeNonDefault = jsonBodyDTO.getMatchType() != JsonBody.DEFAULT_MATCH_TYPE;
         boolean matchNumbersAsStringsNonDefault = jsonBodyDTO.isMatchNumbersAsStrings();
-        JsonNode jsonNode = OBJECT_MAPPER.readTree(jsonBodyDTO.getJson());
+        JsonNode jsonNode = JsonBodySerializer.readTreeOrNull(jsonBodyDTO.getJson());
+        boolean notJson = jsonNode == null;
         // the original wire bytes cannot be reconstructed from the serialised JSON value when they differ
         // from the canonical serialisation of the parsed tree (e.g. recorded requests with original spacing) -
         // in that case emit them explicitly so getBodyAsRawBytes()/getBodyAsOriginalRawBytes() round-trip exactly.
@@ -47,9 +48,10 @@ public class JsonBodyDTOSerializer extends StdSerializer<JsonBodyDTO> {
         // matcher/expectation serialisation and diagnostic mismatch logs stay clean (see #2374); the expensive
         // canonical re-serialisation + comparison is only computed when the attribute is set and rawBytes is present
         boolean rawBytesNonDefault = Boolean.TRUE.equals(provider.getAttribute("emitRawBytes"))
+            && !notJson
             && jsonBodyDTO.getRawBytes() != null
             && !Arrays.equals(jsonBodyDTO.getRawBytes(), OBJECT_MAPPER.writeValueAsBytes(jsonNode));
-        if (serialiseDefaultValues || notNonDefault || optionalNonDefault || contentTypeNonDefault || matchTypeNonDefault || matchNumbersAsStringsNonDefault || rawBytesNonDefault) {
+        if (serialiseDefaultValues || notNonDefault || optionalNonDefault || contentTypeNonDefault || matchTypeNonDefault || matchNumbersAsStringsNonDefault || rawBytesNonDefault || notJson) {
             jgen.writeStartObject();
             if (notNonDefault) {
                 jgen.writeBooleanField("not", jsonBodyDTO.getNot());
@@ -61,7 +63,10 @@ public class JsonBodyDTOSerializer extends StdSerializer<JsonBodyDTO> {
                 jgen.writeStringField("contentType", jsonBodyDTO.getContentType());
             }
             jgen.writeStringField("type", jsonBodyDTO.getType().name());
-            if (jsonNode.isValueNode()) {
+            if (notJson) {
+                // a JSON body may hold text that is not JSON; a string "json" field is read back as that text
+                jgen.writeStringField("json", jsonBodyDTO.getJson());
+            } else if (jsonNode.isValueNode()) {
                 jgen.writeFieldName("json");
                 JsonBodySerializer.writeScalar(jsonBodyDTO.getJson(), jsonNode, jgen);
             } else {

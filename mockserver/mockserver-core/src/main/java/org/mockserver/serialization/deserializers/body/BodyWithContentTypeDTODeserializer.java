@@ -87,7 +87,10 @@ public class BodyWithContentTypeDTODeserializer extends StdDeserializer<BodyWith
                         if (fieldNameToType.containsKey(fieldName)) {
                             type = fieldNameToType.get(fieldName);
                         }
-                        if (Map.class.isAssignableFrom(entry.getValue().getClass()) ||
+                        if (entry.getValue() == null && key.equalsIgnoreCase("json")) {
+                            // a JSON null body, as it is written
+                            valueJsonValue = "null";
+                        } else if (Map.class.isAssignableFrom(entry.getValue().getClass()) ||
                             containsIgnoreCase(key, "json", "jsonSchema") && !String.class.isAssignableFrom(entry.getValue().getClass())) {
                             valueJsonValue = jsonBodyObjectWriter.writeValueAsString(entry.getValue());
                         } else {
