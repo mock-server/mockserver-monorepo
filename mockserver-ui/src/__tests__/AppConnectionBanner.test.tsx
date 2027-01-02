@@ -38,7 +38,7 @@ function setStatus(status: 'connected' | 'disconnected' | 'error' | 'connecting'
 describe('App connection-loss banner', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    useDashboardStore.setState({ connectionStatus: 'connected', view: 'get-started', error: null });
+    useDashboardStore.setState({ connectionStatus: 'connected', view: 'get-started', error: null, connectionIssue: null });
   });
   afterEach(() => {
     vi.runOnlyPendingTimers();
@@ -57,7 +57,7 @@ describe('App connection-loss banner', () => {
     // Past the threshold — the banner appears.
     act(() => { vi.advanceTimersByTime(4000); });
     expect(screen.getByTestId('connection-loss-banner')).toBeInTheDocument();
-    expect(screen.getByText('Connection lost')).toBeInTheDocument();
+    expect(screen.getByText('Connection Lost')).toBeInTheDocument();
   });
 
   it('clears the banner when the connection is restored', () => {
@@ -147,5 +147,71 @@ describe('App connection-loss banner', () => {
     setStatus('connected');
     act(() => { vi.advanceTimersByTime(20000); });
     expect(screen.queryByTestId('connection-loss-banner')).not.toBeInTheDocument();
+  });
+
+  // What the socket hook does at the second failed reconnect, and on a successful open.
+  function socketReportsLost() {
+    act(() => {
+      useDashboardStore.setState({
+        connectionStatus: 'disconnected',
+        connectionIssue: { kind: 'lost', message: 'Connection lost to far-away:1081 — retrying automatically. Check the server is running.' },
+      });
+    });
+  }
+  function socketReopens() {
+    act(() => {
+      useDashboardStore.setState({ connectionStatus: 'connected', connectionIssue: null });
+    });
+  }
+  const connectionAlerts = () => screen.queryAllByRole('alert').filter((a) => /Connection lost|Connection Lost/.test(a.textContent ?? ''));
+
+  it('shows one outage as exactly one banner, in the socket wording, through the 8 s mark', () => {
+    render(<App />);
+    socketReportsLost();
+    expect(connectionAlerts()).toHaveLength(1);
+    expect(screen.getByTestId('connection-loss-banner')).toHaveTextContent('Connection lost to far-away:1081');
+    act(() => { vi.advanceTimersByTime(9000); });
+    expect(connectionAlerts()).toHaveLength(1);
+  });
+
+  it('names the host and port when the outage outlasts the delay before the socket says why', () => {
+    render(<App />);
+    setStatus('disconnected');
+    act(() => { vi.advanceTimersByTime(9000); });
+    expect(connectionAlerts()).toHaveLength(1);
+    expect(screen.getByTestId('connection-loss-banner')).toHaveTextContent(/Connection lost to \S+:\S* — retrying automatically/);
+  });
+
+  it('keeps the banner when a later error arrives, which gets its own slot', () => {
+    render(<App />);
+    socketReportsLost();
+    act(() => { useDashboardStore.getState().setError('Failed to parse WebSocket message'); });
+    expect(screen.getByTestId('connection-loss-banner')).toHaveTextContent('Connection lost to far-away:1081');
+    expect(screen.getByText('Failed to parse WebSocket message')).toBeInTheDocument();
+  });
+
+  it('clears on recovery, and shows one banner again for a second outage', () => {
+    render(<App />);
+    socketReportsLost();
+    socketReopens();
+    expect(connectionAlerts()).toHaveLength(0);
+    socketReportsLost();
+    expect(connectionAlerts()).toHaveLength(1);
+    act(() => { vi.advanceTimersByTime(9000); });
+    expect(connectionAlerts()).toHaveLength(1);
+  });
+
+  it('shows an authentication refusal as the one banner, with its own title', () => {
+    render(<App />);
+    act(() => {
+      useDashboardStore.setState({
+        connectionStatus: 'disconnected',
+        connectionIssue: { kind: 'auth', message: 'Dashboard requires authentication (HTTP 401) on far-away:1081.' },
+      });
+    });
+    const banner = screen.getByTestId('connection-loss-banner');
+    expect(banner).toHaveTextContent('Authentication Required');
+    expect(banner).toHaveTextContent('Dashboard requires authentication (HTTP 401)');
+    expect(screen.getAllByRole('alert').filter((a) => /authentication/i.test(a.textContent ?? ''))).toHaveLength(1);
   });
 });

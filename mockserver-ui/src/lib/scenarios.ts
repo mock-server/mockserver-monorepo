@@ -8,6 +8,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 // ---------------------------------------------------------------------------
 // Response types
@@ -31,18 +32,6 @@ export interface SetScenarioStateResponse {
 
 function scenarioEndpoint(params: ConnectionParams, name: string): string {
   return `${buildBaseUrl(params)}/mockserver/scenario/${encodeURIComponent(name)}`;
-}
-
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new Error(message);
 }
 
 // ---------------------------------------------------------------------------

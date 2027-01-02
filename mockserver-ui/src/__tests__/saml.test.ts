@@ -25,9 +25,9 @@ describe('createSamlProvider', () => {
     });
   });
 
-  it('throws a humanizable "MockServer returned <status>: <body>" error on failure', async () => {
+  it("throws the server's error on failure", async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, statusText: 'Bad Request', text: async () => 'bad acs url' }));
-    await expect(createSamlProvider(params, {})).rejects.toThrow('MockServer returned 400: bad acs url');
+    await expect(createSamlProvider(params, {})).rejects.toMatchObject({ status: 400, message: 'bad acs url' });
   });
 
   it('returns 0 when the server body is not an array', async () => {

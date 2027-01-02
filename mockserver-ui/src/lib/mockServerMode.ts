@@ -5,6 +5,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export type MockServerMode = 'SIMULATE' | 'SPY' | 'CAPTURE';
 
@@ -29,7 +30,7 @@ export async function fetchMode(
 ): Promise<ModeResponse> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/mode`, { signal });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   return res.json() as Promise<ModeResponse>;
 }
@@ -44,7 +45,7 @@ export async function setMode(
     { method: 'PUT' },
   );
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   return res.json() as Promise<ModeResponse>;
 }

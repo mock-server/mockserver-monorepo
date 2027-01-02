@@ -14,6 +14,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 /**
  * Optional request-matcher filter, narrowing which recorded exchanges are
@@ -48,23 +49,6 @@ export interface PromoteRecordingsResult {
 }
 
 /**
- * Throw a humanizable error for a non-OK response. The promote endpoint returns
- * a plain-text body carrying the failure message (not a JSON `{ "error": ... }`
- * envelope), so surface it in the `MockServer returned <status>: <body>` shape
- * that {@link humanizeError} recognises and maps to an actionable message.
- */
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let body = '';
-  try {
-    body = await res.text();
-  } catch {
-    // no body — keep it empty; humanizeServerError still maps by status
-  }
-  throw new Error(`MockServer returned ${res.status}: ${body}`);
-}
-
-/**
  * Build the request-matcher body from the filter. Returns `undefined` when no
  * field is set so the caller can omit the body entirely (which promotes all
  * recorded traffic server-side).
@@ -81,8 +65,7 @@ function buildFilterBody(filter?: PromoteRecordingsFilter): Record<string, unkno
 
 /**
  * Promote recorded (forwarded/proxied) traffic into active mock expectations.
- * Throws on any non-2xx response so callers can surface the failure via
- * {@link humanizeError}.
+ * Throws the server's error on any non-2xx response.
  */
 export async function promoteRecordings(
   params: ConnectionParams,

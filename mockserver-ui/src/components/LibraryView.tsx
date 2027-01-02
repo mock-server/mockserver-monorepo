@@ -34,8 +34,8 @@ import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import { CassetteManagerBody } from './CassetteManager';
 import ImportForm from './ImportForm';
-import HumanErrorAlert from './HumanErrorAlert';
-import { humanizeError } from '../lib/errorMessage';
+import ErrorAlert from './ErrorAlert';
+import { describeError, serverError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import {
@@ -366,7 +366,7 @@ function ExportTab({ connectionParams }: { connectionParams: ConnectionParams })
   const [format, setFormat] = useState<ExportFormat>('har');
   const [downloading, setDownloading] = useState(false);
   const [copied, flashCopied] = useTransientFlag(false);
-  const [error, setError] = useState<ReturnType<typeof humanizeError> | null>(null);
+  const [error, setError] = useState<ReturnType<typeof describeError> | null>(null);
 
   const scopeMeta = SCOPES.find((s) => s.value === scope)!;
   const availableFormats = FORMATS.filter((f) => f.scopes.includes(scope));
@@ -411,7 +411,7 @@ function ExportTab({ connectionParams }: { connectionParams: ConnectionParams })
     const base = buildBaseUrl(connectionParams);
     const path = `/mockserver/retrieve?type=${scopeMeta.retrieveType}&format=${formatMeta.retrieveFormat}`;
     const res = await fetch(`${base}${path}`, { method: 'PUT' });
-    if (!res.ok) throw new Error(`MockServer returned ${res.status}: ${res.statusText}`);
+    if (!res.ok) throw await serverError(res);
     if (formatMeta.verifyLang) {
       const pairs = await res.json();
       return generateVerificationCode(pairs, formatMeta.verifyLang, base);
@@ -431,7 +431,7 @@ function ExportTab({ connectionParams }: { connectionParams: ConnectionParams })
       } else {
         const path = `/mockserver/retrieve?type=${scopeMeta.retrieveType}&format=${formatMeta.retrieveFormat}`;
         const res = await fetch(`${base}${path}`, { method: 'PUT' });
-        if (!res.ok) throw new Error(`MockServer returned ${res.status}: ${res.statusText}`);
+        if (!res.ok) throw await serverError(res);
         blob = await res.blob();
       }
       const objectUrl = URL.createObjectURL(blob);
@@ -443,7 +443,7 @@ function ExportTab({ connectionParams }: { connectionParams: ConnectionParams })
       document.body.removeChild(anchor);
       URL.revokeObjectURL(objectUrl);
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setDownloading(false);
     }
@@ -462,7 +462,7 @@ function ExportTab({ connectionParams }: { connectionParams: ConnectionParams })
       await navigator.clipboard.writeText(text);
       flashCopied(true, false, 2000);
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     }
   }, [fetchText, flashCopied]);
 
@@ -526,7 +526,7 @@ function ExportTab({ connectionParams }: { connectionParams: ConnectionParams })
           </Button>
         )}
       </Box>
-      {error && <HumanErrorAlert error={error} variant="outlined" />}
+      {error && <ErrorAlert error={error} variant="outlined" />}
       {notice && (
         <Alert severity="info" variant="outlined" sx={{ typography: 'body2' }}>
           {notice}
@@ -560,7 +560,7 @@ function WasmTestDialog({
   // Fresh editor + outcome per module: the render site remounts this via `key={moduleName}`.
   const [requestText, setRequestText] = useState(DEFAULT_WASM_SAMPLE_REQUEST);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ReturnType<typeof humanizeError> | null>(null);
+  const [error, setError] = useState<ReturnType<typeof describeError> | null>(null);
   const [result, setResult] = useState<WasmTestResult | null>(null);
 
   const handleRun = useCallback(async () => {
@@ -578,7 +578,7 @@ function WasmTestDialog({
     try {
       setResult(await testWasmModule(connectionParams, moduleName, parsed));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -602,7 +602,7 @@ function WasmTestDialog({
           onChange={(e: ChangeEvent<HTMLInputElement>) => setRequestText(e.target.value)}
           slotProps={{ input: { sx: { typography: 'body2', fontFamily: monospaceFontFamily } } }}
         />
-        {error && <HumanErrorAlert error={error} sx={{ mt: 1 }} />}
+        {error && <ErrorAlert error={error} sx={{ mt: 1 }} />}
         {result && (
           <Alert severity={result.matched ? 'success' : 'info'} sx={{ mt: 1 }}>
             {result.matched
@@ -629,8 +629,8 @@ function WasmTestDialog({
 function WasmModulesTab({ connectionParams }: { connectionParams: ConnectionParams }) {
   const [modules, setModules] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<ReturnType<typeof humanizeError> | null>(null);
-  const [actionError, setActionError] = useState<ReturnType<typeof humanizeError> | null>(null);
+  const [error, setError] = useState<ReturnType<typeof describeError> | null>(null);
+  const [actionError, setActionError] = useState<ReturnType<typeof describeError> | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploadName, setUploadName] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
@@ -662,7 +662,7 @@ function WasmModulesTab({ connectionParams }: { connectionParams: ConnectionPara
           setModules([]);
           setError(null);
         } else {
-          setError(humanizeError(e));
+          setError(describeError(e));
         }
         setLoading(false);
       } finally {
@@ -698,7 +698,7 @@ function WasmModulesTab({ connectionParams }: { connectionParams: ConnectionPara
       if (input) input.value = '';
       setRefreshTick((t) => t + 1);
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -711,7 +711,7 @@ function WasmModulesTab({ connectionParams }: { connectionParams: ConnectionPara
       await deleteWasmModule(connectionParams, name);
       setRefreshTick((t) => t + 1);
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -766,11 +766,11 @@ function WasmModulesTab({ connectionParams }: { connectionParams: ConnectionPara
       </Box>
 
       {actionError && (
-        <HumanErrorAlert error={actionError} onClose={() => setActionError(null)} />
+        <ErrorAlert error={actionError} onClose={() => setActionError(null)} />
       )}
 
       {error && (
-        <HumanErrorAlert error={error} variant="outlined" />
+        <ErrorAlert error={error} variant="outlined" />
       )}
 
       {wasmDisabled && (
@@ -860,8 +860,8 @@ function WasmModulesTab({ connectionParams }: { connectionParams: ConnectionPara
 
 function GrpcDescriptorsTab({ connectionParams }: { connectionParams: ConnectionParams }) {
   const [services, setServices] = useState<GrpcService[]>([]);
-  const [loadError, setLoadError] = useState<ReturnType<typeof humanizeError> | null>(null);
-  const [actionError, setActionError] = useState<ReturnType<typeof humanizeError> | null>(null);
+  const [loadError, setLoadError] = useState<ReturnType<typeof describeError> | null>(null);
+  const [actionError, setActionError] = useState<ReturnType<typeof describeError> | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -878,7 +878,7 @@ function GrpcDescriptorsTab({ connectionParams }: { connectionParams: Connection
         setLoadError(null);
       } catch (e) {
         if (cancelled || controller.signal.aborted) return;
-        setLoadError(humanizeError(e));
+        setLoadError(describeError(e));
       }
     }
     void load();
@@ -899,7 +899,7 @@ function GrpcDescriptorsTab({ connectionParams }: { connectionParams: Connection
       if (input) input.value = '';
       setRefreshTick((t) => t + 1);
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -912,7 +912,7 @@ function GrpcDescriptorsTab({ connectionParams }: { connectionParams: Connection
       await clearGrpcDescriptors(connectionParams);
       setRefreshTick((t) => t + 1);
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -943,8 +943,8 @@ function GrpcDescriptorsTab({ connectionParams }: { connectionParams: Connection
         </Tooltip>
       </Box>
 
-      {actionError && <HumanErrorAlert error={actionError} onClose={() => setActionError(null)} />}
-      {loadError && <HumanErrorAlert error={loadError} variant="outlined" />}
+      {actionError && <ErrorAlert error={actionError} onClose={() => setActionError(null)} />}
+      {loadError && <ErrorAlert error={loadError} variant="outlined" />}
 
       {services.length === 0 ? (
         <Typography variant="body2" color="text.secondary">No gRPC descriptors loaded.</Typography>

@@ -237,7 +237,7 @@ describe('AuditPanel', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText('Could not load audit trail')).toBeInTheDocument();
+      expect(screen.getByText('Could Not Load Audit Trail')).toBeInTheDocument();
     });
     expect(screen.getByText('audit store unavailable')).toBeInTheDocument();
   });
@@ -257,7 +257,7 @@ describe('AuditPanel', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText('Audit trail not available')).toBeInTheDocument();
+      expect(screen.getByText('Audit Trail Not Available')).toBeInTheDocument();
     });
   });
 });

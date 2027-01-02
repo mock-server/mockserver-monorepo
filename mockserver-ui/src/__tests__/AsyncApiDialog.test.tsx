@@ -1,9 +1,17 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AsyncApiDialog from '../components/AsyncApiDialog';
 
 const params = { host: '127.0.0.1', port: '1080', secure: false };
+
+type Fixture = { response: { status: number; json: Record<string, unknown> } };
+const fixtureModules = import.meta.glob('../../../test-fixtures/errors/*.json', { eager: true, import: 'default' }) as Record<string, Fixture>;
+function fixture(name: string): Fixture['response'] {
+  const found = fixtureModules[`../../../test-fixtures/errors/${name}`];
+  if (!found) throw new Error(`no error fixture ${name}`);
+  return found.response;
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -47,14 +55,17 @@ describe('AsyncApiDialog', () => {
     expect(await screen.findByText(/'atMost' must be inside "count"/)).toBeInTheDocument();
   });
 
-  it('shows the server\'s parse error when a spec cannot be loaded', async () => {
-    const reason = 'failed to load AsyncAPI spec: while parsing a flow node\n in reader, line 1, column 11:\n    garbage: [';
-    respond({ '/mockserver/asyncapi': { status: 400, body: JSON.stringify({ error: reason }) } });
+  it('shows the server\'s parse error when a spec cannot be loaded: where, why, and the line with a caret', async () => {
+    const { status, json } = fixture('asyncapi-load-not-yaml.json');
+    respond({ '/mockserver/asyncapi': { status, body: JSON.stringify(json) } });
     const user = userEvent.setup();
     render(<AsyncApiDialog open onClose={() => {}} connectionParams={params} />);
     await user.click(screen.getByLabelText('AsyncAPI spec (JSON / YAML)'));
-    await user.paste('garbage: [');
+    await user.paste('asyncapi: 3.0.0');
     await user.click(screen.getByRole('button', { name: 'Load spec' }));
-    expect(await screen.findByText(/failed to load AsyncAPI spec: while parsing a flow node/)).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByTestId('error-alert-message')).toHaveTextContent(json.message as string);
+    expect(within(alert).getByText(`Hint: ${(json.problems as { hint: string }[])[0]!.hint}`)).toBeInTheDocument();
+    expect(within(alert).getByLabelText('Excerpt').textContent).toBe(json.excerpt);
   });
 });

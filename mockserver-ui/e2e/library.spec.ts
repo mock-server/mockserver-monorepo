@@ -657,6 +657,8 @@ test('exports every scope × format the dropdown offers as a non-empty download'
   // The four scopes together offer every format at least once.
   expect(seen.length).toBeGreaterThanOrEqual(40);
   await expect(page.getByRole('alert').filter({ hasText: /error|failed/i })).toHaveCount(0);
+  // a server error's words need not say "error"; its alert always has this region
+  await expect(page.getByRole('region', { name: 'Error message' })).toHaveCount(0);
 });
 
 test('the format dropdown is filtered by scope and explains lossy formats', async ({ page }) => {

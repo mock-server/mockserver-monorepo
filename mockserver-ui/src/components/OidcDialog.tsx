@@ -14,8 +14,8 @@ import Button from '@mui/material/Button';
 import Alert from '@mui/material/Alert';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { createOidcProvider, type OidcConfig } from '../lib/oidc';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 
 export default function OidcDialog({
   open,
@@ -39,7 +39,7 @@ export default function OidcDialog({
   const [tamperedSignature, setTamperedSignature] = useState(false);
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [created, setCreated] = useState<number | null>(null);
 
   const submit = useCallback(async () => {
@@ -62,7 +62,7 @@ export default function OidcDialog({
     try {
       setCreated(await createOidcProvider(connectionParams, config));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -92,7 +92,7 @@ export default function OidcDialog({
           introspection / revocation endpoints — as expectations. Leave a field blank to use the
           server default.
         </Typography>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {created !== null && (
           <Alert severity="success" sx={{ mb: 1.5 }}>Created {created} expectation{created === 1 ? '' : 's'} for the mock OIDC provider.</Alert>
         )}

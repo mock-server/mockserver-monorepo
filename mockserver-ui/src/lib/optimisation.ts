@@ -12,6 +12,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 // ---------------------------------------------------------------------------
 // Contract types (§2)
@@ -301,18 +302,6 @@ function buildQuery(format: 'json' | 'markdown', query: OptimisationQuery): stri
   if (query.host) qs.set('host', query.host);
   if (query.provider) qs.set('provider', query.provider);
   return qs.toString();
-}
-
-/** Throw a `MockServer returned <status>: <body>` error so {@link humanizeError} can map it. */
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let body = '';
-  try {
-    body = await res.text();
-  } catch {
-    // ignore — keep the status line
-  }
-  throw new Error(`MockServer returned ${res.status}: ${body || res.statusText}`);
 }
 
 /** Fetch the structured optimisation report (JSON bundle). */

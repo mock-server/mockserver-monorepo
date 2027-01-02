@@ -15,8 +15,8 @@ import CircularProgress from '@mui/material/CircularProgress';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { explainUnmatched, type ExplainUnmatchedResult, type ClosestExpectation, type SuggestedFix } from '../lib/explainUnmatched';
 import { monospaceFontFamily } from '../theme';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import ExpectationFixDialog from './ExpectationFixDialog';
 import SchemaProblemList from './SchemaProblemList';
 
@@ -53,7 +53,7 @@ function ClosestRow({ exp, onPreviewFix }: { exp: ClosestExpectation; onPreviewF
             <Box key={field}>
               <Typography variant="caption" component="div" color="text.secondary" sx={{ fontFamily: monospaceFontFamily, fontSize: '0.7rem' }}>
                 <b>{field}</b>: {diffs.join('; ')}
-                {exp.remediation?.[field] && <em> — {exp.remediation[field]}</em>}
+                {exp.remediation?.[field] && <em> Hint: {exp.remediation[field]}</em>}
               </Typography>
               <SchemaProblemList field={field} problems={exp.schemaProblems?.[field]} />
             </Box>
@@ -76,7 +76,7 @@ export default function ExplainUnmatchedDialog({
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [result, setResult] = useState<ExplainUnmatchedResult | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedFix, setSelectedFix] = useState<SelectedFix | null>(null);
 
@@ -94,7 +94,7 @@ export default function ExplainUnmatchedDialog({
         setResult(next);
         setError(null);
       } catch (e) {
-        if (!cancelled) setError(humanizeError(e));
+        if (!cancelled) setError(describeError(e));
       }
     }
     void load();
@@ -118,7 +118,7 @@ export default function ExplainUnmatchedDialog({
           how few match fields they differ on, with the differences and remediation hints. Preview Fix shows
           the smallest change that would make an expectation match; nothing changes until you apply it.
         </Typography>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {loading && <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}><CircularProgress size={24} /></Box>}
         {!loading && result && result.unmatchedRequests.length === 0 && (
           <Alert severity="success">No unmatched requests — every recent request matched an expectation.</Alert>

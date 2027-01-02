@@ -4,8 +4,6 @@ import Collapse from '@mui/material/Collapse';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Chip from '@mui/material/Chip';
-import Alert from '@mui/material/Alert';
-import AlertTitle from '@mui/material/AlertTitle';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
@@ -114,8 +112,8 @@ import LinearProgress from '@mui/material/LinearProgress';
 import { getConfiguration, updateConfiguration, type Configuration } from '../lib/configuration';
 import { useDashboardStore } from '../store';
 import ConfirmDialog from './ConfirmDialog';
-import HumanErrorAlert from './HumanErrorAlert';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import ErrorAlert from './ErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { trackFeature } from '../lib/analytics';
 
 // Responsive width helper for fixed-px form fields: full-width on a phone (xs),
@@ -627,8 +625,8 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
   const [data, setData] = useState<ServiceChaosResponse>({ services: {} });
   const [polledAt, setPolledAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<HumanError | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<DisplayError | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -665,6 +663,7 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
 
   // gRPC health state
   const [grpcHealth, setGrpcHealthState] = useState<Record<string, ServingStatus>>({});
+  const [grpcHealthError, setGrpcHealthError] = useState<unknown>(null);
   const [grpcNewService, setGrpcNewService] = useState('');
   const [grpcNewStatus, setGrpcNewStatus] = useState<ServingStatus>('NOT_SERVING');
 
@@ -744,7 +743,7 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
         setLoadError(null);
         return response;
       } catch (e) {
-        if (!signal.aborted) setLoadError(e instanceof Error ? e.message : String(e));
+        if (!signal.aborted) setLoadError(e);
         throw e; // let usePolling schedule the next poll
       }
     },
@@ -844,7 +843,7 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
       await updateConfiguration(connectionParams, partial);
       refresh();
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     }
   }, [connectionParams, refresh]);
 
@@ -884,9 +883,12 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
     async function poll(): Promise<void> {
       try {
         const result = await fetchGrpcHealth(connectionParams, controller.signal);
-        if (!cancelled) setGrpcHealthState(result);
-      } catch {
-        // ignore
+        if (!cancelled) {
+          setGrpcHealthState(result);
+          setGrpcHealthError(null);
+        }
+      } catch (e) {
+        if (!cancelled && !controller.signal.aborted) setGrpcHealthError(e);
       } finally {
         if (!cancelled && grpcPanelExpanded && grpcHealthExpanded) timer = setTimeout(() => void poll(), 10000);
       }
@@ -1039,7 +1041,7 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
         await action();
         refresh();
       } catch (e) {
-        setActionError(humanizeError(e));
+        setActionError(describeError(e));
       } finally {
         setBusy(false);
       }
@@ -1538,27 +1540,21 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
         </Tooltip>
       </Box>
 
-      {loadError && (
-        <Alert
-          severity={loadError.includes('404') || loadError.includes('Not Found') ? 'info' : 'error'}
+      {loadError != null && (
+        <ErrorAlert
+          error={loadError}
+          title="Could Not Load Service Chaos"
+          unavailable={{
+            title: 'Service Chaos Not Available',
+            message: 'The connected server does not support service chaos. This feature requires a newer version of MockServer.',
+          }}
           sx={{ mb: 1.5 }}
-          action={
-            <IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>
-          }
-        >
-          <AlertTitle>
-            {loadError.includes('404') || loadError.includes('Not Found')
-              ? 'Service chaos not available'
-              : 'Could not load service chaos'}
-          </AlertTitle>
-          {loadError.includes('404') || loadError.includes('Not Found')
-            ? 'The connected server does not support service chaos. This feature requires a newer version of MockServer.'
-            : loadError}
-        </Alert>
+          action={<IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>}
+        />
       )}
 
       {actionError && (
-        <HumanErrorAlert
+        <ErrorAlert
           error={actionError}
           sx={{ mb: 1.5 }}
           onClose={() => setActionError(null)}
@@ -1988,6 +1984,14 @@ export default function ServiceChaosPanel({ connectionParams }: ServiceChaosPane
               </Box>
               <Collapse in={grpcHealthExpanded}>
                 <Box sx={{ mt: 1 }}>
+                  {grpcHealthError !== null && (
+                    <ErrorAlert
+                      error={grpcHealthError}
+                      title="Could Not Load gRPC Health"
+                      unavailable={{ title: 'gRPC Health Not Available', message: 'The connected server does not offer gRPC health overrides.' }}
+                      sx={{ mb: 1 }}
+                    />
+                  )}
                   <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                     Force a service&apos;s gRPC health-check response (e.g. NOT_SERVING) to simulate an
                     unhealthy or degraded service — exercising how clients and orchestrators

@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { useConnectionParams } from './useConnectionParams';
 import { useDashboardStore } from '../store';
 import { loadWholeExpectation } from '../lib/fullExpectation';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
 import type { JsonListItem } from '../types';
 
 /**
@@ -30,7 +30,7 @@ export function useWithWholeExpectation(): (item: JsonListItem, act: (whole: Jso
 
 export function notifyWholeExpectationLoadFailed(e: unknown): void {
   useDashboardStore.getState().setNotification({
-    message: `Could not load the whole expectation, so nothing was done: ${humanizeError(e).message}`,
+    message: `Could not load the whole expectation, so nothing was done: ${errorMessage(e)}`,
     severity: 'error',
   });
 }

@@ -8,7 +8,7 @@ import CopyButton from './CopyButton';
 import { callMcpTool, buildBaseUrl } from '../lib/mcpClient';
 import { parseCallGraph, toMermaid, type CallGraph } from '../lib/callGraph';
 import { decodeMermaidText, mermaidConfig, svgHasUnsafeContent } from '../lib/mermaidText';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
 import { useDashboardStore } from '../store';
 
 interface AgentRunGraphProps {
@@ -88,7 +88,7 @@ export default function AgentRunGraph({
         setError(typeof result.error === 'string' ? result.error : 'Failed to load call graph');
       }
     } catch (err) {
-      setError(humanizeError(err).message);
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }

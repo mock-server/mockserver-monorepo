@@ -264,8 +264,8 @@ describe('OptimiseView', () => {
     );
     renderView();
     expect(await screen.findByTestId('optimise-error')).toBeInTheDocument();
-    // 404 is humanised to the "feature not available" message
-    expect(screen.getByText(/isn.t available on the connected MockServer/i)).toBeInTheDocument();
+    // an empty 404 is named by its status line, not reworded
+    expect(screen.getByText('HTTP 404 Not Found')).toBeInTheDocument();
   });
 });
 

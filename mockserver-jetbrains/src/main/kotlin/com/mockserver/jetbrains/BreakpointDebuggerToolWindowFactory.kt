@@ -98,6 +98,8 @@ class BreakpointDebuggerPanel(private val project: Project) : Disposable {
     private val streamDropButton = JButton("Drop")
 
     private var wsClient: BreakpointWsClient? = null
+    // One status notice per outage and per recovery, however many times the socket reports it.
+    private var connectionStatus: BreakpointConnectionStatus? = null
     private val registeredMatcherIds = mutableListOf<String>()
 
     val component: JComponent get() = root
@@ -203,6 +205,8 @@ class BreakpointDebuggerPanel(private val project: Project) : Disposable {
 
     private fun connect() {
         val port = MockServerSettings.getInstance().effectivePort()
+        val status = BreakpointConnectionStatus(port)
+        connectionStatus = status
         val client = BreakpointWsClient(
             port = port,
             onPaused = { exchange -> runOnEdt(project) { pausedModel.addElement(exchange) } },
@@ -210,13 +214,13 @@ class BreakpointDebuggerPanel(private val project: Project) : Disposable {
             onState = { connected, message ->
                 runOnEdt(project) {
                     if (connected) {
-                        statusLabel.text = "Connected (clientId ${wsClient?.clientId?.takeLast(8) ?: "?"})"
+                        status.connected(wsClient?.clientId?.takeLast(8) ?: "?")?.let(::showStatus)
                         statusLabel.icon = AllIcons.Debugger.Db_set_breakpoint
                         connectButton.text = "Disconnect"
                         setBreakpointButton.isEnabled = true
                         clearButton.isEnabled = true
                     } else {
-                        statusLabel.text = if (message != null) "Disconnected — $message" else "Disconnected"
+                        status.disconnected(message)?.let(::showStatus)
                         statusLabel.icon = AllIcons.Debugger.Db_muted_breakpoint
                         connectButton.text = "Connect"
                         setBreakpointButton.isEnabled = false
@@ -230,24 +234,20 @@ class BreakpointDebuggerPanel(private val project: Project) : Disposable {
             },
         )
         wsClient = client
-        statusLabel.text = "Connecting to localhost:$port…"
-        // buildAsync runs off the EDT; failures surface via onState.
-        client.connect().exceptionally {
-            runOnEdt(project) {
-                MockServerNotifier.notify(
-                    project,
-                    "Could not open the breakpoint WebSocket on localhost:$port. " +
-                        "Is MockServer running there?",
-                    com.intellij.notification.NotificationType.ERROR
-                )
-            }
-            null
-        }
+        showStatus(status.connecting())
+        // buildAsync runs off the EDT; a failure is reported once, through onState, in the status line.
+        client.connect().exceptionally { null }
     }
 
     private fun disconnect() {
+        connectionStatus?.closedByUser()?.let(::showStatus)
         wsClient?.close()
         wsClient = null
+    }
+
+    private fun showStatus(text: String) {
+        statusLabel.text = text
+        statusLabel.toolTipText = text
     }
 
     // ---- matcher registration -----------------------------------------
@@ -281,7 +281,7 @@ class BreakpointDebuggerPanel(private val project: Project) : Disposable {
                         if (id != null) registeredMatcherIds.add(id)
                         statusLabel.text = "Breakpoint set on ${methodField.text.trim().ifEmpty { "*" }} ${pathField.text.trim().ifEmpty { ".*" }} (${phases.joinToString("/") { it.name }})"
                     } else {
-                        MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", com.intellij.notification.NotificationType.ERROR)
+                        MockServerNotifier.serverError(project, result)
                     }
                 }
             } catch (ex: Exception) {

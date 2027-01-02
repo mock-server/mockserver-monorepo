@@ -16,9 +16,9 @@ describe('grpcHealth client', () => {
     expect(result).toEqual({ 'svc.A': 'SERVING' });
   });
 
-  it('returns an empty map (without throwing) on a non-ok fetch', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 }));
-    expect(await fetchGrpcHealth(params)).toEqual({});
+  it("throws the server's error on a non-ok fetch, rather than reporting no services", async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503, text: async () => 'gRPC is not running' }));
+    await expect(fetchGrpcHealth(params)).rejects.toMatchObject({ status: 503, message: 'gRPC is not running' });
   });
 
   it('PUTs the service + status when setting health', async () => {
@@ -31,15 +31,15 @@ describe('grpcHealth client', () => {
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({ service: 'svc.A', status: 'NOT_SERVING' });
   });
 
-  it('throws in the standard "MockServer returned <status>: <body>" shape when setting fails', async () => {
+  it("throws the server's error when setting fails", async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, text: async () => 'unknown service' }));
     await expect(setGrpcHealth(params, 'svc.A', 'SERVING')).rejects.toThrow(
-      'MockServer returned 400: unknown service',
+      'unknown service',
     );
   });
 
-  it('throws the standard shape with an empty body when resetting fails with no body', async () => {
+  it('names only the status when resetting fails with no body', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500, text: async () => '' }));
-    await expect(resetGrpcHealth(params, 'svc.A')).rejects.toThrow('MockServer returned 500: ');
+    await expect(resetGrpcHealth(params, 'svc.A')).rejects.toMatchObject({ status: 500, message: 'HTTP 500' });
   });
 });

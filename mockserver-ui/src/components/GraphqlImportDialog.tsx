@@ -10,8 +10,8 @@ import TextField from '@mui/material/TextField';
 import Alert from '@mui/material/Alert';
 import Typography from '@mui/material/Typography';
 import { importGraphql } from '../lib/graphqlImport';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 
 interface GraphqlImportDialogProps {
@@ -31,7 +31,7 @@ export default function GraphqlImportDialog({ open, onClose, connectionParams }:
   const [schema, setSchema] = useState('');
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [createdCount, setCreatedCount] = useState<number | null>(null);
 
   const handleImport = async () => {
@@ -42,7 +42,7 @@ export default function GraphqlImportDialog({ open, onClose, connectionParams }:
       const created = await importGraphql(connectionParams, schema, path);
       setCreatedCount(created.length);
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -85,7 +85,7 @@ export default function GraphqlImportDialog({ open, onClose, connectionParams }:
           spellCheck={false}
         />
         {error !== null && (
-          <HumanErrorAlert error={error} sx={{ mt: 1 }} />
+          <ErrorAlert error={error} sx={{ mt: 1 }} />
         )}
         {createdCount !== null && (
           <Alert severity="success" sx={{ mt: 1 }}>

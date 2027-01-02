@@ -19,6 +19,13 @@ import {
   urlNamesTarget,
   type WorkspaceConnection,
 } from '../lib/connectionTarget';
+import type { DisplayError } from '../lib/serverError';
+
+/** Why the dashboard's live connection is down; see {@link DashboardState.connectionIssue}. */
+export interface ConnectionIssue {
+  kind: 'lost' | 'auth';
+  message: string;
+}
 
 export type ViewMode = 'dashboard' | 'traffic' | 'sessions' | 'composer' | 'library' | 'chaos' | 'performance' | 'metrics' | 'drift' | 'verification' | 'slo' | 'async' | 'grpc' | 'breakpoints' | 'contract' | 'cluster' | 'optimise' | 'mcp-health' | 'scenarios' | 'audit' | 'get-started';
 
@@ -635,13 +642,21 @@ interface DashboardState {
    */
   errorSource: 'push' | 'client' | null;
 
+  /**
+   * Why the live connection is down, shown as the one connection banner until the socket opens again: `lost` when
+   * reconnects keep failing, `auth` when the dashboard endpoint refused this client. Kept apart from {@link error}, so
+   * no other error replaces it and reconnecting clears only this.
+   */
+  connectionIssue: ConnectionIssue | null;
+
   /** Transient toast/snackbar for action feedback (success/info/warning/error). */
   notification: { message: string; severity: 'success' | 'info' | 'warning' | 'error' } | null;
 
   debugMismatchOpen: boolean;
   debugMismatchLoading: boolean;
   debugMismatchResult: DebugMismatchResult | null;
-  debugMismatchError: string | null;
+  /** What went wrong, for ErrorAlert: a server error, a lost connection, or a message. */
+  debugMismatchError: DisplayError | string | null;
 
   generateStubOpen: boolean;
   generateStubLoading: boolean;
@@ -759,11 +774,12 @@ interface DashboardState {
   setTrafficSearch: (term: string) => void;
   setSelectedTrafficKey: (key: string | null) => void;
   setError: (error: string | null) => void;
+  setConnectionIssue: (issue: ConnectionIssue | null) => void;
   setNotification: (notification: { message: string; severity: 'success' | 'info' | 'warning' | 'error' } | null) => void;
   openDebugMismatch: (result: DebugMismatchResult) => void;
   closeDebugMismatch: () => void;
   setDebugMismatchLoading: (loading: boolean) => void;
-  setDebugMismatchError: (error: string | null) => void;
+  setDebugMismatchError: (error: DisplayError | string | null) => void;
 
   openGenerateStub: (suggestions: Record<string, unknown>[], confidence: number) => void;
   closeGenerateStub: () => void;
@@ -815,6 +831,7 @@ function droppedForTargetChange(s: { connectionEpoch: number }): Partial<Dashboa
     pendingChaosDraft: null,
     error: null,
     errorSource: null,
+    connectionIssue: null,
     debugMismatchOpen: false,
     debugMismatchLoading: false,
     debugMismatchResult: null,
@@ -873,6 +890,7 @@ export const useDashboardStore = create<DashboardState>()((set) => ({
 
   error: null,
   errorSource: null,
+  connectionIssue: null,
   notification: null,
 
   debugMismatchOpen: false,
@@ -1216,6 +1234,7 @@ export const useDashboardStore = create<DashboardState>()((set) => ({
   // tagged 'client' so a subsequent data push cannot silently wipe it — it stays
   // until the user dismisses it or a later setError/push supersedes it.
   setError: (error) => set({ error, errorSource: error != null ? 'client' : null }),
+  setConnectionIssue: (connectionIssue) => set({ connectionIssue }),
   setNotification: (notification) => set({ notification }),
   openDebugMismatch: (result) =>
     set({ debugMismatchOpen: true, debugMismatchResult: result, debugMismatchLoading: false, debugMismatchError: null }),

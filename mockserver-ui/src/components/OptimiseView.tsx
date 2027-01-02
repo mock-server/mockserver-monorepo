@@ -35,8 +35,8 @@ import {
   type SignalSeverity,
 } from '../lib/optimisation';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { monospaceFontFamily, transitions } from '../theme';
 import { trackFeature } from '../lib/analytics';
 import { combineTraffic } from '../lib/combineTraffic';
@@ -346,7 +346,7 @@ export default function OptimiseView({ connectionParams }: OptimiseViewProps) {
   const [selected, setSelected] = useState<string>(ALL_SESSIONS);
   const [report, setReport] = useState<OptimisationReport | null>(null);
   const [state, setState] = useState<LoadState>('loading');
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
 
   // Flag a displayed report as stale when new traffic arrives after it was
   // fetched. The obvious signal — the NUMBER of captured rows — is wrong here:
@@ -376,7 +376,7 @@ export default function OptimiseView({ connectionParams }: OptimiseViewProps) {
   // Traffic signature captured into the currently-displayed report (null until loaded).
   const [loadedTrafficSignature, setLoadedTrafficSignature] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<null | 'copy' | 'copyVerdict' | 'download'>(null);
-  const [actionError, setActionError] = useState<HumanError | null>(null);
+  const [actionError, setActionError] = useState<DisplayError | null>(null);
   const [copied, flashCopied] = useTransientFlag(false);
   const [verdictCopied, flashVerdictCopied] = useTransientFlag(false);
 
@@ -403,7 +403,7 @@ export default function OptimiseView({ connectionParams }: OptimiseViewProps) {
         .catch((e) => {
           if (signal?.aborted) return;
           setReport(null);
-          setError(humanizeError(e));
+          setError(describeError(e));
           setState('error');
         });
     },
@@ -427,7 +427,7 @@ export default function OptimiseView({ connectionParams }: OptimiseViewProps) {
       await navigator.clipboard.writeText(markdown);
       flashCopied(true, false, 2000);
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusyAction(null);
     }
@@ -443,7 +443,7 @@ export default function OptimiseView({ connectionParams }: OptimiseViewProps) {
       await navigator.clipboard.writeText(buildVerdictText(report));
       flashVerdictCopied(true, false, 2000);
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusyAction(null);
     }
@@ -465,7 +465,7 @@ export default function OptimiseView({ connectionParams }: OptimiseViewProps) {
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
     } catch (e) {
-      setActionError(humanizeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusyAction(null);
     }
@@ -513,11 +513,11 @@ export default function OptimiseView({ connectionParams }: OptimiseViewProps) {
       </Box>
 
       {state === 'error' && error && (
-        <HumanErrorAlert error={error} sx={{ mb: 1.5 }} data-testid="optimise-error" />
+        <ErrorAlert error={error} sx={{ mb: 1.5 }} data-testid="optimise-error" />
       )}
 
       {actionError && (
-        <HumanErrorAlert error={actionError} sx={{ mb: 1.5 }} data-testid="optimise-action-error" onClose={() => setActionError(null)} />
+        <ErrorAlert error={actionError} sx={{ mb: 1.5 }} data-testid="optimise-action-error" onClose={() => setActionError(null)} />
       )}
 
       {state === 'ok' && loadedTrafficSignature !== null && liveTrafficSignature !== loadedTrafficSignature && (

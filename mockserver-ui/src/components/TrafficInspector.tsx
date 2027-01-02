@@ -82,8 +82,8 @@ import { hasTruncatedBodies } from '../lib/fullBody';
 import { isCapturableTraffic } from '../lib/expectationFromCapture';
 import type { CreateFromMenuAction } from './LogEntry';
 import { replayRequests } from '../lib/replay';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError, errorMessage } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { monospaceFontFamily, transitions } from '../theme';
 import { formatRowTime } from '../lib/logEntryTime';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
@@ -1520,7 +1520,7 @@ interface ReplayDialogProps {
 function ReplayDialog({ open, onClose, item, connectionParams }: ReplayDialogProps) {
   const [loading, setLoading] = useState(false);
   const [replayResponse, setReplayResponse] = useState<Record<string, unknown> | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const loadFullRow = useLoadFullRow();
 
   const handleReplay = useCallback(async () => {
@@ -1536,7 +1536,7 @@ function ReplayDialog({ open, onClose, item, connectionParams }: ReplayDialogPro
       // Route both server rejections (ReplayError) and network failures through
       // the shared humaniser so the displayed message is consistent and actionable,
       // with the raw server body kept behind a Details expander.
-      setError(humanizeError(err));
+      setError(describeError(err));
     } finally {
       setLoading(false);
     }
@@ -1566,7 +1566,7 @@ function ReplayDialog({ open, onClose, item, connectionParams }: ReplayDialogPro
             <Typography variant="body2">Sending request...</Typography>
           </Box>
         )}
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1 }} />}
         {replayResponse && (
           <Box sx={{ mt: 1 }}>
             <Typography variant="subtitle2" sx={{ mb: 0.5, fontWeight: 600 }}>
@@ -2710,7 +2710,7 @@ export default function TrafficInspector() {
       if (failures.length === 0) {
         setNotification({ message: `Cleared ${clearedKeys.size} request${clearedKeys.size === 1 ? '' : 's'}`, severity: 'success' });
       } else if (clearedKeys.size === 0) {
-        setNotification({ message: humanizeError(failures[0]?.reason ?? 'Clear failed').message, severity: 'error' });
+        setNotification({ message: errorMessage(failures[0]?.reason ?? 'Clear failed'), severity: 'error' });
       } else {
         setNotification({ message: `Cleared ${clearedKeys.size}, ${failures.length} failed`, severity: 'warning' });
       }

@@ -15,15 +15,14 @@ import CircularProgress from '@mui/material/CircularProgress';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import {
   explainRequest,
-  ExplainRequestError,
   type ArrivalOutcome,
   type ExplainedExpectation,
   type ExplainReason,
   type RequestExplanation,
 } from '../lib/explainRequest';
 import { monospaceFontFamily } from '../theme';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import SchemaProblemList from './SchemaProblemList';
 
 const REASON_LABELS: Record<ExplainReason, string> = {
@@ -88,7 +87,7 @@ function ExpectationRow({ exp }: { exp: ExplainedExpectation }) {
                 sx={{ fontFamily: monospaceFontFamily, fontSize: '0.7rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
               >
                 <b>{field}</b>: {diffs.join('\n')}
-                {exp.remediation?.[field] && <em> — {exp.remediation[field]}</em>}
+                {exp.remediation?.[field] && <em> Hint: {exp.remediation[field]}</em>}
               </Typography>
               <SchemaProblemList field={field} problems={exp.schemaProblems?.[field]} />
             </Box>
@@ -179,7 +178,7 @@ export default function ExplainRequestDialog({
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [result, setResult] = useState<RequestExplanation | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const refresh = useCallback(() => { setResult(null); setError(null); setRefreshTick((t) => t + 1); }, []);
@@ -191,7 +190,7 @@ export default function ExplainRequestDialog({
       .then((next) => { setResult(next); setError(null); })
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
-        setError(e instanceof ExplainRequestError ? { message: e.message } : humanizeError(e));
+        setError(describeError(e));
       });
     return () => controller.abort();
   }, [open, connectionParams, correlationId, refreshTick]);
@@ -206,7 +205,7 @@ export default function ExplainRequestDialog({
         <Button size="small" sx={{ ml: 2 }} disabled={loading} onClick={refresh}>Refresh</Button>
       </DialogTitle>
       <DialogContent>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {loading && <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}><CircularProgress size={24} /></Box>}
         {!loading && result && (
           <>

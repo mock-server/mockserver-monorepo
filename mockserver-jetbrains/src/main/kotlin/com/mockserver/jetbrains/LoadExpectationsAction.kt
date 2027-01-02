@@ -13,14 +13,16 @@ import com.intellij.openapi.progress.Task
  * a single expectation object or an array of expectations is accepted.
  *
  * The HTTP call runs on a background thread (never the EDT); the result
- * notification is posted back on the EDT.
+ * notification is posted back on the EDT. When the server rejects the file, each
+ * problem it placed with a pointer is also marked in the editor, until the next edit.
  */
 class LoadExpectationsAction : AnAction() {
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
-        val document = e.getData(CommonDataKeys.EDITOR)?.document
-        if (document == null) {
+        val editor = e.getData(CommonDataKeys.EDITOR)
+        val document = editor?.document
+        if (editor == null || document == null) {
             MockServerNotifier.notify(project, "Open an expectation file in the editor first.", NotificationType.WARNING)
             return
         }
@@ -48,6 +50,8 @@ class LoadExpectationsAction : AnAction() {
             return
         }
         val baseUrl = MockServerRestClient.buildBaseUrl(MockServerSettings.getInstance().effectivePort())
+        val sentStamp = document.modificationStamp
+        ProblemHighlights.clear(editor)
 
         object : Task.Backgroundable(project, "Loading expectations into MockServer", true) {
             override fun run(indicator: ProgressIndicator) {
@@ -58,7 +62,15 @@ class LoadExpectationsAction : AnAction() {
                     if (result.ok) {
                         runOnEdt(project) { MockServerNotifier.notify(project, "Loaded expectations into MockServer (HTTP ${result.status}).", NotificationType.INFORMATION) }
                     } else {
-                        runOnEdt(project) { MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR) }
+                        val error = ServerError.of(result)
+                        val placed = ProblemPlacement.place(text, ProblemPlacement.pointerProblems(error))
+                        runOnEdt(project) {
+                            MockServerNotifier.serverError(project, error)
+                            // only on the text that was sent: an edit since then has moved what the pointers name
+                            if (!editor.isDisposed && editor.document.modificationStamp == sentStamp) {
+                                ProblemHighlights.show(project, editor, placed)
+                            }
+                        }
                     }
                 } catch (ex: Exception) {
                     runOnEdt(project) { MockServerNotifier.notify(project, "Failed to reach MockServer at $baseUrl: ${ex.message}", NotificationType.ERROR) }

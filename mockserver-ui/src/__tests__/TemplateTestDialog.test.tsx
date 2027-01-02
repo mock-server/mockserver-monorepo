@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import TemplateTestDialog from '../components/TemplateTestDialog';
-import { testTemplate, TemplateTestRefused, type TemplateTestReport } from '../lib/templateTest';
+import { testTemplate, type TemplateTestReport } from '../lib/templateTest';
+import { parseServerError } from '../lib/serverError';
 import { useDashboardStore } from '../store';
 
 vi.mock('../lib/templateTest', async (importOriginal) => {
@@ -223,7 +224,7 @@ describe('TemplateTestDialog', () => {
 
   it('shows the server reason when too many dry runs are running (429)', async () => {
     const user = userEvent.setup();
-    mockTest.mockRejectedValue(new TemplateTestRefused('2 template dry runs are already running; retry when one finishes', 429));
+    mockTest.mockRejectedValue(parseServerError(429, JSON.stringify({ error: '2 template dry runs are already running; retry when one finishes' })));
     renderDialog();
 
     await user.click(screen.getByRole('button', { name: 'Run Test' }));

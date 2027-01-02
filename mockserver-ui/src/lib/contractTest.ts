@@ -6,6 +6,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 /** A single operation's contract-test outcome. */
 export interface ContractTestOperationResult {
@@ -35,23 +36,6 @@ export interface ContractTestRequest {
   baseUrl: string;
   /** Optional operationId to restrict the run to a single operation. */
   operationId?: string;
-}
-
-/**
- * Throw a humanizable error for a non-OK response. The control plane returns
- * a `{ "error": ... }` envelope on failure, so surface that when present and
- * otherwise keep the status-line message (which `humanizeError` maps too).
- */
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new Error(message);
 }
 
 /** Run an OpenAPI contract test against a live service and return the report. */

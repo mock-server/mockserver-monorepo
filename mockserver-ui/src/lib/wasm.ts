@@ -4,6 +4,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError, ServerError, ensureOk } from './serverError';
 
 function endpoint(params: ConnectionParams): string {
   return `${buildBaseUrl(params)}/mockserver/wasm/modules`;
@@ -31,8 +32,7 @@ export interface WasmTestResult {
 /**
  * Dry-run a loaded WASM module against a sample request via POST /mockserver/wasm/test,
  * returning the module's decision ({ matched, shaped? }) without a live expectation.
- * Throws in the `MockServer returned <status>: <body>` shape on any non-2xx so
- * {@code humanizeError} can surface the server's `{error}` message.
+ * Throws the server's error on any non-2xx.
  */
 export async function testWasmModule(
   params: ConnectionParams,
@@ -45,22 +45,17 @@ export async function testWasmModule(
     body: JSON.stringify({ moduleName, request }),
   });
   if (!res.ok) {
-    throw new Error(`MockServer returned ${res.status}: ${await res.text().catch(() => '')}`);
+    throw await serverError(res);
   }
   return (await res.json()) as WasmTestResult;
 }
 
 /**
- * Thrown by {@link listWasmModules} when the server has WASM rules turned off
- * (`wasmEnabled=false`, the default): it answers 403 with a body naming the property.
- * A 403 for any other reason (control-plane authorization) is a plain Error.
+ * Thrown by {@link listWasmModules} when the server has WASM rules turned off (`wasmEnabled=false`, the default):
+ * kind FEATURE_DISABLED, or from a server without error kinds a 403 naming the property. A 403 for any other reason
+ * (control-plane authorization) is a plain {@link ServerError}.
  */
-export class WasmDisabledError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'WasmDisabledError';
-  }
-}
+export class WasmDisabledError extends ServerError {}
 
 /** List all loaded WASM module names. */
 export async function listWasmModules(
@@ -69,11 +64,9 @@ export async function listWasmModules(
 ): Promise<string[]> {
   const res = await fetch(endpoint(params), { signal });
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    if (res.status === 403 && body.includes('wasmEnabled')) {
-      throw new WasmDisabledError(body);
-    }
-    throw new Error(`MockServer returned ${res.status}: ${body || res.statusText}`);
+    const error = await serverError(res);
+    const disabled = error.kind ? error.kind === 'FEATURE_DISABLED' : error.status === 403 && error.body.includes('wasmEnabled');
+    throw disabled ? new WasmDisabledError(error) : error;
   }
   const body = await res.json();
   return Array.isArray(body) ? body : [];
@@ -91,15 +84,7 @@ export async function uploadWasmModule(
     headers: { 'Content-Type': 'application/octet-stream' },
     body: fileBytes,
   });
-  if (!res.ok) {
-    let message = `HTTP ${res.status} ${res.statusText}`;
-    try {
-      message = await res.text();
-    } catch {
-      // keep status-line message
-    }
-    throw new Error(message);
-  }
+  await ensureOk(res);
 }
 
 /** Delete a WASM module by name. */
@@ -109,13 +94,5 @@ export async function deleteWasmModule(
 ): Promise<void> {
   const url = `${endpoint(params)}?name=${encodeURIComponent(name)}`;
   const res = await fetch(url, { method: 'DELETE' });
-  if (!res.ok) {
-    let message = `HTTP ${res.status} ${res.statusText}`;
-    try {
-      message = await res.text();
-    } catch {
-      // keep status-line message
-    }
-    throw new Error(message);
-  }
+  await ensureOk(res);
 }

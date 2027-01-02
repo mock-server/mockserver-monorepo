@@ -9,6 +9,7 @@
  * detect the "Missing or invalid Mcp-Session-Id" error and reinitialize
  * once before failing.
  */
+import { serverError } from './serverError';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -57,9 +58,7 @@ async function initializeSession(baseUrl: string, signal?: AbortSignal): Promise
     body: JSON.stringify(initEnvelope),
     signal,
   });
-  if (!initRes.ok) {
-    throw new Error(`MCP initialize failed: HTTP ${initRes.status} ${initRes.statusText}`);
-  }
+  if (!initRes.ok) throw await serverError(initRes);
   const sessionId = initRes.headers.get('Mcp-Session-Id');
   if (!sessionId) {
     throw new Error('MCP initialize returned no Mcp-Session-Id header');

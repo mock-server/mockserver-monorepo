@@ -16,10 +16,10 @@ import Typography from '@mui/material/Typography';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { lintActiveExpectations, type LintIssue, type LintReport, type LintSeverity } from '../lib/lint';
 import { fetchExpectation } from '../lib/expectations';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { useDashboardStore } from '../store';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 
 const SEVERITY_LABELS: Record<LintSeverity, string> = { ERROR: 'Error', WARNING: 'Warning', INFO: 'Info' };
 const SEVERITY_COLORS: Record<LintSeverity, 'error' | 'warning' | 'info'> = { ERROR: 'error', WARNING: 'warning', INFO: 'info' };
@@ -93,8 +93,8 @@ export default function LintDialog({
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const editExpectation = useDashboardStore((s) => s.editExpectation);
   const [report, setReport] = useState<LintReport | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
-  const [openError, setOpenError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
+  const [openError, setOpenError] = useState<DisplayError | null>(null);
   const [opening, setOpening] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -121,7 +121,7 @@ export default function LintDialog({
     lintActiveExpectations(connectionParams, controller.signal)
       .then((next) => setReport(next))
       .catch((e: unknown) => {
-        if (!controller.signal.aborted) setError(humanizeError(e));
+        if (!controller.signal.aborted) setError(describeError(e));
       });
     return () => controller.abort();
   }, [open, connectionParams, refreshTick]);
@@ -134,7 +134,7 @@ export default function LintDialog({
       editExpectation(expectation);
       close();
     } catch (e) {
-      setOpenError(humanizeError(e));
+      setOpenError(describeError(e));
     } finally {
       setOpening(false);
     }
@@ -150,8 +150,8 @@ export default function LintDialog({
           Finds active expectations that can never match, or will not match the way they read. Lint is
           advisory: it never changes an expectation.
         </Typography>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
-        {openError && <HumanErrorAlert error={openError} sx={{ mb: 1.5 }} onClose={() => setOpenError(null)} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {openError && <ErrorAlert error={openError} sx={{ mb: 1.5 }} onClose={() => setOpenError(null)} />}
         {loading && <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}><CircularProgress size={24} /></Box>}
         {report && (
           <>

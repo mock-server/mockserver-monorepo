@@ -26,7 +26,7 @@ import { applyClientFilters } from '../lib/clientFilters';
 import { matchesItemSearch } from '../lib/searchMatcher';
 import { buildTurnPositionMap } from '../lib/scenarioState';
 import { deleteExpectation } from '../lib/expectations';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
 import type { JsonListItem } from '../types';
 
 /** Pull the expectation id out of a row value, when present. */
@@ -171,7 +171,7 @@ function ExpectationPanel() {
       }));
       setNotification({ message: `Expectation ${id} deleted`, severity: 'success' });
     } catch (e) {
-      setNotification({ message: humanizeError(e).message, severity: 'error' });
+      setNotification({ message: errorMessage(e), severity: 'error' });
     } finally {
       deletingRef.current = false;
     }

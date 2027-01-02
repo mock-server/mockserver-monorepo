@@ -6,6 +6,7 @@
 import { buildBaseUrl } from './mcpClient';
 import { lintWarningCount } from './lint';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface GenerateResult {
   suggestions: Record<string, unknown>[];
@@ -30,7 +31,7 @@ export async function generateExpectation(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request, preview }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw await serverError(res);
   return res.json();
 }
 
@@ -51,6 +52,6 @@ export async function registerExpectation(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(expectation),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw await serverError(res);
   return lintWarningCount(res);
 }

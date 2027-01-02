@@ -7,6 +7,7 @@ import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import type { JsonPatchOperation } from './jsonPatch';
 import type { SchemaProblemsByField } from './schemaProblems';
+import { serverError } from './serverError';
 
 /**
  * A suggested fix the server computed (only when asked with `suggestFixes`): a JSON patch of the expectation as
@@ -64,8 +65,7 @@ export async function explainUnmatched(
     signal,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `explainUnmatched failed (HTTP ${res.status} ${res.statusText})`);
+    throw await serverError(res);
   }
   const body = (await res.json()) as Partial<ExplainUnmatchedResult>;
   return {

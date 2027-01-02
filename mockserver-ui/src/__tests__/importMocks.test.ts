@@ -45,7 +45,8 @@ describe('importExpectationJson', () => {
     expect(result.lintWarnings).toBe(0);
     expect(calls[0]?.url).toBe('http://127.0.0.1:1080/mockserver/expectation');
     expect(calls[0]?.init?.method).toBe('PUT');
-    expect(calls[0]?.init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    // the JSON error form carries the pointers the import form places
+    expect(calls[0]?.init?.headers).toEqual({ 'Content-Type': 'application/json', Accept: 'application/json' });
   });
 
   it('returns the lint warning count from x-mockserver-lint-warnings', async () => {

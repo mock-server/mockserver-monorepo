@@ -36,9 +36,9 @@ describe('createScimProvider', () => {
     expect((init as RequestInit).body).toBe('{}');
   });
 
-  it('throws a humanizable "MockServer returned <status>: <body>" error on failure', async () => {
+  it("throws the server's error on failure", async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, statusText: 'Bad Request', text: async () => 'invalid base path' }));
-    await expect(createScimProvider(params, {})).rejects.toThrow('MockServer returned 400: invalid base path');
+    await expect(createScimProvider(params, {})).rejects.toMatchObject({ status: 400, message: 'invalid base path' });
   });
 
   it('returns 0 when the server body is not an array', async () => {

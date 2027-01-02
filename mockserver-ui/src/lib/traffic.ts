@@ -18,23 +18,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
-
-/**
- * Throw a descriptive Error on a non-2xx response, preferring the server's
- * `{ "error": "..." }` envelope when present (matching expectations.ts /
- * serviceChaos.ts / drift.ts and what humanizeError expects to parse).
- */
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new Error(message);
-}
+import { ensureOk } from './serverError';
 
 /**
  * The request definition to match on when clearing a captured request. Recorded
@@ -52,7 +36,7 @@ export function requestDefinitionOf(value: Record<string, unknown>): Record<stri
 
 /**
  * Clear the log entries matching a single captured request. Throws on any
- * non-2xx response so callers can surface the failure via humanizeError.
+ * non-2xx response so callers can surface the failure via describeError.
  */
 export async function clearLoggedRequest(
   params: ConnectionParams,

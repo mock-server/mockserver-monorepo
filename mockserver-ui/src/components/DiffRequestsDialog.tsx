@@ -9,7 +9,7 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import TextField from '@mui/material/TextField';
 import Button from '@mui/material/Button';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import {
   diffRequests,
@@ -18,7 +18,7 @@ import {
   DEFAULT_IGNORED_DIFF_HEADERS,
   type DiffResult,
 } from '../lib/diff';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
 import DiffPanel from './DiffPanel';
 
@@ -52,7 +52,7 @@ export default function DiffRequestsDialog({
   const [actual, setActual] = useState(() => initialActual ?? '');
   const [result, setResult] = useState<DiffResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   // Fiddler-style header ignore-list: drop noisy per-request headers (timestamps,
   // correlation ids, trace context, computed content length) from the rendered
   // diff. Applied purely on the client — the diff endpoint has no ignore-fields
@@ -85,7 +85,7 @@ export default function DiffRequestsDialog({
     try {
       setResult(await diffRequests(connectionParams, expectedObj, actualObj));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setLoading(false);
     }
@@ -148,7 +148,7 @@ export default function DiffRequestsDialog({
             slotProps={{ input: { sx: { fontFamily: monospaceFontFamily, fontSize: '0.78rem' } } }}
           />
         </Box>
-        {error && <HumanErrorAlert error={error} sx={{ mt: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mt: 1.5 }} />}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>

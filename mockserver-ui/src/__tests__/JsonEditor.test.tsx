@@ -9,7 +9,7 @@ import { buildTheme } from '../theme';
 // stand-in exposes the props the component passes in (value/onChange/language/
 // onValidate/onMount) so tests can drive editing and simulate validation
 // markers exactly as the real Monaco would deliver them via onValidate.
-type Marker = { message: string; startLineNumber: number; severity: number };
+type Marker = { message: string; startLineNumber: number; severity: number; owner?: string };
 type EditorMockProps = {
   value: string;
   language?: string;
@@ -29,7 +29,12 @@ let lastOptions: Record<string, unknown> | undefined;
 // backing `schemas` array, so tests can assert per-editor schema registration and
 // its removal on unmount (M1p) rather than just that the setter was called.
 type SchemaEntry = { uri?: string; fileMatch?: string[]; schema?: unknown };
+// Records the markers the component sets on its model, so server problem markers can be asserted.
+const setModelMarkers = vi.fn();
+const modelStub = { uri: 'inmemory://model' };
+const editorStub: { getModel: () => typeof modelStub | null } = { getModel: () => modelStub };
 const monacoStub = {
+  editor: { setModelMarkers },
   languages: {
     json: {
       jsonDefaults: {
@@ -49,7 +54,7 @@ vi.mock('@monaco-editor/react', () => ({
   default: ({ value, language, onChange, onMount, onValidate, options }: EditorMockProps) => {
     lastOnValidate = onValidate;
     lastOptions = options;
-    onMount?.({}, monacoStub);
+    onMount?.(editorStub, monacoStub);
     return (
       <textarea
         data-testid="monaco-textarea"
@@ -85,6 +90,8 @@ describe('JsonEditor', () => {
   beforeEach(() => {
     lastOnValidate = undefined;
     lastOptions = undefined;
+    setModelMarkers.mockClear();
+    editorStub.getModel = () => modelStub;
     monacoStub.languages.json.jsonDefaults.diagnosticsOptions.schemas = [];
   });
 
@@ -202,5 +209,74 @@ describe('JsonEditor', () => {
     editor.appendChild(placeholder);
     screen.getByTestId('json-editor').appendChild(editor);
     expect(getComputedStyle(placeholder).color).toBe(buildTheme('dark').palette.text.secondary.replace(/,(?=\S)/g, ', '));
+  });
+
+  describe('server problem markers', () => {
+    const problems = [
+      { pointer: '/httpRequest/paht', kind: 'NOT_ALLOWED', message: 'field is not allowed', hint: 'did you mean "path"?' },
+    ];
+    const text = '{\n  "httpRequest": {\n    "paht": "/orders"\n  }\n}';
+
+    function renderWith(value: string, serverProblems?: typeof problems) {
+      return (
+        <ThemeProvider theme={buildTheme('light')}>
+          <JsonEditor value={value} onChange={vi.fn()} serverProblems={serverProblems} />
+        </ThemeProvider>
+      );
+    }
+
+    it('marks each problem where its pointer points, in the server words', () => {
+      render(renderWith(text, problems));
+      expect(screen.getByTestId('json-editor-errors').textContent).toBe('Line 3: field is not allowed\nHint: did you mean "path"?');
+      expect(setModelMarkers).toHaveBeenLastCalledWith(modelStub, 'mockserver-server', [
+        {
+          startLineNumber: 3,
+          startColumn: 5,
+          endLineNumber: 3,
+          endColumn: 11,
+          message: 'field is not allowed\nHint: did you mean "path"?',
+          severity: 8,
+          source: 'MockServer',
+        },
+      ]);
+    });
+
+    it('clears the markers on the next edit', () => {
+      const { rerender } = render(renderWith(text, problems));
+      expect(screen.getByTestId('json-editor-errors')).toBeInTheDocument();
+      rerender(renderWith(text.replace('paht', 'path'), problems));
+      expect(screen.queryByTestId('json-editor-errors')).not.toBeInTheDocument();
+      expect(setModelMarkers).toHaveBeenLastCalledWith(modelStub, 'mockserver-server', []);
+    });
+
+    it('marks the same text again for a new response', () => {
+      const { rerender } = render(renderWith(text, problems));
+      rerender(renderWith(text, undefined));
+      expect(screen.queryByTestId('json-editor-errors')).not.toBeInTheDocument();
+      rerender(renderWith(text, [...problems]));
+      expect(screen.getByTestId('json-editor-errors')).toHaveTextContent('field is not allowed');
+    });
+
+    it('sets the markers on an editor that mounts after they arrived', () => {
+      editorStub.getModel = () => null;
+      const { rerender } = render(renderWith(text, problems));
+      expect(setModelMarkers).not.toHaveBeenCalled();
+      editorStub.getModel = () => modelStub;
+      rerender(renderWith(text, problems));
+      expect(setModelMarkers).toHaveBeenLastCalledWith(modelStub, 'mockserver-server', [
+        expect.objectContaining({ startLineNumber: 3, startColumn: 5, message: 'field is not allowed\nHint: did you mean "path"?' }),
+      ]);
+    });
+
+    it('does not count its own markers again when Monaco reports the model markers', () => {
+      render(renderWith(text, problems));
+      act(() =>
+        lastOnValidate?.([
+          { message: 'field is not allowed', startLineNumber: 3, severity: 8, owner: 'mockserver-server' },
+          { message: 'Expected comma', startLineNumber: 4, severity: 8, owner: 'json' },
+        ]),
+      );
+      expect(screen.getByTestId('json-editor-errors')).toHaveTextContent('2 problems — line 3: field is not allowed');
+    });
   });
 });

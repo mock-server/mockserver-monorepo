@@ -17,27 +17,11 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
-
-/**
- * Throw a descriptive Error on a non-2xx response, preferring the server's
- * `{ "error": "..." }` envelope when present (matching the convention in
- * serviceChaos.ts / drift.ts and what humanizeError expects to parse).
- */
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new Error(message);
-}
+import { ensureOk } from './serverError';
 
 /**
  * Delete a single registered expectation by its id. Throws on any non-2xx
- * response so callers can surface the failure via humanizeError.
+ * response so callers can surface the failure via describeError.
  */
 export async function deleteExpectation(params: ConnectionParams, id: string): Promise<void> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/clear?type=expectations`, {

@@ -6,6 +6,7 @@
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import type { JsonListItem, TruncatedBody } from '../types';
+import { ensureOk } from './serverError';
 
 export type FullMessages = { httpRequest?: Record<string, unknown>; httpResponse?: Record<string, unknown> };
 
@@ -19,10 +20,8 @@ export async function fetchFullMessage(
   }
   const query = `id=${encodeURIComponent(marker.logEntryId)}&part=${encodeURIComponent(marker.part)}`;
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/logEntryBody?${query}`, { signal });
+  await ensureOk(res);
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) {
-    throw new Error(typeof body.error === 'string' ? body.error : `HTTP ${res.status} ${res.statusText}`);
-  }
   const field = marker.part === 'request' ? 'httpRequest' : 'httpResponse';
   const message = body[field];
   if (!message || typeof message !== 'object' || Array.isArray(message)) {

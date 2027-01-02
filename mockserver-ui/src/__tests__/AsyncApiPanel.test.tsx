@@ -175,7 +175,7 @@ describe('AsyncApiPanel', () => {
     render(<AsyncApiPanel connectionParams={params} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Could not load async status/)).toBeInTheDocument();
+      expect(screen.getByText(/Could Not Load Async Status/)).toBeInTheDocument();
     });
     // Humanised network-failure copy rather than the raw exception text.
     expect(screen.getByText(/Couldn’t reach the MockServer/)).toBeInTheDocument();

@@ -27,6 +27,7 @@ import { monospaceFontFamily } from '../theme';
 import CaptureAsMockDialog from './CaptureAsMockDialog';
 import DiffPanel from './DiffPanel';
 import SchemaProblemList from './SchemaProblemList';
+import ErrorAlert from './ErrorAlert';
 
 // Client-derived remediation hints, mirroring the server's MismatchRemediation
 // defaults. The debug-mismatch endpoint (unlike explainUnmatched) does not return
@@ -304,9 +305,7 @@ export default function DebugMismatchDialog({ connectionParams }: DebugMismatchD
             </Typography>
           )}
           {error && (
-            <Typography sx={{ p: 3, textAlign: 'center' }} color="error">
-              {error}
-            </Typography>
+            <ErrorAlert error={error} title="Could Not Compare the Request" sx={{ m: 2 }} />
           )}
           {result && !loading && (
             <>

@@ -66,7 +66,7 @@ class UploadWasmModuleAction : AnAction() {
                             )
                         }
                     } else {
-                        runOnEdt(project) { MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR) }
+                        runOnEdt(project) { MockServerNotifier.serverError(project, result) }
                     }
                 } catch (ex: Exception) {
                     runOnEdt(project) { MockServerNotifier.notify(project, "Failed to reach MockServer at $baseUrl: ${ex.message}", NotificationType.ERROR) }

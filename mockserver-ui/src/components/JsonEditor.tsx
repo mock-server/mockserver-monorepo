@@ -6,7 +6,11 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { useTheme } from '@mui/material/styles';
 import { monospaceFontFamily } from '../theme';
+import { problemMarkers, type PointerProblem, type ProblemMarker } from '../lib/jsonPointerRange';
 import './monacoSetup';
+
+/** The Monaco marker owner for the problems a MockServer 400 placed in this editor's text. */
+const SERVER_MARKER_OWNER = 'mockserver-server';
 
 // The top-level `monaco-editor` package marks `languages.json` as a deprecated
 // stub type, so the real json-language defaults API is described locally below.
@@ -54,6 +58,11 @@ export interface JsonEditorProps {
   ariaLabel?: string;
   /** Test seam — receives validation markers whenever Monaco re-validates. */
   onMarkers?: (markers: JsonEditorMarker[]) => void;
+  /**
+   * The problems a MockServer 400 placed in this editor's text, with pointers relative to it. Each is marked where
+   * its pointer points, in the server's words, until the text is next edited; pass a new array for each response.
+   */
+  serverProblems?: readonly PointerProblem[];
 }
 
 /**
@@ -72,13 +81,32 @@ export default function JsonEditor({
   height = 180,
   ariaLabel,
   onMarkers,
+  serverProblems,
 }: JsonEditorProps) {
   const theme = useTheme();
   const summaryId = useId();
-  const [markers, setMarkers] = useState<JsonEditorMarker[]>([]);
+  const [validationMarkers, setValidationMarkers] = useState<JsonEditorMarker[]>([]);
   // The Monaco instance captured at mount, so json-language defaults can be
   // re-applied when the language/schema props change after mount.
   const monacoRef = useRef<typeof monaco | null>(null);
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+
+  // The server's problems apply to the text they arrived with; the next edit clears them.
+  const [placed, setPlaced] = useState({ problems: serverProblems, text: value });
+  if (placed.problems !== serverProblems) {
+    setPlaced({ problems: serverProblems, text: value });
+  }
+  const serverMarkers: ProblemMarker[] = useMemo(
+    () => (placed.problems && placed.text === value ? problemMarkers(value, placed.problems) : []),
+    [placed, value],
+  );
+  const markers = useMemo<JsonEditorMarker[]>(
+    () => [
+      ...serverMarkers.map((m) => ({ message: m.message, startLineNumber: m.startLineNumber })),
+      ...validationMarkers,
+    ],
+    [serverMarkers, validationMarkers],
+  );
 
   // A unique URI per editor instance so per-model schema association does not
   // leak across editors that share the same Monaco global.
@@ -116,9 +144,32 @@ export default function JsonEditor({
   const [tabMovesFocus, setTabMovesFocus] = useState(true);
   const tabToggleRef = useRef<{ dispose(): void } | null>(null);
 
+  // Monaco loads lazily, so problems can arrive before the editor mounts: mounting sets the latest ones.
+  const serverMarkersRef = useRef<ProblemMarker[]>([]);
+  const applyServerMarkers = useCallback(() => {
+    const model = editorRef.current?.getModel?.();
+    const setModelMarkers = monacoRef.current?.editor?.setModelMarkers;
+    if (!model || typeof setModelMarkers !== 'function') return;
+    setModelMarkers(
+      model,
+      SERVER_MARKER_OWNER,
+      serverMarkersRef.current.map((m) => ({
+        startLineNumber: m.startLineNumber,
+        startColumn: m.startColumn,
+        endLineNumber: m.endLineNumber,
+        endColumn: m.endColumn,
+        message: m.message,
+        severity: monaco.MarkerSeverity.Error,
+        source: 'MockServer',
+      })),
+    );
+  }, []);
+
   const handleMount: OnMount = useCallback(
     (editor, monacoInstance) => {
       monacoRef.current = monacoInstance as typeof monaco;
+      editorRef.current = editor;
+      applyServerMarkers();
       configureJsonDefaults(monacoInstance as typeof monaco);
       if (typeof editor?.addAction === 'function' && monacoInstance?.KeyMod) {
         const { KeyMod, KeyCode } = monacoInstance;
@@ -133,7 +184,7 @@ export default function JsonEditor({
         });
       }
     },
-    [configureJsonDefaults],
+    [configureJsonDefaults, applyServerMarkers],
   );
 
   useEffect(() => () => {
@@ -176,6 +227,11 @@ export default function JsonEditor({
     };
   }, [modelUri]);
 
+  useEffect(() => {
+    serverMarkersRef.current = serverMarkers;
+    applyServerMarkers();
+  }, [serverMarkers, applyServerMarkers]);
+
   const handleChange: OnChange = useCallback(
     (next) => {
       onChange(next ?? '');
@@ -185,10 +241,11 @@ export default function JsonEditor({
 
   const handleValidate: OnValidate = useCallback(
     (rawMarkers) => {
+      // Monaco reports every owner's markers for the model, so the server's own are left out here.
       const mapped = rawMarkers
-        .filter((m) => m.severity >= monaco.MarkerSeverity.Warning)
+        .filter((m) => m.severity >= monaco.MarkerSeverity.Warning && m.owner !== SERVER_MARKER_OWNER)
         .map((m) => ({ message: m.message, startLineNumber: m.startLineNumber }));
-      setMarkers(mapped);
+      setValidationMarkers(mapped);
       onMarkers?.(mapped);
     },
     [onMarkers],
@@ -251,7 +308,7 @@ export default function JsonEditor({
           role="alert"
           variant="caption"
           color="error"
-          sx={{ display: 'block', mt: 0.5, fontFamily: monospaceFontFamily, fontSize: '0.72rem' }}
+          sx={{ display: 'block', mt: 0.5, fontFamily: monospaceFontFamily, fontSize: '0.72rem', whiteSpace: 'pre-line' }}
           data-testid="json-editor-errors"
         >
           {markers.length === 1

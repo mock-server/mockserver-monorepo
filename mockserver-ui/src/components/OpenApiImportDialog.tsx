@@ -18,8 +18,8 @@ import {
   type ExampleSelections,
   type OpenApiLoadProblem,
 } from '../lib/openapiImport';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import OpenApiLoadProblemsAlert from './OpenApiLoadProblemsAlert';
 import OpenApiSpecKeyField from './OpenApiSpecKeyField';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
@@ -51,7 +51,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
   const [spec, setSpec] = useState('');
   const [specKey, setSpecKey] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [createdCount, setCreatedCount] = useState<number | null>(null);
   const [loadProblems, setLoadProblems] = useState<OpenApiLoadProblem[]>([]);
   // operationId -> chosen exampleName ('' = spec default).
@@ -87,7 +87,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
       setCreatedCount(result.expectations.length);
       setLoadProblems(result.loadProblems);
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -156,7 +156,7 @@ export default function OpenApiImportDialog({ open, onClose, connectionParams }:
           </Box>
         )}
         {error !== null && (
-          <HumanErrorAlert error={error} sx={{ mt: 1 }} />
+          <ErrorAlert error={error} sx={{ mt: 1 }} />
         )}
         {createdCount !== null && !noExpectationsCreated && (
           <Alert severity="success" sx={{ mt: 1 }}>

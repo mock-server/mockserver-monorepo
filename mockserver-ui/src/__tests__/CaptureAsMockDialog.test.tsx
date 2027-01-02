@@ -427,10 +427,8 @@ describe('CaptureAsMockDialog', () => {
     fireEvent.change(screen.getByLabelText('Response Body'), { target: { value: 'EDITED' } });
     await user.click(screen.getByRole('button', { name: 'Register' }));
 
-    // Humanised message (400 -> "rejected as invalid") + Details expander with raw body.
-    expect(await screen.findByText(/rejected as invalid/i)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Details' }));
-    expect(screen.getByText(/boom: invalid expectation/)).toBeInTheDocument();
+    // The server's own message, word for word.
+    expect(await screen.findByText('boom: invalid expectation')).toBeInTheDocument();
 
     // Cancel (close) the dialog with the SAME path.
     rerender(
@@ -446,7 +444,7 @@ describe('CaptureAsMockDialog', () => {
     );
 
     // The stale error must be gone and the edit reverted to the captured default.
-    expect(screen.queryByText(/rejected as invalid/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('boom: invalid expectation')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Response Body')).not.toHaveValue('EDITED');
   });
 

@@ -10,8 +10,8 @@ import TextField from '@mui/material/TextField';
 import Alert from '@mui/material/Alert';
 import Typography from '@mui/material/Typography';
 import { importWsdl } from '../lib/wsdlImport';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 
 interface WsdlImportDialogProps {
@@ -29,7 +29,7 @@ export default function WsdlImportDialog({ open, onClose, connectionParams }: Ws
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [wsdl, setWsdl] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [createdCount, setCreatedCount] = useState<number | null>(null);
 
   const handleImport = async () => {
@@ -40,7 +40,7 @@ export default function WsdlImportDialog({ open, onClose, connectionParams }: Ws
       const created = await importWsdl(connectionParams, wsdl);
       setCreatedCount(created.length);
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -72,7 +72,7 @@ export default function WsdlImportDialog({ open, onClose, connectionParams }: Ws
           spellCheck={false}
         />
         {error !== null && (
-          <HumanErrorAlert error={error} sx={{ mt: 1 }} />
+          <ErrorAlert error={error} sx={{ mt: 1 }} />
         )}
         {createdCount !== null && (
           <Alert severity="success" sx={{ mt: 1 }}>

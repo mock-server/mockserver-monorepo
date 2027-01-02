@@ -46,7 +46,7 @@ class SaveRecordedExpectationsAction : AnAction() {
                         MockServerRestClient.buildRetrieveRecordedRequest(baseUrl, format)
                     )
                     if (!result.ok) {
-                        runOnEdt(project) { MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR) }
+                        runOnEdt(project) { MockServerNotifier.serverError(project, result) }
                         return
                     }
                     if (MockServerRestClient.isEmptyExpectationsBody(result.body)) {

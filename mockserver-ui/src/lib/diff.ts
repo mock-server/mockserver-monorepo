@@ -4,6 +4,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface FieldDiff {
   field: string;
@@ -141,6 +142,6 @@ export async function diffRequests(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ expected, actual }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw await serverError(res);
   return res.json();
 }

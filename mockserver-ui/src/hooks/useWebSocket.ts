@@ -4,26 +4,11 @@ import type { ClearType, RequestFilter, WebSocketMessage } from '../types';
 import { useDashboardStore } from '../store';
 import { buildBaseUrl } from '../lib/mcpClient';
 import { CLEAR_LOGS_DONE_MESSAGE } from '../lib/clearServerText';
-import { isCrossOrigin, isMixedContent } from '../lib/connectionTarget';
+import { connectionLostMessage } from '../lib/connectionTarget';
 
 const currentEpoch = (): number => useDashboardStore.getState().connectionEpoch;
 
-/** What to check when the live connection to `params` keeps failing. */
-export function connectionLostMessage(params: ConnectionParams, workspaceTarget: boolean): string {
-  const where = `${params.host}:${params.port}`;
-  const check = workspaceTarget
-    ? "Check the server is running and this workspace's target is correct."
-    : 'Check the server is running and the host/port (?host=&port= in the URL) are correct.';
-  let message = `Connection lost to ${where} — retrying automatically. ${check}`;
-  if (isMixedContent(params)) {
-    message += ' This dashboard is served over https, so the browser blocks calls to an http target: use https for it.';
-  } else if (isCrossOrigin(params)) {
-    message += ` ${where} is a different origin from this dashboard, so its control-plane calls are cross-origin:` +
-      ' it must answer CORS for this origin (by default MockServer does for a dashboard on localhost; otherwise' +
-      ' list this origin in its controlPlaneCorsAllowOrigin, and check no proxy in front of it strips the CORS headers).';
-  }
-  return message;
-}
+export { connectionLostMessage };
 
 const RECONNECT_DELAY_MS = 3000;
 
@@ -66,6 +51,8 @@ export function useWebSocket(params: ConnectionParams) {
   const applyMessage = useDashboardStore((s) => s.applyMessage);
   const setConnectionStatus = useDashboardStore((s) => s.setConnectionStatus);
   const setError = useDashboardStore((s) => s.setError);
+  // The one connection banner's reason; kept out of `error` so no other error replaces it.
+  const setConnectionIssue = useDashboardStore((s) => s.setConnectionIssue);
 
   // Parse + apply a raw WebSocket payload. Shared by the live onmessage path and
   // the deferred visibility-resume path so error/parse-failure and the store's
@@ -96,32 +83,38 @@ export function useWebSocket(params: ConnectionParams) {
       if (currentEpoch() !== epoch) return;
       if (response.status === 401 || response.status === 403) {
         authRequiredRef.current = true;
-        setError(
-          `Dashboard requires authentication (HTTP ${response.status}) on ${params.host}:${params.port}. ` +
+        setConnectionIssue({
+          kind: 'auth',
+          message:
+            `Dashboard requires authentication (HTTP ${response.status}) on ${params.host}:${params.port}. ` +
             `Control-plane authentication is enabled. Browsers cannot attach a bearer token to a WebSocket, so serve ` +
             `the dashboard through an authenticating proxy that adds the Authorization header (or use mutual TLS).`,
-        );
+        });
         return;
       }
       authRequiredRef.current = false;
+      // No longer refused (authentication was turned off, say), but still not connected.
+      if (useDashboardStore.getState().connectionIssue?.kind === 'auth') {
+        setConnectionIssue({ kind: 'lost', message: connectionLostMessage(params, useDashboardStore.getState().connection !== null) });
+      }
     } catch {
       // Ignore probe failures — fall back to the generic connection-lost handling below.
     }
-  }, [params, setError]);
+  }, [params, setConnectionIssue]);
 
   const scheduleReconnect = useCallback(
     () => {
       // Keep retrying with a capped backoff rather than permanently giving up — a server that
       // is down longer than the first few attempts (a deploy/restart) should still reconnect
-      // automatically once it comes back. onopen resets the counter and clears the error.
+      // automatically once it comes back. onopen resets the counter and ends the outage.
       reconnectCountRef.current += 1;
       // Surface the banner early (after the 2nd failed attempt, ~a few seconds) so a user pointed
       // at the wrong server isn't left guessing. Include the host/port so the cause is actionable —
-      // they come from the ?host=/?port= URL params. onopen resets the counter and clears the error.
+      // they come from the ?host=/?port= URL params. onopen resets the counter and clears the banner.
       // Suppressed when a probe has determined the failure is an auth rejection, so the auth-required
       // message (set by probeAuthRequired) is not clobbered by the generic banner.
       if (reconnectCountRef.current === 2 && !authRequiredRef.current) {
-        setError(connectionLostMessage(params, useDashboardStore.getState().connection !== null));
+        setConnectionIssue({ kind: 'lost', message: connectionLostMessage(params, useDashboardStore.getState().connection !== null) });
       }
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       const delay = RECONNECT_DELAY_MS * Math.min(reconnectCountRef.current, 5); // capped at 15s
@@ -133,7 +126,7 @@ export function useWebSocket(params: ConnectionParams) {
         connectRef.current(lastFilterRef.current);
       }, delay);
     },
-    [setError, params],
+    [setConnectionIssue, params],
   );
 
   const connect = useCallback(
@@ -161,7 +154,8 @@ export function useWebSocket(params: ConnectionParams) {
         reconnectCountRef.current = 0;
         authRequiredRef.current = false;
         setConnectionStatus('connected');
-        setError(null);
+        // Ends the outage; an unrelated error (a failed clear, say) stays until dismissed.
+        setConnectionIssue(null);
         ws.send(JSON.stringify(filter));
       };
 
@@ -194,7 +188,7 @@ export function useWebSocket(params: ConnectionParams) {
         setConnectionStatus('error');
       };
     },
-    [params, applyRawMessage, setConnectionStatus, setError, scheduleReconnect, probeAuthRequired],
+    [params, applyRawMessage, setConnectionStatus, setConnectionIssue, scheduleReconnect, probeAuthRequired],
   );
 
   useEffect(() => {

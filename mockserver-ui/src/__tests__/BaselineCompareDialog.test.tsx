@@ -82,7 +82,7 @@ describe('BaselineCompareDialog', () => {
     await user.click(screen.getByRole('button', { name: /^Compare$/ }));
 
     await waitFor(() => {
-      expect(screen.getByText(/rejected as invalid/i)).toBeInTheDocument();
+      expect(screen.getByText('baseline compare request body must contain a "baseline" array of expectations')).toBeInTheDocument();
     });
   });
 });

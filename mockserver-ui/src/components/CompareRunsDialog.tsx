@@ -32,8 +32,8 @@ import {
   type TrajectorySkeleton,
 } from '../lib/trajectoryDiff';
 import { diffRuns, type RunDiffResult, type RunDiffFilter } from '../lib/runDiff';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { useHeldItems } from '../hooks/useHeldItems';
 import { combineTraffic } from '../lib/combineTraffic';
 
@@ -373,7 +373,7 @@ export function CompareRunsBody() {
   // server-side decoded-prompt diff (PUT /mockserver/llm/diffRuns).
   const [mode, setMode] = useState<'client' | 'server'>('client');
   const [serverResult, setServerResult] = useState<RunDiffResult | null>(null);
-  const [serverError, setServerError] = useState<HumanError | null>(null);
+  const [serverError, setServerError] = useState<DisplayError | null>(null);
   const [serverBusy, setServerBusy] = useState(false);
 
   const liveRequests = useMemo(
@@ -449,7 +449,7 @@ export function CompareRunsBody() {
       const result = await diffRuns(connectionParams, before, after);
       setServerResult(result);
     } catch (e) {
-      setServerError(humanizeError(e));
+      setServerError(describeError(e));
     } finally {
       setServerBusy(false);
     }
@@ -568,7 +568,7 @@ export function CompareRunsBody() {
               {hostA ? ` — A: ${hostA}` : ''}{hostB ? `, B: ${hostB}` : ''}).
             </Typography>
           </Box>
-          {serverError && <HumanErrorAlert error={serverError} sx={{ mb: 2 }} />}
+          {serverError && <ErrorAlert error={serverError} sx={{ mb: 2 }} />}
           {serverResult && <ServerDiffView result={serverResult} />}
         </>
       )}

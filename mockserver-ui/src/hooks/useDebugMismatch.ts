@@ -3,6 +3,7 @@ import { useDashboardStore } from '../store';
 import type { ConnectionParams } from './useConnectionParams';
 import type { DebugMismatchResult } from '../types';
 import { buildBaseUrl } from '../lib/mcpClient';
+import { describeError, parseServerError } from '../lib/serverError';
 
 export function useDebugMismatch(params: ConnectionParams) {
   const openDebugMismatch = useDashboardStore((s) => s.openDebugMismatch);
@@ -25,21 +26,16 @@ export function useDebugMismatch(params: ConnectionParams) {
         // throws — which would otherwise be caught below and misreported as a
         // connection failure even though the server clearly responded.
         const text = await response.text();
-        let data: (DebugMismatchResult & { error?: string }) | null = null;
+        let data: DebugMismatchResult | null = null;
         if (text) {
           try {
-            data = JSON.parse(text) as DebugMismatchResult & { error?: string };
+            data = JSON.parse(text) as DebugMismatchResult;
           } catch {
             data = null;
           }
         }
         if (!response.ok) {
-          const reason = data?.error?.trim() || text.trim();
-          setError(
-            reason
-              ? `Request failed (${response.status}): ${reason}`
-              : `Request failed: ${response.status}`,
-          );
+          setError(parseServerError(response.status, text, response.statusText));
           return;
         }
         if (!data) {
@@ -49,8 +45,8 @@ export function useDebugMismatch(params: ConnectionParams) {
         // Attach the original request so the dialog can offer "Create Expectation"
         data.unmatchedRequest = request;
         openDebugMismatch(data);
-      } catch {
-        setError('Failed to connect to MockServer');
+      } catch (e) {
+        setError(describeError(e));
       }
     },
     [params, openDebugMismatch, setLoading, setError],

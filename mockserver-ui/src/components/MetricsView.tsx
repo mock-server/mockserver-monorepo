@@ -17,6 +17,7 @@ import { gaugeSeries, gaugeSeriesByLabel, gaugeSeriesSum, ratePerSecond, latestR
 import type { MetricsSnapshot } from '../lib/metricsDerive';
 import { histogramQuantile } from '../lib/histogramQuantile';
 import MetricsLineChart from './MetricsLineChart';
+import ErrorAlert from './ErrorAlert';
 
 const LATENCY_METRIC = 'mock_server_request_duration_seconds';
 const CHAOS_METRIC = 'mock_server_http_chaos_injected_total';
@@ -305,12 +306,12 @@ MOCKSERVER_METRICS_ENABLED=true`}
       )}
 
       {status === 'error' && (
-        <Alert severity="error" sx={{ mb: 1.5 }} action={
-          <IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>
-        }>
-          <AlertTitle>Could not load metrics</AlertTitle>
-          {error}
-        </Alert>
+        <ErrorAlert
+          error={error}
+          title="Could Not Load Metrics"
+          sx={{ mb: 1.5 }}
+          action={<IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>}
+        />
       )}
 
       {status === 'loading' && history.length === 0 && (

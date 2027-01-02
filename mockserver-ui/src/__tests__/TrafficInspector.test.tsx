@@ -1064,13 +1064,10 @@ describe('TrafficInspector — Replay button', () => {
     const dialogReplayBtn = within(dialog).getByRole('button', { name: /Replay/i });
     await user.click(dialogReplayBtn);
 
-    // An error Alert (severity="error") should appear. The replay failure is now
-    // routed through humanizeError, so a 503 surfaces the friendly internal-error
-    // message (the raw "503: Service Unavailable" text is kept for a Details pane,
-    // not shown inline by this Alert).
+    // An error Alert (severity="error") shows the server's own text for the 503.
     const errorAlert = await within(dialog).findByRole('alert');
     expect(errorAlert).toBeInTheDocument();
-    expect(errorAlert).toHaveTextContent(/internal error/i);
+    expect(errorAlert).toHaveTextContent('Service Unavailable');
 
     // The loading spinner should be gone (dialog replay button should be re-enabled)
     expect(within(dialog).getByRole('button', { name: /Replay/i })).toBeEnabled();
@@ -2034,11 +2031,10 @@ describe('TrafficInspector — Promote to Mocks', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Run' }));
 
-    // The shared HumanErrorAlert shows a humanised 400 message...
-    expect(await within(dialog).findByText(/rejected as invalid/i)).toBeInTheDocument();
-    // ...and keeps the raw server body behind a Details toggle.
-    await user.click(within(dialog).getByRole('button', { name: /details/i }));
-    expect(within(dialog).getByText(/no recorded traffic to promote/i)).toBeInTheDocument();
+    // ErrorAlert shows the server's one-line message as it is, with nothing more to put under Details
+    expect(await within(dialog).findByText('no recorded traffic to promote')).toBeInTheDocument();
+    expect(within(dialog).getByText('HTTP 400')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /details/i })).not.toBeInTheDocument();
   });
 });
 

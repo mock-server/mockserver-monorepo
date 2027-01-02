@@ -14,9 +14,9 @@ import Divider from '@mui/material/Divider';
 import Box from '@mui/material/Box';
 import { exportPact, verifyPact, importPact } from '../lib/pactExport';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import { trackFeature } from '../lib/analytics';
 
 interface PactExportDialogProps {
@@ -35,19 +35,19 @@ export default function PactExportDialog({ open, onClose, connectionParams }: Pa
   const [consumer, setConsumer] = useState('');
   const [provider, setProvider] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [pactText, setPactText] = useState<string | null>(null);
 
   // Verify section
   const [verifyText, setVerifyText] = useState('');
   const [verifyBusy, setVerifyBusy] = useState(false);
-  const [verifyError, setVerifyError] = useState<HumanError | null>(null);
+  const [verifyError, setVerifyError] = useState<DisplayError | null>(null);
   const [verifyResult, setVerifyResult] = useState<{ verified: boolean; result: unknown } | null>(null);
 
   // Import section
   const [importText, setImportText] = useState('');
   const [importBusy, setImportBusy] = useState(false);
-  const [importError, setImportError] = useState<HumanError | null>(null);
+  const [importError, setImportError] = useState<DisplayError | null>(null);
   const [importResult, setImportResult] = useState<unknown[] | null>(null);
 
   const handleImport = async () => {
@@ -58,7 +58,7 @@ export default function PactExportDialog({ open, onClose, connectionParams }: Pa
     try {
       setImportResult(await importPact(connectionParams, importText));
     } catch (e) {
-      setImportError(humanizeError(e));
+      setImportError(describeError(e));
     } finally {
       setImportBusy(false);
     }
@@ -72,7 +72,7 @@ export default function PactExportDialog({ open, onClose, connectionParams }: Pa
     try {
       setVerifyResult(await verifyPact(connectionParams, verifyText));
     } catch (e) {
-      setVerifyError(humanizeError(e));
+      setVerifyError(describeError(e));
     } finally {
       setVerifyBusy(false);
     }
@@ -87,7 +87,7 @@ export default function PactExportDialog({ open, onClose, connectionParams }: Pa
       trackFeature('export_performed');
       setPactText(JSON.stringify(pact, null, 2));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -146,7 +146,7 @@ export default function PactExportDialog({ open, onClose, connectionParams }: Pa
             fullWidth
           />
         </Stack>
-        {error !== null && <HumanErrorAlert error={error} sx={{ mb: 1 }} />}
+        {error !== null && <ErrorAlert error={error} sx={{ mb: 1 }} />}
         {pactText !== null && (
           <TextField
             value={pactText}
@@ -175,7 +175,7 @@ export default function PactExportDialog({ open, onClose, connectionParams }: Pa
           fullWidth
           slotProps={{ input: { sx: { typography: 'body2', fontFamily: monospaceFontFamily } } }}
         />
-        {verifyError !== null && <HumanErrorAlert error={verifyError} sx={{ mt: 1 }} />}
+        {verifyError !== null && <ErrorAlert error={verifyError} sx={{ mt: 1 }} />}
         {verifyResult !== null && (
           <Alert severity={verifyResult.verified ? 'success' : 'warning'} sx={{ mt: 1 }}>
             {verifyResult.verified ? 'Contract verified — all interactions are satisfied.' : 'Not verified — some interactions are not satisfied.'}
@@ -207,7 +207,7 @@ export default function PactExportDialog({ open, onClose, connectionParams }: Pa
           fullWidth
           slotProps={{ input: { sx: { typography: 'body2', fontFamily: monospaceFontFamily } } }}
         />
-        {importError !== null && <HumanErrorAlert error={importError} sx={{ mt: 1 }} />}
+        {importError !== null && <ErrorAlert error={importError} sx={{ mt: 1 }} />}
         {importResult !== null && (
           <Alert severity="success" sx={{ mt: 1 }}>
             {importResult.length > 0

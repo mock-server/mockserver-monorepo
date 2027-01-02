@@ -3,6 +3,7 @@ import type { ConnectionParams } from './useConnectionParams';
 import { buildBaseUrl } from '../lib/mcpClient';
 import { parsePrometheusText } from '../lib/prometheusParser';
 import type { MetricsSnapshot } from '../lib/metricsDerive';
+import { serverError } from '../lib/serverError';
 
 export type MetricsStatus = 'loading' | 'ok' | 'disabled' | 'error';
 
@@ -11,7 +12,8 @@ export interface MetricsPollingResult {
   /** Rolling window of scraped snapshots (oldest first), capped at historySize. */
   history: MetricsSnapshot[];
   latest: MetricsSnapshot | null;
-  error: string | null;
+  /** Why the last scrape failed: the server's error, or the fetch failure. */
+  error: unknown;
   intervalMs: number;
   /** Force an immediate re-scrape. */
   refresh: () => void;
@@ -39,7 +41,7 @@ export function useMetricsPolling(
 
   const [status, setStatus] = useState<MetricsStatus>('loading');
   const [history, setHistory] = useState<MetricsSnapshot[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const refresh = useCallback(() => setRefreshTick((t) => t + 1), []);
@@ -80,7 +82,7 @@ export function useMetricsPolling(
           setError(null);
         } else if (!res.ok) {
           setStatus('error');
-          setError(`HTTP ${res.status} ${res.statusText}`);
+          setError(await serverError(res));
         } else {
           const text = await res.text();
           if (cancelled) return;

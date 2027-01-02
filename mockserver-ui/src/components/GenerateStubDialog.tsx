@@ -13,8 +13,8 @@ import Box from '@mui/material/Box';
 import CircularProgress from '@mui/material/CircularProgress';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { registerExpectation } from '../lib/generateStub';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import JsonViewer from './JsonViewer';
 import LintWarningsBadge from './LintWarningsBadge';
 
@@ -39,7 +39,7 @@ export default function GenerateStubDialog({
   // Suggestion index -> the lint warning count the server reported when it was registered.
   const [registered, setRegistered] = useState<Map<number, number>>(new Map());
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
 
   const handleRegister = useCallback(async () => {
     if (suggestions.length === 0 || selectedIndex >= suggestions.length) return;
@@ -49,7 +49,7 @@ export default function GenerateStubDialog({
       const lintWarnings = await registerExpectation(connectionParams, suggestions[selectedIndex]!);
       setRegistered((prev) => new Map(prev).set(selectedIndex, lintWarnings));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setRegistering(false);
     }
@@ -75,7 +75,7 @@ export default function GenerateStubDialog({
       </DialogTitle>
       <DialogContent dividers>
         {error && (
-          <HumanErrorAlert error={error} sx={{ mb: 1.5 }} onClose={() => setError(null)} />
+          <ErrorAlert error={error} sx={{ mb: 1.5 }} onClose={() => setError(null)} />
         )}
         {registered.has(selectedIndex) && (
           <Alert severity="success" sx={{ mb: 1.5 }}>

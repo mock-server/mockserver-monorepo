@@ -71,12 +71,12 @@ describe('asyncApi client', () => {
   it('verifyAsyncApi throws the reason from a 400 JSON error body, not the JSON envelope', async () => {
     const error = "'atMost' must be inside \"count\", e.g. {\"channel\":\"orders\",\"count\":{\"atMost\":1}}";
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 400, statusText: 'Bad Request', text: async () => JSON.stringify({ error }) }));
-    await expect(verifyAsyncApi(params, '{"channel":"orders","atMost":0}')).rejects.toThrow(new Error(error));
+    await expect(verifyAsyncApi(params, '{"channel":"orders","atMost":0}')).rejects.toMatchObject({ status: 400, message: error });
   });
 
   it('verifyAsyncApi throws a non-JSON error body as it is', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 400, statusText: 'Bad Request', text: async () => 'plain reason' }));
-    await expect(verifyAsyncApi(params, '{}')).rejects.toThrow(new Error('plain reason'));
+    await expect(verifyAsyncApi(params, '{}')).rejects.toMatchObject({ status: 400, message: 'plain reason' });
   });
 
   it('verifyAsyncApi throws AsyncApiUnavailableError on 501', async () => {

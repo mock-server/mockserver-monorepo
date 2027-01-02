@@ -61,7 +61,7 @@ function fetchServing(loads: Loads) {
     if (match) {
       const full = loads[decodeURIComponent(match[1]!)];
       if (!full) {
-        return { ok: false, status: 404, statusText: 'Not Found', json: async () => ({ error: 'it may have been cleared or evicted' }), text: async () => '' };
+        return { ok: false, status: 404, statusText: 'Not Found', json: async () => ({ error: 'it may have been cleared or evicted' }), text: async () => JSON.stringify({ error: 'it may have been cleared or evicted' }) };
       }
       return { ok: true, status: 200, json: async () => ({ httpRequest: full }), text: async () => '' };
     }

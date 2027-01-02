@@ -22,15 +22,14 @@ import {
   expandTabs,
   caretOffset,
   recordedRequestOf,
-  TemplateTestRefused,
   type TemplateTestActionType,
   type TemplateTestEngine,
   type TemplateTestReport,
 } from '../lib/templateTest';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, ServerError, type DisplayError } from '../lib/serverError';
 import { isNonHttpRequest } from '../lib/requestKind';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import JsonViewer from './JsonViewer';
 
 const DEFAULT_SAMPLE = '{\n  "method": "GET",\n  "path": "/"\n}';
@@ -189,7 +188,7 @@ export default function TemplateTestDialog({
   const [loadingRow, setLoadingRow] = useState(false);
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<TemplateTestReport | null>(null);
-  const [failure, setFailure] = useState<{ error: HumanError; severity: 'error' | 'warning' } | null>(null);
+  const [failure, setFailure] = useState<{ error: DisplayError; severity: 'error' | 'warning' } | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
   const cancel = useCallback(() => {
@@ -261,11 +260,9 @@ export default function TemplateTestDialog({
       if (!controller.signal.aborted) setReport(next);
     } catch (e) {
       if (controller.signal.aborted) return;
-      if (e instanceof TemplateTestRefused) {
-        setFailure({ error: { message: e.message }, severity: e.status === 429 ? 'warning' : 'error' });
-      } else {
-        setFailure({ error: humanizeError(e), severity: 'error' });
-      }
+      // too many dry runs already running is a wait, not a mistake
+      const busy = e instanceof ServerError && e.status === 429;
+      setFailure({ error: describeError(e), severity: busy ? 'warning' : 'error' });
     } finally {
       if (controllerRef.current === controller) {
         controllerRef.current = null;
@@ -323,7 +320,7 @@ export default function TemplateTestDialog({
             <Typography variant="body2" color="text.secondary">Rendering the template…</Typography>
           </Box>
         )}
-        {failure && <HumanErrorAlert error={failure.error} severity={failure.severity} sx={{ mt: 2 }} data-testid="template-test-failure" />}
+        {failure && <ErrorAlert error={failure.error} severity={failure.severity} sx={{ mt: 2 }} data-testid="template-test-failure" />}
         {report && <Result report={report} template={template} templateType={templateType} actionType={actionType} />}
       </DialogContent>
       <DialogActions>

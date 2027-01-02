@@ -13,6 +13,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 /** One side's selection filter (all fields optional; blanks are ignored server-side). */
 export interface RunDiffFilter {
@@ -73,7 +74,7 @@ export async function diffRuns(
     signal,
   });
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   const data = (await res.json()) as Partial<RunDiffResult> | null;
   return {

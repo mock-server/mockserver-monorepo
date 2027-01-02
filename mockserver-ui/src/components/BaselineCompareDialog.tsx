@@ -13,9 +13,9 @@ import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { compareBaseline, type BaselineDiffReport } from '../lib/baseline';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import JsonViewer from './JsonViewer';
 
 interface BaselineCompareDialogProps {
@@ -36,7 +36,7 @@ export default function BaselineCompareDialog({ open, onClose, connectionParams 
   const [baselineText, setBaselineText] = useState('');
   const [currentText, setCurrentText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [report, setReport] = useState<BaselineDiffReport | null>(null);
 
   const run = useCallback(async () => {
@@ -68,7 +68,7 @@ export default function BaselineCompareDialog({ open, onClose, connectionParams 
       const result = await compareBaseline(connectionParams, { baseline, ...(current ? { current } : {}) });
       setReport(result);
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -114,7 +114,7 @@ export default function BaselineCompareDialog({ open, onClose, connectionParams 
           sx={{ mb: 1.5, '& textarea': { fontFamily: monospaceFontFamily, fontSize: '0.8rem' } }}
         />
 
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
 
         {report && (
           <Box sx={{ mt: 1 }}>

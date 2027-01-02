@@ -19,7 +19,6 @@ import TableRow from '@mui/material/TableRow';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import RuleIcon from '@mui/icons-material/Rule';
-import { humanizeError } from '../lib/errorMessage';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import {
   verifySlo,
@@ -32,6 +31,7 @@ import {
   type SloSli,
   type SloVerdict,
 } from '../lib/slo';
+import ErrorAlert from './ErrorAlert';
 
 interface SloPanelProps {
   connectionParams: ConnectionParams;
@@ -98,7 +98,7 @@ export default function SloPanel({ connectionParams }: SloPanelProps) {
   const [upstreamHosts, setUpstreamHosts] = useState('');
   const [objectives, setObjectives] = useState<ObjectiveDraft[]>(DEFAULT_OBJECTIVES);
   const [verdict, setVerdict] = useState<SloVerdict | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
   const updateObjective = useCallback((index: number, patch: Partial<ObjectiveDraft>) => {
@@ -142,7 +142,7 @@ export default function SloPanel({ connectionParams }: SloPanelProps) {
       })
       .catch((e) => {
         setVerdict(null);
-        setError(humanizeError(e).message);
+        setError(e);
       })
       .finally(() => setBusy(false));
   }, [connectionParams, name, lookbackSeconds, minimumSampleCount, upstreamHosts, objectives]);
@@ -306,11 +306,8 @@ export default function SloPanel({ connectionParams }: SloPanelProps) {
         </Box>
       </Paper>
 
-      {error && (
-        <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setError(null)}>
-          <AlertTitle>Could not verify SLO</AlertTitle>
-          {error}
-        </Alert>
+      {error != null && (
+        <ErrorAlert error={error} title="Could Not Verify SLO" sx={{ mb: 1.5 }} onClose={() => setError(null)} />
       )}
 
       {verdict && (

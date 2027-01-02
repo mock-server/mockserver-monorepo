@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { listGrpcServices, fetchGrpcHealth, fetchGrpcStatus } from '../lib/grpc';
-import { humanizeError } from '../lib/errorMessage';
+import { isFeatureUnavailable, ServerError } from '../lib/serverError';
 
 const params = { host: '127.0.0.1', port: '1080', secure: false };
 afterEach(() => { vi.restoreAllMocks(); });
@@ -45,15 +45,10 @@ describe('grpc client', () => {
       status: 404,
       text: async () => 'not found',
     }));
-    await expect(listGrpcServices(params)).rejects.toThrow(/MockServer returned 404/);
-
-    // The thrown shape must be understood by humanizeError.
-    try {
-      await listGrpcServices(params);
-    } catch (e) {
-      const human = humanizeError(e);
-      expect(human.message).toMatch(/isn’t available|not available/i);
-    }
+    const failure = await listGrpcServices(params).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ServerError);
+    expect(failure).toMatchObject({ status: 404, message: 'not found' });
+    expect(isFeatureUnavailable(failure)).toBe(true);
   });
 
   it('combines services + health, tolerating a failing health endpoint', async () => {

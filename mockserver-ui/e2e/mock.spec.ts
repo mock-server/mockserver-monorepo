@@ -667,7 +667,7 @@ test('LLM Conversation kind registers a scripted conversation that answers like 
   expect((await activeExpectations(request)).map((e) => e['id']).sort()).toEqual(before);
 });
 
-test('Import kind loads an expectation-JSON array, and a schema-invalid import shows the server error', async ({ page, request }) => {
+test('Import kind loads an expectation-JSON array, and a schema-invalid import shows the server error, placed in the text', async ({ page, request }) => {
   await openAdvanced(page);
   await chooseKind(page, 'Import');
   const content = page.getByLabel('Expectation JSON content');
@@ -683,8 +683,17 @@ test('Import kind loads an expectation-JSON array, and a schema-invalid import s
   allowConsole(page, /status of 400/);
   await content.fill('{"httpRequest":{"path":"/import/bad"},"httpResponse":{"statusCode":"not-a-number"}}');
   await page.getByRole('button', { name: 'Import', exact: true }).click();
-  await expect(page.getByRole('alert').filter({ hasText: /incorrect|invalid|schema|failed/i }).first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Error message' })).toHaveText(
+    'incorrect expectation json format: $[0].httpResponse.statusCode: expected an integer, found "not-a-number"',
+  );
+  await expect(page.getByRole('alert').filter({ hasText: 'incorrect expectation json format' })).toContainText('HTTP 400 · INVALID_EXPECTATION');
   expect(await activeExpectations(request)).toHaveLength(2);
+  // The JSON error form's pointers place each problem in the pasted text, until the next edit.
+  const markers = page.getByTestId('import-problem-markers');
+  await expect(markers).toContainText(/Line 1, Column \d+: /);
+  await content.press('End');
+  await content.pressSequentially(' ');
+  await expect(markers).toHaveCount(0);
 });
 
 // ---------------------------------------------------------------------------
@@ -1208,10 +1217,12 @@ test('Async: verify messages reports pass / fail from the server, and a broken s
   await dialog.getByRole('button', { name: 'Verify messages' }).click();
   await expect(dialog.getByRole('alert').filter({ hasText: 'Verified — the observed messages satisfy the request.' })).toBeVisible();
 
-  // A broken spec is refused with an error alert (its wording: see E2E-MOCK-6).
+  // A broken spec is refused with an error alert (what else it shows: see E2E-MOCK-6).
   await dialog.getByLabel('AsyncAPI spec (JSON / YAML)').fill('garbage: [');
   await dialog.getByRole('button', { name: 'Load spec' }).click();
-  await expect(dialog.getByRole('alert').filter({ hasText: /failed to load AsyncAPI spec/ })).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Error message' })).toHaveText(
+    'the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 1, column 11',
+  );
 });
 
 test('E2E-MOCK-6: a broken AsyncAPI spec shows the server\'s parse error, not just "HTTP 400 Bad Request"', async ({ page }) => {
@@ -1220,11 +1231,18 @@ test('E2E-MOCK-6: a broken AsyncAPI spec shows the server\'s parse error, not ju
   const dialog = await openAsyncDialog(page);
   await dialog.getByLabel('AsyncAPI spec (JSON / YAML)').fill('garbage: [');
   await dialog.getByRole('button', { name: 'Load spec' }).click();
-  // The server's 400 body is JSON whose message keeps the parser's position and the bad line.
-  const alert = dialog.getByRole('alert').filter({ hasText: /failed to load AsyncAPI spec/ });
-  await expect(alert).toBeVisible();
-  await expect(alert).toContainText('garbage: [');
-  await expect(alert).not.toContainText('HTTP 400');
+  // The server's 400 says where (the message), why (the parser's explanation) and which line, with a caret under the position.
+  const alert = dialog.getByRole('alert').filter({ hasText: 'the AsyncAPI document could not be loaded' });
+  const message = alert.getByRole('region', { name: 'Error message' });
+  await expect(message).toHaveText('the AsyncAPI document could not be loaded: it is not valid JSON or YAML at line 1, column 11');
+  await expect(alert).toContainText(
+    "Hint: while parsing a flow node, expected the node content, but found '<stream end>'; correct the document there and send it again",
+  );
+  const excerpt = alert.getByLabel('Excerpt');
+  await expect(excerpt).toBeVisible();
+  // textContent, not toHaveText, which would collapse the spaces that put the caret under the position
+  expect(await excerpt.textContent()).toBe('garbage: [\n          ^');
+  await expect(message).not.toHaveText(/^HTTP 400/);
 });
 
 test('E2E-MOCK-1: the Verify Messages placeholder shape is honoured (top-level atMost is not silently ignored)', async ({ page }) => {
@@ -1240,7 +1258,9 @@ test('E2E-MOCK-1: the Verify Messages placeholder shape is honoured (top-level a
   // A count field at the top level used to be ignored silently (checked as "at least 1"); now it is refused.
   await verifyBody.fill('{"channel":"orders","atMost":0}');
   await dialog.getByRole('button', { name: 'Verify messages' }).click();
-  await expect(dialog.getByRole('alert').filter({ hasText: `'atMost' must be inside "count"` })).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Error message' })).toHaveText(
+    'the async messages could not be verified: $.atMost: must be inside "count", e.g. {"channel":"orders","count":{"atMost":1}}',
+  );
   // The placeholder's shape, with atMost, is honoured.
   await verifyBody.fill('{"channel":"orders","count":{"atMost":0}}');
   await dialog.getByRole('button', { name: 'Verify messages' }).click();

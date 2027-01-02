@@ -9,6 +9,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export type LintSeverity = 'ERROR' | 'WARNING' | 'INFO';
 
@@ -42,12 +43,11 @@ export interface LintReport {
 
 export const LINT_WARNINGS_HEADER = 'x-mockserver-lint-warnings';
 
-/** Lint the active expectations. Throws in the `MockServer returned <status>: <body>` shape on a non-2xx response. */
+/** Lint the active expectations. Throws the server's error on a non-2xx response. */
 export async function lintActiveExpectations(params: ConnectionParams, signal?: AbortSignal): Promise<LintReport> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/lint`, { method: 'PUT', signal });
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`MockServer returned ${res.status}: ${body}`);
+    throw await serverError(res);
   }
   const report = (await res.json()) as Partial<LintReport>;
   const num = (value: unknown) => (typeof value === 'number' ? value : 0);

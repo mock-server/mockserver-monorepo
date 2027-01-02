@@ -6,6 +6,7 @@
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import type { HttpChaosProfileDTO } from './serviceChaos';
+import { ensureOk } from './serverError';
 
 /** A single stage in a chaos experiment: duration + host-to-profile mapping. */
 export interface ExperimentStageDTO {
@@ -113,18 +114,6 @@ export interface ExperimentStatusDTO {
 
 function endpoint(params: ConnectionParams): string {
   return `${buildBaseUrl(params)}/mockserver/chaosExperiment`;
-}
-
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body -- keep the status-line message
-  }
-  throw new Error(message);
 }
 
 /** Start a new chaos experiment (PUT). */

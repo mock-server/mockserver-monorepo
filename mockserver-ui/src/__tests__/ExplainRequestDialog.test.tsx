@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import ExplainRequestDialog from '../components/ExplainRequestDialog';
-import { explainRequest, ExplainRequestError, type RequestExplanation } from '../lib/explainRequest';
+import { explainRequest, type RequestExplanation } from '../lib/explainRequest';
+import { parseServerError } from '../lib/serverError';
 
 vi.mock('../lib/explainRequest', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/explainRequest')>();
@@ -140,7 +141,7 @@ describe('ExplainRequestDialog', () => {
   });
 
   it("shows the server's reason when the request is no longer recorded", async () => {
-    mockExplain.mockRejectedValue(new ExplainRequestError('no request is recorded with this correlationId', 404));
+    mockExplain.mockRejectedValue(parseServerError(404, JSON.stringify({ error: 'no request is recorded with this correlationId' })));
 
     render(<ExplainRequestDialog open onClose={() => {}} correlationId="gone" connectionParams={connectionParams} />);
 

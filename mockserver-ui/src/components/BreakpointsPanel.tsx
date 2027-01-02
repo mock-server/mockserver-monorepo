@@ -4,7 +4,6 @@ import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Chip from '@mui/material/Chip';
 import Alert from '@mui/material/Alert';
-import AlertTitle from '@mui/material/AlertTitle';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
@@ -70,7 +69,8 @@ import type { KeyToMultiValue, KeyToValue } from '../types';
 import ConfirmDialog from './ConfirmDialog';
 import TruncatedText from './TruncatedText';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { useDashboardStore } from '../store';
 import { trackFeature } from '../lib/analytics';
 
@@ -138,7 +138,7 @@ export default function BreakpointsPanel({ connectionParams }: BreakpointsPanelP
 
   // -- Matchers state --
   const [matchers, setMatchers] = useState<BreakpointMatcherEntry[]>([]);
-  const [matchersError, setMatchersError] = useState<string | null>(null);
+  const [matchersError, setMatchersError] = useState<unknown>(null);
 
   // Registration form
   const [formMethod, setFormMethod] = useState('');
@@ -263,7 +263,7 @@ export default function BreakpointsPanel({ connectionParams }: BreakpointsPanelP
       setMatchersError(null);
     } catch (e) {
       if (signal?.aborted) return;
-      setMatchersError(e instanceof Error ? e.message : String(e));
+      setMatchersError(e);
     }
   }, [connectionParams]);
 
@@ -423,7 +423,7 @@ export default function BreakpointsPanel({ connectionParams }: BreakpointsPanelP
       setFormStatusMin('');
       setFormStatusMax('');
     } catch (e) {
-      setFormError(humanizeError(e).message);
+      setFormError(errorMessage(e));
     } finally {
       setFormBusy(false);
     }
@@ -436,7 +436,7 @@ export default function BreakpointsPanel({ connectionParams }: BreakpointsPanelP
       await removeBreakpointMatcher(connectionParams, id);
       refreshMatchers();
     } catch (e) {
-      setActionError(humanizeError(e).message);
+      setActionError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -449,7 +449,7 @@ export default function BreakpointsPanel({ connectionParams }: BreakpointsPanelP
       await clearBreakpointMatchers(connectionParams);
       refreshMatchers();
     } catch (e) {
-      setActionError(humanizeError(e).message);
+      setActionError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -874,20 +874,16 @@ export default function BreakpointsPanel({ connectionParams }: BreakpointsPanelP
           </Paper>
 
           {/* Matcher list */}
-          {matchersError && (
-            <Alert
-              severity={matchersError.includes('404') || matchersError.includes('Not Found') ? 'info' : 'error'}
+          {matchersError != null && (
+            <ErrorAlert
+              error={matchersError}
+              title="Could Not Load Matchers"
+              unavailable={{
+                title: 'Breakpoint Matchers Not Available',
+                message: 'The connected server does not support breakpoint matchers. This feature requires a newer version of MockServer.',
+              }}
               sx={{ mb: 1.5 }}
-            >
-              <AlertTitle>
-                {matchersError.includes('404') || matchersError.includes('Not Found')
-                  ? 'Breakpoint matchers not available'
-                  : 'Could not load matchers'}
-              </AlertTitle>
-              {matchersError.includes('404') || matchersError.includes('Not Found')
-                ? 'The connected server does not support breakpoint matchers. This feature requires a newer version of MockServer.'
-                : matchersError}
-            </Alert>
+            />
           )}
 
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>

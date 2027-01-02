@@ -19,8 +19,8 @@ import TableRow from '@mui/material/TableRow';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CancelIcon from '@mui/icons-material/Cancel';
-import HumanErrorAlert from './HumanErrorAlert';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import ErrorAlert from './ErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import {
   runContractTest,
@@ -94,7 +94,7 @@ export default function ContractTestPanel({ connectionParams }: ContractTestPane
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<ContractTestReport | null>(null);
   const [trafficReport, setTrafficReport] = useState<TrafficValidationReport | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
 
   const canRun =
     !running &&
@@ -127,7 +127,7 @@ export default function ContractTestPanel({ connectionParams }: ContractTestPane
         setTrafficReport(result);
       }
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setRunning(false);
     }
@@ -247,7 +247,7 @@ export default function ContractTestPanel({ connectionParams }: ContractTestPane
         </Box>
       </Paper>
 
-      {error !== null && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+      {error !== null && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
 
       {mode === 'live' && report && (
         <Paper variant="outlined" sx={{ p: 1.25 }}>

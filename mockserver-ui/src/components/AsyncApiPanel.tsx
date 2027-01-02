@@ -21,8 +21,8 @@ import HubIcon from '@mui/icons-material/Hub';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { getAsyncApiStatus, AsyncApiUnavailableError } from '../lib/asyncApi';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
-import { humanizeError } from '../lib/errorMessage';
 import { monospaceFontFamily } from '../theme';
+import ErrorAlert from './ErrorAlert';
 
 interface AsyncApiPanelProps {
   connectionParams: ConnectionParams;
@@ -73,7 +73,7 @@ export default function AsyncApiPanel({ connectionParams }: AsyncApiPanelProps) 
   const [status, setStatus] = useState<AsyncApiStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [unavailableMessage, setUnavailableMessage] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [filterText, setFilterText] = useState('');
 
   // Auto-refresh the read-only broker status + recorded-message feed.
@@ -94,7 +94,7 @@ export default function AsyncApiPanel({ connectionParams }: AsyncApiPanelProps) 
         setLoadError(null);
         return;
       }
-      setLoadError(humanizeError(e).message);
+      setLoadError(e);
     }
   }, [connectionParams]);
 
@@ -179,19 +179,13 @@ export default function AsyncApiPanel({ connectionParams }: AsyncApiPanelProps) 
         </Alert>
       )}
 
-      {loadError && (
-        <Alert
-          severity="error"
+      {loadError != null && (
+        <ErrorAlert
+          error={loadError}
+          title="Could Not Load Async Status"
           sx={{ mb: 1.5 }}
-          action={
-            <IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry">
-              <RefreshIcon fontSize="small" />
-            </IconButton>
-          }
-        >
-          <AlertTitle>Could not load async status</AlertTitle>
-          {loadError}
-        </Alert>
+          action={<IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>}
+        />
       )}
 
       {/* Channels table */}

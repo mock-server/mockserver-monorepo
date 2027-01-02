@@ -3,8 +3,6 @@ import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Chip from '@mui/material/Chip';
-import Alert from '@mui/material/Alert';
-import AlertTitle from '@mui/material/AlertTitle';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import Table from '@mui/material/Table';
@@ -15,9 +13,9 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
-import { humanizeError } from '../lib/errorMessage';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { fetchClusterInfo, type ClusterInfo } from '../lib/cluster';
+import ErrorAlert from './ErrorAlert';
 
 interface ClusterPanelProps {
   connectionParams: ConnectionParams;
@@ -25,23 +23,9 @@ interface ClusterPanelProps {
 
 const POLL_INTERVAL_MS = 5000;
 
-/**
- * The cluster endpoint returns no JSON error envelope on 404, so a missing
- * endpoint surfaces as the status-line message or the humanized "isn't
- * available" copy. Detect both so the panel shows the "not available on an
- * older server" branch rather than a generic error.
- */
-function isUnavailable(message: string): boolean {
-  return (
-    message.includes('404') ||
-    message.includes('Not Found') ||
-    message.includes('isn’t available')
-  );
-}
-
 export default function ClusterPanel({ connectionParams }: ClusterPanelProps) {
   const [data, setData] = useState<ClusterInfo | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
 
   // Auto-refresh the read-only cluster status. The lib throws on a non-OK
   // response, so a 500 surfaces as a real error and a 404 routes to the "not
@@ -53,7 +37,7 @@ export default function ClusterPanel({ connectionParams }: ClusterPanelProps) {
       setLoadError(null);
     } catch (e) {
       if (signal?.aborted) return;
-      setLoadError(humanizeError(e).message);
+      setLoadError(e);
     }
   }, [connectionParams]);
 
@@ -98,23 +82,17 @@ export default function ClusterPanel({ connectionParams }: ClusterPanelProps) {
         Shows the state-backend cluster this MockServer node participates in. A standalone server reports a single local node.
       </Typography>
 
-      {loadError && (
-        <Alert
-          severity={isUnavailable(loadError) ? 'info' : 'error'}
+      {loadError != null && (
+        <ErrorAlert
+          error={loadError}
+          title="Could Not Load Cluster Status"
+          unavailable={{
+            title: 'Cluster Status Not Available',
+            message: 'The connected server does not expose cluster status. This feature requires a newer version of MockServer.',
+          }}
           sx={{ mb: 1.5 }}
-          action={
-            <IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>
-          }
-        >
-          <AlertTitle>
-            {isUnavailable(loadError)
-              ? 'Cluster status not available'
-              : 'Could not load cluster status'}
-          </AlertTitle>
-          {isUnavailable(loadError)
-            ? 'The connected server does not expose cluster status. This feature requires a newer version of MockServer.'
-            : loadError}
-        </Alert>
+          action={<IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>}
+        />
       )}
 
       {data && (

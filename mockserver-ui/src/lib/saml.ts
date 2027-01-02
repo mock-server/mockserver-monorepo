@@ -8,6 +8,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface SamlConfig {
   /** IdP entity ID (issuer). Default: http://localhost:1080/saml/idp */
@@ -33,8 +34,7 @@ export interface SamlConfig {
 /**
  * Create the mock SAML provider. Returns the number of expectations the server registered.
  *
- * On failure throws an Error whose message carries the `MockServer returned <status>: <body>`
- * shape so callers can pass it through {@link import('./errorMessage').humanizeError}.
+ * On failure throws the server's error ({@link import('./serverError').ServerError}).
  */
 export async function createSamlProvider(params: ConnectionParams, config: SamlConfig): Promise<number> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/saml`, {
@@ -43,8 +43,7 @@ export async function createSamlProvider(params: ConnectionParams, config: SamlC
     body: JSON.stringify(config),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`MockServer returned ${res.status}: ${text}`);
+    throw await serverError(res);
   }
   const body = await res.json().catch(() => []);
   return Array.isArray(body) ? body.length : 0;

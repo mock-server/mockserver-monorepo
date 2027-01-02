@@ -6,6 +6,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 /**
  * A named example a user can pick for one operation/response of a spec.
@@ -276,7 +277,7 @@ export async function importOpenApi(
     body,
   });
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   return parseImportResponse((await res.json()) as unknown);
 }

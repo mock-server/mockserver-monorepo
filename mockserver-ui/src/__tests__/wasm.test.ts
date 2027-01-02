@@ -55,7 +55,7 @@ describe('testWasmModule', () => {
   it('throws in the MockServer-returned shape so the error envelope surfaces', async () => {
     stubFetch(404, '{"error":"WASM module \'ghost\' not found"}');
     await expect(testWasmModule(params, 'ghost', { method: 'GET', path: '/' })).rejects.toThrow(
-      "MockServer returned 404: {\"error\":\"WASM module 'ghost' not found\"}",
+      "WASM module 'ghost' not found",
     );
   });
 });
@@ -77,6 +77,6 @@ describe('listWasmModules', () => {
     stubFetch(403, 'Forbidden for control plane');
     const error = await listWasmModules(params).catch((e: unknown) => e);
     expect(error).not.toBeInstanceOf(WasmDisabledError);
-    expect((error as Error).message).toBe('MockServer returned 403: Forbidden for control plane');
+    expect(error).toMatchObject({ status: 403, message: 'Forbidden for control plane' });
   });
 });

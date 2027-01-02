@@ -15,7 +15,8 @@ import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { loadAsyncApi, generateHttpExpectations, getAsyncApiStatus, verifyAsyncApi, AsyncApiUnavailableError } from '../lib/asyncApi';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { monospaceFontFamily } from '../theme';
 
 export default function AsyncApiDialog({
@@ -31,7 +32,8 @@ export default function AsyncApiDialog({
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [spec, setSpec] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // the caught value, so ErrorAlert can show all the server said; a string for the dialog's own messages
+  const [error, setError] = useState<unknown>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
   const [httpMode, setHttpMode] = useState(false);
@@ -55,7 +57,7 @@ export default function AsyncApiDialog({
         if (cancelled) return;
         // the server's 501 says how to enable the module; show that rather than a local paraphrase
         if (e instanceof AsyncApiUnavailableError) { setUnavailable(true); setStatus(null); setError(e.message); }
-        else setError(humanizeError(e).message);
+        else setError(e);
       }
     }
     void load();
@@ -77,7 +79,7 @@ export default function AsyncApiDialog({
       }
     } catch (e) {
       if (e instanceof AsyncApiUnavailableError) { setUnavailable(true); setError(e.message); }
-      else setError(humanizeError(e).message);
+      else setError(e);
     } finally {
       setBusy(false);
     }
@@ -92,7 +94,7 @@ export default function AsyncApiDialog({
       setVerifyResult(await verifyAsyncApi(connectionParams, verifyBody));
     } catch (e) {
       if (e instanceof AsyncApiUnavailableError) { setUnavailable(true); setError(e.message); }
-      else setError(humanizeError(e).message);
+      else setError(e);
     } finally {
       setVerifyBusy(false);
     }
@@ -121,10 +123,10 @@ export default function AsyncApiDialog({
         {unavailable && (
           <Alert severity="warning" sx={{ mb: 1.5 }}>
             {/* the server's message says how to enable the module; fall back only if it sent none */}
-            {error ?? "The AsyncAPI module (mockserver-async) is not on this server's classpath, so broker mocking is unavailable."}
+            {error !== null ? errorMessage(error) : "The AsyncAPI module (mockserver-async) is not on this server's classpath, so broker mocking is unavailable."}
           </Alert>
         )}
-        {error && !unavailable && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
+        {error !== null && !unavailable && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {result && (
           <Alert severity="success" sx={{ mb: 1.5 }}>
             AsyncAPI spec loaded.

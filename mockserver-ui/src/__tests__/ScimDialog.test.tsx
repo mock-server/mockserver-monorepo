@@ -81,6 +81,6 @@ describe('ScimDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Create provider' }));
 
-    expect(await screen.findByText(/rejected as invalid/i)).toBeInTheDocument();
+    expect(await screen.findByText('invalid base path')).toBeInTheDocument();
   });
 });

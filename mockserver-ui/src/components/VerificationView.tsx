@@ -39,9 +39,9 @@ import {
   VERIFICATION_SCOPE_FIELDS,
   type VerificationStatus,
 } from '../lib/filterScope';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import { useDashboardStore } from '../store';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, visibleText, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
 
 const METHODS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'];
@@ -304,7 +304,7 @@ function MatcherSection({
 function InvalidFormHint() {
   return (
     <Typography variant="caption" color="error" sx={{ ml: 'auto' }}>
-      Fix the fields marked in red to verify.
+      Fix the fields marked as invalid to verify.
     </Typography>
   );
 }
@@ -321,8 +321,13 @@ function ResultAlert({ result }: { result: VerifyResult | null }) {
   return (
     <Alert severity="error" sx={{ mt: 1.5 }}>
       <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Verification failed</Typography>
-      <Box component="pre" sx={{ whiteSpace: 'pre-wrap', fontFamily: monospaceFontFamily, fontSize: (theme) => theme.typography.subtitle2.fontSize, m: 0, mt: 0.5 }}>
-        {result.failureMessage}
+      <Box
+        component="pre"
+        tabIndex={0}
+        aria-label="Verification report"
+        sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '24em', overflow: 'auto', fontFamily: monospaceFontFamily, fontSize: (theme) => theme.typography.subtitle2.fontSize, m: 0, mt: 0.5 }}
+      >
+        {visibleText(result.failureMessage ?? '')}
       </Box>
     </Alert>
   );
@@ -353,7 +358,7 @@ export default function VerificationView({ connectionParams }: { connectionParam
 
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<VerifyResult | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
 
   // Consume a pending verification draft handed off from a flow's "Verify This
   // Request" launchpad action: prefill the single-request matcher's method/path
@@ -393,7 +398,7 @@ export default function VerificationView({ connectionParams }: { connectionParam
     try {
       setResult(await fn());
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -569,7 +574,7 @@ export default function VerificationView({ connectionParams }: { connectionParam
         </Paper>
       )}
 
-      {error && <HumanErrorAlert error={error} sx={{ mt: 1.5 }} onClose={() => setError(null)} />}
+      {error && <ErrorAlert error={error} sx={{ mt: 1.5 }} onClose={() => setError(null)} />}
       <ResultAlert result={result} />
 
       {/* Code generation panel — always shown; an empty form previews a "verify any request" call. */}

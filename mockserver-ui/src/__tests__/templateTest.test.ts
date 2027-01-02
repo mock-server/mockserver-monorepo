@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { testTemplate, templateExcerpt, recordedRequestOf, expandTabs, caretOffset, TemplateTestRefused } from '../lib/templateTest';
+import { testTemplate, templateExcerpt, recordedRequestOf, expandTabs, caretOffset } from '../lib/templateTest';
+import { ServerError } from '../lib/serverError';
 
 const params = { host: 'localhost', port: '1080', secure: false };
 
@@ -75,7 +76,7 @@ describe('testTemplate', () => {
 
     const call = testTemplate(params, { templateType: 'VELOCITY', template: 'x', actionType: 'RESPONSE_TEMPLATE' });
 
-    await expect(call).rejects.toBeInstanceOf(TemplateTestRefused);
+    await expect(call).rejects.toBeInstanceOf(ServerError);
     await expect(call).rejects.toMatchObject({ status: 429, message: '2 template dry runs are already running; retry when one finishes' });
   });
 
@@ -83,14 +84,14 @@ describe('testTemplate', () => {
     stubFetch(JSON.stringify({ error: 'template is required, as a string' }), 400);
 
     await expect(testTemplate(params, { templateType: 'VELOCITY', template: ' ', actionType: 'RESPONSE_TEMPLATE' }))
-      .rejects.toMatchObject({ name: 'TemplateTestRefused', status: 400, message: 'template is required, as a string' });
+      .rejects.toMatchObject({ name: 'ServerError', status: 400, message: 'template is required, as a string' });
   });
 
   it('reports any other failure with its status and body', async () => {
     stubFetch('boom', 500);
 
     await expect(testTemplate(params, { templateType: 'VELOCITY', template: 'x', actionType: 'RESPONSE_TEMPLATE' }))
-      .rejects.toThrow('MockServer returned 500: boom');
+      .rejects.toMatchObject({ status: 500, message: 'boom' });
   });
 });
 

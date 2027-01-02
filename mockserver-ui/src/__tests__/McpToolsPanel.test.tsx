@@ -10,6 +10,7 @@ vi.mock('../lib/mcpClient', () => ({
 }));
 
 import { callMcpTool } from '../lib/mcpClient';
+import { parseServerError } from '../lib/serverError';
 
 const params = { host: '127.0.0.1', port: '1080', secure: false };
 
@@ -57,17 +58,11 @@ describe('McpToolsPanel', () => {
     await waitFor(() => expect(screen.getByText('boom')).toBeInTheDocument());
   });
 
-  it('humanizes a thrown server-shaped error instead of dumping the raw message', async () => {
-    vi.mocked(callMcpTool).mockRejectedValue(
-      new Error('MockServer returned 404: not found'),
-    );
+  it('shows a server error in the server words, with its status', async () => {
+    vi.mocked(callMcpTool).mockRejectedValue(parseServerError(404, 'not found'));
     renderPanel();
-    // humanizeServerError maps 404 to the "feature isn't available" guidance,
-    // so the raw "MockServer returned 404" string must NOT be shown verbatim.
-    await waitFor(() =>
-      expect(screen.getByText(/isn.t available on the connected MockServer/i)).toBeInTheDocument(),
-    );
-    expect(screen.queryByText(/MockServer returned 404/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('not found')).toBeInTheDocument());
+    expect(screen.getByText('HTTP 404')).toBeInTheDocument();
   });
 
   it('humanizes a network failure (TypeError) into a reachability hint', async () => {

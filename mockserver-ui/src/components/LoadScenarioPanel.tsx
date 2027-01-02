@@ -47,7 +47,7 @@ import {
   generateFromRecording,
   errorRate,
   formatElapsed,
-  LoadScenarioError,
+  isLoadGenerationDisabled,
   type LoadScenarioDTO,
   type LoadScenarioStatus,
   type LoadScenarioState,
@@ -75,8 +75,8 @@ import {
 } from '../lib/loadScenario';
 import { buildBaseUrl } from '../lib/mcpClient';
 import { useDashboardStore } from '../store';
-import HumanErrorAlert from './HumanErrorAlert';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import ErrorAlert from './ErrorAlert';
+import { describeError, serverError, type DisplayError } from '../lib/serverError';
 import MetricsLineChart from './MetricsLineChart';
 import LoadScenarioReview from './LoadScenarioReview';
 import { trackFeature } from '../lib/analytics';
@@ -1023,8 +1023,8 @@ export default function LoadScenarioPanel({ connectionParams }: LoadScenarioPane
 
   // True when the server reports loadGenerationEnabled=false, or refused a start with 403.
   const [disabled, setDisabled] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<HumanError | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<DisplayError | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -1111,7 +1111,7 @@ export default function LoadScenarioPanel({ connectionParams }: LoadScenarioPane
       } catch (e) {
         // Leave the last-known registry in place and surface the failure.
         if (cancelled || controller.signal.aborted) return;
-        setLoadError(e instanceof Error ? e.message : String(e));
+        setLoadError(e);
       } finally {
         if (!cancelled) {
           timer = setTimeout(() => void poll(), anyActive ? RUNNING_POLL_MS : IDLE_POLL_MS);
@@ -1149,10 +1149,10 @@ export default function LoadScenarioPanel({ connectionParams }: LoadScenarioPane
       await action();
       refresh();
     } catch (e) {
-      if (e instanceof LoadScenarioError && e.status === 403) {
+      if (isLoadGenerationDisabled(e)) {
         setDisabled(true);
       } else {
-        setActionError(humanizeError(e));
+        setActionError(describeError(e));
       }
     } finally {
       setBusy(false);
@@ -1295,7 +1295,7 @@ export default function LoadScenarioPanel({ connectionParams }: LoadScenarioPane
     void (async () => {
       try {
         const res = await fetch(loadScenarioReportUrl(connectionParams, name, format));
-        if (!res.ok) throw new Error(`Could not download the report (HTTP ${res.status})`);
+        if (!res.ok) throw await serverError(res);
         const url = URL.createObjectURL(await res.blob());
         const anchor = document.createElement('a');
         anchor.href = url;
@@ -1305,7 +1305,7 @@ export default function LoadScenarioPanel({ connectionParams }: LoadScenarioPane
         document.body.removeChild(anchor);
         URL.revokeObjectURL(url);
       } catch (e) {
-        setActionError(humanizeError(e));
+        setActionError(describeError(e));
       }
     })();
   }, [connectionParams]);
@@ -1514,17 +1514,17 @@ MOCKSERVER_LOAD_GENERATION_ENABLED=true`}
         </Alert>
       )}
 
-      {loadError && !disabled && (
-        <Alert severity="error" sx={{ mb: 1.5 }} action={
-          <IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>
-        }>
-          <AlertTitle>Could not load scenario status</AlertTitle>
-          {loadError}
-        </Alert>
+      {loadError != null && !disabled && (
+        <ErrorAlert
+          error={loadError}
+          title="Could Not Load Scenario Status"
+          sx={{ mb: 1.5 }}
+          action={<IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>}
+        />
       )}
 
       {actionError && (
-        <HumanErrorAlert error={actionError} onClose={() => setActionError(null)} sx={{ mb: 1.5 }} data-testid="load-action-error" />
+        <ErrorAlert error={actionError} onClose={() => setActionError(null)} sx={{ mb: 1.5 }} data-testid="load-action-error" />
       )}
 
       {/* Registered scenarios (Wave C) — shared across both sub-tabs */}
@@ -2333,7 +2333,7 @@ function GenerateDialog({
   const [targetPort, setTargetPort] = useState('');
   const [targetScheme, setTargetScheme] = useState<'http' | 'https'>('http');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
 
   const buildTarget = () => {
     const host = targetHost.trim();
@@ -2365,7 +2365,7 @@ function GenerateDialog({
           onGenerated(scenario);
         }
       } catch (e) {
-        setError(humanizeError(e));
+        setError(describeError(e));
       } finally {
         setBusy(false);
       }
@@ -2379,7 +2379,7 @@ function GenerateDialog({
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth data-testid="load-generate-dialog">
       <DialogTitle>{title}</DialogTitle>
       <DialogContent>
-        {error && <HumanErrorAlert error={error} onClose={() => setError(null)} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} onClose={() => setError(null)} sx={{ mb: 1.5 }} />}
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 0.5 }}>
           <TextField
             label="Scenario name" size="small" required value={name}

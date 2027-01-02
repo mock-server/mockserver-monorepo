@@ -72,7 +72,7 @@ import {
   type MockServerMode,
 } from '../lib/mockServerMode';
 import { fetchHttp3Status, type Http3Status } from '../lib/http3Status';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
 import WsdlImportDialog from './WsdlImportDialog';
 import GraphqlImportDialog from './GraphqlImportDialog';
 import OpenApiImportDialog from './OpenApiImportDialog';
@@ -389,7 +389,7 @@ export default function AppBar({ onClearServer, onClearLogs, onClearExpectations
       })
       .catch((e) => {
         setModeState(previous); // revert on failure
-        setNotification({ message: humanizeError(e).message, severity: 'error' });
+        setNotification({ message: errorMessage(e), severity: 'error' });
       });
   };
 

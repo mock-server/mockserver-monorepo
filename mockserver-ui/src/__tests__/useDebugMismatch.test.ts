@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useDebugMismatch } from '../hooks/useDebugMismatch';
 import { useDashboardStore } from '../store';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { describeError, NETWORK_ERROR_MESSAGE } from '../lib/serverError';
 
 const params: ConnectionParams = { host: 'localhost', port: '1080', secure: false };
 
@@ -68,9 +69,9 @@ describe('useDebugMismatch', () => {
     });
 
     const state = useDashboardStore.getState();
-    expect(state.debugMismatchError).toBe('Request failed: 404');
-    // Must NOT be misreported as a connection failure — the server responded.
-    expect(state.debugMismatchError).not.toBe('Failed to connect to MockServer');
+    // the server's answer, named by its status; not misreported as a connection failure
+    expect(state.debugMismatchError).toMatchObject({ status: 404, message: 'HTTP 404' });
+    expect(describeError(state.debugMismatchError).network).toBeUndefined();
     expect(state.debugMismatchOpen).toBe(true);
     expect(state.debugMismatchResult).toBeNull();
   });
@@ -87,9 +88,8 @@ describe('useDebugMismatch', () => {
     });
 
     const state = useDashboardStore.getState();
-    expect(state.debugMismatchError).toContain('500');
-    expect(state.debugMismatchError).toContain('Internal Server Error');
-    expect(state.debugMismatchError).not.toBe('Failed to connect to MockServer');
+    expect(state.debugMismatchError).toMatchObject({ status: 500, message: '<html><body>Internal Server Error</body></html>' });
+    expect(describeError(state.debugMismatchError).network).toBeUndefined();
   });
 
   it('surfaces a JSON {error} envelope on a non-2xx response', async () => {
@@ -103,9 +103,7 @@ describe('useDebugMismatch', () => {
       await result.current.debugMismatch({ method: 'GET', path: 'x' });
     });
 
-    expect(useDashboardStore.getState().debugMismatchError).toBe(
-      'Request failed (400): path must start with /',
-    );
+    expect(useDashboardStore.getState().debugMismatchError).toMatchObject({ status: 400, message: 'path must start with /' });
   });
 
   it('reports a connection failure only when fetch itself rejects', async () => {
@@ -116,7 +114,7 @@ describe('useDebugMismatch', () => {
       await result.current.debugMismatch({ method: 'GET', path: '/x' });
     });
 
-    expect(useDashboardStore.getState().debugMismatchError).toBe('Failed to connect to MockServer');
+    expect(useDashboardStore.getState().debugMismatchError).toMatchObject({ message: NETWORK_ERROR_MESSAGE, network: true });
   });
 
   it('reports an unexpected-response error when a 2xx body is not valid JSON', async () => {

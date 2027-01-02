@@ -13,8 +13,8 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { registerCrudResource, type CrudConfig, type CrudResult } from '../lib/crud';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { monospaceFontFamily } from '../theme';
 
 export default function CrudDialog({
@@ -35,7 +35,7 @@ export default function CrudDialog({
   const [initialData, setInitialData] = useState('');
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [result, setResult] = useState<CrudResult | null>(null);
 
   const submit = useCallback(async () => {
@@ -75,7 +75,7 @@ export default function CrudDialog({
     try {
       setResult(await registerCrudResource(connectionParams, config));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -100,7 +100,7 @@ export default function CrudDialog({
           endpoints with automatic ID management. Leave optional fields blank to use server
           defaults.
         </Typography>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {result && (
           <Alert severity="success" sx={{ mb: 1.5 }}>
             Registered CRUD resource at <strong>{result.basePath}</strong> ({result.idStrategy}, {result.itemCount} item{result.itemCount === 1 ? '' : 's'}).

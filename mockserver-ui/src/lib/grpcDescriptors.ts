@@ -7,6 +7,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface GrpcMethod {
   name: string;
@@ -21,11 +22,6 @@ export interface GrpcService {
   methods: GrpcMethod[];
 }
 
-async function textError(res: Response): Promise<string> {
-  const text = await res.text().catch(() => '');
-  return text || `HTTP ${res.status} ${res.statusText}`;
-}
-
 /** Upload a compiled FileDescriptorSet (raw bytes). */
 export async function uploadDescriptorSet(params: ConnectionParams, fileBytes: ArrayBuffer): Promise<void> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/grpc/descriptors`, {
@@ -33,13 +29,13 @@ export async function uploadDescriptorSet(params: ConnectionParams, fileBytes: A
     headers: { 'Content-Type': 'application/octet-stream' },
     body: fileBytes,
   });
-  if (!res.ok) throw new Error(await textError(res));
+  if (!res.ok) throw await serverError(res);
 }
 
 /** List the services + methods from the loaded descriptors. */
 export async function listGrpcServices(params: ConnectionParams, signal?: AbortSignal): Promise<GrpcService[]> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/grpc/services`, { method: 'PUT', signal });
-  if (!res.ok) throw new Error(await textError(res));
+  if (!res.ok) throw await serverError(res);
   const body = await res.json().catch(() => []);
   return Array.isArray(body) ? (body as GrpcService[]) : [];
 }
@@ -47,5 +43,5 @@ export async function listGrpcServices(params: ConnectionParams, signal?: AbortS
 /** Clear all loaded gRPC descriptors. */
 export async function clearGrpcDescriptors(params: ConnectionParams): Promise<void> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/grpc/clear`, { method: 'PUT' });
-  if (!res.ok) throw new Error(await textError(res));
+  if (!res.ok) throw await serverError(res);
 }

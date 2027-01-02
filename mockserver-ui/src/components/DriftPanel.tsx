@@ -3,8 +3,6 @@ import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Chip from '@mui/material/Chip';
-import Alert from '@mui/material/Alert';
-import AlertTitle from '@mui/material/AlertTitle';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import TextField from '@mui/material/TextField';
@@ -19,7 +17,6 @@ import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ConfirmDialog from './ConfirmDialog';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
-import { humanizeError } from '../lib/errorMessage';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import {
   fetchDriftRecords,
@@ -27,26 +24,13 @@ import {
   type DriftRecord,
   type DriftResponse,
 } from '../lib/drift';
+import ErrorAlert from './ErrorAlert';
 
 interface DriftPanelProps {
   connectionParams: ConnectionParams;
 }
 
 const POLL_INTERVAL_MS = 5000;
-
-/**
- * The drift endpoint returns no JSON error envelope on 404, so a missing
- * endpoint surfaces as the status-line message ("HTTP 404 Not Found") or the
- * humanized "isn’t available" copy. Detect both so the panel can show the
- * "not available on an older server" branch rather than a generic error.
- */
-function isUnavailable(message: string): boolean {
-  return (
-    message.includes('404') ||
-    message.includes('Not Found') ||
-    message.includes('isn’t available')
-  );
-}
 
 type DriftType =
   | 'STATUS'
@@ -102,8 +86,8 @@ function formatTimestamp(epochMs: number): string {
 
 export default function DriftPanel({ connectionParams }: DriftPanelProps) {
   const [data, setData] = useState<DriftResponse>({ count: 0, drifts: [] });
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -121,7 +105,7 @@ export default function DriftPanel({ connectionParams }: DriftPanelProps) {
       setLoadError(null);
     } catch (e) {
       if (signal?.aborted) return;
-      setLoadError(humanizeError(e).message);
+      setLoadError(e);
     }
   }, [connectionParams]);
 
@@ -143,7 +127,7 @@ export default function DriftPanel({ connectionParams }: DriftPanelProps) {
     setActionError(null);
     clearDrift(connectionParams)
       .then(() => refresh())
-      .catch((e) => setActionError(humanizeError(e).message))
+      .catch((e: unknown) => setActionError(e))
       .finally(() => setBusy(false));
   }, [connectionParams, refresh]);
 
@@ -192,29 +176,21 @@ export default function DriftPanel({ connectionParams }: DriftPanelProps) {
         MockServer compares proxied responses against stubs in proxy mode and reports field-level drifts.
       </Typography>
 
-      {loadError && (
-        <Alert
-          severity={isUnavailable(loadError) ? 'info' : 'error'}
+      {loadError != null && (
+        <ErrorAlert
+          error={loadError}
+          title="Could Not Load Drift Records"
+          unavailable={{
+            title: 'Drift Detection Not Available',
+            message: 'The connected server does not support drift detection. This feature requires a newer version of MockServer.',
+          }}
           sx={{ mb: 1.5 }}
-          action={
-            <IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>
-          }
-        >
-          <AlertTitle>
-            {isUnavailable(loadError)
-              ? 'Drift detection not available'
-              : 'Could not load drift records'}
-          </AlertTitle>
-          {isUnavailable(loadError)
-            ? 'The connected server does not support drift detection. This feature requires a newer version of MockServer.'
-            : loadError}
-        </Alert>
+          action={<IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>}
+        />
       )}
 
-      {actionError && (
-        <Alert severity="warning" sx={{ mb: 1.5 }} onClose={() => setActionError(null)}>
-          {actionError}
-        </Alert>
+      {actionError != null && (
+        <ErrorAlert severity="warning" error={actionError} sx={{ mb: 1.5 }} onClose={() => setActionError(null)} />
       )}
 
       <Paper variant="outlined" sx={{ p: 1.25 }}>

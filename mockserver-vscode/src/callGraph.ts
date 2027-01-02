@@ -4,6 +4,7 @@
 // `explain_agent_run` tool over `POST /mockserver/mcp` (see fetchAgentCallGraph).
 
 import type { FetchLike } from "./mockServerClient";
+import { serverError } from "./serverError";
 
 export interface CallGraphNode {
     id: string;
@@ -116,7 +117,7 @@ async function initMcpSession(baseUrl: string, fetchFn: FetchWithHeaders): Promi
         }),
     });
     if (!initRes.ok) {
-        throw new Error(`MCP initialize failed: HTTP ${initRes.status}`);
+        throw await serverError(initRes);
     }
     const sessionId = initRes.header("Mcp-Session-Id");
     if (!sessionId) {
@@ -183,7 +184,7 @@ export async function fetchAgentCallGraph(
         }),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const result = parseMcpToolResult(await res.text());
     if (!result) {

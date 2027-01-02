@@ -14,9 +14,9 @@ import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { getClock, freezeClock, advanceClock, resetClock, type ClockStatus } from '../lib/clock';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 
 const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000 };
 
@@ -32,7 +32,7 @@ export default function ClockDialog({
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [status, setStatus] = useState<ClockStatus | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState(1);
   const [unit, setUnit] = useState<'ms' | 's' | 'm' | 'h'>('m');
@@ -53,7 +53,7 @@ export default function ClockDialog({
         setStatus(next);
         setError(null);
       } catch (e) {
-        if (!cancelled) setError(humanizeError(e));
+        if (!cancelled) setError(describeError(e));
       }
     }
     void load();
@@ -67,7 +67,7 @@ export default function ClockDialog({
       await fn();
       refresh();
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -86,7 +86,7 @@ export default function ClockDialog({
           Freeze or advance the server clock to drive time-to-live expiry and scenario timers
           deterministically. Affects the whole server.
         </Typography>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {status && (
           <Box sx={{ mb: 2 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

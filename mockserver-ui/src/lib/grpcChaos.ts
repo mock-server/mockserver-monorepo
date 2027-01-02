@@ -6,6 +6,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 /** Mirror of the server's GrpcChaosProfileDTO (all fields optional). */
 export interface GrpcChaosProfileDTO {
@@ -33,18 +34,6 @@ export interface GrpcChaosResponse {
 
 function endpoint(params: ConnectionParams): string {
   return `${buildBaseUrl(params)}/mockserver/grpcChaos`;
-}
-
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body -- keep the status-line message
-  }
-  throw new Error(message);
 }
 
 /** Fetch the current gRPC fault-injection chaos registrations and TTL countdowns. */

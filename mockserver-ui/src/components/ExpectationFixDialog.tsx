@@ -15,8 +15,8 @@ import type { SuggestedFix } from '../lib/explainUnmatched';
 import { applyExpectationFix, describePatch, previewExpectationFix, type ExpectationFixPreview } from '../lib/expectationFix';
 import { JsonPatchTestFailedError } from '../lib/jsonPatch';
 import { monospaceFontFamily } from '../theme';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import LintWarningsBadge from './LintWarningsBadge';
 
 const CHANGED_SINCE = 'This expectation has changed since the explanation was computed, so the fix was not applied. Refresh the explanation and preview the fix again.';
@@ -40,14 +40,14 @@ function formatValue(value: unknown): string {
   return value === undefined ? '' : JSON.stringify(value);
 }
 
-function errorFor(e: unknown): HumanError | string {
-  return e instanceof JsonPatchTestFailedError ? CHANGED_SINCE : humanizeError(e);
+function errorFor(e: unknown): DisplayError | string {
+  return e instanceof JsonPatchTestFailedError ? CHANGED_SINCE : describeError(e);
 }
 
-function ErrorAlert({ error }: { error: HumanError | string }) {
+function FixError({ error }: { error: DisplayError | string }) {
   return typeof error === 'string'
-    ? <Alert severity="warning" sx={{ mb: 1.5 }}>{error}</Alert>
-    : <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />;
+    ? <ErrorAlert severity="warning" message={error} sx={{ mb: 1.5 }} />
+    : <ErrorAlert error={error} sx={{ mb: 1.5 }} />;
 }
 
 /**
@@ -74,9 +74,9 @@ export default function ExpectationFixDialog({
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [preview, setPreview] = useState<ExpectationFixPreview | null>(null);
-  const [previewError, setPreviewError] = useState<HumanError | string | null>(null);
+  const [previewError, setPreviewError] = useState<DisplayError | string | null>(null);
   const [applying, setApplying] = useState(false);
-  const [applyError, setApplyError] = useState<HumanError | string | null>(null);
+  const [applyError, setApplyError] = useState<DisplayError | string | null>(null);
   const [applied, setApplied] = useState(false);
   const [lintWarnings, setLintWarnings] = useState(0);
 
@@ -142,7 +142,7 @@ export default function ExpectationFixDialog({
             </Typography>
           ))}
         </Box>
-        {previewError && <ErrorAlert error={previewError} />}
+        {previewError && <FixError error={previewError} />}
         {loading && <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}><CircularProgress size={24} /></Box>}
         {preview && (
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
@@ -150,7 +150,7 @@ export default function ExpectationFixDialog({
             <RequestMatcherPane title="Request matcher after the fix" value={preview.after['httpRequest']} testId="expectation-fix-after" />
           </Box>
         )}
-        {applyError && <Box sx={{ mt: 1.5 }}><ErrorAlert error={applyError} /></Box>}
+        {applyError && <Box sx={{ mt: 1.5 }}><FixError error={applyError} /></Box>}
         {applied && (
           <Alert severity="success" sx={{ mt: 1.5 }}>
             Expectation updated.

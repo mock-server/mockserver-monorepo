@@ -23,6 +23,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ServerError, ensureOk } from './serverError';
 
 /** A MockServer Delay (used for thinkTime / iteration pauses). */
 export interface DelayDTO {
@@ -294,34 +295,16 @@ export interface LoadScenarioStatus {
   definition?: LoadScenarioDTO;
 }
 
-/**
- * Error thrown when the control plane responds. Carries the HTTP status so the
- * UI can special-case 403 (load generation disabled) from other failures.
- */
-export class LoadScenarioError extends Error {
-  readonly status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = 'LoadScenarioError';
-    this.status = status;
-  }
-}
-
 function endpoint(params: ConnectionParams): string {
   return `${buildBaseUrl(params)}/mockserver/loadScenario`;
 }
 
-/** Throws a LoadScenarioError carrying the status (and server {error} when present). */
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new LoadScenarioError(message, res.status);
+/**
+ * True when load generation is turned off: kind FEATURE_DISABLED, or from a server without error kinds any 403.
+ * A 403 with another kind (control-plane authorization) is a real error.
+ */
+export function isLoadGenerationDisabled(e: unknown): boolean {
+  return e instanceof ServerError && (e.kind ? e.kind === 'FEATURE_DISABLED' : e.status === 403);
 }
 
 /**
@@ -454,7 +437,7 @@ export async function getLoadScenario(
 
 /**
  * Start one or more registered scenarios by name (PUT /loadScenario/start).
- * Requires load generation enabled — a 403 surfaces as a LoadScenarioError so the
+ * Requires load generation enabled — a 403 surfaces as a ServerError so the
  * panel can render the enablement help. Honours each scenario's startDelayMillis.
  */
 export async function startScenariosByName(
@@ -538,7 +521,7 @@ export async function generateFromOpenAPI(
   });
   await ensureOk(res);
   const body = (await res.json()) as { scenario?: LoadScenarioDTO };
-  if (!body.scenario) throw new LoadScenarioError('Server returned no generated scenario', res.status);
+  if (!body.scenario) throw new Error('Server returned no generated scenario');
   return body.scenario;
 }
 
@@ -568,7 +551,7 @@ export async function generateFromRecording(
   });
   await ensureOk(res);
   const body = (await res.json()) as { scenario?: LoadScenarioDTO };
-  if (!body.scenario) throw new LoadScenarioError('Server returned no generated scenario', res.status);
+  if (!body.scenario) throw new Error('Server returned no generated scenario');
   return body.scenario;
 }
 

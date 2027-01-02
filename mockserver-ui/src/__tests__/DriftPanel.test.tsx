@@ -159,7 +159,7 @@ describe('DriftPanel', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText(/Could not load drift records/)).toBeInTheDocument();
+      expect(screen.getByText(/Could Not Load Drift Records/)).toBeInTheDocument();
     });
     // Humanised network-failure copy rather than the raw exception text.
     expect(screen.getByText(/Couldn’t reach the MockServer/)).toBeInTheDocument();
@@ -181,10 +181,10 @@ describe('DriftPanel', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText(/Could not load drift records/)).toBeInTheDocument();
+      expect(screen.getByText(/Could Not Load Drift Records/)).toBeInTheDocument();
     });
     expect(screen.queryByText(/No drift detected/)).toBeInTheDocument(); // table empty, but error shown
-    expect(screen.getByText(/internal error|HTTP 500/i)).toBeInTheDocument();
+    expect(screen.getByText('HTTP 500 Internal Server Error')).toBeInTheDocument();
   });
 
   it('shows the "not available" branch on a 404 (older server)', async () => {
@@ -201,7 +201,7 @@ describe('DriftPanel', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText('Drift detection not available')).toBeInTheDocument();
+      expect(screen.getByText('Drift Detection Not Available')).toBeInTheDocument();
     });
     expect(
       screen.getByText(/does not support drift detection/),
@@ -242,7 +242,7 @@ describe('DriftPanel', () => {
 
     await waitFor(() => {
       // The failed clear is reported, not silently treated as success.
-      expect(screen.getByText(/internal error|HTTP 500/i)).toBeInTheDocument();
+      expect(screen.getByText('HTTP 500 Internal Server Error')).toBeInTheDocument();
     });
   });
 

@@ -12,8 +12,8 @@ import Button from '@mui/material/Button';
 import Alert from '@mui/material/Alert';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { createSamlProvider, type SamlConfig } from '../lib/saml';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 
 /** Parse the "key=value" lines of the attributes textarea into a map. Blank lines ignored. */
 function parseAttributes(raw: string): Record<string, string> {
@@ -50,7 +50,7 @@ export default function SamlDialog({
   const [attributes, setAttributes] = useState('');
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [created, setCreated] = useState<number | null>(null);
 
   const submit = useCallback(async () => {
@@ -71,7 +71,7 @@ export default function SamlDialog({
     try {
       setCreated(await createSamlProvider(connectionParams, config));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -99,7 +99,7 @@ export default function SamlDialog({
           implementing the SP-initiated Web-Browser-SSO POST profile — as expectations.
           Leave a field blank to use the server default.
         </Typography>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {created !== null && (
           <Alert severity="success" sx={{ mb: 1.5 }}>Created {created} expectation{created === 1 ? '' : 's'} for the mock SAML provider.</Alert>
         )}

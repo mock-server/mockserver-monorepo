@@ -93,7 +93,7 @@ describe('importPact', () => {
   it('throws in the MockServer-returned shape so the error envelope surfaces', async () => {
     stubFetch(400, 'Pact import request body is required — must be a Pact v3 contract JSON document');
     await expect(importPact(params, '')).rejects.toThrow(
-      'MockServer returned 400: Pact import request body is required — must be a Pact v3 contract JSON document',
+      'Pact import request body is required — must be a Pact v3 contract JSON document',
     );
   });
 });

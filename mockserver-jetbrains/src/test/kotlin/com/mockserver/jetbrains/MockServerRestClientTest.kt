@@ -50,6 +50,12 @@ class MockServerRestClientTest {
     }
 
     @Test
+    fun `load expectations asks for the json error form, whose pointers place each problem`() {
+        val req = MockServerRestClient.buildLoadExpectationsRequest("http://localhost:1080", "{}")
+        assertEquals("application/json", req.headers().firstValue("Accept").orElse(""))
+    }
+
+    @Test
     fun `load expectations sends an array body unchanged`() {
         val text = """[ { "httpRequest": { "path": "/a" } }, { "httpRequest": { "path": "/b" } } ]"""
         val req = MockServerRestClient.buildLoadExpectationsRequest("http://localhost:1080", text)
@@ -701,6 +707,24 @@ class MockServerRestClientTest {
         assertTrue(miss.contains("NOT MATCHED"))
         assertTrue(miss.contains("Closest: expectation e1"))
         assertTrue(miss.contains("path: expected /a but was /b"))
+    }
+
+    @Test
+    fun `the nearest miss keeps the server's hint for each differing field`() {
+        val body = """
+            {"totalExpectations":1,"closestMatch":{"expectationId":"e1","matchedFields":17,"totalFields":19},
+             "results":[{"expectationId":"e1","matches":false,"differences":{"body":["json schema match failed"]},
+               "schemaProblems":{"body":[{"kind":"NOT_ALLOWED","message":"field is not allowed","hint":"did you mean \"name\"?"},
+                                         {"kind":"TYPE","message":"no hint here"}]}}]}
+        """.trimIndent()
+
+        val analysis = MockServerRestClient.parseMatchAnalysis(body)
+
+        assertEquals(mapOf("body" to listOf("did you mean \"name\"?")), analysis.hints)
+        assertTrue(
+            MockServerRestClient.formatMatchAnalysis(analysis).endsWith("  - body: json schema match failed\n    Hint: did you mean \"name\"?"),
+            MockServerRestClient.formatMatchAnalysis(analysis),
+        )
     }
 
     // --- verify / clear -------------------------------------------------

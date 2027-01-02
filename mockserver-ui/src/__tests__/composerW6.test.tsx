@@ -247,8 +247,8 @@ describe('ComposerView humanised register error', () => {
     await user.click(screen.getByRole('button', { name: /Register mock/ }));
 
     const errorAlert = await screen.findByTestId('register-error');
-    // Short, humanised summary (not the raw wall of text)
-    expect(within(errorAlert).getByText(/rejected as invalid/i)).toBeInTheDocument();
+    // The first line of the server's text, word for word; the rest under Details
+    expect(within(errorAlert).getByText('1 error:')).toBeInTheDocument();
     // Raw text is hidden until "Details" is clicked
     expect(within(errorAlert).queryByText(/long Java stack/)).not.toBeInTheDocument();
 
@@ -256,7 +256,7 @@ describe('ComposerView humanised register error', () => {
     expect(within(errorAlert).getByText(/long Java stack/)).toBeInTheDocument();
   });
 
-  it('a 404 surfaces the older-version message', async () => {
+  it('a 404 shows the server body, not an older-version guess', async () => {
     const user = userEvent.setup({ delay: null });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('not found', { status: 404 }),
@@ -265,6 +265,6 @@ describe('ComposerView humanised register error', () => {
     await user.type(screen.getByLabelText('Path'), '/missing');
     await user.click(screen.getByRole('button', { name: /Register mock/ }));
     const errorAlert = await screen.findByTestId('register-error');
-    expect(within(errorAlert).getByText(/isn’t available on the connected MockServer/i)).toBeInTheDocument();
+    expect(within(errorAlert).getByText('not found')).toBeInTheDocument();
   });
 });

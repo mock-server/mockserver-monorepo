@@ -35,7 +35,7 @@ import {
   registerServerCassette,
   deleteServerCassette,
 } from '../lib/cassetteServer';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
 
 // ---------------------------------------------------------------------------
@@ -212,7 +212,7 @@ function RecordTab({
         );
       }
     } catch (err) {
-      setError(humanizeError(err).message);
+      setError(errorMessage(err));
     } finally {
       setRecording(false);
     }
@@ -313,7 +313,7 @@ function LoadTab({
         );
       }
     } catch (err) {
-      setError(humanizeError(err).message);
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }

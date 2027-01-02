@@ -42,7 +42,7 @@ describe('useMetricsPolling', () => {
   });
 
   it('sets status to error on non-OK/non-404 response', async () => {
-    const fetchMock = stubFetch(500, '');
+    const fetchMock = stubFetch(500, 'metrics registry unavailable');
     vi.stubGlobal('fetch', fetchMock);
 
     const { result } = renderHook(() =>
@@ -54,7 +54,7 @@ describe('useMetricsPolling', () => {
     });
 
     expect(result.current.status).toBe('error');
-    expect(result.current.error).toContain('500');
+    expect(result.current.error).toMatchObject({ status: 500, message: 'metrics registry unavailable' });
   });
 
   it('sets status to error on network failure', async () => {

@@ -12,8 +12,8 @@ import AlertTitle from '@mui/material/AlertTitle';
 import CircularProgress from '@mui/material/CircularProgress';
 import AutoAwesomeMotionIcon from '@mui/icons-material/AutoAwesomeMotion';
 import { promoteRecordings, type PromoteRecordingsFilter } from '../lib/promoteRecordings';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { useDashboardStore } from '../store';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 
@@ -32,7 +32,7 @@ interface PromoteRecordingsDialogProps {
  * optionally narrow the recorded traffic by method / path, explains the
  * server-side redaction, runs the promotion, and — on success — reports how many
  * expectations were created with a shortcut to the Dashboard's expectations
- * panel. Errors are surfaced via the shared HumanErrorAlert.
+ * panel. Errors are surfaced via the shared ErrorAlert.
  */
 export default function PromoteRecordingsDialog({
   open,
@@ -44,7 +44,7 @@ export default function PromoteRecordingsDialog({
   const [method, setMethod] = useState(initialFilter?.method ?? '');
   const [path, setPath] = useState(initialFilter?.path ?? '');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [createdCount, setCreatedCount] = useState<number | null>(null);
 
   const handleRun = useCallback(async () => {
@@ -58,7 +58,7 @@ export default function PromoteRecordingsDialog({
       const result = await promoteRecordings(connectionParams, filter);
       setCreatedCount(result.count);
     } catch (err) {
-      setError(humanizeError(err));
+      setError(describeError(err));
     } finally {
       setLoading(false);
     }
@@ -128,7 +128,7 @@ export default function PromoteRecordingsDialog({
           </Box>
         )}
 
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1 }} />}
 
         {createdCount !== null && (
           <Alert severity={createdCount > 0 ? 'success' : 'warning'} sx={{ mb: 1 }}>

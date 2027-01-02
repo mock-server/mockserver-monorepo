@@ -6,6 +6,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 export interface DelayDTO {
   timeUnit?: string;
@@ -47,19 +48,6 @@ export interface ServiceChaosResponse {
 
 function endpoint(params: ConnectionParams): string {
   return `${buildBaseUrl(params)}/mockserver/serviceChaos`;
-}
-
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  // the server returns {"error": "..."} on a 4xx
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new Error(message);
 }
 
 /** Fetch the current service-scoped chaos registrations and TTL countdowns. */

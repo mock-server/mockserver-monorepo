@@ -6,6 +6,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { parseServerError, ServerError } from './serverError';
 
 /**
  * The parsed upstream response. The server returns the upstream response as a
@@ -14,13 +15,10 @@ import type { ConnectionParams } from '../hooks/useConnectionParams';
  */
 export type ReplayResult = Record<string, unknown>;
 
-/** Error thrown when the server rejects a replay (non-2xx). */
-export class ReplayError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly body: string,
-  ) {
-    super(`Replay failed (${status}): ${body}`);
+/** Error thrown when the server rejects a replay (non-2xx): the server's error, as {@link parseServerError} reads it. */
+export class ReplayError extends ServerError {
+  constructor(status: number, body: string, statusText?: string) {
+    super(parseServerError(status, body, statusText));
     this.name = 'ReplayError';
   }
 }
@@ -46,7 +44,7 @@ export async function replayRequests(
   });
   const text = await res.text();
   if (!res.ok) {
-    throw new ReplayError(res.status, text);
+    throw new ReplayError(res.status, text, res.statusText);
   }
   try {
     return JSON.parse(text) as ReplayResult;

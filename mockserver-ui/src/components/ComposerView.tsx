@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { createContext, useState, useCallback, useContext, useMemo, useEffect, useRef } from 'react';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Tabs from '@mui/material/Tabs';
@@ -38,13 +38,14 @@ import { isShortenedExpectation, loadWholeExpectation } from '../lib/fullExpecta
 import { fetchActiveExpectations } from '../lib/expectations';
 import { lintWarningCount } from '../lib/lint';
 import { useDashboardStore } from '../store';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, serverError, type DisplayError, errorMessage } from '../lib/serverError';
+import { pointerProblems, problemsUnder, type PointerProblem } from '../lib/jsonPointerRange';
 import { monospaceFontFamily } from '../theme';
 import type { JsonListItem } from '../types';
 import { listConversationScenarios } from '../lib/conversationCodegen';
 import { buildBaseUrl } from '../lib/mcpClient';
 import LlmConversationForm from './LlmConversationForm';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import LintWarningsBadge from './LintWarningsBadge';
 import StandardReview from './StandardReview';
 import MatcherPlaygroundDialog from './MatcherPlaygroundDialog';
@@ -344,16 +345,23 @@ async function registerExpectation(
   }
   const url = `${baseUrl(connectionParams)}/mockserver/expectation`;
   const body = buildExpectationJson(matcher, action);
+  // The JSON error form carries each problem's pointer, which places it in the body editors.
   const res = await fetch(url, {
     method: 'PUT',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`MockServer returned ${res.status}: ${text || res.statusText}`);
-  }
+  if (!res.ok) throw await serverError(res);
   return lintWarningCount(res);
+}
+
+/** The problems the last rejected register placed with a pointer into the expectation it sent. */
+const RegisterProblemsContext = createContext<readonly PointerProblem[] | undefined>(undefined);
+
+/** The last rejected register's problems under `prefix`, relative to an editor holding that value. */
+function useRegisterProblemsUnder(prefix: string, inner?: string): PointerProblem[] | undefined {
+  const problems = useContext(RegisterProblemsContext);
+  return useMemo(() => problemsUnder(problems, prefix, inner), [problems, prefix, inner]);
 }
 
 // ---------------------------------------------------------------------------
@@ -701,6 +709,8 @@ function MatcherPanel({ matcher, setMatcher }: { matcher: MatcherState; setMatch
   const [dateTimeOpen, setDateTimeOpen] = useState(false);
   const [bodyDateTimeOpen, setBodyDateTimeOpen] = useState(false);
   const bodyDateTimeProblem = bodyDateTimeError(matcher.bodyDateTime);
+  // a JSON body matcher's text is the value at /httpRequest/body/json; any other body is one value
+  const bodyProblems = useRegisterProblemsUnder('/httpRequest/body', matcher.bodyMatcherType === 'json' ? '/json' : undefined);
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <Box sx={{ display: 'flex', gap: 1 }}>
@@ -911,6 +921,7 @@ function MatcherPanel({ matcher, setMatcher }: { matcher: MatcherState; setMatch
               onChange={(next) => setMatcher({ ...matcher, body: next })}
               placeholder={bodyPlaceholder}
               height={compact ? 64 : 160}
+              serverProblems={bodyProblems}
             />
           );
         })()}
@@ -1889,6 +1900,7 @@ function StaticHttpPanel({
   /** See {@link LOCKED_DELAY_HELP}. */
   delayLocked?: boolean;
 }) {
+  const bodyProblems = useRegisterProblemsUnder('/httpResponse/body');
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <Box sx={{ display: 'flex', gap: 1 }}>
@@ -1991,6 +2003,7 @@ function StaticHttpPanel({
           onChange={(next) => setState({ ...state, body: next })}
           placeholder='{"ok":true}'
           height={200}
+          serverProblems={bodyProblems}
         />
       )}
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
@@ -4214,7 +4227,7 @@ function ExistingMocksList({
       searchServer(controller.signal).then(
         (items) => setServerSearch({ query, items: items.filter((e) => !e.value['httpLlmResponse']) }),
         (e: unknown) => {
-          if (!controller.signal.aborted) setServerSearch({ query, error: humanizeError(e).message });
+          if (!controller.signal.aborted) setServerSearch({ query, error: errorMessage(e) });
         },
       );
     }, 300);
@@ -4408,6 +4421,7 @@ function QuickMockForm({
     matcher.path.trim().length === 0
       ? 'Enter a request path to match'
       : responseStatusCodeError(staticState.statusCode) ?? null;
+  const bodyProblems = useRegisterProblemsUnder('/httpResponse/body');
   return (
     <Paper variant="outlined" sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 2 }} data-testid="quick-mock-form">
       <Box>
@@ -4478,6 +4492,7 @@ function QuickMockForm({
             onChange={(next) => setStaticState({ ...staticState, body: next })}
             placeholder={'{"hello":"world"}'}
             height={160}
+            serverProblems={bodyProblems}
           />
         )}
         <KeptFieldsPanel items={keptFields} />
@@ -4792,7 +4807,9 @@ export default function ComposerView({ connectionParams }: ComposerViewProps) {
 
   const [registering, setRegistering] = useState(false);
   // Humanised register error (short message + raw details behind an expander).
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
+  // The problems of the last rejected register, placed in the body editors until the next edit or register.
+  const [registerProblems, setRegisterProblems] = useState<PointerProblem[] | undefined>(undefined);
   const [snackMessage, setSnackMessage] = useState<string | null>(null);
   // After a successful register, an inline next-step banner offers "View on
   // dashboard" / "Add another" so the user does not accidentally re-register the
@@ -4845,6 +4862,7 @@ export default function ComposerView({ connectionParams }: ComposerViewProps) {
       const m = effectiveMatcher ?? matcher;
       setRegistering(true);
       setError(null);
+      setRegisterProblems(undefined);
       setRegisteredLabel(null);
       try {
         const lintWarnings = await registerExpectation(connectionParams, m, action);
@@ -4855,9 +4873,8 @@ export default function ComposerView({ connectionParams }: ComposerViewProps) {
         // Surface a persistent next-step banner (the snackbar auto-hides).
         setRegisteredLabel(label);
       } catch (e) {
-        // Route the raw `MockServer returned <status>: <body>` throw through the
-        // shared humaniser: short message inline, raw text behind "Details".
-        setError(humanizeError(e));
+        setError(describeError(e));
+        setRegisterProblems(pointerProblems(e));
       } finally {
         setRegistering(false);
       }
@@ -5060,6 +5077,7 @@ export default function ComposerView({ connectionParams }: ComposerViewProps) {
     setScenarioBindingState('');
     setScenarioBindingNext('');
     setError(null);
+    setRegisterProblems(undefined);
     setRegisteredLabel(null);
   }, [kind]);
 
@@ -5253,6 +5271,7 @@ export default function ComposerView({ connectionParams }: ComposerViewProps) {
   const [tryItOpen, setTryItOpen] = useState(false);
 
   return (
+    <RegisterProblemsContext.Provider value={registerProblems}>
     <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
       <Tabs
         value={composerTab}
@@ -6144,7 +6163,7 @@ export default function ComposerView({ connectionParams }: ComposerViewProps) {
         {/* Humanised register error: short message inline, raw server text behind
             a "Details" expander. */}
         {error && (
-          <HumanErrorAlert error={error} variant="outlined" data-testid="register-error" />
+          <ErrorAlert error={error} variant="outlined" data-testid="register-error" />
         )}
       </Box>
       </Box>
@@ -6166,5 +6185,6 @@ export default function ComposerView({ connectionParams }: ComposerViewProps) {
         />
       )}
     </Box>
+    </RegisterProblemsContext.Provider>
   );
 }

@@ -52,7 +52,7 @@ class FindRequestsByTraceAction : AnAction() {
                         MockServerRestClient.buildRetrieveRequestsRequest(baseUrl)
                     )
                     if (!result.ok) {
-                        runOnEdt(project) { MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR) }
+                        runOnEdt(project) { MockServerNotifier.serverError(project, result) }
                         return
                     }
                     val filtered = MockServerRestClient.filterRequestsByTrace(result.body, input)

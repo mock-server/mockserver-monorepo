@@ -72,7 +72,7 @@ class ContractTestAction : AnAction() {
                         MockServerRestClient.buildContractTestRequest(baseUrl, specText, serviceUrl)
                     )
                     if (!result.ok) {
-                        runOnEdt(project) { MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR) }
+                        runOnEdt(project) { MockServerNotifier.serverError(project, result) }
                         return
                     }
                     val report = MockServerRestClient.parseContractTestReport(result.body)

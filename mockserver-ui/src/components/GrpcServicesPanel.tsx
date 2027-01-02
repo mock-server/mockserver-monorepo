@@ -16,9 +16,9 @@ import HubIcon from '@mui/icons-material/Hub';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { fetchGrpcStatus, type GrpcStatus, type ServingStatus } from '../lib/grpc';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 
 interface GrpcServicesPanelProps {
   connectionParams: ConnectionParams;
@@ -61,7 +61,7 @@ function healthFor(serviceName: string, health: Record<string, ServingStatus>): 
 
 export default function GrpcServicesPanel({ connectionParams }: GrpcServicesPanelProps) {
   const [status, setStatus] = useState<GrpcStatus | null>(null);
-  const [loadError, setLoadError] = useState<HumanError | null>(null);
+  const [loadError, setLoadError] = useState<DisplayError | null>(null);
 
   const loadStatus = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -70,7 +70,7 @@ export default function GrpcServicesPanel({ connectionParams }: GrpcServicesPane
       setLoadError(null);
     } catch (e) {
       if (signal?.aborted) return;
-      setLoadError(humanizeError(e));
+      setLoadError(describeError(e));
     }
   }, [connectionParams]);
 
@@ -138,7 +138,7 @@ export default function GrpcServicesPanel({ connectionParams }: GrpcServicesPane
       </Typography>
 
       {loadError && (
-        <HumanErrorAlert
+        <ErrorAlert
           error={loadError}
           sx={{ mb: 1.5 }}
         />

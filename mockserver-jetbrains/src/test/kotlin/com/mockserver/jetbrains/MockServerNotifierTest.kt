@@ -114,6 +114,21 @@ class MockServerNotifierTest {
         }
     }
 
+    // A 10.x server masks recorded credentials in a 406 itself; the plugin's own masking must leave that text alone.
+    @Test
+    fun `a report the server has already masked is read whole and masking it again changes nothing`() {
+        for (name in VERIFY_406_FIXTURES) {
+            val body = javaClass.getResource("/verify406/$name")?.readText() ?: fail("missing fixture $name")
+            val serverMasked = body.replace(Regex("REC[A-Z]+\\d"), CredentialMask.REDACTED)
+            val once = CredentialMask.maskCredentialHeaders(serverMasked)
+            assertEquals(once, CredentialMask.maskCredentialHeaders(once), name)
+            val error = ServerError.parse(406, serverMasked)
+            assertEquals(serverMasked, error.details, name)
+            assertTrue(error.message.isNotEmpty() && serverMasked.contains(error.message), name)
+            assertTrue(MockServerNotifier.loggedText(serverMasked).contains("verification summary:"), name)
+        }
+    }
+
     @Test
     fun `only a bounded prefix of the text is checked before it is logged`() {
         val body = "a".repeat(2 * MockServerNotifier.MAX_LOGGED_LENGTH) + "\"values\":[".repeat(2_000) + "]".repeat(2_000)

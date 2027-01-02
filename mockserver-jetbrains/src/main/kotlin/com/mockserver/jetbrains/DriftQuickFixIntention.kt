@@ -57,7 +57,7 @@ class DriftQuickFixIntention : IntentionAction {
                     val result = MockServerRestClient.send(MockServerRestClient.buildRetrieveDriftRequest(baseUrl))
                     if (!result.ok) {
                         runOnEdt(project) {
-                            MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR)
+                            MockServerNotifier.serverError(project, result)
                         }
                         return
                     }

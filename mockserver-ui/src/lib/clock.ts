@@ -4,6 +4,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 export interface ClockStatus {
   currentInstant: string;
@@ -12,12 +13,8 @@ export interface ClockStatus {
 }
 
 async function ensureOkJson(res: Response): Promise<Record<string, unknown>> {
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) {
-    const message = typeof body.error === 'string' ? body.error : `HTTP ${res.status} ${res.statusText}`;
-    throw new Error(message);
-  }
-  return body;
+  await ensureOk(res);
+  return (await res.json().catch(() => ({}))) as Record<string, unknown>;
 }
 
 export async function getClock(params: ConnectionParams, signal?: AbortSignal): Promise<ClockStatus> {

@@ -5,6 +5,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 /**
  * Import a GraphQL SDL schema. Returns the list of created expectations (as the
@@ -30,7 +31,7 @@ export async function importGraphql(
     body: schema,
   });
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   const created = (await res.json()) as unknown;
   return Array.isArray(created) ? created : [];

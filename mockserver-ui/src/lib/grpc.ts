@@ -4,11 +4,11 @@
  *   PUT /mockserver/grpc/services  — list the services/methods from the loaded descriptors.
  *   GET /mockserver/grpc/health    — per-service gRPC health-check serving status.
  *
- * Errors are thrown in the `MockServer returned <status>: <body>` shape so
- * callers can pass the caught error straight to {@link humanizeError}.
+ * A failure throws the server's error, for callers to show with ErrorAlert.
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 export interface GrpcMethod {
   name: string;
@@ -35,15 +35,6 @@ export interface GrpcStatus {
   health: GrpcHealth;
 }
 
-/**
- * Throw in the `MockServer returned <status>: <body>` shape that
- * {@link humanizeError} understands, reading the (best-effort) response body.
- */
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  const body = await res.text().catch(() => '');
-  throw new Error(`MockServer returned ${res.status}: ${body}`);
-}
 
 /** List the services + methods loaded from the gRPC descriptors. */
 export async function listGrpcServices(params: ConnectionParams, signal?: AbortSignal): Promise<GrpcService[]> {

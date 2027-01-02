@@ -644,8 +644,12 @@ test('SLO: a server without sloTrackingEnabled explains why it cannot verify', a
   try {
     await page.goto(`${UPSTREAM}/mockserver/dashboard/#/slo`);
     await page.getByRole('button', { name: 'Verify SLO' }).click();
-    const error = page.getByRole('alert').filter({ hasText: 'Could not verify SLO' });
-    await expect(error).toContainText('SLO tracking not enabled');
+    const error = page.getByRole('alert').filter({ hasText: 'Could Not Verify SLO' });
+    await expect(error.getByRole('region', { name: 'Error message' })).toHaveText('SLO tracking is not enabled');
+    await expect(error).toContainText(
+      'Fix: set sloTrackingEnabled to true, as -Dmockserver.sloTrackingEnabled=true, the MOCKSERVER_SLO_TRACKING_ENABLED environment variable or PUT /mockserver/configuration, then try again',
+    );
+    await expect(error).toContainText('HTTP 403 · FEATURE_DISABLED');
     await expect(page.getByRole('table')).toHaveCount(1); // only the objectives editor, no verdict table
     expect(watch.errors).toEqual([]);
   } finally {
@@ -806,7 +810,7 @@ test('E2E-VERIFY-2: a header or query line without its separator is rejected inl
   const verify = page.getByRole('button', { name: 'Verify', exact: true });
   await headers.fill('X-Required-Header abc');
   await expect(page.getByText('"X-Required-Header abc" is not Name: value')).toBeVisible();
-  await expect(page.getByText('Fix the fields marked in red to verify.')).toBeVisible();
+  await expect(page.getByText('Fix the fields marked as invalid to verify.')).toBeVisible();
   await expect(verify).toBeDisabled();
 
   await headers.fill('');
@@ -851,7 +855,7 @@ test('E2E-VERIFY-4: an out-of-range count is rejected before sending, and a 400 
   consoleWatch.allow(/status of 400 .* @ .*\/mockserver\/verify$/);
   await page.route('**/mockserver/verify', (route) => route.fulfill({ status: 400, contentType: 'text/plain', body: 'incorrect verification json format' }));
   await verify.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'The request was rejected as invalid.' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'incorrect verification json format' })).toBeVisible();
   await expect(page.getByText('Verification failed')).toHaveCount(0);
 });
 

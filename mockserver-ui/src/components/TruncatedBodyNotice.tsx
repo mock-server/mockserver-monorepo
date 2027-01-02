@@ -5,8 +5,8 @@ import CircularProgress from '@mui/material/CircularProgress';
 import type { SxProps, Theme } from '@mui/material/styles';
 import type { TruncatedBody } from '../types';
 import { formatCharacters, isLoadable } from '../lib/fullBody';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 
 interface TruncatedBodyNoticeProps {
   marker: TruncatedBody;
@@ -18,7 +18,7 @@ interface TruncatedBodyNoticeProps {
 /** Says a body was shortened in the live update, with a button that loads it whole. */
 export default function TruncatedBodyNotice({ marker, onLoad, sx }: TruncatedBodyNoticeProps) {
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
 
   const load = async () => {
     if (!onLoad) return;
@@ -27,7 +27,7 @@ export default function TruncatedBodyNotice({ marker, onLoad, sx }: TruncatedBod
     try {
       await onLoad();
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setLoading(false);
     }
@@ -55,7 +55,7 @@ export default function TruncatedBodyNotice({ marker, onLoad, sx }: TruncatedBod
       >
         Body shortened: showing the first {formatCharacters(marker.shownLength)} of {formatCharacters(marker.originalLength)}.
       </Alert>
-      {error && <HumanErrorAlert error={error} sx={{ my: 0.5 }} />}
+      {error && <ErrorAlert error={error} sx={{ my: 0.5 }} />}
     </>
   );
 }

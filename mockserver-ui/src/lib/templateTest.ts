@@ -5,6 +5,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { parseServerError } from './serverError';
 
 export type TemplateTestEngine = 'VELOCITY' | 'MUSTACHE' | 'JAVASCRIPT';
 export type TemplateTestActionType = 'RESPONSE_TEMPLATE' | 'FORWARD_TEMPLATE';
@@ -49,23 +50,6 @@ export interface TemplateTestReport {
   warnings: TemplateTestWarning[];
 }
 
-/** A refusal the server explained: 400 (invalid input), 429 (too many dry runs running), 401/403. */
-export class TemplateTestRefused extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-    this.name = 'TemplateTestRefused';
-  }
-}
-
-function errorField(text: string): string | undefined {
-  try {
-    const parsed = JSON.parse(text) as { error?: unknown };
-    return typeof parsed.error === 'string' ? parsed.error : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export async function testTemplate(
   params: ConnectionParams,
   input: TemplateTestInput,
@@ -84,16 +68,7 @@ export async function testTemplate(
     signal,
   });
   const text = await res.text().catch(() => '');
-  if (!res.ok) {
-    const reason = errorField(text);
-    if (res.status === 429) {
-      throw new TemplateTestRefused(reason ?? 'Too many template dry runs are already running; try again shortly.', 429);
-    }
-    if (reason && (res.status === 400 || res.status === 401 || res.status === 403)) {
-      throw new TemplateTestRefused(reason, res.status);
-    }
-    throw new Error(`MockServer returned ${res.status}: ${text}`);
-  }
+  if (!res.ok) throw parseServerError(res.status, text, res.statusText);
   const report = JSON.parse(text) as Partial<TemplateTestReport>;
   return {
     ...report,

@@ -16,6 +16,7 @@
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { lintWarningCount } from './lint';
+import { serverError } from './serverError';
 
 /** Collection formats accepted by the PUT /mockserver/import endpoint. */
 export type ImportCollectionFormat = 'har' | 'postman';
@@ -29,7 +30,8 @@ export interface ImportedExpectations {
 
 /**
  * Import raw expectation JSON (a single object or JSON array) via
- * `PUT /mockserver/expectation`. Returns the created expectations.
+ * `PUT /mockserver/expectation`. Returns the created expectations. A single
+ * object is sent as a one-entry array, so the pointers of a rejection start `/0`.
  *
  * @throws Error with the server's message on a non-2xx response.
  */
@@ -39,13 +41,14 @@ export async function importExpectationJson(
 ): Promise<ImportedExpectations> {
   const parsed: unknown = JSON.parse(jsonPayload);
   const body = Array.isArray(parsed) ? parsed : [parsed];
+  // The JSON error form carries each problem's pointer, which places it in the pasted text.
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/expectation`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   const created = (await res.json()) as unknown;
   return { created: Array.isArray(created) ? created : [], lintWarnings: lintWarningCount(res) };
@@ -70,7 +73,7 @@ export async function importCollection(
     body: payload,
   });
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   const created = (await res.json()) as unknown;
   return Array.isArray(created) ? created : [];
@@ -115,7 +118,7 @@ export async function importRecording(
     body: fromDisk ? '' : ndjson!,
   });
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   const skippedHeader = res.headers?.get?.('x-mockserver-recorded-requests-skipped');
   const skipped = skippedHeader != null ? Number(skippedHeader) : 0;

@@ -16,6 +16,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 /** The service-level indicator computed over the window. */
 export type SloSli = 'LATENCY_P50' | 'LATENCY_P95' | 'LATENCY_P99' | 'ERROR_RATE';
@@ -91,14 +92,7 @@ async function readVerdictOrThrow(res: Response): Promise<SloVerdict> {
   if (res.ok || res.status === 406) {
     return res.json() as Promise<SloVerdict>;
   }
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string' && body.error.trim()) message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new Error(message);
+  throw await serverError(res);
 }
 
 /** Submit an SLO criteria and return the verdict. Throws on a 400 / 5xx error. */

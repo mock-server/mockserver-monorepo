@@ -4,7 +4,6 @@ import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Chip from '@mui/material/Chip';
 import Alert from '@mui/material/Alert';
-import AlertTitle from '@mui/material/AlertTitle';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
@@ -20,29 +19,15 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { fetchAuditEntries, type AuditEntry } from '../lib/audit';
 import { getConfiguration, updateConfiguration, type Configuration } from '../lib/configuration';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 
 interface AuditPanelProps {
   connectionParams: ConnectionParams;
-}
-
-/**
- * The audit endpoint returns no JSON error envelope on 404, so a missing
- * endpoint surfaces as the status-line message or the humanized "isn't
- * available" copy. Detect both so the panel shows the "not available on an
- * older server" branch rather than a generic error.
- */
-function isUnavailable(message: string): boolean {
-  return (
-    message.includes('404') ||
-    message.includes('Not Found') ||
-    message.includes('isn’t available')
-  );
 }
 
 /** Colour the outcome chip: authorized = success, denied = warning/error. */
@@ -85,8 +70,8 @@ function matchesSearch(entry: AuditEntry, needle: string): boolean {
 export default function AuditPanel({ connectionParams }: AuditPanelProps) {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [config, setConfig] = useState<Configuration | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [updateError, setUpdateError] = useState<HumanError | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [updateError, setUpdateError] = useState<DisplayError | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
@@ -115,7 +100,7 @@ export default function AuditPanel({ connectionParams }: AuditPanelProps) {
         setEntries(entriesResult.value);
         setLoadError(null);
       } else {
-        setLoadError(humanizeError(entriesResult.reason).message);
+        setLoadError(entriesResult.reason);
       }
       setLoading(false);
     }
@@ -133,7 +118,7 @@ export default function AuditPanel({ connectionParams }: AuditPanelProps) {
   // Apply a single runtime-config change (only controlPlaneAuditReads: the audit
   // trail itself is fixed at startup) and, on success, refetch config + entries.
   // A failed PUT (e.g. control-plane auth rejecting the write) surfaces via the
-  // HumanErrorAlert rather than silently — mirrors ConfigurationDialog's apply().
+  // ErrorAlert rather than silently — mirrors ConfigurationDialog's apply().
   const applyConfig = useCallback(
     async (partial: Configuration): Promise<void> => {
       setBusy(true);
@@ -142,7 +127,7 @@ export default function AuditPanel({ connectionParams }: AuditPanelProps) {
         await updateConfiguration(connectionParams, partial);
         refresh();
       } catch (e) {
-        setUpdateError(humanizeError(e));
+        setUpdateError(describeError(e));
       } finally {
         setBusy(false);
       }
@@ -254,7 +239,7 @@ export default function AuditPanel({ connectionParams }: AuditPanelProps) {
         </Box>
       )}
 
-      {updateError && <HumanErrorAlert error={updateError} sx={{ mb: 1.5 }} />}
+      {updateError && <ErrorAlert error={updateError} sx={{ mb: 1.5 }} />}
 
       {auditEnabled && (
         <Alert severity="info" sx={{ mb: 1.5 }}>
@@ -263,23 +248,17 @@ export default function AuditPanel({ connectionParams }: AuditPanelProps) {
         </Alert>
       )}
 
-      {loadError && (
-        <Alert
-          severity={isUnavailable(loadError) ? 'info' : 'error'}
+      {loadError != null && (
+        <ErrorAlert
+          error={loadError}
+          title="Could Not Load Audit Trail"
+          unavailable={{
+            title: 'Audit Trail Not Available',
+            message: 'The connected server does not expose an audit trail. This feature requires a newer version of MockServer.',
+          }}
           sx={{ mb: 1.5 }}
-          action={
-            <IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry">
-              <RefreshIcon fontSize="small" />
-            </IconButton>
-          }
-        >
-          <AlertTitle>
-            {isUnavailable(loadError) ? 'Audit trail not available' : 'Could not load audit trail'}
-          </AlertTitle>
-          {isUnavailable(loadError)
-            ? 'The connected server does not expose an audit trail. This feature requires a newer version of MockServer.'
-            : loadError}
-        </Alert>
+          action={<IconButton color="inherit" size="small" onClick={refresh} aria-label="Retry"><RefreshIcon fontSize="small" /></IconButton>}
+        />
       )}
 
       <Paper variant="outlined" sx={{ p: 0 }}>

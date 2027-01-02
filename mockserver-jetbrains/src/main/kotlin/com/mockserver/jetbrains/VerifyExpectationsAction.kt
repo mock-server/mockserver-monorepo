@@ -45,21 +45,21 @@ class VerifyExpectationsAction : AnAction() {
                         val result = MockServerRestClient.send(
                             MockServerRestClient.buildVerifyRequest(baseUrl, definition)
                         )
-                        // 202 = verified; 406 = not received (the body is the reason).
+                        // 202 = verified; 406 = not received (the body is the server's report).
                         if (result.status == 406) {
-                            val reason = result.body.lineSequence().firstOrNull() ?: result.body
                             runOnEdt(project) {
-                                MockServerNotifier.notify(
+                                MockServerNotifier.serverError(
                                     project,
-                                    "A declared request was not received — $reason",
-                                    NotificationType.WARNING
+                                    ServerError.of(result),
+                                    NotificationType.WARNING,
+                                    lead = "A declared request was not received — "
                                 )
                             }
                             return
                         }
                         if (result.status != 202) {
                             runOnEdt(project) {
-                                MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR)
+                                MockServerNotifier.serverError(project, result)
                             }
                             return
                         }

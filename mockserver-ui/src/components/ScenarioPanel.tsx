@@ -21,7 +21,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ConfirmDialog from './ConfirmDialog';
 import TruncatedText from './TruncatedText';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
 import { useHeldItems } from '../hooks/useHeldItems';
 import { useWithWholeExpectation } from '../hooks/useWithWholeExpectation';
 import { useDashboardStore } from '../store';
@@ -266,7 +266,7 @@ export default function ScenarioPanel({ connectionParams }: ScenarioPanelProps) 
       // refreshes). When nothing moved, only the state node is (re)recorded.
       recordObservation({ scenario: scenarioName.trim(), state: result.currentState, fromState: priorState });
     } catch (err) {
-      setError(humanizeError(err).message);
+      setError(errorMessage(err));
       setCurrentState(null);
     } finally {
       setLoading(false);
@@ -303,7 +303,7 @@ export default function ScenarioPanel({ connectionParams }: ScenarioPanelProps) 
       }
       refreshList();
     } catch (err) {
-      setError(humanizeError(err).message);
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -322,7 +322,7 @@ export default function ScenarioPanel({ connectionParams }: ScenarioPanelProps) 
       setScheduledNextState(null);
       refreshList();
     } catch (err) {
-      setError(humanizeError(err).message);
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }

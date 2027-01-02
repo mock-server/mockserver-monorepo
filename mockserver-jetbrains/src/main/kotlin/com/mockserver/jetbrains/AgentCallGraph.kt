@@ -179,7 +179,8 @@ object AgentCallGraph {
      * Fetch the agent-run call graph via the MCP `explain_agent_run` tool against
      * [baseUrl] (`http://localhost:<port>`). [arguments] are the tool arguments. Returns
      * the parsed [CallGraph], or `null` when the server returns no `callGraph`. Throws
-     * (with a clear message) when the MCP transport itself fails.
+     * [ServerErrorException] when MockServer answers with a failure status, and another
+     * exception (with a clear message) when the MCP transport itself fails.
      */
     fun fetchCallGraph(baseUrl: String, arguments: JsonObject): CallGraph? {
         val client = newClient()
@@ -195,7 +196,7 @@ object AgentCallGraph {
             HttpResponse.BodyHandlers.ofString()
         )
         if (initResponse.statusCode() !in 200..299) {
-            throw RuntimeException("MCP initialize failed: HTTP ${initResponse.statusCode()}")
+            throw ServerErrorException(ServerError.parse(initResponse.statusCode(), initResponse.body()))
         }
         val sessionId = initResponse.headers().firstValue(SESSION_ID_HEADER).orElse(null)
             ?: throw RuntimeException("MCP initialize returned no $SESSION_ID_HEADER header")
@@ -222,7 +223,7 @@ object AgentCallGraph {
             HttpResponse.BodyHandlers.ofString()
         )
         if (callResponse.statusCode() !in 200..299) {
-            throw RuntimeException("MockServer returned ${callResponse.statusCode()}: ${callResponse.body()}")
+            throw ServerErrorException(ServerError.parse(callResponse.statusCode(), callResponse.body()))
         }
         val result = parseMcpToolResult(callResponse.body() ?: "") ?: return null
         val callGraph = if (result.has("callGraph")) result.get("callGraph") else return null

@@ -289,7 +289,7 @@ describe('ServiceChaosPanel', () => {
       vi.fn(async () => ({ ok: false, status: 500, statusText: 'Server Error', json: async () => ({}) })),
     );
     render(<ServiceChaosPanel connectionParams={params} />);
-    expect(await screen.findByText('Could not load service chaos')).toBeInTheDocument();
+    expect(await screen.findByText('Could Not Load Service Chaos')).toBeInTheDocument();
   });
 
   it('renders a remove button scoped to each host', async () => {

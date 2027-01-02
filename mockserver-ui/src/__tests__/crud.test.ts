@@ -57,6 +57,6 @@ describe('registerCrudResource', () => {
       text: async () => '',
     }));
     await expect(registerCrudResource(params, { basePath: '/x' }))
-      .rejects.toThrow('Failed to register CRUD resource (HTTP 500 Internal Server Error)');
+      .rejects.toMatchObject({ status: 500, message: 'HTTP 500 Internal Server Error' });
   });
 });

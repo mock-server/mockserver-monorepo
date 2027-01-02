@@ -145,7 +145,7 @@ describe('SloPanel', () => {
     await user.click(screen.getByRole('button', { name: /Verify SLO/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Could not verify SLO')).toBeInTheDocument();
+      expect(screen.getByText('Could Not Verify SLO')).toBeInTheDocument();
     });
     expect(screen.getByText(/SLO tracking not enabled/)).toBeInTheDocument();
   });

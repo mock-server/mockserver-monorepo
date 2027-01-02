@@ -179,7 +179,7 @@ class LlmToolWindowPanel(private val project: Project) {
                     if (result.ok) {
                         MockServerNotifier.notify(project, "LLM expectation loaded into MockServer.", NotificationType.INFORMATION)
                     } else {
-                        MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR)
+                        MockServerNotifier.serverError(project, result)
                     }
                 }
             } catch (ex: Exception) {
@@ -199,6 +199,12 @@ class LlmToolWindowPanel(private val project: Project) {
         ApplicationManager.getApplication().executeOnPooledThread {
             val graph = try {
                 AgentCallGraph.fetchCallGraph(baseUrl, arguments)
+            } catch (ex: ServerErrorException) {
+                runOnEdt(project) {
+                    renderButton.isEnabled = true
+                    MockServerNotifier.serverError(project, ex.error, lead = "Failed to fetch call graph: ")
+                }
+                return@executeOnPooledThread
             } catch (ex: Exception) {
                 runOnEdt(project) {
                     renderButton.isEnabled = true

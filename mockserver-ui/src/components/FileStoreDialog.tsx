@@ -23,9 +23,9 @@ import Paper from '@mui/material/Paper';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import ConfirmDialog from './ConfirmDialog';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
 import {
   listFiles,
@@ -52,7 +52,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [files, setFiles] = useState<string[]>([]);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   // Add-file form state
@@ -65,7 +65,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
   // View state
   const [viewName, setViewName] = useState<string | null>(null);
   const [viewContent, setViewContent] = useState<string | null>(null);
-  const [viewError, setViewError] = useState<HumanError | null>(null);
+  const [viewError, setViewError] = useState<DisplayError | null>(null);
 
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -87,7 +87,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
       } catch (e) {
         if (!cancelled) {
           setFiles([]);
-          setError(humanizeError(e));
+          setError(describeError(e));
         }
       }
     }
@@ -112,7 +112,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
       setNewBase64(false);
       refresh();
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setStoring(false);
     }
@@ -129,7 +129,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
       }
       refresh();
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     }
   }, [connectionParams, refresh, viewName]);
 
@@ -141,7 +141,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
       const text = await retrieveFileText(connectionParams, name);
       setViewContent(text);
     } catch (e) {
-      setViewError(humanizeError(e));
+      setViewError(describeError(e));
     }
   }, [connectionParams]);
 
@@ -160,7 +160,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth fullScreen={fullScreen} aria-labelledby="file-store-dialog-title">
       <DialogTitle id="file-store-dialog-title">File Store</DialogTitle>
       <DialogContent dividers>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
         {storeSuccess && <Alert severity="success" sx={{ mb: 1.5 }}>{storeSuccess}</Alert>}
 
         {/* File list */}
@@ -202,7 +202,7 @@ export default function FileStoreDialog({ open, onClose, connectionParams }: Fil
             <Typography variant="caption" color="text.secondary">
               Content of {viewName}
             </Typography>
-            {viewError && <HumanErrorAlert error={viewError} sx={{ mt: 0.5 }} />}
+            {viewError && <ErrorAlert error={viewError} sx={{ mt: 0.5 }} />}
             {viewContent !== null && (
               <Box
                 component="pre"

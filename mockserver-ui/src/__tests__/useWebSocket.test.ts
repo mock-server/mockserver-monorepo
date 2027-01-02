@@ -68,6 +68,7 @@ describe('useWebSocket', () => {
       connectionStatus: 'disconnected',
       error: null,
       errorSource: null,
+      connectionIssue: null,
       logMessages: [],
       activeExpectations: [],
       recordedRequests: [],
@@ -229,8 +230,9 @@ describe('useWebSocket', () => {
       expect.stringContaining('/mockserver/dashboard'),
       expect.objectContaining({ method: 'GET' }),
     );
-    expect(useDashboardStore.getState().error).toContain('requires authentication');
-    expect(useDashboardStore.getState().error).toContain('401');
+    expect(useDashboardStore.getState().connectionIssue?.kind).toBe('auth');
+    expect(useDashboardStore.getState().connectionIssue?.message).toContain('requires authentication');
+    expect(useDashboardStore.getState().connectionIssue?.message).toContain('401');
   });
 
   it('treats a 403 dashboard probe as auth-required', async () => {
@@ -248,8 +250,9 @@ describe('useWebSocket', () => {
       await Promise.resolve();
     });
 
-    expect(useDashboardStore.getState().error).toContain('requires authentication');
-    expect(useDashboardStore.getState().error).toContain('403');
+    expect(useDashboardStore.getState().connectionIssue?.kind).toBe('auth');
+    expect(useDashboardStore.getState().connectionIssue?.message).toContain('requires authentication');
+    expect(useDashboardStore.getState().connectionIssue?.message).toContain('403');
   });
 
   it('disconnect while still connecting defers close until the socket opens', () => {

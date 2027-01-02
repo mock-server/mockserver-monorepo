@@ -5,12 +5,13 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export type Configuration = Record<string, unknown>;
 
 export async function getConfiguration(params: ConnectionParams, signal?: AbortSignal): Promise<Configuration> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/configuration`, { signal });
-  if (!res.ok) throw new Error(`Failed to load configuration (HTTP ${res.status} ${res.statusText})`);
+  if (!res.ok) throw await serverError(res);
   return (await res.json()) as Configuration;
 }
 
@@ -22,8 +23,7 @@ export async function updateConfiguration(params: ConnectionParams, partial: Con
     body: JSON.stringify(partial),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `Failed to update configuration (HTTP ${res.status} ${res.statusText})`);
+    throw await serverError(res);
   }
 }
 
@@ -86,7 +86,7 @@ export async function getEffectiveConfiguration(
   signal?: AbortSignal,
 ): Promise<EffectiveConfigProperty[]> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/config`, { signal });
-  if (!res.ok) throw new Error(`Failed to load effective configuration (HTTP ${res.status} ${res.statusText})`);
+  if (!res.ok) throw await serverError(res);
   const data = (await res.json()) as unknown;
   return Array.isArray(data) ? (data as EffectiveConfigProperty[]) : [];
 }
@@ -114,7 +114,7 @@ export async function getServerStatus(
   signal?: AbortSignal,
 ): Promise<ServerStatus> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/status`, { method: 'PUT', signal });
-  if (!res.ok) throw new Error(`Failed to load server status (HTTP ${res.status} ${res.statusText})`);
+  if (!res.ok) throw await serverError(res);
   const data = (await res.json()) as Partial<ServerStatus> | null;
   return {
     ports: Array.isArray(data?.ports) ? (data!.ports as number[]) : [],
@@ -163,8 +163,7 @@ export async function getProxyConfiguration(
 ): Promise<ProxyConfiguration> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/proxyConfiguration`, { signal });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `Failed to load proxy configuration (HTTP ${res.status} ${res.statusText})`);
+    throw await serverError(res);
   }
   const data = (await res.json()) as Partial<ProxyConfiguration> | null;
   const env = (data?.environmentVariables ?? {}) as Partial<ProxyConfiguration['environmentVariables']>;
@@ -204,8 +203,7 @@ export async function bindAdditionalPort(
     body: JSON.stringify({ ports: [port] }),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `Failed to bind port (HTTP ${res.status} ${res.statusText})`);
+    throw await serverError(res);
   }
   const data = (await res.json()) as Partial<{ ports: number[] }> | null;
   return Array.isArray(data?.ports) ? (data!.ports as number[]) : [];

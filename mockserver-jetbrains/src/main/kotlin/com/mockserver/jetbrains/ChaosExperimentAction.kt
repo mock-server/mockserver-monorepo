@@ -49,14 +49,15 @@ class ChaosExperimentAction : AnAction() {
                 try {
                     val result = MockServerRestClient.send(MockServerRestClient.buildChaosStatusRequest(baseUrl))
                     when {
-                        result.status == 404 -> runOnEdt(project) {
+                        // A 404 without a kind, or with one that is not "feature unavailable", means no experiment yet.
+                        result.status == 404 && ServerError.of(result).let { it.kind == null || !it.isFeatureUnavailable } -> runOnEdt(project) {
                             MockServerNotifier.notify(project, "No chaos experiment has run since the last reset.", NotificationType.INFORMATION)
                         }
                         result.ok -> runOnEdt(project) {
                             MockServerEditors.openJsonInEditor(project, "chaos-experiment-status.json", MockServerRestClient.prettyPrintJson(result.body))
                         }
                         else -> runOnEdt(project) {
-                            MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR)
+                            MockServerNotifier.serverError(project, result)
                         }
                     }
                 } catch (ex: Exception) {
@@ -87,7 +88,7 @@ class ChaosExperimentAction : AnAction() {
                             MockServerNotifier.notify(project, "Chaos experiment started.", NotificationType.INFORMATION)
                         }
                     } else {
-                        runOnEdt(project) { MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR) }
+                        runOnEdt(project) { MockServerNotifier.serverError(project, result) }
                     }
                 } catch (ex: Exception) {
                     runOnEdt(project) { MockServerNotifier.notify(project, "Failed to reach MockServer at $baseUrl: ${ex.message}", NotificationType.ERROR) }
@@ -105,7 +106,7 @@ class ChaosExperimentAction : AnAction() {
                     if (result.ok) {
                         runOnEdt(project) { MockServerNotifier.notify(project, "Chaos experiment stopped and chaos cleared.", NotificationType.INFORMATION) }
                     } else {
-                        runOnEdt(project) { MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR) }
+                        runOnEdt(project) { MockServerNotifier.serverError(project, result) }
                     }
                 } catch (ex: Exception) {
                     runOnEdt(project) { MockServerNotifier.notify(project, "Failed to reach MockServer at $baseUrl: ${ex.message}", NotificationType.ERROR) }

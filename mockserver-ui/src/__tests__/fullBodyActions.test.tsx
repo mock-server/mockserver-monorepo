@@ -39,7 +39,7 @@ function evicted() {
     status: 404,
     statusText: 'Not Found',
     json: async () => ({ error: 'no request for log entry entry-req; it may have been cleared or evicted' }),
-    text: async () => '',
+    text: async () => JSON.stringify({ error: 'no request for log entry entry-req; it may have been cleared or evicted' }),
   };
 }
 

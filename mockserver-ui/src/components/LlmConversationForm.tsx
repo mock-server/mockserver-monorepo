@@ -19,7 +19,8 @@ import {
   hasRangeErrors,
 } from '../lib/conversationCodegen';
 import { callMcpTool, buildBaseUrl } from '../lib/mcpClient';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage, serverError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import { useDashboardStore } from '../store';
 import { loadWholeExpectation } from '../lib/fullExpectation';
 import type { JsonListItem } from '../types';
@@ -92,7 +93,7 @@ export default function LlmConversationForm({
     let current = true;
     Promise.all(listedTurns.map((turn) => loadWholeExpectation(connectionParams, turn))).then(
       (turns) => { if (current) setWholeTurns(turns); },
-      (e: unknown) => { if (current) setLoadError(humanizeError(e).message); },
+      (e: unknown) => { if (current) setLoadError(errorMessage(e)); },
     );
     return () => { current = false; };
   }, [anyShortened, listedTurns, connectionParams]);
@@ -136,7 +137,7 @@ function LlmConversationEditor({
   const [existingIds] = useState<string[]>(initial.ids);
   const editingScenario = initialScenarioName ?? '';
   const [registering, setRegistering] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title?: string; error: unknown } | null>(null);
   const [snackOpen, setSnackOpen] = useState(false);
   const [registrationResult, setRegistrationResult] = useState<Record<string, unknown> | null>(null);
 
@@ -196,7 +197,7 @@ function LlmConversationEditor({
           // register the new turns on top of the un-cleared old ones, recreating
           // the duplicate-scenario bug this is meant to prevent.
           if (!clearRes.ok) {
-            setError(`Failed to clear existing turn ${oldId} (HTTP ${clearRes.status}); aborted to avoid duplicating the conversation.`);
+            setError({ title: `Could Not Clear Turn ${oldId}, So Nothing Was Registered`, error: await serverError(clearRes) });
             setRegistering(false);
             return;
           }
@@ -209,14 +210,10 @@ function LlmConversationEditor({
         setSnackOpen(true);
         setRegistrationResult(result.result ?? null);
       } else {
-        setError(
-          typeof result.error === 'string'
-            ? result.error
-            : JSON.stringify(result.error, null, 2),
-        );
+        setError({ error: typeof result.error === 'string' ? result.error : JSON.stringify(result.error, null, 2) });
       }
     } catch (err) {
-      setError(humanizeError(err).message);
+      setError({ error: err });
     } finally {
       setRegistering(false);
     }
@@ -301,13 +298,7 @@ function LlmConversationEditor({
             </Typography>
           )}
         </Box>
-        {error && (
-          <Alert severity="error" sx={{ mt: 2 }}>
-            <Box component="pre" sx={{ fontFamily: monospaceFontFamily, fontSize: '0.7rem', whiteSpace: 'pre-wrap', m: 0 }}>
-              {error}
-            </Box>
-          </Alert>
-        )}
+        {error && <ErrorAlert error={error.error} title={error.title} sx={{ mt: 2 }} />}
         {registrationResult && (
           <Alert severity="success" sx={{ mt: 2 }}>
             <Typography variant="body2">

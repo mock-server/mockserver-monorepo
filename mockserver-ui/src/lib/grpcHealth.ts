@@ -3,19 +3,13 @@
  * (`/mockserver/grpc/health`). Allows overriding gRPC health-check
  * serving status per service and querying current status.
  *
- * Errors are thrown in the `MockServer returned <status>: <body>` shape
- * understood by {@link humanizeError}.
+ * A failure throws the server's error ({@link ServerError}).
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 export type ServingStatus = 'SERVING' | 'NOT_SERVING' | 'UNKNOWN' | 'SERVICE_UNKNOWN';
-
-/** Throw in the standard `MockServer returned <status>: <body>` shape for a non-2xx response. */
-async function throwServerError(res: Response): Promise<never> {
-  const body = await res.text().catch(() => '');
-  throw new Error(`MockServer returned ${res.status}: ${body}`);
-}
 
 /** Fetch the current gRPC health status for all services. */
 export async function fetchGrpcHealth(
@@ -24,7 +18,7 @@ export async function fetchGrpcHealth(
 ): Promise<Record<string, ServingStatus>> {
   const base = buildBaseUrl(params);
   const res = await fetch(`${base}/mockserver/grpc/health`, { signal });
-  if (!res.ok) return {};
+  await ensureOk(res);
   return res.json();
 }
 
@@ -40,7 +34,7 @@ export async function setGrpcHealth(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ service, status }),
   });
-  if (!res.ok) await throwServerError(res);
+  await ensureOk(res);
 }
 
 /** Remove the health status override for a service (reset to default). */
@@ -54,5 +48,5 @@ export async function resetGrpcHealth(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ service, remove: true }),
   });
-  if (!res.ok) await throwServerError(res);
+  await ensureOk(res);
 }

@@ -52,12 +52,14 @@ object MockServerRestClient {
     /**
      * `PUT /mockserver/expectation` — load one expectation or an array of
      * expectations. The body is the file text as-is (MockServer accepts either
-     * shape); we only set the JSON content type.
+     * shape). It asks for the JSON error form, whose problem pointers place each
+     * problem in the file.
      */
     fun buildLoadExpectationsRequest(baseUrl: String, fileText: String): HttpRequest =
         HttpRequest.newBuilder()
             .uri(URI.create("$baseUrl/mockserver/expectation"))
             .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
             .PUT(HttpRequest.BodyPublishers.ofString(fileText))
             .build()
 
@@ -447,6 +449,8 @@ object MockServerRestClient {
         val totalFields: Int?,
         val differences: Map<String, List<String>>,
         val noExpectations: Boolean,
+        /** The server's hints for the closest expectation's differences, by field (from its `schemaProblems`). */
+        val hints: Map<String, List<String>> = emptyMap(),
     )
 
     /**
@@ -488,6 +492,7 @@ object MockServerRestClient {
         val closest = if (root.has("closestMatch") && root.get("closestMatch").isJsonObject) root.getAsJsonObject("closestMatch") else null
         val closestId = if (closest != null && closest.has("expectationId") && closest.get("expectationId").isJsonPrimitive) closest.get("expectationId").asString else null
         val differences = LinkedHashMap<String, List<String>>()
+        val hints = LinkedHashMap<String, List<String>>()
         if (closestId != null) {
             for (element in results) {
                 if (!element.isJsonObject) continue
@@ -501,6 +506,16 @@ object MockServerRestClient {
                         }
                     }
                 }
+                if (result.has("schemaProblems") && result.get("schemaProblems").isJsonObject) {
+                    for ((field, value) in result.getAsJsonObject("schemaProblems").entrySet()) {
+                        if (!value.isJsonArray) continue
+                        val fieldHints = value.asJsonArray.mapNotNull { problem ->
+                            val hint = if (problem.isJsonObject) problem.asJsonObject.get("hint") else null
+                            if (hint != null && hint.isJsonPrimitive && hint.asJsonPrimitive.isString && hint.asString.isNotBlank()) hint.asString else null
+                        }.distinct()
+                        if (fieldHints.isNotEmpty()) hints[field] = fieldHints
+                    }
+                }
             }
         }
         return MatchAnalysis(
@@ -510,6 +525,7 @@ object MockServerRestClient {
             totalFields = if (closest != null) intOrNull(closest, "totalFields") else null,
             differences = differences,
             noExpectations = noExpectations,
+            hints = hints,
         )
     }
 
@@ -544,6 +560,9 @@ object MockServerRestClient {
         for ((field, messages) in analysis.differences) {
             for (message in messages) {
                 builder.append("\n  - ").append(field).append(": ").append(message)
+            }
+            for (hint in analysis.hints[field].orEmpty()) {
+                builder.append("\n    Hint: ").append(hint)
             }
         }
         return builder.toString()

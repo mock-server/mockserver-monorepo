@@ -13,6 +13,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { parseServerError } from './serverError';
 
 export type VerificationTimesMode = 'atLeast' | 'atMost' | 'exactly' | 'between';
 
@@ -116,7 +117,7 @@ async function putVerify(
   if (res.status === 406) {
     return { verified: false, failureMessage: text || `Verification failed (HTTP ${res.status} ${res.statusText})` };
   }
-  throw new Error(`MockServer returned ${res.status}: ${text}`);
+  throw parseServerError(res.status, text, res.statusText);
 }
 
 /**

@@ -576,7 +576,7 @@ describe('LibraryView WASM Modules tab — test a module', () => {
     await user.click(await screen.findByRole('button', { name: /Run test/ }));
 
     await waitFor(() => {
-      expect(screen.getByText(/rejected as invalid/i)).toBeInTheDocument();
+      expect(screen.getByText("'module' must be base64-encoded WASM bytes")).toBeInTheDocument();
     });
   });
 });

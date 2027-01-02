@@ -23,9 +23,9 @@ import Tab from '@mui/material/Tab';
 import Chip from '@mui/material/Chip';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { useDashboardStore } from '../store';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import CopyButton from './CopyButton';
 import {
   getConfiguration,
@@ -76,7 +76,7 @@ export default function ConfigurationDialog({
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [config, setConfig] = useState<Configuration | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -85,11 +85,11 @@ export default function ConfigurationDialog({
   const [tab, setTab] = useState<'settings' | 'info'>('settings');
   const [effectiveConfig, setEffectiveConfig] = useState<EffectiveConfigProperty[] | null>(null);
   const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
-  const [infoError, setInfoError] = useState<HumanError | null>(null);
+  const [infoError, setInfoError] = useState<DisplayError | null>(null);
   // Proxy setup is fetched independently so a proxy failure does not hide the
   // effective-config / bound-ports panel.
   const [proxyConfig, setProxyConfig] = useState<ProxyConfiguration | null>(null);
-  const [proxyError, setProxyError] = useState<HumanError | null>(null);
+  const [proxyError, setProxyError] = useState<DisplayError | null>(null);
 
   const refresh = useCallback(() => setRefreshTick((t) => t + 1), []);
 
@@ -127,7 +127,7 @@ export default function ConfigurationDialog({
         setServerStatus(status);
         setInfoError(null);
       } catch (e) {
-        if (!cancelled) setInfoError(humanizeError(e));
+        if (!cancelled) setInfoError(describeError(e));
       }
     }
     void loadInfo();
@@ -135,7 +135,7 @@ export default function ConfigurationDialog({
     // hide the effective-config / bound-ports panel).
     getProxyConfiguration(connectionParams, controller.signal)
       .then((proxy) => { if (!cancelled) { setProxyConfig(proxy); setProxyError(null); } })
-      .catch((e) => { if (!cancelled) setProxyError(humanizeError(e)); });
+      .catch((e) => { if (!cancelled) setProxyError(describeError(e)); });
     return () => { cancelled = true; controller.abort(); };
   }, [open, tab, effectiveConfig, connectionParams]);
 
@@ -150,7 +150,7 @@ export default function ConfigurationDialog({
         useDashboardStore.getState().setServerConfiguration(next);
         setError(null);
       } catch (e) {
-        if (!cancelled) setError(humanizeError(e));
+        if (!cancelled) setError(describeError(e));
       }
     }
     void load();
@@ -164,7 +164,7 @@ export default function ConfigurationDialog({
       await updateConfiguration(connectionParams, partial);
       refresh();
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -216,7 +216,7 @@ export default function ConfigurationDialog({
           Inspect the running server configuration and change common runtime settings. Changes apply
           immediately to this server.
         </Typography>
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1.5 }} />}
 
         {/* --- Original bespoke controls --- */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1, flexWrap: 'wrap' }}>
@@ -343,9 +343,9 @@ function ServerInfoPanel({
 }: {
   effectiveConfig: EffectiveConfigProperty[] | null;
   serverStatus: ServerStatus | null;
-  error: HumanError | null;
+  error: DisplayError | null;
   proxyConfig: ProxyConfiguration | null;
-  proxyError: HumanError | null;
+  proxyError: DisplayError | null;
   connectionParams: ConnectionParams;
   onPortsBound: (ports: number[]) => void;
 }) {
@@ -355,7 +355,7 @@ function ServerInfoPanel({
   );
 
   if (error) {
-    return <HumanErrorAlert error={error} sx={{ mb: 1.5 }} />;
+    return <ErrorAlert error={error} sx={{ mb: 1.5 }} />;
   }
 
   if (effectiveConfig === null) {
@@ -447,7 +447,7 @@ function BindPortControl({
 }) {
   const [port, setPort] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
 
   const bind = useCallback(async () => {
     const parsed = Number(port);
@@ -462,7 +462,7 @@ function BindPortControl({
       onPortsBound(ports);
       setPort('');
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -486,7 +486,7 @@ function BindPortControl({
           Bind
         </Button>
       </Box>
-      {error && <HumanErrorAlert error={error} sx={{ mt: 1 }} />}
+      {error && <ErrorAlert error={error} sx={{ mt: 1 }} />}
     </Box>
   );
 }
@@ -500,7 +500,7 @@ function ProxySetupSection({
   proxyError,
 }: {
   proxyConfig: ProxyConfiguration | null;
-  proxyError: HumanError | null;
+  proxyError: DisplayError | null;
 }) {
   const downloadCa = useCallback(() => {
     if (!proxyConfig?.caCertificatePem) return;
@@ -520,13 +520,13 @@ function ProxySetupSection({
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5, fontWeight: 600 }}>
         Proxy setup
       </Typography>
-      {proxyError && <HumanErrorAlert error={proxyError} sx={{ mb: 1 }} />}
+      {proxyError && <ErrorAlert error={proxyError} sx={{ mb: 1 }} />}
       {!proxyError && !proxyConfig && (
         <Typography variant="body2" color="text.secondary">Loading proxy setup…</Typography>
       )}
       {proxyConfig && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          {proxyConfig.warning && <HumanErrorAlert message={proxyConfig.warning} severity="warning" />}
+          {proxyConfig.warning && <ErrorAlert message={proxyConfig.warning} severity="warning" />}
 
           {/* HTTPS proxy URL */}
           <Box>

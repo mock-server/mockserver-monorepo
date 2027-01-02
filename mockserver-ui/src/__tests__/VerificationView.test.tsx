@@ -522,7 +522,7 @@ describe('VerificationView input validation', () => {
     await user.type(screen.getByLabelText('Headers (Name: value per line)'), 'X-Required-Header abc');
 
     expect(screen.getByText('"X-Required-Header abc" is not Name: value')).toBeInTheDocument();
-    expect(screen.getByText('Fix the fields marked in red to verify.')).toBeInTheDocument();
+    expect(screen.getByText('Fix the fields marked as invalid to verify.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalled();
 
@@ -597,7 +597,7 @@ describe('VerificationView input validation', () => {
     renderView();
     await user.type(screen.getByLabelText('Path'), '/y');
     await user.click(screen.getByRole('button', { name: 'Verify' }));
-    await waitFor(() => expect(screen.getByText('The request was rejected as invalid.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('incorrect verification json format')).toBeInTheDocument());
     expect(screen.queryByText('Verification failed')).not.toBeInTheDocument();
   });
 });

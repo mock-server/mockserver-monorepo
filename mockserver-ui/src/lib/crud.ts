@@ -4,6 +4,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface CrudConfig {
   basePath: string;
@@ -30,8 +31,7 @@ export async function registerCrudResource(params: ConnectionParams, config: Cru
     body: JSON.stringify(config),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `Failed to register CRUD resource (HTTP ${res.status} ${res.statusText})`);
+    throw await serverError(res);
   }
   return (await res.json()) as CrudResult;
 }

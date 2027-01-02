@@ -59,6 +59,7 @@ describe('useWebSocket timer behaviour', () => {
     useDashboardStore.setState({
       connectionStatus: 'disconnected',
       error: null,
+      connectionIssue: null,
       logMessages: [],
       activeExpectations: [],
       recordedRequests: [],
@@ -223,7 +224,7 @@ describe('useWebSocket timer behaviour', () => {
     expect(MockWebSocket.instances).toHaveLength(7);
   });
 
-  it('shows error banner after the 2nd failed reconnect attempt', () => {
+  it('reports the connection issue after the 2nd failed reconnect attempt', () => {
     const { result } = renderHook(() => useWebSocket(defaultParams));
 
     act(() => {
@@ -233,26 +234,28 @@ describe('useWebSocket timer behaviour', () => {
       MockWebSocket.instances[0]!.simulateOpen();
     });
 
-    // First close — reconnectCount goes to 1, no error yet
+    // First close — reconnectCount goes to 1, no issue yet
     act(() => {
       MockWebSocket.instances[0]!.simulateClose();
     });
-    expect(useDashboardStore.getState().error).toBeNull();
+    expect(useDashboardStore.getState().connectionIssue).toBeNull();
 
     // Reconnect fires
     act(() => {
       vi.advanceTimersByTime(3000);
     });
 
-    // Second close — reconnectCount goes to 2, error should appear
+    // Second close — reconnectCount goes to 2, the issue should appear, apart from the error slot
     act(() => {
       MockWebSocket.instances[1]!.simulateClose();
     });
-    expect(useDashboardStore.getState().error).toContain('Connection lost');
-    expect(useDashboardStore.getState().error).toContain('localhost:1080');
+    expect(useDashboardStore.getState().connectionIssue?.kind).toBe('lost');
+    expect(useDashboardStore.getState().connectionIssue?.message).toContain('Connection lost');
+    expect(useDashboardStore.getState().connectionIssue?.message).toContain('localhost:1080');
+    expect(useDashboardStore.getState().error).toBeNull();
   });
 
-  it('clears error and resets counter when a reconnect succeeds', () => {
+  it('clears the connection issue, and only it, when a reconnect succeeds', () => {
     const { result } = renderHook(() => useWebSocket(defaultParams));
 
     act(() => {
@@ -272,7 +275,11 @@ describe('useWebSocket timer behaviour', () => {
     act(() => {
       MockWebSocket.instances[1]!.simulateClose();
     });
-    expect(useDashboardStore.getState().error).toContain('Connection lost');
+    expect(useDashboardStore.getState().connectionIssue?.message).toContain('Connection lost');
+    // a later, unrelated error neither replaces the issue nor is cleared by the reconnect
+    act(() => {
+      useDashboardStore.getState().setError('Clear failed: 500 Internal Server Error');
+    });
 
     // Reconnect fires, and this time it opens successfully
     act(() => {
@@ -282,7 +289,8 @@ describe('useWebSocket timer behaviour', () => {
       MockWebSocket.instances[2]!.simulateOpen();
     });
 
-    expect(useDashboardStore.getState().error).toBeNull();
+    expect(useDashboardStore.getState().connectionIssue).toBeNull();
+    expect(useDashboardStore.getState().error).toBe('Clear failed: 500 Internal Server Error');
     expect(useDashboardStore.getState().connectionStatus).toBe('connected');
   });
 

@@ -256,9 +256,10 @@ describe('BreakpointsPanel — Matchers tab', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText(/Could not load matchers/)).toBeInTheDocument();
+      expect(screen.getByText(/Could Not Load Matchers/)).toBeInTheDocument();
     });
-    expect(screen.getByText('Connection refused')).toBeInTheDocument();
+    // a fetch that never reached the server is reported as a lost connection
+    expect(screen.getByText('Couldn’t reach the MockServer — is it still running?')).toBeInTheDocument();
   });
 
   it('auto-refreshes the matcher list on an interval without a manual click', async () => {
@@ -290,7 +291,7 @@ describe('BreakpointsPanel — Matchers tab', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText(/Breakpoint matchers not available/)).toBeInTheDocument();
+      expect(screen.getByText(/Breakpoint Matchers Not Available/)).toBeInTheDocument();
     });
   });
 });

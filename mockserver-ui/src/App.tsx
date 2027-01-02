@@ -10,6 +10,7 @@ import { useDashboardStore, coerceView, ALL_VIEWS } from './store';
 import { buildTheme } from './theme';
 import { useConnectionParams } from './hooks/useConnectionParams';
 import { useWebSocket } from './hooks/useWebSocket';
+import { connectionLostMessage } from './lib/connectionTarget';
 import { useDebugMismatch } from './hooks/useDebugMismatch';
 import { DebugMismatchContext } from './hooks/DebugMismatchContext';
 import { useGenerateStub } from './hooks/useGenerateStub';
@@ -114,7 +115,11 @@ export default function App() {
     );
     return () => clearTimeout(timer);
   }, [isUp]);
-  const connectionLost = !isUp && outage.overdue;
+  // One banner per outage: it appears when the socket reports why it is down (the second failed
+  // reconnect, or an auth refusal) or when the outage runs past the delay, whichever is first.
+  const connectionIssue = useDashboardStore((s) => s.connectionIssue);
+  const workspaceTarget = useDashboardStore((s) => s.connection !== null);
+  const connectionLost = !isUp && (outage.overdue || connectionIssue !== null);
   const bannerDismissed = outage.dismissed;
   const dismissBanner = useCallback(() => setOutage((o) => ({ ...o, dismissed: true })), []);
 
@@ -324,16 +329,15 @@ export default function App() {
           <UrlTargetNotice />
           {connectionLost && !bannerDismissed && (
             <Alert
-              severity="warning"
+              severity={connectionIssue?.kind === 'auth' ? 'error' : 'warning'}
               role="alert"
               aria-live="assertive"
               onClose={dismissBanner}
               sx={{ mx: 1, mt: 1, flexShrink: 0 }}
               data-testid="connection-loss-banner"
             >
-              <AlertTitle>Connection lost</AlertTitle>
-              The dashboard has lost its live connection to MockServer and is trying to
-              reconnect. Displayed data may be stale until the connection is restored.
+              <AlertTitle>{connectionIssue?.kind === 'auth' ? 'Authentication Required' : 'Connection Lost'}</AlertTitle>
+              {connectionIssue?.message ?? connectionLostMessage(params, workspaceTarget)}
             </Alert>
           )}
           {/* Log-pressure warning: only the traffic/log views (Dashboard grid +

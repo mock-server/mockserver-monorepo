@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { explainRequest, ExplainRequestError, isExplainableGroup } from '../lib/explainRequest';
+import { explainRequest, isExplainableGroup } from '../lib/explainRequest';
+import { ServerError } from '../lib/serverError';
 import type { LogGroup } from '../types';
 
 const params = { host: 'localhost', port: '1080', secure: false, basePath: '/ctx' };
@@ -53,18 +54,17 @@ describe('explainRequest', () => {
 
     const failure = await explainRequest(params, 'gone').catch((e: unknown) => e);
 
-    expect(failure).toBeInstanceOf(ExplainRequestError);
-    expect((failure as ExplainRequestError).message).toBe('no request is recorded with this correlationId');
-    expect((failure as ExplainRequestError).status).toBe(404);
+    expect(failure).toBeInstanceOf(ServerError);
+    expect((failure as ServerError).message).toBe('no request is recorded with this correlationId');
+    expect((failure as ServerError).status).toBe(404);
   });
 
-  it('raises a server-error shape for any other failure', async () => {
+  it('raises the server error for any other failure', async () => {
     respond(500, 'boom');
 
     const failure = await explainRequest(params, 'c').catch((e: unknown) => e);
 
-    expect(failure).not.toBeInstanceOf(ExplainRequestError);
-    expect((failure as Error).message).toBe('MockServer returned 500: boom');
+    expect(failure).toMatchObject({ status: 500, message: 'boom' });
   });
 });
 

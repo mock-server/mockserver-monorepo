@@ -60,7 +60,7 @@ describe('promoteRecordings', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(promoteRecordings(params)).rejects.toThrow(
-      /MockServer returned 400: no recorded traffic to promote/,
+      'no recorded traffic to promote',
     );
   });
 });

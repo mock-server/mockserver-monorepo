@@ -7,6 +7,7 @@ import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import type { LogGroup, LogEntryValue } from '../types';
 import type { SchemaProblemsByField } from './schemaProblems';
+import { parseServerError } from './serverError';
 
 export type ExplainReason =
   | 'NAMESPACE'
@@ -77,14 +78,6 @@ export interface RequestExplanation {
   maxExpectationsEvaluated?: number;
 }
 
-/** A failure the server explained in words (an unknown or evicted correlation ID, or a non-HTTP request). */
-export class ExplainRequestError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-    this.name = 'ExplainRequestError';
-  }
-}
-
 export async function explainRequest(
   params: ConnectionParams,
   correlationId: string,
@@ -93,17 +86,7 @@ export async function explainRequest(
   const url = `${buildBaseUrl(params)}/mockserver/explain?correlationId=${encodeURIComponent(correlationId)}`;
   const res = await fetch(url, { method: 'PUT', signal });
   const text = await res.text().catch(() => '');
-  if (!res.ok) {
-    let reason: string | undefined;
-    try {
-      const parsed = JSON.parse(text) as { error?: unknown };
-      if (typeof parsed.error === 'string') reason = parsed.error;
-    } catch {
-      reason = undefined;
-    }
-    if (reason && (res.status === 400 || res.status === 404)) throw new ExplainRequestError(reason, res.status);
-    throw new Error(`MockServer returned ${res.status}: ${text}`);
-  }
+  if (!res.ok) throw parseServerError(res.status, text, res.statusText);
   const body = JSON.parse(text) as Partial<RequestExplanation>;
   return {
     ...body,

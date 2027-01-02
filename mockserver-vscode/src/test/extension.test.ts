@@ -23,6 +23,9 @@ interface FakeContext {
 }
 
 const registeredCommands: Map<string, Function> = new Map();
+// Each diagnostic collection the extension creates, by name, with what it holds per document.
+const diagnosticCollections: Map<string, Map<any, any[]>> = new Map();
+const documentChangeListeners: Array<(e: any) => void> = [];
 const outputLines: string[] = [];
 const configValues: Record<string, unknown> = {};
 
@@ -39,8 +42,12 @@ const vscodeStub = {
         registerTextDocumentContentProvider(_scheme: string, _provider: any): Disposable {
             return { dispose() {} };
         },
-        openTextDocument(_uri: any) {
+        openTextDocument(_uri: any): Promise<any> {
             return Promise.resolve({ getText: () => "{}" });
+        },
+        onDidChangeTextDocument(listener: (e: any) => void): Disposable {
+            documentChangeListeners.push(listener);
+            return { dispose() {} };
         },
         fs: {
             readFile(_uri: any) { return Promise.resolve(new Uint8Array([0, 97, 115, 109])); },
@@ -63,11 +70,15 @@ const vscodeStub = {
         registerCompletionItemProvider(_selector: any, _provider: any, ..._triggers: any[]): Disposable {
             return { dispose() {} };
         },
-        createDiagnosticCollection(_name?: string) {
+        createDiagnosticCollection(name?: string) {
+            const entries = new Map<any, any[]>();
+            diagnosticCollections.set(name ?? "", entries);
             return {
-                set(_uri: any, _diags?: any) {},
-                delete(_uri: any) {},
-                clear() {},
+                set(uri: any, diags?: any) { entries.set(uri, diags ?? []); },
+                delete(uri: any) { entries.delete(uri); },
+                has(uri: any) { return entries.has(uri); },
+                get(uri: any) { return entries.get(uri); },
+                clear() { entries.clear(); },
                 dispose() {},
             };
         },
@@ -846,6 +857,14 @@ async function runTests(): Promise<void> {
 
     // --- mockServerClient (pure REST helpers, exercised with a fake fetch) ---
     const client = require("../mockServerClient");
+    const { ServerError } = require("../serverError");
+    // A client call's failure is the server's error: its status, and its words as the message with no prefix.
+    const isServerError = (status: number, message: string) => (e: any) => {
+        assert.ok(e instanceof ServerError, `not a ServerError: ${e}`);
+        assert.strictEqual(e.status, status);
+        assert.strictEqual(e.message, message);
+        return true;
+    };
 
     await test("buildBaseUrl builds a localhost URL", () => {
         assert.strictEqual(client.buildBaseUrl(1080), "http://localhost:1080");
@@ -901,7 +920,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve("bad matcher") });
         await assert.rejects(
             () => client.loadExpectations("http://localhost:1080", '{"httpResponse":{}}', fakeFetch),
-            /400: bad matcher/
+            isServerError(400, "bad matcher")
         );
     });
 
@@ -939,7 +958,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve("bad type") });
         await assert.rejects(
             () => client.retrieveRequestLog("http://localhost:1080", fakeFetch),
-            /400: bad type/
+            isServerError(400, "bad type")
         );
     });
 
@@ -1086,7 +1105,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("boom") });
         await assert.rejects(
             () => client.resetServer("http://localhost:1080", fakeFetch),
-            /500: boom/
+            isServerError(500, "boom")
         );
     });
 
@@ -1153,7 +1172,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve("invalid spec") });
         await assert.rejects(
             () => client.generateExpectationsFromOpenApi("http://localhost:1080", "{}", fakeFetch),
-            /400: invalid spec/
+            isServerError(400, "invalid spec")
         );
     });
 
@@ -1305,7 +1324,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve("no such endpoint") });
         await assert.rejects(
             () => client.analyseMatch("http://localhost:1080", { method: "GET", path: "/a" }, fakeFetch),
-            /404: no such endpoint/
+            isServerError(404, "no such endpoint")
         );
     });
 
@@ -1418,7 +1437,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve("drift not enabled") });
         await assert.rejects(
             () => client.retrieveDrift("http://localhost:1080", fakeFetch),
-            /404: drift not enabled/
+            isServerError(404, "drift not enabled")
         );
     });
 
@@ -1461,7 +1480,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve("drift not enabled") });
         await assert.rejects(
             () => client.retrieveDriftRecords("http://localhost:1080", fakeFetch),
-            /404: drift not enabled/
+            isServerError(404, "drift not enabled")
         );
     });
 
@@ -1546,7 +1565,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(disabled) });
         await assert.rejects(
             () => client.uploadWasmModule("http://localhost:1080", "r", new Uint8Array([0]), fakeFetch),
-            new RegExp(`403: ${disabled}`)
+            isServerError(403, disabled)
         );
     });
 
@@ -1568,7 +1587,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve("WASM support is disabled") });
         await assert.rejects(
             () => client.retrieveWasmModules("http://localhost:1080", fakeFetch),
-            /403: WASM support is disabled/
+            isServerError(403, "WASM support is disabled")
         );
     });
 
@@ -1619,7 +1638,7 @@ async function runTests(): Promise<void> {
             Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(disabled) });
         await assert.rejects(
             () => client.testWasmModule("http://localhost:1080", new Uint8Array([0]), {}, fakeFetch),
-            new RegExp(`403: ${disabled}`)
+            isServerError(403, disabled)
         );
     });
 
@@ -2286,12 +2305,12 @@ async function runTests(): Promise<void> {
         assert.ok(urls.every((u: string) => u.endsWith("/mockserver/mcp")), "all calls hit /mockserver/mcp");
     });
 
-    await test("fetchAgentCallGraph throws when the MCP transport fails", async () => {
+    await test("fetchAgentCallGraph throws the server's error when the MCP session cannot start", async () => {
         const fakeFetch = () =>
             Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve("no mcp"), header: () => null });
         await assert.rejects(
             () => callGraph.fetchAgentCallGraph("http://localhost:1080", {}, fakeFetch),
-            /MCP initialize failed/
+            (e: any) => e instanceof require("../serverError").ServerError && e.status === 404 && e.message === "no mcp"
         );
     });
 
@@ -2572,6 +2591,276 @@ async function runTests(): Promise<void> {
         assert.match(notifications.notificationDetail(pathological), /^\(110000 characters not shown: they could not be checked for credentials\)$/);
     });
 
+    // --- The server's error, read from a failed response ---
+    const serverErrors = require("../serverError");
+
+    // Each shared fixture is one bad control-plane request and the error a 10.x server answers it with.
+    const errorFixtures = (() => {
+        const fs = require("fs");
+        const path = require("path");
+        const dir = path.resolve(__dirname, "../../../test-fixtures/errors");
+        return (fs.readdirSync(dir) as string[])
+            .filter((f) => f.endsWith(".json"))
+            .sort()
+            .map((f) => ({ file: f, ...JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) }));
+    })();
+    const headlines = (e: any) => e.problems.map((p: any) => [p.headline, p.hint]);
+
+    // A 10.x server masks recorded credentials in a 406 itself; the editor's own masking must leave that text alone.
+    await test("a report the server has already masked is read whole, and masking it again changes nothing", () => {
+        const fs = require("fs");
+        const path = require("path");
+        const { maskCredentialHeaders } = require("../credentialMask");
+        const dir = path.resolve(__dirname, "../../src/test/fixtures/verify406");
+        for (const file of (fs.readdirSync(dir) as string[]).filter((f) => f.endsWith(".txt"))) {
+            const serverMasked = fs.readFileSync(path.join(dir, file), "utf8").replace(/REC[A-Z]+\d/g, "***REDACTED***");
+            const once = maskCredentialHeaders(serverMasked);
+            assert.strictEqual(maskCredentialHeaders(once), once, file);
+            const e = serverErrors.parseServerError(406, serverMasked);
+            assert.strictEqual(e.details, serverMasked, file);
+            assert.ok(e.message.length > 0 && serverMasked.includes(e.message), file);
+            assert.ok(notifications.notificationDetail(serverMasked).includes("verification summary:"), file);
+        }
+    });
+
+    await test("every shared error fixture's JSON body is read into the server's own fields", () => {
+        assert.ok(errorFixtures.length >= 12, `fixtures: ${errorFixtures.map((f) => f.file).join(", ")}`);
+        for (const { file, response } of errorFixtures) {
+            const json = response.json;
+            const e = serverErrors.parseServerError(response.status, JSON.stringify(json, null, 2));
+            assert.ok(e instanceof serverErrors.ServerError, file);
+            assert.strictEqual(e.status, response.status, file);
+            assert.strictEqual(e.message, json.message, file);
+            assert.strictEqual(e.kind, json.kind, file);
+            assert.strictEqual(e.fix, json.fix, file);
+            assert.strictEqual(e.docs, json.docs, file);
+            assert.strictEqual(e.details ?? e.message, json.text, file);
+            assert.ok(e.fix !== undefined || e.hint !== undefined, `${file}: a 4xx carries a fix or a hint`);
+        }
+    });
+
+    await test("every shared error fixture's text body is read the same way as its JSON body", () => {
+        for (const { file, response } of errorFixtures) {
+            const json = response.json;
+            const fromJson = serverErrors.parseServerError(response.status, JSON.stringify(json));
+            const e = serverErrors.parseServerError(response.status, response.text);
+            assert.strictEqual(e.status, response.status, file);
+            assert.strictEqual(e.details, response.text, `${file}: the whole text is the detail`);
+            if (/\nkind: [A-Z_]+\ndocs: \S+$/.test(response.text)) {
+                assert.strictEqual(e.message, json.message, file);
+                assert.strictEqual(e.kind, json.kind, file);
+                assert.strictEqual(e.docs, json.docs, file);
+                assert.strictEqual(e.fix, json.fix, file);
+                assert.strictEqual(e.hint, fromJson.hint, file);
+                assert.deepStrictEqual(headlines(e), headlines(fromJson), file);
+            } else {
+                // A verification report (406) is sent as the report itself, with no kind/docs trailer, so the
+                // text form gives no kind and its message is the report's first line, which starts with the
+                // JSON form's message.
+                assert.strictEqual(response.status, 406, `${file}: only a verification report has no trailer`);
+                assert.strictEqual(e.kind, undefined, file);
+                assert.strictEqual(e.message, response.text.split("\n")[0], file);
+                assert.ok(e.message.startsWith(json.message), `${file}: ${e.message}`);
+            }
+        }
+    });
+
+    await test("the fixtures' hints, fixes and problems are found", () => {
+        const byFile = (name: string) => errorFixtures.find((f) => f.file === name)!.response;
+        for (const form of ["text", "json"]) {
+            const read = (name: string) => {
+                const r = byFile(name);
+                return serverErrors.parseServerError(r.status, form === "text" ? r.text : JSON.stringify(r.json));
+            };
+            const unknown = read("expectation-unknown-field.json");
+            assert.strictEqual(unknown.hint, 'did you mean "path"?', form);
+            assert.deepStrictEqual(unknown.problems, [], form);
+            const two = read("expectation-two-entries-invalid.json");
+            assert.deepStrictEqual(two.problems.map((p: any) => p.headline), [
+                '$[0].httpResponse.statusCode: expected an integer, found "abc"',
+                "$[1].httpRequest.path: expected a string, found 123",
+            ], form);
+            assert.strictEqual(two.fix, "correct each problem listed and send the expectation again", form);
+            assert.strictEqual(read("expectation-malformed-json.json").kind, "MALFORMED_JSON", form);
+        }
+    });
+
+    await test("verifyRequestReceived reads a 406 report as the server's error and keeps the whole report", async () => {
+        for (const name of ["verify-not-received.json", "verifySequence-not-received.json"]) {
+            const { response } = errorFixtures.find((f) => f.file === name)!;
+            const fakeFetch = () => Promise.resolve({ ok: false, status: 406, text: () => Promise.resolve(response.text) });
+            const result = await client.verifyRequestReceived("http://localhost:1080", { path: "/a" }, fakeFetch);
+            assert.strictEqual(result.verified, false, name);
+            assert.strictEqual(result.reason, response.text, name);
+            assert.strictEqual(result.error.message, response.text.split("\n")[0], name);
+            assert.strictEqual(serverErrors.formatServerError(result.error).detail, response.text, name);
+        }
+        const invalid = errorFixtures.find((f) => f.file === "verify-unknown-field.json")!.response;
+        const badFetch = () => Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve(invalid.text) });
+        await assert.rejects(
+            () => client.verifyRequestReceived("http://localhost:1080", { path: "/a" }, badFetch),
+            isServerError(400, invalid.json.message)
+        );
+    });
+
+    await test("a 9.4.1 server's plain-text schema error is readable", () => {
+        const body = "incorrect expectation json format for:\n\n  {\n    \"httpRequest\" : {\n      \"paths\" : \"/somePath\"\n    }\n  }\n\n" +
+            " schema validation errors:\n\n  1 error:\n   - $.httpRequest.paths: is not defined in the schema\n";
+        const e = serverErrors.parseServerError(400, body);
+        assert.strictEqual(e.message, "incorrect expectation json format for:");
+        assert.strictEqual(e.kind, undefined);
+        assert.deepStrictEqual(e.problems, [{ location: "$.httpRequest.paths", message: "is not defined in the schema", headline: "$.httpRequest.paths: is not defined in the schema" }]);
+        assert.strictEqual(e.details, body);
+        const { text, detail } = serverErrors.formatServerError(e);
+        assert.strictEqual(text, "incorrect expectation json format for:\n- $.httpRequest.paths: is not defined in the schema");
+        assert.strictEqual(detail, body);
+    });
+
+    await test("older error envelopes, empty bodies and unknown JSON keep the server's words", () => {
+        const parse = serverErrors.parseServerError;
+        const envelope = parse(400, '{"error":"first line\\nsecond line"}');
+        assert.strictEqual(envelope.message, "first line");
+        assert.strictEqual(envelope.details, "first line\nsecond line");
+        assert.strictEqual(parse(400, '{"error":{"message":"nested"}}').message, "nested");
+        assert.strictEqual(parse(400, '{"message":"just a message"}').message, "just a message");
+        const empty = parse(502, "  \n");
+        assert.strictEqual(empty.message, "HTTP 502");
+        assert.strictEqual(serverErrors.formatServerError(empty).detail, "HTTP 502");
+        const other = parse(400, '{"foo":1}');
+        assert.strictEqual(other.message, "HTTP 400");
+        assert.strictEqual(other.details, '{"foo":1}');
+        assert.strictEqual(parse(500, "[1,2]").message, "[1,2]");
+    });
+
+    await test("the house text's problem hints, hidden count, example, setting and correlation id are found", () => {
+        const body = [
+            "incorrect expectation json format: 2 errors",
+            " - $.httpRequest.paht: field is not allowed",
+            '   hint: did you mean "path"?',
+            " - $.httpResponse.statusCode: expected an integer, found \"abc\"",
+            " - and 30 more not shown",
+            "fix: correct each problem listed and send the expectation again",
+            "example:",
+            "  {",
+            "    \"path\" : \"/a\"",
+            "  }",
+            "setting: mockserver.maxExpectations=a=b",
+            "correlation id: 4f1c",
+            "kind: INVALID_EXPECTATION",
+            "docs: https://www.mock-server.com/mock_server/errors.html#INVALID_EXPECTATION",
+        ].join("\r\n");
+        const e = serverErrors.parseServerError(400, body);
+        assert.strictEqual(e.kind, "INVALID_EXPECTATION");
+        assert.strictEqual(e.message, "incorrect expectation json format: 2 errors");
+        assert.deepStrictEqual(headlines(e), [
+            ["$.httpRequest.paht: field is not allowed", 'did you mean "path"?'],
+            ['$.httpResponse.statusCode: expected an integer, found "abc"', undefined],
+        ]);
+        assert.strictEqual(e.problemsNotShown, 30);
+        assert.strictEqual(e.example, '{\n  "path" : "/a"\n}');
+        assert.deepStrictEqual(e.setting, { name: "mockserver.maxExpectations", value: "a=b" });
+        assert.strictEqual(e.correlationId, "4f1c");
+        assert.strictEqual(serverErrors.formatServerError(e).text, [
+            "incorrect expectation json format: 2 errors",
+            "Fix: correct each problem listed and send the expectation again",
+            "- $.httpRequest.paht: field is not allowed",
+            '  Hint: did you mean "path"?',
+            '- $.httpResponse.statusCode: expected an integer, found "abc"',
+            "and 30 more",
+        ].join("\n"));
+    });
+
+    await test("formatServerError lists the first problems and counts the rest", () => {
+        const problems = [1, 2, 3, 4, 5].map((i) => ({ location: `$.f${i}`, message: `bad ${i}` }));
+        const e = serverErrors.parseServerError(400, JSON.stringify({ message: "5 errors", kind: "INVALID_EXPECTATION", problems, problemsNotShown: 2, text: "5 errors\n..." }));
+        const { text, detail, message } = serverErrors.formatServerError(e);
+        assert.strictEqual(text, "5 errors\n- $.f1: bad 1\n- $.f2: bad 2\n- $.f3: bad 3\nand 4 more");
+        assert.strictEqual(detail, "5 errors\n...");
+        assert.strictEqual(message, "5 errors");
+        assert.deepStrictEqual(serverErrors.formatServerError(new Error("local")), { text: "local", detail: "local", message: "local" });
+    });
+
+    await test("isFeatureUnavailable decides from the status and kind, never the text", () => {
+        const { isFeatureUnavailable, parseServerError } = serverErrors;
+        const house = (status: number, kind: string) => parseServerError(status, JSON.stringify({ message: "m 404", kind }));
+        assert.strictEqual(isFeatureUnavailable(house(403, "FEATURE_DISABLED")), true);
+        assert.strictEqual(isFeatureUnavailable(house(404, "UNKNOWN_ENDPOINT")), true);
+        assert.strictEqual(isFeatureUnavailable(house(501, "NOT_SUPPORTED")), true);
+        assert.strictEqual(isFeatureUnavailable(house(404, "NOT_FOUND")), false);
+        assert.strictEqual(isFeatureUnavailable(parseServerError(404, "drift not enabled")), true);
+        assert.strictEqual(isFeatureUnavailable(parseServerError(501, "")), true);
+        assert.strictEqual(isFeatureUnavailable(parseServerError(400, "endpoint returned 404")), false);
+        assert.strictEqual(isFeatureUnavailable(new Error("MockServer returned 404")), false);
+    });
+
+    // Captures one server-failure notification: what it shows, with which buttons, and what the output gets.
+    async function captureFailure(prefix: string, e: unknown) {
+        const shown: Array<{ kind: string; args: unknown[] }> = [];
+        const detail: string[] = [];
+        const window = vscodeStub.window as any;
+        const original = { error: window.showErrorMessage, warning: window.showWarningMessage };
+        window.showErrorMessage = (...args: unknown[]) => { shown.push({ kind: "error", args }); return Promise.resolve(undefined); };
+        window.showWarningMessage = (...args: unknown[]) => { shown.push({ kind: "warning", args }); return Promise.resolve(undefined); };
+        notifications.setNotificationOutput({ appendLine: (m: string) => detail.push(m), show: () => undefined });
+        try {
+            notifications.showServerFailure(prefix, e);
+            await new Promise((resolve) => setImmediate(resolve));
+        } finally {
+            window.showErrorMessage = original.error;
+            window.showWarningMessage = original.warning;
+            notifications.setNotificationOutput(vscodeStub.window.createOutputChannel("MockServer"));
+        }
+        assert.strictEqual(shown.length, 1);
+        return { kind: shown[0].kind, text: shown[0].args[0] as string, detail: detail.join("\n") };
+    }
+
+    await test("showServerFailure shows the server's message, hint and fix, with the full text in the output", async () => {
+        const { response } = errorFixtures.find((f) => f.file === "expectation-unknown-field.json")!;
+        const e = serverErrors.parseServerError(400, response.text);
+        const out = await captureFailure("MockServer: failed to load expectations — ", e);
+        assert.strictEqual(out.kind, "error");
+        assert.strictEqual(out.text, `MockServer: failed to load expectations — ${response.json.message}\nHint: did you mean "path"?`);
+        assert.ok(out.detail.endsWith(`MockServer: failed to load expectations — ${response.text}`), out.detail);
+        const disabled = serverErrors.parseServerError(403, JSON.stringify({ message: "WASM support is disabled", kind: "FEATURE_DISABLED", fix: "set wasmEnabled=true" }));
+        const warned = await captureFailure("MockServer: failed to list WASM modules — ", disabled);
+        assert.strictEqual(warned.kind, "warning");
+        assert.strictEqual(warned.text, "MockServer: failed to list WASM modules — WASM support is disabled\nFix: set wasmEnabled=true");
+    });
+
+    await test("a credential in a server error is masked in both the notification and the output", async () => {
+        const bodies = [
+            "request rejected\nAuthorization: Bearer abcdefgh123\nHost: h",
+            JSON.stringify({ message: "rejected Authorization: Bearer abcdefgh123", kind: "INVALID_EXPECTATION", fix: "remove it", text: "rejected Authorization: Bearer abcdefgh123\nfix: remove it" }),
+            "incorrect expectation json format for:\n  {\"headers\":{\"Authorization\":[\"Bearer abcdefgh123\"]}}\n - $.httpRequest.x: bad",
+        ];
+        for (const body of bodies) {
+            const out = await captureFailure("MockServer: failed — ", serverErrors.parseServerError(400, body));
+            assert.ok(!out.text.includes("abcdefgh123") && !out.detail.includes("abcdefgh123"), `${out.text}\n${out.detail}`);
+            assert.ok(out.detail.includes("***REDACTED***"), out.detail);
+        }
+        const inMessage = await captureFailure("x — ", serverErrors.parseServerError(400, "Authorization: Bearer abcdefgh123"));
+        assert.strictEqual(inMessage.text, "x — Authorization: ***REDACTED***");
+    });
+
+    await test("when a notification's text cannot be checked for credentials, only the message is shown", async () => {
+        const pathological = '"values":['.repeat(10_000) + "]".repeat(10_000);
+        const e = serverErrors.parseServerError(400, JSON.stringify({ message: "rejected", kind: "INVALID_EXPECTATION", fix: pathological }));
+        const out = await captureFailure("x — ", e);
+        assert.strictEqual(out.text, "x — rejected");
+        assert.strictEqual(notifications.notificationText(pathological), "MockServer: the message could not be checked for credentials; see the MockServer output");
+    });
+
+    await test("control and bidirectional characters in a server error are shown escaped", async () => {
+        const body = "bad \u202eevil\u202c name\u0007\u001b[31m\r\n - $.a: x\u2066y\u0000";
+        const out = await captureFailure("x — ", serverErrors.parseServerError(400, body));
+        for (const text of [out.text, out.detail]) {
+            assert.ok(!/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text), JSON.stringify(text));
+        }
+        assert.strictEqual(out.text, "x — bad \\u202eevil\\u202c name\\u0007\\u001b[31m\n- $.a: x\\u2066y\\u0000");
+        assert.ok(out.detail.includes("bad \\u202eevil\\u202c name\\u0007\\u001b[31m\n - $.a: x\\u2066y\\u0000"), out.detail);
+        assert.strictEqual(serverErrors.visibleText("tab\tnew\nline\u061c\u200e\u200f\u0085"), "tab\tnew\nline\\u061c\\u200e\\u200f\\u0085");
+    });
+
     // The index of the top-level `,` or `)` that ends the argument starting at [start], skipping strings, templates and comments.
     function argumentEnd(source: string, start: number): number {
         let depth = 0;
@@ -2658,6 +2947,125 @@ async function runTests(): Promise<void> {
         ].join("\n"));
         assert.deepStrictEqual(samples.map((f) => f.direct && isSafeNotificationArg(f.arg)), [false, true, true, false, false, false, false]);
     });
+
+
+    // ---- problems of a rejected load, as diagnostics at each pointer --------------------------
+    {
+        const pd = require("../problemDiagnostics");
+        const { parseServerError } = require("../serverError");
+        const fixtureJson = (name: string) => {
+            const fs = require("fs");
+            const path = require("path");
+            const file = path.resolve(__dirname, "../../../test-fixtures/errors", `${name}.json`);
+            return JSON.parse(fs.readFileSync(file, "utf8")).response.json;
+        };
+        const covered = (text: string, pointer: string, kind?: string) => {
+            const [placed] = pd.placeProblems(text, [{ pointer, message: "m", kind }]);
+            return text.substring(placed.start, placed.end);
+        };
+        const doc = '[\n  {"httpRequest": {"paht": "/orders", "headers": {"a": ["x", "y"]}}, "times": 2}\n]';
+
+        await test("placeProblems marks a member key, a scalar value and an array entry", () => {
+            assert.strictEqual(covered(doc, "/0/httpRequest/paht", "NOT_ALLOWED"), '"paht"');
+            assert.strictEqual(covered(doc, "/0/httpRequest/paht"), '"/orders"');
+            assert.strictEqual(covered(doc, "/0/httpRequest"), '"httpRequest"');
+            assert.strictEqual(covered(doc, "/0/httpRequest/headers/a/1"), '"y"');
+            assert.strictEqual(covered(doc, "/0"), "{");
+            assert.strictEqual(covered(doc, ""), "[");
+        });
+
+        await test("placeProblems marks the nearest existing ancestor of a pointer that does not resolve", () => {
+            assert.strictEqual(covered(doc, "/0/httpRequest/path"), '"httpRequest"');
+            assert.strictEqual(covered(doc, "/0/httpRequest/headers/a/9"), '"a"');
+            assert.strictEqual(covered(doc, "/0/httpRequest/headers/a/01"), '"a"');
+            assert.strictEqual(covered(doc, "/7/x"), "[");
+            assert.strictEqual(covered(doc, "not-a-pointer"), "[");
+        });
+
+        await test("placeProblems unescapes ~0 and ~1, and resolves a duplicate key to the last one", () => {
+            assert.deepStrictEqual(pd.pointerTokens("/a~1b/c~0d/~01"), ["a/b", "c~d", "~1"]);
+            const escaped = '[{"a/b": {"c~d": 1}}]';
+            assert.strictEqual(covered(escaped, "/0/a~1b/c~0d", "NOT_ALLOWED"), '"c~d"');
+            const dup = '[{"a": {"b": 1}, "a": {"c": 2}}]';
+            const [first] = pd.placeProblems(dup, [{ pointer: "/0/a/b", message: "m" }]);
+            assert.strictEqual(first.start, dup.lastIndexOf('"a"'));
+            assert.strictEqual(covered(dup, "/0/a/c"), "2");
+        });
+
+        await test("placeProblems drops the one-entry array a single expectation was sent in, and reads comments", () => {
+            const single = '// one expectation\n{\n  /* typo */ "httpRequest": {"paht": "/x",},\n}';
+            assert.strictEqual(covered(single, "/0/httpRequest/paht", "NOT_ALLOWED"), '"paht"');
+            assert.strictEqual(covered(single, "/0"), "{");
+        });
+
+        await test("placeProblems places at most 25 problems, in the server words with the hint", () => {
+            const many = Array.from({ length: 40 }, (_, i) => ({ pointer: `/${i}`, message: `p${i}` }));
+            assert.strictEqual(pd.placeProblems("[]", many).length, pd.MAX_PLACED_PROBLEMS);
+            const [placed] = pd.placeProblems("{}", [{ pointer: "", message: "bad \u202e\u0007", hint: "did you mean \"path\"?" }]);
+            assert.strictEqual(placed.message, 'bad \\u202e\\u0007\nHint: did you mean "path"?');
+        });
+
+        await test("pointerProblems reads every problem of the JSON error form and none from text", () => {
+            const json = fixtureJson("expectation-unknown-field");
+            const error = parseServerError(400, JSON.stringify(json));
+            assert.deepStrictEqual(pd.pointerProblems(error), [{
+                pointer: "/httpRequest/paht",
+                kind: "NOT_ALLOWED",
+                message: "field is not allowed, the schema does not allow additional properties",
+                hint: "did you mean \"path\"?",
+            }]);
+            assert.deepStrictEqual(pd.pointerProblems(parseServerError(400, json.text)), []);
+            assert.deepStrictEqual(pd.pointerProblems(new Error("ECONNREFUSED")), []);
+        });
+
+        await test("loadExpectations asks for the JSON error form", async () => {
+            let headers: any;
+            const fakeFetch = (_url: string, init: any) => {
+                headers = init.headers;
+                return Promise.resolve({ ok: true, status: 201, text: () => Promise.resolve("") });
+            };
+            await require("../mockServerClient").loadExpectations("http://localhost:1080", "{}", fakeFetch);
+            assert.strictEqual(headers.Accept, "application/json");
+        });
+
+        await test("a rejected load marks each problem in the file until the file is edited, and a good load clears it", async () => {
+            const uri = { toString: () => "file:///orders.mockserver.json" };
+            const text = '[\n  {"httpRequest": {"path": "/a"}, "httpResponse": {"statusCode": "abc"}},\n  {"httpRequest": {"path": 123}, "httpResponse": {}}\n]';
+            const positionAt = (offset: number) => {
+                const before = text.substring(0, offset).split("\n");
+                return { line: before.length - 1, character: (before[before.length - 1] ?? "").length };
+            };
+            const fakeDoc = { uri, version: 1, getText: () => text, positionAt };
+            const originalOpen = vscodeStub.workspace.openTextDocument;
+            const originalFetch = globalThis.fetch;
+            let answer = { status: 400, body: JSON.stringify(fixtureJson("expectation-two-entries-invalid")) };
+            vscodeStub.workspace.openTextDocument = () => Promise.resolve(fakeDoc);
+            (globalThis as any).fetch = () => Promise.resolve(new Response(answer.body, { status: answer.status }));
+            const diagnostics = diagnosticCollections.get("mockserver-expectation")!;
+            try {
+                await registeredCommands.get("mockserver.loadExpectations")!(uri);
+                const shown = diagnostics.get(uri)!;
+                assert.deepStrictEqual(shown.map((d: any) => [d.range.startLine, d.range.startCharacter, d.message, d.source]), [
+                    [1, text.split("\n")[1].indexOf('"abc"'), 'expected an integer, found "abc"', "MockServer"],
+                    [2, text.split("\n")[2].indexOf("123"), "expected a string, found 123", "MockServer"],
+                ]);
+                // an event that changes nothing (a save, say) keeps them; an edit clears them
+                documentChangeListeners.forEach((l) => l({ document: { uri }, contentChanges: [] }));
+                assert.ok(diagnostics.has(uri));
+                documentChangeListeners.forEach((l) => l({ document: { uri }, contentChanges: [{ text: " " }] }));
+                assert.ok(!diagnostics.has(uri));
+
+                await registeredCommands.get("mockserver.loadExpectations")!(uri);
+                assert.ok(diagnostics.has(uri));
+                answer = { status: 201, body: "[]" };
+                await registeredCommands.get("mockserver.loadExpectations")!(uri);
+                assert.ok(!diagnostics.has(uri));
+            } finally {
+                vscodeStub.workspace.openTextDocument = originalOpen;
+                (globalThis as any).fetch = originalFetch;
+            }
+        });
+    }
 
     console.log(`\nResults: ${passed} passed, ${failed} failed, ${passed + failed} total`);
     if (failed > 0) {

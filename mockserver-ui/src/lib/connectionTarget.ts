@@ -158,6 +158,23 @@ export function isMixedContent(params: ConnectionParams): boolean {
 // `_` is allowed: browsers resolve it, and Docker/Compose service names often contain one.
 const HOST_PATTERN = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?)$/;
 
+/** What to check when the live connection to `params` keeps failing. */
+export function connectionLostMessage(params: ConnectionParams, workspaceTarget: boolean): string {
+  const where = `${params.host}:${params.port}`;
+  const check = workspaceTarget
+    ? "Check the server is running and this workspace's target is correct."
+    : 'Check the server is running and the host/port (?host=&port= in the URL) are correct.';
+  let message = `Connection lost to ${where} — retrying automatically. ${check}`;
+  if (isMixedContent(params)) {
+    message += ' This dashboard is served over https, so the browser blocks calls to an http target: use https for it.';
+  } else if (isCrossOrigin(params)) {
+    message += ` ${where} is a different origin from this dashboard, so its control-plane calls are cross-origin:` +
+      ' it must answer CORS for this origin (by default MockServer does for a dashboard on localhost; otherwise' +
+      ' list this origin in its controlPlaneCorsAllowOrigin, and check no proxy in front of it strips the CORS headers).';
+  }
+  return message;
+}
+
 export interface ConnectionDraft {
   host: string;
   port: string;

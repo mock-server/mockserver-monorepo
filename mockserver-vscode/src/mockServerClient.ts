@@ -3,6 +3,7 @@
 // it takes an injectable `fetch` so tests can run without a live server.
 
 import { parse as parseJsonc, ParseError, printParseErrorCode } from "jsonc-parser";
+import { serverError, type ServerError } from "./serverError";
 
 export type FetchLike = (
     input: string,
@@ -263,7 +264,7 @@ export function parseMatchAnalysis(body: string): MatchAnalysis {
 /**
  * Ask the server whether a request would match any registered expectation, and if
  * not why, via `PUT /mockserver/debugMismatch` (body = the request definition).
- * Returns a {@link MatchAnalysis}. Throws (with status + body) on a non-ok response
+ * Returns a {@link MatchAnalysis}. Throws the server's error (a `ServerError`) on a non-ok response
  * so a server without this endpoint surfaces clearly to the caller.
  */
 export async function analyseMatch(
@@ -277,7 +278,7 @@ export async function analyseMatch(
         body: JSON.stringify(toRequestDefinition(spec)),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     return parseMatchAnalysis(await res.text());
 }
@@ -313,15 +314,15 @@ export function formatMatchAnalysis(analysis: MatchAnalysis): string {
 
 /**
  * Verify, via `PUT /mockserver/verify`, that the server received a request matching
- * `requestDefinition` at least once (`atLeast` 1). Returns `{ verified, reason }`:
- * a 202 means verified; a 406 carries the human-readable failure reason in its body.
- * Throws only on an unexpected (non-202/406) status.
+ * `requestDefinition` at least once (`atLeast` 1). Returns `{ verified, reason, error }`:
+ * a 202 means verified; a 406 carries the failure report in its body (`reason`), read
+ * as the server's error (`error`). Throws a {@link ServerError} on any other status.
  */
 export async function verifyRequestReceived(
     baseUrl: string,
     requestDefinition: Record<string, unknown>,
     fetchFn: FetchLike
-): Promise<{ verified: boolean; reason: string }> {
+): Promise<{ verified: boolean; reason: string; error?: ServerError }> {
     const res = await fetchFn(`${baseUrl}/mockserver/verify`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -336,11 +337,11 @@ export async function verifyRequestReceived(
     if (res.status === 202) {
         return { verified: true, reason: "" };
     }
-    const body = await res.text();
+    const error = await serverError(res);
     if (res.status === 406) {
-        return { verified: false, reason: body };
+        return { verified: false, reason: error.body, error };
     }
-    throw new Error(`MockServer returned ${res.status}: ${body}`);
+    throw error;
 }
 
 /**
@@ -366,7 +367,7 @@ export function extractRequestDefinitions(text: string): Record<string, unknown>
  * Clear from the running server every expectation declared in `text`, via
  * `PUT /mockserver/clear?type=expectations` with each expectation's `httpRequest`
  * as the matcher. Returns the number of clear calls issued (one per declared
- * request). Throws (with status + body) on the first non-ok response.
+ * request). Throws the server's error (a `ServerError`) on the first non-ok response.
  */
 export async function clearExpectations(
     baseUrl: string,
@@ -381,7 +382,7 @@ export async function clearExpectations(
             body: JSON.stringify(definition),
         });
         if (!res.ok) {
-            throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+            throw await serverError(res);
         }
     }
     return definitions.length;
@@ -427,13 +428,14 @@ export async function loadExpectations(
     fetchFn: FetchLike
 ): Promise<number> {
     const expectations = parseExpectations(text);
+    // The JSON error form carries each problem's pointer, which places it in the file.
     const res = await fetchFn(`${baseUrl}/mockserver/expectation`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(expectations),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     return expectations.length;
 }
@@ -451,7 +453,7 @@ export async function retrieveActiveExpectations(
         { method: "PUT", headers: { Accept: "application/json" } }
     );
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const body = await res.text();
     try {
@@ -487,7 +489,7 @@ export async function generateExpectationsFromOpenApi(
         body: JSON.stringify({ specUrlOrPayload }),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const body = await res.text();
     try {
@@ -518,7 +520,7 @@ export async function retrieveRequestLog(
         { method: "PUT", headers: { Accept: "application/json" } }
     );
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const body = await res.text();
     try {
@@ -532,12 +534,12 @@ export async function retrieveRequestLog(
 
 /**
  * Reset the running server via `PUT /mockserver/reset`, clearing all expectations
- * and the recorded request log. Throws (with status + body) on a non-ok response.
+ * and the recorded request log. Throws the server's error (a `ServerError`) on a non-ok response.
  */
 export async function resetServer(baseUrl: string, fetchFn: FetchLike): Promise<void> {
     const res = await fetchFn(`${baseUrl}/mockserver/reset`, { method: "PUT" });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
 }
 
@@ -566,7 +568,7 @@ export async function retrieveRecordedExpectations(
         { method: "PUT" }
     );
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const body = await res.text();
     if (format === "java") {
@@ -636,7 +638,7 @@ export interface DriftRecord {
  * Fetch the drift endpoint and return the parsed `{ count, drifts }` body, or
  * `undefined` when the body is not parseable JSON (so callers can fall back to
  * the raw text). Shared by {@link retrieveDrift} and {@link retrieveDriftRecords}.
- * Throws (with status + body) on a non-ok response.
+ * Throws the server's error (a `ServerError`) on a non-ok response.
  */
 async function fetchDrift(
     baseUrl: string,
@@ -649,7 +651,7 @@ async function fetchDrift(
         headers: { Accept: "application/json" },
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const body = await res.text();
     try {
@@ -698,7 +700,7 @@ export async function retrieveDrift(
 /**
  * Retrieve the latest mock-drift records via `GET /mockserver/drift` as a
  * structured array of {@link DriftRecord}, for programmatic use (e.g. mapping to
- * editor diagnostics). Throws (with status + body) on a non-ok response; returns
+ * editor diagnostics). Throws the server's error (a `ServerError`) on a non-ok response; returns
  * `[]` when the server reports no drift or sends a non-JSON / unexpected body.
  * `limit` (when provided) caps how many records the server returns.
  */
@@ -909,7 +911,7 @@ export function buildWasmUploadUrl(baseUrl: string, name: string): string {
  * `PUT /mockserver/wasm/modules?name=<name>`, sending the raw module bytes with a
  * `Content-Type: application/octet-stream` header. Once uploaded the module can be
  * referenced by name in an expectation body matcher (`{ "type": "WASM", "moduleName": "<name>" }`).
- * Throws (with status + body) on a non-ok response — so the server's
+ * Throws the server's error (a `ServerError`) on a non-ok response — so the server's
  * "WASM support is disabled" 403 message surfaces verbatim.
  */
 export async function uploadWasmModule(
@@ -924,7 +926,7 @@ export async function uploadWasmModule(
         body: bytes,
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
 }
 
@@ -939,7 +941,7 @@ export async function retrieveWasmModules(baseUrl: string, fetchFn: FetchLike): 
         headers: { Accept: "application/json" },
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const body = await res.text();
     try {
@@ -965,7 +967,7 @@ export interface WasmTestRequest {
  * The module bytes are base64-encoded into the `module` field; the sample
  * `request` (method / path / queryStringParameters / headers / cookies / body,
  * all optional) is sent as envelope-v2 JSON. Returns `true`/`false` from the
- * server's `{ "matched": <bool> }` response. Throws (with status + body) on a
+ * server's `{ "matched": <bool> }` response. Throws the server's error (a `ServerError`) on a
  * non-ok response — so the server's "WASM support is disabled" 403 surfaces
  * verbatim. Matching itself is fail-closed server-side: an invalid module
  * reports `matched: false` rather than an error.
@@ -990,7 +992,7 @@ export async function testWasmModule(
         body: JSON.stringify({ module: base64, request }),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const parsed = JSON.parse(await res.text()) as { matched?: boolean };
     return parsed.matched === true;
@@ -1058,7 +1060,7 @@ export interface BreakpointMatcherEntry {
 /**
  * Register a breakpoint matcher via `PUT /mockserver/breakpoint/matcher`. The
  * body must already carry `clientId` (the callback-WS client to dispatch to).
- * Returns the server-assigned `{ id, phases }`. Throws (with status + body) on
+ * Returns the server-assigned `{ id, phases }`. Throws the server's error (a `ServerError`) on
  * a non-ok response so a server without breakpoints surfaces clearly.
  */
 export async function registerBreakpointMatcher(
@@ -1072,7 +1074,7 @@ export async function registerBreakpointMatcher(
         body: JSON.stringify(body),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     const text = await res.text();
     try {
@@ -1093,7 +1095,7 @@ export async function listBreakpointMatchers(
         headers: { Accept: "application/json" },
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     try {
         const parsed = JSON.parse(await res.text()) as { matchers?: BreakpointMatcherEntry[] };
@@ -1115,7 +1117,7 @@ export async function removeBreakpointMatcher(
         body: JSON.stringify({ id }),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
 }
 
@@ -1126,7 +1128,7 @@ export async function clearBreakpointMatchers(baseUrl: string, fetchFn: FetchLik
         headers: { "Content-Type": "application/json" },
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
 }
 
@@ -1158,7 +1160,7 @@ export async function getChaosExperimentStatus(
         headers: { Accept: "application/json" },
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     return JSON.parse(await res.text()) as ChaosExperimentStatus;
 }
@@ -1175,7 +1177,7 @@ export async function startChaosExperiment(
         body: JSON.stringify(definition),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
 }
 
@@ -1183,7 +1185,7 @@ export async function startChaosExperiment(
 export async function stopChaosExperiment(baseUrl: string, fetchFn: FetchLike): Promise<void> {
     const res = await fetchFn(`${baseUrl}/mockserver/chaosExperiment`, { method: "DELETE" });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
 }
 
@@ -1235,7 +1237,7 @@ export interface ContractTestReport {
 /**
  * Run an OpenAPI contract test against a live service via
  * `PUT /mockserver/contractTest`. `spec` is a URL/path/inline spec; `baseUrl` is
- * the service under test. Throws (with status + body) on a non-ok response.
+ * the service under test. Throws the server's error (a `ServerError`) on a non-ok response.
  */
 export async function runContractTest(
     serverBaseUrl: string,
@@ -1252,7 +1254,7 @@ export async function runContractTest(
         body: JSON.stringify(body),
     });
     if (!res.ok) {
-        throw new Error(`MockServer returned ${res.status}: ${await res.text()}`);
+        throw await serverError(res);
     }
     return JSON.parse(await res.text()) as ContractTestReport;
 }

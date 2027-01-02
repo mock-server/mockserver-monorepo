@@ -208,7 +208,7 @@ test.describe('Metrics view', () => {
     await page.route('**/mockserver/metrics', (route) => route.fulfill({ status: 500, body: 'boom' }));
     allowConsole(page, /status of 500/);
     await openDashboard(page, 'metrics');
-    const alert = page.getByRole('alert').filter({ hasText: 'Could not load metrics' });
+    const alert = page.getByRole('alert').filter({ hasText: 'Could Not Load Metrics' });
     await expect(alert).toBeVisible();
 
     await page.unroute('**/mockserver/metrics');
@@ -953,6 +953,9 @@ test.describe('connection status', () => {
     await goDown();
     await expect(connectionChip(page, 'disconnected')).toBeVisible();
     await expect(page.getByRole('alert').filter({ hasText: `Connection lost to ${HOST}:${PORT}` })).toBeVisible();
+    // one outage, one banner: the connection-loss banner carries the actionable wording itself
+    await expect(page.getByTestId('connection-loss-banner')).toContainText(`Connection lost to ${HOST}:${PORT}`);
+    await expect(page.getByRole('alert').filter({ hasText: /Connection lost/i })).toHaveCount(1);
 
     await page.context().setOffline(false);
     // Reconnect back-off is capped at 15 s.
@@ -969,7 +972,7 @@ test.describe('connection status', () => {
   // E2E-SHELL-3 (fixed): every reconnect attempt passes through "connecting", which
   // used to restart the 8 s banner timer and re-arm a dismissed banner, so it first
   // showed after ~17 s, vanished on each retry, and came back after being closed.
-  test('E2E-SHELL-3: the connection-loss banner appears after ~8 s, stays up through retries, and stays dismissed', async ({ page }) => {
+  test('E2E-SHELL-3: the connection-loss banner appears within ~8 s, stays up through retries, and stays dismissed', async ({ page }) => {
     test.setTimeout(120_000);
     const goDown = await cutConnection(page);
     await openDashboard(page);

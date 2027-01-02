@@ -40,9 +40,9 @@ describe('lintActiveExpectations', () => {
     expect(result.issuesTruncated).toBe(false);
   });
 
-  it('throws in the MockServer returned shape on a non-2xx response', async () => {
+  it("throws the server's error on a non-2xx response", async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"failed to lint"}', { status: 400 })));
-    await expect(lintActiveExpectations(params)).rejects.toThrow('MockServer returned 400: {"error":"failed to lint"}');
+    await expect(lintActiveExpectations(params)).rejects.toMatchObject({ status: 400, message: 'failed to lint' });
   });
 });
 

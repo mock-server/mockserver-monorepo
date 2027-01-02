@@ -105,7 +105,7 @@ describe('ClusterPanel', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText('Could not load cluster status')).toBeInTheDocument();
+      expect(screen.getByText('Could Not Load Cluster Status')).toBeInTheDocument();
     });
     expect(screen.getByText(/Couldn’t reach the MockServer/)).toBeInTheDocument();
   });
@@ -123,7 +123,7 @@ describe('ClusterPanel', () => {
     renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByText('Cluster status not available')).toBeInTheDocument();
+      expect(screen.getByText('Cluster Status Not Available')).toBeInTheDocument();
     });
     expect(screen.getByText(/does not expose cluster status/)).toBeInTheDocument();
   });

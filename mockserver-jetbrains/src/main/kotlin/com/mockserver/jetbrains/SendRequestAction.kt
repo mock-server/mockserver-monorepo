@@ -48,7 +48,8 @@ class SendRequestAction : AnAction() {
                     )
                     // Also ask the server whether the request matched a registered
                     // expectation (and the nearest miss). Best-effort: a server without
-                    // the debugMismatch endpoint must not break the response view.
+                    // the debugMismatch endpoint must not break the response view, and
+                    // any other failure is shown in the server's words above the response.
                     val analysisHeader = try {
                         val debug = MockServerRestClient.send(
                             MockServerRestClient.buildDebugMismatchRequest(
@@ -56,12 +57,13 @@ class SendRequestAction : AnAction() {
                                 MockServerRestClient.requestSpecToDefinitionJson(spec)
                             )
                         )
-                        if (debug.ok) {
-                            MockServerRestClient.formatMatchAnalysis(
+                        val debugError = if (debug.ok) null else ServerError.of(debug)
+                        when {
+                            debugError == null -> MockServerRestClient.formatMatchAnalysis(
                                 MockServerRestClient.parseMatchAnalysis(debug.body)
                             ) + "\n\n"
-                        } else {
-                            ""
+                            debugError.isFeatureUnavailable -> ""
+                            else -> "Match analysis failed: ${MockServerNotifier.serverErrorText(debugError)}\n\n"
                         }
                     } catch (_: Exception) {
                         ""

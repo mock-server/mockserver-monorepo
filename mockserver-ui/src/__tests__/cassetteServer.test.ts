@@ -58,15 +58,15 @@ describe('cassetteServer client', () => {
     expect((init as RequestInit).method).toBe('DELETE');
   });
 
-  it('throws in the standard "MockServer returned <status>: <body>" shape on a non-ok list response', async () => {
+  it("throws the server's error on a non-ok list response", async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'Server Error', text: async () => 'boom' }));
-    await expect(listServerCassettes(params)).rejects.toThrow('MockServer returned 500: boom');
+    await expect(listServerCassettes(params)).rejects.toMatchObject({ status: 500, message: 'boom' });
   });
 
-  it('throws the standard shape with an empty body when the error body is unavailable', async () => {
+  it('names the status line when the error body is empty', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, statusText: 'Conflict', text: async () => '' }));
     await expect(
       registerServerCassette(params, { path: '/c/a.json' }),
-    ).rejects.toThrow('MockServer returned 409: ');
+    ).rejects.toMatchObject({ status: 409, message: 'HTTP 409 Conflict' });
   });
 });

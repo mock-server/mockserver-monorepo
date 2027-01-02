@@ -6,6 +6,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface PactVerifyResult {
   /** true when every interaction in the contract is satisfied (server returned 202). */
@@ -27,15 +28,14 @@ export async function verifyPact(params: ConnectionParams, contractJson: string)
   if (res.status === 202 || res.status === 406) {
     return { verified: res.status === 202, result: await res.json().catch(() => ({})) };
   }
-  throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+  throw await serverError(res);
 }
 
 /**
  * Import a Pact v3 contract as expectations.
  *
  * The server registers each interaction as an expectation and returns the created
- * expectations (201). Throws in the `MockServer returned <status>: <body>` shape on any
- * non-2xx so {@code humanizeError} can surface the server's message.
+ * expectations (201). Throws the server's error on any non-2xx.
  *
  * @param contractJson the Pact v3 contract JSON document
  * @returns the array of created / upserted expectations
@@ -47,7 +47,7 @@ export async function importPact(params: ConnectionParams, contractJson: string)
     body: contractJson,
   });
   if (!res.ok) {
-    throw new Error(`MockServer returned ${res.status}: ${await res.text().catch(() => '')}`);
+    throw await serverError(res);
   }
   const body = (await res.json().catch(() => [])) as unknown;
   return Array.isArray(body) ? body : [];
@@ -73,7 +73,7 @@ export async function exportPact(
     method: 'PUT',
   });
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   return res.json() as Promise<unknown>;
 }

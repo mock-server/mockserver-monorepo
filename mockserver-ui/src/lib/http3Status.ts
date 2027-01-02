@@ -6,6 +6,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface Http3Status {
   enabled: boolean;
@@ -20,7 +21,7 @@ export async function fetchHttp3Status(
 ): Promise<Http3Status> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/http3status`, { signal });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    throw await serverError(res);
   }
   return res.json() as Promise<Http3Status>;
 }

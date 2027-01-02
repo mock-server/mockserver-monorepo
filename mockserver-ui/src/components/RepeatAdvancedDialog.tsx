@@ -18,8 +18,8 @@ import {
   type RepeatProgress,
   type RepeatSummary,
 } from '../lib/repeatReplay';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
-import HumanErrorAlert from './HumanErrorAlert';
+import { describeError, type DisplayError } from '../lib/serverError';
+import ErrorAlert from './ErrorAlert';
 import type { JsonListItem } from '../types';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 
@@ -65,7 +65,7 @@ export default function RepeatAdvancedDialog({
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<RepeatProgress | null>(null);
   const [summary, setSummary] = useState<RepeatSummary | null>(null);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Abort on any unmount — the dialog can unmount involuntarily if the selected
@@ -114,7 +114,7 @@ export default function RepeatAdvancedDialog({
     } catch (err) {
       // runRepeatReplay never rejects on per-call failures (they are counted),
       // so this only fires on an unexpected driver error.
-      setError(humanizeError(err));
+      setError(describeError(err));
     } finally {
       setRunning(false);
       abortRef.current = null;
@@ -183,7 +183,7 @@ export default function RepeatAdvancedDialog({
           />
         </Box>
 
-        {error && <HumanErrorAlert error={error} sx={{ mb: 1 }} />}
+        {error && <ErrorAlert error={error} sx={{ mb: 1 }} />}
 
         {progress && (running || !summary) && (
           <Box sx={{ mt: 1.5 }}>

@@ -6,12 +6,11 @@
  * expectations and an optional `current` array. When `current` is omitted the
  * server diffs the baseline against the live recorded expectations.
  *
- * The response is a structured drift report. Errors are thrown in the
- * `MockServer returned <status>: <body>` shape understood by
- * {@link humanizeError}.
+ * The response is a structured drift report. A failure throws the server's error.
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 /** A single field-level difference within a changed interaction. */
 export interface FieldDiff {
@@ -48,8 +47,8 @@ export interface BaselineCompareRequest {
 }
 
 /**
- * Compare a baseline set of expectations against the current ones. Throws in
- * the `MockServer returned <status>: <body>` shape on a non-2xx response.
+ * Compare a baseline set of expectations against the current ones. Throws the
+ * server's error on a non-2xx response.
  */
 export async function compareBaseline(
   params: ConnectionParams,
@@ -63,8 +62,7 @@ export async function compareBaseline(
     signal,
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`MockServer returned ${res.status}: ${body}`);
+    throw await serverError(res);
   }
   const report = (await res.json()) as Partial<BaselineDiffReport>;
   return {

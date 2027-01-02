@@ -4,7 +4,7 @@
  * when kind === 'import' in the Composer. Each format maps to a MockServer
  * import endpoint (HAR and Postman share PUT /mockserver/import?format=...).
  */
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useId, useRef } from 'react';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
@@ -13,15 +13,17 @@ import RadioGroup from '@mui/material/RadioGroup';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Radio from '@mui/material/Radio';
 import Button from '@mui/material/Button';
+import Link from '@mui/material/Link';
 import Snackbar from '@mui/material/Snackbar';
 import CircularProgress from '@mui/material/CircularProgress';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { importExpectationJson, importCollection, importRecording, type RecordingImportResult } from '../lib/importMocks';
 import { importOpenApi, specKeyError, type OpenApiLoadProblem } from '../lib/openapiImport';
 import { importWsdl } from '../lib/wsdlImport';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, type DisplayError } from '../lib/serverError';
+import { pointerProblems, problemMarkers, unwrapSingleEntry, type ProblemMarker } from '../lib/jsonPointerRange';
 import { monospaceFontFamily } from '../theme';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import OpenApiLoadProblemsAlert from './OpenApiLoadProblemsAlert';
 import OpenApiSpecKeyField from './OpenApiSpecKeyField';
 import LintWarningsBadge from './LintWarningsBadge';
@@ -77,13 +79,17 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
   const [urlValue, setUrlValue] = useState('');
   const [specKey, setSpecKey] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   const [snackMessage, setSnackMessage] = useState<string | null>(null);
   const [loadProblems, setLoadProblems] = useState<OpenApiLoadProblem[]>([]);
   // x-mockserver-lint-warnings from the last Expectation JSON import.
   const [lintWarnings, setLintWarnings] = useState(0);
   const [noExpectationsCreated, setNoExpectationsCreated] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Where the server placed each problem of the last rejected Expectation JSON import, until the next edit.
+  const [markers, setMarkers] = useState<ProblemMarker[]>([]);
+  const contentRef = useRef<HTMLTextAreaElement>(null);
+  const markersId = useId();
 
   const currentFormatMeta = FORMATS.find((f) => f.value === format)!;
   const specKeyInvalid = format === 'openapi' && specKeyError(specKey) !== null;
@@ -91,6 +97,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
   // When switching format, reset source to 'paste' if URL is not supported.
   const handleFormatChange = useCallback((newFormat: ImportFormat) => {
     setFormat(newFormat);
+    setMarkers([]);
     setLoadProblems([]);
     setNoExpectationsCreated(false);
     const meta = FORMATS.find((f) => f.value === newFormat)!;
@@ -107,6 +114,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setPayload(reader.result);
+        setMarkers([]);
       }
     };
     reader.readAsText(file);
@@ -117,6 +125,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
   const handleImport = useCallback(async () => {
     setBusy(true);
     setError(null);
+    setMarkers([]);
     setLoadProblems([]);
     setLintWarnings(0);
     setNoExpectationsCreated(false);
@@ -180,11 +189,23 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
       setPayload('');
       setUrlValue('');
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
+      if (format === 'json' && source !== 'url') {
+        // importExpectationJson sends a single object as a one-entry array
+        const problems = pointerProblems(e);
+        setMarkers(problemMarkers(payload, payload.trim().startsWith('[') ? problems : unwrapSingleEntry(problems)));
+      }
     } finally {
       setBusy(false);
     }
   }, [format, source, payload, urlValue, specKey, connectionParams]);
+
+  const selectMarker = useCallback((marker: ProblemMarker) => {
+    const textarea = contentRef.current;
+    if (!textarea) return;
+    textarea.focus();
+    textarea.setSelectionRange(marker.start, Math.max(marker.end, marker.start));
+  }, []);
 
   // Reload the recording archive the server persisted to disk (source=disk),
   // no request body required.
@@ -195,7 +216,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
       const result = await importRecording(connectionParams, null, { fromDisk: true });
       setSnackMessage(recordingMessage(result));
     } catch (e) {
-      setError(humanizeError(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -246,6 +267,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
           onChange={(e) => {
             setSource(e.target.value as ImportSource);
             setError(null);
+            setMarkers([]);
           }}
         >
           <FormControlLabel
@@ -310,7 +332,12 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
                 maxRows={24}
                 fullWidth
                 value={payload}
-                onChange={(e) => setPayload(e.target.value)}
+                onChange={(e) => {
+                  setPayload(e.target.value);
+                  setMarkers([]);
+                }}
+                error={markers.length > 0}
+                inputRef={contentRef}
                 placeholder={
                   format === 'json'
                     ? '[\n  {\n    "httpRequest": { "method": "GET", "path": "/api/test" },\n    "httpResponse": { "statusCode": 200, "body": "{}" }\n  }\n]'
@@ -324,8 +351,33 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
                             ? '{"httpRequest":{...},"httpResponse":{...}}\n{"httpRequest":{...},"httpResponse":{...}}'
                             : '{ "log": { "entries": [ ... ] } }'
                 }
-                slotProps={{ input: { sx: { fontFamily: monospaceFontFamily, fontSize: '0.78rem' } } }}
+                slotProps={{
+                  input: { sx: { fontFamily: monospaceFontFamily, fontSize: '0.78rem' } },
+                  htmlInput: { 'aria-describedby': markers.length > 0 ? markersId : undefined },
+                }}
               />
+              {markers.length > 0 && (
+                <Box
+                  component="ul"
+                  id={markersId}
+                  aria-label="Problem Locations"
+                  data-testid="import-problem-markers"
+                  sx={{ m: 0, mt: 1, pl: 2.5 }}
+                >
+                  {markers.map((marker, i) => (
+                    <Box
+                      component="li"
+                      key={i}
+                      sx={{ typography: 'caption', color: 'error.main', fontFamily: monospaceFontFamily, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}
+                    >
+                      <Link component="button" type="button" variant="caption" onClick={() => selectMarker(marker)}>
+                        Line {marker.startLineNumber}, Column {marker.startColumn}
+                      </Link>
+                      {`: ${marker.message}`}
+                    </Box>
+                  ))}
+                </Box>
+              )}
             </>
           )}
           {format === 'openapi' && (
@@ -371,7 +423,7 @@ export default function ImportForm({ connectionParams }: ImportFormProps) {
       )}
 
       {error && (
-        <HumanErrorAlert error={error} variant="outlined" />
+        <ErrorAlert error={error} variant="outlined" />
       )}
 
       <OpenApiLoadProblemsAlert problems={loadProblems} noExpectationsCreated={noExpectationsCreated} />

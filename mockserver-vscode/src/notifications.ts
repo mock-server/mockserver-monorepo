@@ -4,6 +4,7 @@
 
 import * as vscode from "vscode";
 import { maskCredentialHeaders } from "./credentialMask";
+import { formatServerError, isFeatureUnavailable, visibleText } from "./serverError";
 
 /** Longest text a notification shows; the full text goes to the MockServer output channel. */
 export const MAX_NOTIFICATION_LENGTH = 500;
@@ -40,7 +41,7 @@ export function plainNotificationText(text: string): string {
 export function notificationDetail(text: string): string {
     let masked: string;
     try {
-        masked = maskCredentialHeaders(cut(text, 2 * MAX_DETAIL_LENGTH));
+        masked = visibleText(maskCredentialHeaders(cut(text, 2 * MAX_DETAIL_LENGTH)).replace(/\r\n/g, "\n"));
     } catch {
         return `(${text.length} characters not shown: they could not be checked for credentials)`;
     }
@@ -51,9 +52,36 @@ export function notificationDetail(text: string): string {
     return `${kept}… (${Math.max(text.length - kept.length, 0)} more characters not shown)`;
 }
 
+/**
+ * The text a notification shows for [text]: credential-named header values masked, control and
+ * bidirectional characters escaped, links broken and cut. If [text] cannot be checked for
+ * credentials, [fallback] is shown instead (or, failing that, a notice).
+ */
+export function notificationText(text: string, fallback?: string): string {
+    for (const candidate of fallback === undefined ? [text] : [text, fallback]) {
+        try {
+            const masked = maskCredentialHeaders(cut(candidate, 2 * MAX_DETAIL_LENGTH)).replace(/\r\n/g, "\n");
+            return plainNotificationText(visibleText(masked));
+        } catch {
+            // try the fallback
+        }
+    }
+    return "MockServer: the message could not be checked for credentials; see the MockServer output";
+}
+
 /** Shows [text] as plain text; [detail], when given, is the fuller text for the output channel. */
 export function showServerError(text: string, detail: string = text): void {
     show("error", text, detail);
+}
+
+/**
+ * Shows a caught error after [prefix]: a MockServer error as the server sent it (its message,
+ * hint or fix, and first problems), with the full server text in the output channel. A feature
+ * the server does not offer is a warning rather than an error.
+ */
+export function showServerFailure(prefix: string, e: unknown): void {
+    const { text, detail, message } = formatServerError(e);
+    show(isFeatureUnavailable(e) ? "warning" : "error", prefix + text, prefix + detail, prefix + message);
 }
 
 export function showServerWarning(text: string, detail: string = text): void {
@@ -64,8 +92,8 @@ export function showServerInfo(text: string, detail: string = text): void {
     show("info", text, detail);
 }
 
-function show(kind: "error" | "warning" | "info", text: string, detail: string): void {
-    const display = plainNotificationText(text);
+function show(kind: "error" | "warning" | "info", text: string, detail: string, fallback?: string): void {
+    const display = notificationText(text, fallback);
     output?.appendLine(`[${kind}] ${notificationDetail(detail)}`);
     const offerDetails = output !== undefined && (kind !== "info" || detail !== text || text.length > MAX_NOTIFICATION_LENGTH);
     const items = offerDetails ? [SHOW_DETAILS] : [];

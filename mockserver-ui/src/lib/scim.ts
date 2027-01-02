@@ -8,6 +8,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 /** ID-generation strategy for created SCIM resources (mirrors the server's IdStrategy enum). */
 export type ScimIdStrategy = 'UUID' | 'AUTO_INCREMENT';
@@ -38,8 +39,7 @@ export interface ScimConfig {
 /**
  * Create the mock SCIM provider. Returns the number of expectations the server registered.
  *
- * On failure throws an Error whose message carries the `MockServer returned <status>: <body>`
- * shape so callers can pass it through {@link import('./errorMessage').humanizeError}.
+ * On failure throws the server's error ({@link import('./serverError').ServerError}).
  */
 export async function createScimProvider(params: ConnectionParams, config: ScimConfig): Promise<number> {
   const res = await fetch(`${buildBaseUrl(params)}/mockserver/scim`, {
@@ -48,8 +48,7 @@ export async function createScimProvider(params: ConnectionParams, config: ScimC
     body: JSON.stringify(config),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`MockServer returned ${res.status}: ${text}`);
+    throw await serverError(res);
   }
   const body = await res.json().catch(() => []);
   return Array.isArray(body) ? body.length : 0;

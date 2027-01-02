@@ -13,7 +13,7 @@ import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { buildBaseUrl, callMcpTool } from '../lib/mcpClient';
-import { humanizeError } from '../lib/errorMessage';
+import ErrorAlert from './ErrorAlert';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
 
@@ -43,7 +43,7 @@ interface McpToolsPanelProps {
 export default function McpToolsPanel({ connectionParams, selectedExpectationId }: McpToolsPanelProps) {
   const [tools, setTools] = useState<McpTool[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const selectedRowRef = useRef<HTMLTableRowElement | null>(null);
 
   // The read-only tool list auto-refreshes; the spinner is shown only for the
@@ -63,7 +63,7 @@ export default function McpToolsPanel({ connectionParams, selectedExpectationId 
       setError(null);
     } catch (e) {
       if (signal?.aborted) return;
-      setError(humanizeError(e).message);
+      setError(e);
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -105,9 +105,7 @@ export default function McpToolsPanel({ connectionParams, selectedExpectationId 
         agent sees when it connects to this MockServer's MCP endpoint.
       </Typography>
       {error !== null && (
-        <Alert severity="error" sx={{ mb: 1 }}>
-          {error}
-        </Alert>
+        <ErrorAlert error={error} sx={{ mb: 1 }} />
       )}
       {!loading && error === null && tools.length === 0 && (
         <Alert severity="info">No tools — add response expectations to generate MCP tools.</Alert>

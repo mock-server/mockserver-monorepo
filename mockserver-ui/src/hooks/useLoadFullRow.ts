@@ -2,7 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { useConnectionParams } from './useConnectionParams';
 import { useDashboardStore } from '../store';
 import { fetchFullMessages, hasTruncatedBodies, withFullMessages } from '../lib/fullBody';
-import { humanizeError } from '../lib/errorMessage';
+import { errorMessage } from '../lib/serverError';
 import { cachedParseTraffic } from '../lib/llmTraffic';
 import type { JsonListItem } from '../types';
 
@@ -32,7 +32,7 @@ export function useLoadFullRow(): (item: JsonListItem) => Promise<JsonListItem> 
 
 export function notifyFullBodyLoadFailed(e: unknown): void {
   useDashboardStore.getState().setNotification({
-    message: `Could not load the full body, so nothing was done: ${humanizeError(e).message}`,
+    message: `Could not load the full body, so nothing was done: ${errorMessage(e)}`,
     severity: 'error',
   });
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { compareBaseline } from '../lib/baseline';
-import { humanizeError } from '../lib/errorMessage';
+import { ServerError } from '../lib/serverError';
 
 const params = { host: '127.0.0.1', port: '1080', secure: false };
 afterEach(() => { vi.restoreAllMocks(); });
@@ -53,14 +53,11 @@ describe('baseline compare client', () => {
       text: async () => 'baseline compare request body must contain a "baseline" array of expectations',
     }));
 
-    await expect(compareBaseline(params, { baseline: [] })).rejects.toThrow(/MockServer returned 400/);
-
-    try {
-      await compareBaseline(params, { baseline: [] });
-    } catch (e) {
-      const human = humanizeError(e);
-      expect(human.message).toMatch(/rejected as invalid/i);
-      expect(human.details).toMatch(/baseline/);
-    }
+    const failure = await compareBaseline(params, { baseline: [] }).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ServerError);
+    expect(failure).toMatchObject({
+      status: 400,
+      message: 'baseline compare request body must contain a "baseline" array of expectations',
+    });
   });
 });

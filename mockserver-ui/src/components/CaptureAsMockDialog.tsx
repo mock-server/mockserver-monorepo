@@ -43,10 +43,10 @@ import {
   expectationToJsonObject,
 } from '../lib/llmExpectationCodegen';
 import { callMcpTool, buildBaseUrl } from '../lib/mcpClient';
-import { humanizeError, type HumanError } from '../lib/errorMessage';
+import { describeError, serverError, type DisplayError } from '../lib/serverError';
 import { lintWarningCount } from '../lib/lint';
 import CopyButton from './CopyButton';
-import HumanErrorAlert from './HumanErrorAlert';
+import ErrorAlert from './ErrorAlert';
 import JsonDiffViewer from './JsonDiffViewerLazy';
 import LintWarningsBadge from './LintWarningsBadge';
 
@@ -107,7 +107,7 @@ export default function CaptureAsMockDialog({
   const [draft, setDraft] = useState<ExpectationDraft>(defaultDraft);
   const [tab, setTab] = useState(0);
   const [registering, setRegistering] = useState(false);
-  const [error, setError] = useState<HumanError | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
   // Lint warnings the server reported for the registered mock; non-zero keeps the dialog open to show them.
   const [registeredLintWarnings, setRegisteredLintWarnings] = useState(0);
   const registered = registeredLintWarnings > 0;
@@ -214,7 +214,7 @@ export default function CaptureAsMockDialog({
             typeof result.error === 'string'
               ? result.error
               : JSON.stringify(result.error, null, 2);
-          setError(humanizeError(new Error(raw)));
+          setError(describeError(new Error(raw)));
         }
       } else {
         // Generic HTTP: use PUT /mockserver/expectation
@@ -233,14 +233,11 @@ export default function CaptureAsMockDialog({
             onClose();
           }
         } else {
-          const text = await response.text();
-          // Use the `MockServer returned <status>: <body>` shape so humanizeError
-          // can map the status to a friendly message and keep the raw body.
-          setError(humanizeError(new Error(`MockServer returned ${response.status}: ${text}`)));
+          setError(describeError(await serverError(response)));
         }
       }
     } catch (err) {
-      setError(humanizeError(err));
+      setError(describeError(err));
     } finally {
       setRegistering(false);
     }
@@ -557,7 +554,7 @@ export default function CaptureAsMockDialog({
           )}
 
           {error && (
-            <HumanErrorAlert error={error} sx={{ mt: 2 }} />
+            <ErrorAlert error={error} sx={{ mt: 2 }} />
           )}
         </DialogContent>
         <DialogActions>

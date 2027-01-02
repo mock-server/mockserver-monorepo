@@ -3,7 +3,7 @@ import {
   timesToWire, verifyRequest, verifySequence, buildVerifyBody, buildVerifySequenceBody,
   bodyMatcher, timesSpecProblem, MAX_VERIFICATION_COUNT,
 } from '../lib/verification';
-import { humanizeError } from '../lib/errorMessage';
+import { describeError, ServerError } from '../lib/serverError';
 
 const params = { host: '127.0.0.1', port: '1080', secure: false };
 
@@ -161,14 +161,13 @@ describe('verifyRequest / verifySequence', () => {
   it('throws a 400 (bad input) as an error instead of reporting a failed verification', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 400, statusText: 'Bad Request', text: async () => 'incorrect verification json format' }));
     const err = await verifyRequest(params, { path: '/o' }, { mode: 'atLeast', count: 1 }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect(humanizeError(err).message).toBe('The request was rejected as invalid.');
-    expect(humanizeError(err).details).toBe('incorrect verification json format');
+    expect(err).toBeInstanceOf(ServerError);
+    expect(describeError(err)).toMatchObject({ status: 400, message: 'incorrect verification json format' });
   });
 
   it('throws a 5xx as an error instead of reporting a failed verification', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 502, statusText: 'Bad Gateway', text: async () => '' }));
-    await expect(verifySequence(params, [{ path: '/a' }])).rejects.toThrow('MockServer returned 502');
+    await expect(verifySequence(params, [{ path: '/a' }])).rejects.toMatchObject({ status: 502, message: 'HTTP 502 Bad Gateway' });
   });
 
   it('omits httpRequest from /verify body when request matcher is empty (response-only verify)', async () => {

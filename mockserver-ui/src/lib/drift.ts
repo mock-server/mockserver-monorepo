@@ -5,6 +5,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { ensureOk } from './serverError';
 
 export interface DriftRecord {
   expectationId: string;
@@ -21,18 +22,6 @@ export interface DriftRecord {
 export interface DriftResponse {
   count: number;
   drifts: DriftRecord[];
-}
-
-async function ensureOk(res: Response): Promise<void> {
-  if (res.ok) return;
-  let message = `HTTP ${res.status} ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (body && typeof body.error === 'string') message = body.error;
-  } catch {
-    // non-JSON body — keep the status-line message
-  }
-  throw new Error(message);
 }
 
 /** Fetch drift records, optionally filtered by expectation id. */

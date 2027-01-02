@@ -5,6 +5,7 @@
  */
 import { buildBaseUrl } from './mcpClient';
 import type { ConnectionParams } from '../hooks/useConnectionParams';
+import { serverError } from './serverError';
 
 export interface OidcConfig {
   issuer?: string;
@@ -30,8 +31,7 @@ export async function createOidcProvider(params: ConnectionParams, config: OidcC
     body: JSON.stringify(config),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `Failed to create OIDC provider (HTTP ${res.status} ${res.statusText})`);
+    throw await serverError(res);
   }
   const body = await res.json().catch(() => []);
   return Array.isArray(body) ? body.length : 0;

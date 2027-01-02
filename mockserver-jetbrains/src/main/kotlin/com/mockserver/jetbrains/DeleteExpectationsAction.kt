@@ -55,7 +55,7 @@ class DeleteExpectationsAction : AnAction() {
                         )
                         if (!result.ok) {
                             runOnEdt(project) {
-                                MockServerNotifier.notify(project, "MockServer returned ${result.status}: ${result.body}", NotificationType.ERROR)
+                                MockServerNotifier.serverError(project, result)
                             }
                             return
                         }
