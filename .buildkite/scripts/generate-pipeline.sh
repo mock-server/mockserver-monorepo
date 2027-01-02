@@ -219,9 +219,10 @@ trigger_client_if_changed() {
 # The paths live in lib/snapshot-image-inputs.sh, which the perf run reads to tell which commits share a :snapshot image.
 # examples/java builds only in mockserver-java, and one of its tests checks the Java on extensions.html
 # against it, so either alone runs that pipeline too; so does the committed expectation schema, which
-# PublishedExpectationSchemaSyncTest checks. None is in the :snapshot image, so they stay
+# PublishedExpectationSchemaSyncTest checks, and the GraalJS image and the page that names its version,
+# which GraalJsDockerImageVersionTest checks. None is in the :snapshot image, so they stay
 # out of JAVA_TRIGGER_REGEX, which also decides which commits share an image.
-JAVA_EXAMPLES_TRIGGER_REGEX='^(examples/java/|jekyll-www\.mock-server\.com/mock_server/extensions\.html$|jekyll-www\.mock-server\.com/schema/)'
+JAVA_EXAMPLES_TRIGGER_REGEX='^(examples/java/|jekyll-www\.mock-server\.com/mock_server/(extensions|response_templates)\.html$|jekyll-www\.mock-server\.com/schema/|docker/graaljs/Dockerfile$)'
 JAVA_CHANGES="$(java_trigger_changes <<<"$CHANGED_FILES")"
 if [ -n "$JAVA_CHANGES" ]; then
   trigger_if_changed "$JAVA_TRIGGER_REGEX" "mockserver-java" "MockServer Java"

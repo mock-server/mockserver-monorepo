@@ -5046,7 +5046,7 @@ curl_close($ch);</code></pre>
 
 <p>If a <code>JAVASCRIPT</code> template is used when the GraalJS engine is <strong>not</strong> on the classpath, the request now <strong>fails with a clear error</strong> rather than silently returning a degraded/empty response: <em>"JavaScript response templates require the GraalJS engine, which is not on the classpath. Add the org.graalvm.polyglot:js (or js-community) dependency, or use the Velocity or Mustache template engine."</em> Add the GraalJS dependency (or switch to Velocity/Mustache) to resolve it.</p>
 
-<p>If you are embedding MockServer as a library and need JavaScript templating, add <code>org.graalvm.polyglot:polyglot</code> and <code>org.graalvm.polyglot:js</code> (both at version 25.0.3 or later) to your classpath. Nashorn (<code>org.openjdk.nashorn:nashorn-core</code>) is no longer supported; the JSR-223 bridge was dropped in GraalJS 25.x and Nashorn was removed from MockServer.</p>
+<p>If you are embedding MockServer as a library and need JavaScript templating, add <code>org.graalvm.polyglot:polyglot</code> and <code>org.graalvm.polyglot:js</code> to your classpath, at the version MockServer is tested with: 25.6.5.1. The <code>graaljs</code> Docker image ships this version too. Nashorn (<code>org.openjdk.nashorn:nashorn-core</code>) is no longer supported; the JSR-223 bridge was dropped in GraalJS 25.x and Nashorn was removed from MockServer.</p>
 
 <h4>Variables</h4>
 

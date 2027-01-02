@@ -61,6 +61,25 @@ grafana/k6"]
 | HTTP/3 | `docker/http3/Dockerfile` | `FROM ${BASE_IMAGE}` — the standard image's pushed digest | inherited (`nonroot`) | Published as `X.Y.Z-http3` / `snapshot-http3`; DEPRECATED alias of the standard image, kept for one release: over it, it adds nothing (see [HTTP/3 image variant](#http3-image-variant)) |
 | AOT (experimental) | `docker/aot/Dockerfile` | `gcr.io/distroless/java-base-debian13:nonroot` + jlink-trimmed Temurin 27 | `nonroot` | EXPERIMENTAL, published as opt-in `X.Y.Z-aot` / `latest-aot` tags (Docker Hub + ECR Public) from the next release; bakes a JDK 27 AOT cache (JEP 483/514) at image-build time via a training run; ~2× faster time-to-ready; JDK TLS provider (no tcnative) |
 
+### GraalJS image variant
+
+**Outcome:** the `-graaljs` image ships the GraalJS jars the JavaScript template tests run against, byte for byte, and `GraalJsDockerImageVersionTest` (mockserver-core) fails the build when they differ.
+
+The server jar does not bundle GraalJS (the `org.graalvm.polyglot` dependencies are `optional`), so `docker/graaljs/Dockerfile` downloads the jars into `/libs` itself, at `ARG GRAALJS_VERSION`, and checks each against a pinned sha256 (`sha256sum -c`, failing the build on a mismatch). The test compares the Dockerfile with the `org.graalvm` jars on mockserver-core's test classpath, which `mockserver/pom.xml` sets:
+
+- the ARG equals their version;
+- the Dockerfile downloads exactly those jars, each saved as `/graaljs/<artifactId>.jar`, and none twice (a download commented out inside the `RUN` does not count, as Docker drops it too);
+- each pinned sha256 is the sha256 of the jar the tests ran with;
+- `response_templates.html` names the same version.
+
+**A GraalJS bump is a manual follow-up to Dependabot.** Dependabot raises the version in `mockserver/pom.xml` (usually inside the grouped `maven-minor-and-patch` PR) but cannot edit the Dockerfile, so that PR fails this test. The failure names the version to set, and the sha256 test prints the exact checksum lines to paste. Push one commit to the PR that sets `ARG GRAALJS_VERSION`, replaces the checksum lines and updates `response_templates.html`. If the test names jars the Dockerfile does not download, add their `wget` and checksum lines too (run `./mvnw dependency:tree -pl mockserver-core -Dincludes='org.graalvm.*'` from `mockserver/` to see the tree).
+
+Once anyone else pushes a commit to a Dependabot PR, Dependabot stops rebasing it and will not rebase it on request either. Merge it as soon as it is green. If it then conflicts with `master`, comment `@dependabot recreate`: this rebuilds the PR from scratch and drops your commit, so push the commit again.
+
+**Why it exists:** the pin sat at 25.0.3 while Maven tested 25.6.5.1, so the released `-graaljs` images ran an engine no test had run. They also lacked `org.graalvm.shadowed:xz`, which `icu4j` 25.0.3 already depended on.
+
+**Java runtime.** The GraalJS jars are Java 17 bytecode and run on the image's Temurin 27. Truffle's optimising runtime does not support that JDK, so templates run interpreted. The engine logs `The polyglot engine uses a fallback runtime that does not support runtime compilation to native code` on first use. That was also true of the 25.0.3 image.
+
 ### Docker Registries
 
 Images are published to three registries:

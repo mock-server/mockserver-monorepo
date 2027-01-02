@@ -127,10 +127,11 @@ RUN if [ -s /tmp/local-ca.pem ]; then \
 # networks, CI). GNU wget retries host-resolution + connection-refused errors;
 # BusyBox wget ignores /etc/wgetrc, so this is a safe no-op there.
 RUN printf 'tries=5\ntimeout=60\nwaitretry=10\nretry_on_host_error=on\nretry_connrefused=on\n' >> /etc/wgetrc
-ARG GRAALJS_VERSION=25.0.3
-# GraalVM 25.x dropped the JSR-223 javax.script bridge (js-scriptengine.jar is gone).
-# Coordinates also changed: icu4j is now under org.graalvm.shadowed instead of com.ibm.icu,
-# and jniutils is a new artifact required by truffle-runtime.
+# Must equal the org.graalvm.polyglot version in mockserver/pom.xml, which the JavaScript template
+# tests run against, and the jars below must be that version's runtime dependencies (the
+# org.graalvm.polyglot:js tree) with their sha256; GraalJsDockerImageVersionTest in mockserver-core
+# fails otherwise and prints the values to use.
+ARG GRAALJS_VERSION=25.6.5.1
 RUN mkdir -p /graaljs && \
     wget -O /graaljs/polyglot.jar "https://repo1.maven.org/maven2/org/graalvm/polyglot/polyglot/$GRAALJS_VERSION/polyglot-$GRAALJS_VERSION.jar" && \
     wget -O /graaljs/js-language.jar "https://repo1.maven.org/maven2/org/graalvm/js/js-language/$GRAALJS_VERSION/js-language-$GRAALJS_VERSION.jar" && \
@@ -142,7 +143,22 @@ RUN mkdir -p /graaljs && \
     wget -O /graaljs/word.jar "https://repo1.maven.org/maven2/org/graalvm/sdk/word/$GRAALJS_VERSION/word-$GRAALJS_VERSION.jar" && \
     wget -O /graaljs/jniutils.jar "https://repo1.maven.org/maven2/org/graalvm/sdk/jniutils/$GRAALJS_VERSION/jniutils-$GRAALJS_VERSION.jar" && \
     wget -O /graaljs/regex.jar "https://repo1.maven.org/maven2/org/graalvm/regex/regex/$GRAALJS_VERSION/regex-$GRAALJS_VERSION.jar" && \
-    wget -O /graaljs/icu4j.jar "https://repo1.maven.org/maven2/org/graalvm/shadowed/icu4j/$GRAALJS_VERSION/icu4j-$GRAALJS_VERSION.jar"
+    wget -O /graaljs/icu4j.jar "https://repo1.maven.org/maven2/org/graalvm/shadowed/icu4j/$GRAALJS_VERSION/icu4j-$GRAALJS_VERSION.jar" && \
+    wget -O /graaljs/xz.jar "https://repo1.maven.org/maven2/org/graalvm/shadowed/xz/$GRAALJS_VERSION/xz-$GRAALJS_VERSION.jar" && \
+    printf '%s\n' \
+      "c7cf6d7ba949b2eb203aa7b6100bee560c02318da019368d0c9ffb49f7c52608  /graaljs/polyglot.jar" \
+      "ec5329b958b0fd2802bb9be854c3f8066be7ba8edff61312beceda69e1030f91  /graaljs/js-language.jar" \
+      "2f4a0b4f619ba365a224c1188b9eed6337d53a50e6ed2a8d011b8a54a2f94478  /graaljs/truffle-api.jar" \
+      "c729d9c6cffdc60e71d605aa1e28d3840a2600ca16015216018d085e380d6b42  /graaljs/truffle-runtime.jar" \
+      "cb046f8c837586c84499eae0341b7015a119d8303639cd0ed6f505316afadaaa  /graaljs/truffle-compiler.jar" \
+      "454efeda311a2bc21e925e081fc8defade37590283f33c9deac28ac63c89aada  /graaljs/collections.jar" \
+      "b8a605d481583ecdc6c5d03f3fb2ffd21f374a68bc2d5908fa60dd61f280069b  /graaljs/nativeimage.jar" \
+      "d6b960c860ce640c360721bebb619545ffa799298858dae7716dee7fd71a69b8  /graaljs/word.jar" \
+      "357d953343514e3a327a866403e80fb543a95b5573bc4b20e0bba38a2bd20e3c  /graaljs/jniutils.jar" \
+      "b973017559d182c56bb50ab751df689691d3d9378d641d7d2a42aa269e9f2de7  /graaljs/regex.jar" \
+      "858590eb2fb5fb28cab5b70298c1be684445075a3fcb9106d40529c4f194b9a2  /graaljs/icu4j.jar" \
+      "773b516d15f92cc37bea907db253554e21bf02620a7c9bc1c4147f44990af07e  /graaljs/xz.jar" \
+    | sha256sum -c -
 
 FROM ${source} AS intermediate
 
